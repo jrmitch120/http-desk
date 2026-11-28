@@ -26,6 +26,7 @@ export type CommandId =
   | "save-all"
   | "close-tab"
   | "reopen-tab"
+  | "keep-tab"
   | "close-window"
   | "quit"
   | "settings"
@@ -195,6 +196,13 @@ const COMMANDS: Command[] = [
     run: () => app.reopenClosedTab(),
   },
   {
+    // File → Keep Open: keeps the Preview tab, as a double-click on it does (GLOSSARY "Preview tab").
+    id: "keep-tab",
+    label: "Keep Open",
+    enabled: () => !!app.activeTab?.preview,
+    run: () => app.activeTabId && app.keepTab(app.activeTabId),
+  },
+  {
     id: "close-window",
     label: "Close Window",
     shortcut: { mod: true, shift: true, key: "w" },
@@ -254,7 +262,7 @@ const COMMANDS: Command[] = [
     id: "rename-request",
     label: "Rename…",
     enabled: withRequest,
-    run: () => isRequestTab(app.activeTab) && void app.renameRequest(app.activeTab.path, app.activeTab.key),
+    run: () => isRequestTab(app.activeTab) && void app.renameRequest(app.activeTab.path, app.activeTab.key, app.activeTab.id),
   },
   {
     id: "show-source",
@@ -272,7 +280,7 @@ const COMMANDS: Command[] = [
     label: "View File as Text",
     enabled: () => app.activeTab?.kind === "request",
     // At the request it's asked from, as the request tab's File button opens it.
-    run: () => isRequestTab(app.activeTab) && void app.openFileView(app.activeTab.path, { key: app.activeTab.key }),
+    run: () => isRequestTab(app.activeTab) && void app.openFileView(app.activeTab.path, { key: app.activeTab.key }, { preview: true }),
   },
   {
     // Switches between open and the rail (on the view the rail marks). Collapsing never

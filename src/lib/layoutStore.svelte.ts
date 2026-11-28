@@ -14,7 +14,7 @@ import { api, errorMessage } from "./api";
 import { findNode } from "./tree";
 import { reattach, type KnownRequest } from "./reattach";
 import { fromWorkspace, inWorkspace, LAYOUT_SETTLE_MS, readLayout, type Layout, type LayoutTab } from "./layout";
-import { newFileTab, newTab, type Tab } from "./tabView";
+import { newFileTab, newTab, previewFlag, type Tab } from "./tabView";
 import type { Doc } from "./store.svelte";
 import type { Request, TreeNode } from "./types";
 import { basename, displayName, uid } from "./http";
@@ -25,6 +25,8 @@ export interface LayoutHost {
   activeTabId: string | null;
   expanded: Record<string, boolean>;
   readonly docs: Record<string, Doc>;
+  /** The Preview tabs switch: while off, a restored Layout's Preview tab comes back kept. */
+  readonly previewTabs: boolean;
   /**
    * Reads the file at `path` afresh into its document, `prepare` seeing its requests
    * before they get keys (to re-attach them); whoever loads it meanwhile shares the
@@ -35,6 +37,8 @@ export interface LayoutHost {
   removeTab(id: string): void;
   /** Restored tabs are about to show: each (by id) is re-attached, or dropped, once its promise settles. */
   restoring(ready: Map<string, Promise<void>>): void;
+  /** Restored tab `id` is re-attached to its request (or its file view to its file), as the Layout left it. */
+  restored(id: string): void;
   toast(kind: "info" | "error", message: string): void;
 }
 
@@ -76,10 +80,12 @@ export class LayoutStore {
     for (const t of open) {
       const doc = docs[t.path];
       const path = inWorkspace(root, t.path);
+      // Kept tabs are saved as before Preview tabs: without the flag.
+      const preview = previewFlag(!!t.preview);
       if (t.kind === "file") {
         if (!doc || path === null) continue;
         if (t.id === activeTabId) active = tabs.length;
-        tabs.push({ kind: "file", path });
+        tabs.push({ kind: "file", path, ...preview });
         continue;
       }
       const saved = doc?.saved[t.key];
@@ -96,6 +102,7 @@ export class LayoutStore {
         position: position < 0 ? null : position,
         section: t.section,
         responseView: { ...t.responseView },
+        ...preview,
       });
     }
     const expanded = Object.keys(shown).flatMap((p) => {
@@ -148,8 +155,9 @@ export class LayoutStore {
     const layout = readLayout(saved);
     const tabs = layout.tabs.map((t): Tab => {
       const path = fromWorkspace(root, t.path);
-      if (t.kind === "file") return { ...newFileTab(path), restoring: { method: "", name: basename(path) } };
-      return { ...newTab(path, uid(), t), restoring: { method: t.method, name: t.title ?? displayName(t) } };
+      const preview = previewFlag(!!t.preview && this.host.previewTabs);
+      if (t.kind === "file") return { ...newFileTab(path), restoring: { method: "", name: basename(path) }, ...preview };
+      return { ...newTab(path, uid(), t), restoring: { method: t.method, name: t.title ?? displayName(t) }, ...preview };
     });
     this.host.restoring(this.reattach(open, root, layout.tabs, tabs));
     this.host.tabs = tabs;
@@ -186,6 +194,7 @@ export class LayoutStore {
           const doc = this.host.docs[path];
           if (t.kind === "file" ? !!doc : doc?.file.requests.some((r) => r._key === t.key)) {
             shown.restoring = undefined;
+            this.host.restored(id);
           } else if (t.kind === "file") {
             this.host.removeTab(id);
           } else {

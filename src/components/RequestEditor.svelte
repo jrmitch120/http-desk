@@ -88,6 +88,10 @@
   /** The request as JSON, made once per change: what its readings are asked with and compared by. */
   const reqJson = $derived(req ? JSON.stringify(req) : null);
 
+  // The first change to the request made here keeps the Preview tab. The store tells it
+  // from a change made elsewhere (the file view, Rename variable, a reload), which doesn't.
+  $effect(() => app.noteTabEdits(tab.id));
+
   // What the core found reading the request's source: asked when it's opened (at once)
   // and after each edit (debounced like the source), for the strip and the underlines.
   $effect(() => {
@@ -303,7 +307,7 @@
         {#snippet actions()}
           {#if lock.heldBy.kind === "file"}
             {@const error = app.texts.firstError(tab.path, lock.heldBy)}
-            <button class="btn small" onclick={() => app.openFileView(tab.path, error ? { line: error.line, column: error.column } : { key: tab.key })}>
+            <button class="btn small" onclick={() => app.openFileView(tab.path, error ? { line: error.line, column: error.column } : { key: tab.key }, { preview: true })}>
               {error ? `Show line ${error.line} in the file view` : "Show file view"}
             </button>
           {:else if ownSource}
@@ -329,7 +333,7 @@
       <button class="btn small ghost" class:on={showSource} aria-pressed={showSource} onclick={() => app.toggleSource()} use:tooltip={`${showSource ? "Show the sections" : "Edit each request's .http source in place of its sections"} (${shortcutHint("show-source")})`}>
         <Icon name="code" size={14} />.http
       </button>
-      <button class="btn small ghost" aria-label="View file as text" onclick={() => app.openFileView(tab.path, { key: tab.key })} use:tooltip={`View all of ${basename(tab.path)} as text, at this request`}>
+      <button class="btn small ghost" aria-label="View file as text" onclick={() => app.openFileView(tab.path, { key: tab.key }, { preview: true })} use:tooltip={`View all of ${basename(tab.path)} as text, at this request`}>
         <Icon name="file" size={14} />File
       </button>
       <button class="btn small" disabled={!docDirty && !orphaned} onclick={() => app.saveTab(tab)} use:tooltip={`Save (${shortcutHint("save")})`}>

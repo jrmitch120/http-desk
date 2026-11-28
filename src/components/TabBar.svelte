@@ -15,12 +15,15 @@
       { label: "Close", icon: "x", action: () => app.closeTab(tab.id) },
       { label: "Close others", icon: "close-others", action: () => app.closeTabs(app.tabs.filter((t) => t.id !== tab.id).map((t) => t.id)) },
       { label: "Close all", icon: "close-all", action: () => app.closeTabs(app.tabs.map((t) => t.id)) },
+      { separator: true },
+      // Enabled only for the Preview tab: the keyboard's way to do what a double-click on it does.
+      { label: "Keep open", icon: "lock", disabled: !tab.preview, action: () => app.keepTab(tab.id) },
       ...(tab.kind === "file"
         ? []
         : [
             { separator: true as const },
             { label: "Duplicate request", icon: "copy" as const, action: () => app.duplicateRequest(tab.path, tab.key) },
-            { label: "View file as text", icon: "code" as const, action: () => app.openFileView(tab.path, tab.kind === "request" ? { key: tab.key } : {}) },
+            { label: "View file as text", icon: "code" as const, action: () => app.openFileView(tab.path, tab.kind === "request" ? { key: tab.key } : {}, { preview: true }) },
           ]),
     ]);
   }
@@ -67,12 +70,14 @@
         class="tab"
         class:active
         class:orphaned
+        class:preview={tab.preview && !orphaned}
         data-tab={tab.id}
         role="tab"
         aria-selected={active}
         tabindex={active ? 0 : -1}
         use:tooltip={asText ? `${tab.path} as text` : `${shown?.name ?? ""} — ${orphaned ? `no longer in ${basename(tab.path)}` : basename(tab.path)}`}
         onclick={() => (app.activeTabId = tab.id)}
+        ondblclick={() => app.keepTab(tab.id)}
         onkeydown={(e) => onTabKey(e, tab)}
         onauxclick={(e) => e.button === 1 && app.closeTab(tab.id)}
         oncontextmenu={(e) => tabMenu(e, tab)}
@@ -177,6 +182,10 @@
   .tab.orphaned .name {
     font-style: italic;
     text-decoration: line-through;
+  }
+  /* The Preview tab: the next navigation replaces it. */
+  .tab.preview .name {
+    font-style: italic;
   }
   .orphan-icon {
     display: flex;

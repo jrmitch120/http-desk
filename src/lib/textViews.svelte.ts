@@ -31,6 +31,10 @@ export const fileView: TextView = { kind: "file" };
 /** Request `key`'s Source view. */
 export const sourceView = (key: string): TextView => ({ kind: "request", key });
 
+/** Whether `tab` shows `view` of the file at `path`: its file view, or the tab on its request. */
+export const showsView = (tab: Tab, path: string, view: TextView): boolean =>
+  tab.path === path && (view.kind === "file" ? tab.kind === "file" : tab.kind === "request" && tab.key === view.key);
+
 /** What a view holds once the user has typed in it. */
 export interface TypedText {
   /** The text as typed (the latest keystroke; it's read after a short pause). */
@@ -143,6 +147,10 @@ export interface TextViewsHost {
   /** Requests `keys` of `path`, gone that way, are in its file again (an Undo, or a block cut and pasted elsewhere): their tabs come back. */
   requestsBack(path: string, keys: Set<string>): void;
   toast(kind: "error", message: string): void;
+  /** The user typed in `view` of `path`: a change made in the tab that shows it. */
+  typed(path: string, view: TextView): void;
+  /** `change` puts a file view's text in its document: a change to its requests made from outside their tabs. */
+  fromFileView(change: () => void): void;
 }
 
 /** Typed text waiting to be read: after a pause, or at once on Save or Send. */
@@ -239,6 +247,7 @@ export class TextViews {
   edit(path: string, view: TextView, text: string): Promise<void> {
     const doc = this.host.docs[path];
     if (!doc) return Promise.resolve();
+    this.host.typed(path, view);
     if (view.kind === "request") {
       const req = this.host.findRequest(path, view.key);
       if (!req) return Promise.resolve();
@@ -657,6 +666,10 @@ export class TextViews {
    * values with the reader's (`FileReader.parse`): what goes in is a copy.
    */
   private replaceFile(doc: Doc, fresh: HttpFile) {
+    this.host.fromFileView(() => this.putFile(doc, fresh));
+  }
+
+  private putFile(doc: Doc, fresh: HttpFile) {
     const old = doc.file.requests;
     const oldShots = fileShot(doc.file).requests;
     const oldShot = new Map(old.map((r, i) => [r, oldShots[i]]));

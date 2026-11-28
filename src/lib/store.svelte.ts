@@ -29,7 +29,7 @@ import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
 import { forgetEditors } from "./editorMemory";
-import { fileEdit, fileView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
+import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import type { FileFact } from "./fileFacts";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
@@ -254,6 +254,12 @@ class AppStore {
   /** Moves the response to `position` and keeps the choice in settings (under `layout`). */
   setResponsePosition(position: ResponsePosition): Promise<boolean> {
     return this.updateSettings({ layout: position });
+  }
+  /** The Preview tabs switch: on unless a saved `previewTabs: false` turns it off (as lib.rs reads it). */
+  previewTabs = $derived(this.settings?.previewTabs !== false);
+  /** Turns the Preview tabs switch on or off, for every workspace, and keeps the choice in settings. */
+  setPreviewTabs(on: boolean): Promise<boolean> {
+    return this.updateSettings({ previewTabs: on });
   }
   /** Whether the sidebar is open (else collapsed to its rail, SidebarRail.svelte). Only a
    *  saved `sidebarHidden: true` collapses it; anything else in a hand-edited settings
@@ -483,7 +489,10 @@ class AppStore {
   /** Applies and saves settings; a failed save shows an error toast and returns false. */
   async updateSettings(patch: Partial<AppSettings>): Promise<boolean> {
     if (!this.settings) return false;
+    const hadPreviewTabs = this.previewTabs;
     Object.assign(this.settings, patch);
+    // Turning the Preview tabs switch off (here or in the Settings window) keeps the open Preview tab.
+    if (hadPreviewTabs && !this.previewTabs && this.previewTab) this.keepTab(this.previewTab.id);
     this.applyTheme();
     this.applyZoom();
     return this.saveSettings();
@@ -758,7 +767,7 @@ class AppStore {
       // Same order and count as what we sent: carry keys over by index.
       fresh.requests.forEach((r, i) => (r._key = keys[i] ?? uid()));
       const orphans = doc.orphans.filter((r) => !back.includes(r));
-      this.docs[path] = this.makeDoc(path, fresh, orphans, doc.saved);
+      this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, fresh, orphans, doc.saved)));
       return true;
     } catch (e) {
       this.toast("error", `Save failed: ${errorMessage(e)}`);
@@ -831,14 +840,15 @@ class AppStore {
   }
 
   /** Reloads from disk, keeping tabs attached to the same requests where possible.
-   *  Tabs whose request can't be found any more become Orphaned tabs. */
+   *  Tabs whose request can't be found any more become Orphaned tabs, except the
+   *  Preview tab, which closes (see `dropVanishedPreview`). */
   async reload(path: string) {
     const old = this.docs[path];
     let file: HttpFile;
     try {
       file = await api.readHttpFile(path);
     } catch {
-      if (old) old.missing = true;
+      if (old) this.markMissing(path);
       return;
     }
     let orphans: Request[] = [];
@@ -846,10 +856,28 @@ class AppStore {
       // Earlier orphans can re-attach too, e.g. when the other editor undoes its change.
       const known = (r: Request, position: number | null): KnownRequest => ({ key: r._key!, name: r.name, method: r.method, url: r.url, position });
       const unused = reattach([...old.file.requests.map((r, i) => known(r, i)), ...old.orphans.map((r) => known(r, null))], file.requests);
+      this.dropVanishedPreview((t) => t.path === path && t.kind === "request" && unused.has(t.key));
       const held = new Set(this.tabs.flatMap((t) => (t.kind === "request" && t.path === path ? [t.key] : [])));
       orphans = [...old.file.requests, ...old.orphans].filter((r) => unused.has(r._key!) && held.has(r._key!));
     }
-    this.docs[path] = this.makeDoc(path, file, orphans, old?.saved);
+    this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, file, orphans, old?.saved)));
+  }
+
+  /** The file at `path` is gone from disk: its kept tabs become Orphaned tabs, and its Preview tab closes. */
+  private markMissing(path: string) {
+    this.docs[path].missing = true;
+    this.dropVanishedPreview((t) => t.path === path);
+  }
+
+  /**
+   * Closes the Preview tab if `vanished` (its request or file is gone from disk), rather
+   * than leave it an Orphaned tab: it holds no edits or response of its own, so nothing
+   * is lost. Quietly, like a replaced Preview tab: no question, no toast, and not on the
+   * Reopen Closed Tab list.
+   */
+  private dropVanishedPreview(vanished: (tab: Tab) => boolean) {
+    const tab = this.previewTab;
+    if (tab && vanished(tab)) this.removeTab(tab.id);
   }
 
   private reloadTimer: ReturnType<typeof setTimeout> | null = null;
@@ -897,7 +925,7 @@ class AppStore {
       if (!doc) continue;
       const exists = await api.pathExists(p).catch(() => true);
       if (!exists) {
-        doc.missing = true;
+        this.markMissing(p);
       } else if (this.isDocDirty(p)) {
         doc.missing = false;
         // Our own rename or move (or a touch) leaves the content as loaded: nothing to warn about.
@@ -949,7 +977,8 @@ class AppStore {
 
   /** Opens the request a search result points at. It is found by name + method
    *  + URL, since unsaved edits may have moved it since the search; `index`
-   *  only breaks ties and is the fallback when nothing matches. */
+   *  only breaks ties and is the fallback when nothing matches. A navigation: it
+   *  opens the Preview tab. */
   async openSearchHit(hit: SearchHit) {
     const doc = await this.loadDoc(hit.path);
     if (!doc) return;
@@ -957,7 +986,7 @@ class AppStore {
     const reqs = doc.file.requests;
     const same = (r: Request | undefined) => !!r && signature({ name: displayName(r), method: r.method, url: r.url }) === want;
     const req = same(reqs[hit.index]) ? reqs[hit.index] : (reqs.find(same) ?? reqs[hit.index]);
-    if (req) await this.openRequest(hit.path, { key: req._key });
+    if (req) await this.openRequest(hit.path, { key: req._key }, { preview: true });
   }
 
   /** Find usages of `{{name}}` across the workspace, shown in the sidebar (shown
@@ -993,7 +1022,7 @@ class AppStore {
   /** Shows where a Find usages result is: the request on the field holding it
    *  (found as `openSearchHit` finds it), a File variable's row in its file's
    *  request Settings, or an environment value's row in the Environments modal (on
-   *  the folder of the env file holding it). */
+   *  the folder of the env file holding it). A request opens in the Preview tab. */
   async openUsage(usage: Usage) {
     if (usage.kind === "environment") {
       this.definitionWanted = { kind: "env", env: usage.env, name: usage.name, dir: this.folderOf(usage.path) };
@@ -1003,7 +1032,7 @@ class AppStore {
     if (usage.kind === "fileVariable") {
       const open = this.tabs.find((t) => t.path === usage.path && t.id === this.activeTabId) ?? this.tabs.find((t) => t.path === usage.path);
       if (open) this.activeTabId = open.id;
-      else await this.openRequest(usage.path, { index: 0 });
+      else await this.openRequest(usage.path, { index: 0 }, { preview: true });
       if (this.activeTab?.path === usage.path) this.editDefinition(this.activeTab.id, { kind: "file", name: usage.name });
       return;
     }
@@ -1013,19 +1042,111 @@ class AppStore {
 
   // ---------------------------------------------------------------- tabs
 
-  async openRequest(path: string, which: { key?: string; index?: number }) {
+  /**
+   * Opens request `which` of the file at `path` in a tab, made active: the tab already
+   * on it if there is one (kept, unless `preview`), else a new one. With `preview` (a
+   * navigation: the sidebar's click, Enter or Open), the new tab is the workspace's
+   * Preview tab, which replaces the one there is in place. Kept otherwise.
+   */
+  async openRequest(path: string, which: { key?: string; index?: number }, how: { preview?: boolean } = {}) {
     const doc = await this.loadDoc(path);
     if (!doc) return;
     const req = which.key ? doc.file.requests.find((r) => r._key === which.key) : doc.file.requests[which.index ?? 0];
     if (!req) return;
-    const key = req._key!;
-    let tab = this.tabs.find((t) => t.kind === "request" && t.path === path && t.key === key);
+    this.showView(path, sourceView(req._key!), how);
+  }
+
+  /**
+   * Makes the tab on `view` of `path` active (kept, unless `preview`), or opens one there
+   * (`placeTab`). What `openRequest` and `openFileView` share.
+   */
+  private showView(path: string, view: TextView, how: { preview?: boolean }): Tab {
+    let tab = this.tabs.find((t) => showsView(t, path, view));
+    if (tab && !how.preview) this.keepTab(tab.id);
     if (!tab) {
-      tab = newTab(path, key);
+      tab = view.kind === "file" ? newFileTab(path) : newTab(path, view.key);
+      this.placeTab(tab, !!how.preview);
+    }
+    this.activeTabId = tab.id;
+    return tab;
+  }
+
+  /**
+   * Puts new tab `tab` in the tab bar. As the Preview tab, it takes the place of the one
+   * there is, which goes without a question (its edits, made elsewhere, stay in the
+   * document) and without joining the Reopen Closed Tab list. Otherwise, or with no
+   * Preview tab, it goes just after the active tab. While the Preview tabs switch is off,
+   * every tab is kept: `preview` is ignored.
+   */
+  private placeTab(tab: Tab, preview: boolean) {
+    preview &&= this.previewTabs;
+    const old = preview ? this.previewTab : undefined;
+    if (preview) tab.preview = true;
+    if (old) {
+      const at = this.tabs.indexOf(old);
+      this.removeTab(old.id);
+      this.tabs.splice(at, 0, tab);
+    } else {
       const at = this.tabs.findIndex((t) => t.id === this.activeTabId);
       this.tabs.splice(at < 0 ? this.tabs.length : at + 1, 0, tab);
     }
-    this.activeTabId = tab.id;
+    if (preview) this.notePreviewShown();
+  }
+
+  /** The workspace's Preview tab, if it has one. */
+  private get previewTab(): Tab | undefined {
+    return this.tabs.find((t) => t.preview);
+  }
+
+  /** Makes tab `id` a kept tab, if it's the Preview tab: no navigation replaces it, and only the user closes it. */
+  keepTab(id: string) {
+    const tab = this.tabs.find((t) => t.id === id);
+    if (tab?.preview) delete tab.preview;
+  }
+
+  /**
+   * The Preview tab's request as it opened, or as last changed from outside the tab
+   * (`docSnapshot`). Every change made elsewhere goes through `fromElsewhere`, which
+   * moves this along, so any other change since was made in the tab's own editor (the
+   * URL bar, a section, a rename there): it keeps the tab (`noteTabEdits`).
+   */
+  private previewShot: string | null = null;
+
+  private previewRequest(): { tab: Tab; req: Request } | null {
+    const tab = this.previewTab;
+    const req = tab && this.requestFor(tab);
+    return tab && req ? { tab, req } : null;
+  }
+
+  /**
+   * Tab `tabId`'s editor shows its request as it is now (it calls this whenever the
+   * request changes). If that's the Preview tab, and its request changed since it opened
+   * other than from elsewhere, the change was made in it: it becomes a kept tab.
+   */
+  noteTabEdits(tabId: string) {
+    const shown = this.previewRequest();
+    if (shown?.tab.id === tabId && docSnapshot(shown.req) !== this.previewShot) this.keepTab(tabId);
+  }
+
+  /**
+   * Makes `change`, which changes requests from outside their tabs (the file view, Rename
+   * variable, a rename in the explorer, a reload or save), leave the Preview tab a
+   * Preview tab. A change made in the tab before it, not noted yet, still keeps it.
+   */
+  private fromElsewhere<T>(change: () => T): T {
+    const shown = this.previewRequest();
+    if (shown) this.noteTabEdits(shown.tab.id);
+    try {
+      return change();
+    } finally {
+      this.notePreviewShown();
+    }
+  }
+
+  /** The Preview tab's request is as the tab found it: what changes it from here on was done in the tab. */
+  private notePreviewShown() {
+    const shown = this.previewRequest();
+    this.previewShot = shown ? docSnapshot(shown.req) : null;
   }
 
   /** Shows one of a tab's request sections (Params, Headers, …). */
@@ -1184,7 +1305,12 @@ class AppStore {
     this.runs[tabId] = { runId: uid(), ...last };
   }
 
-  revertRequest(path: string, key: string) {
+  /**
+   * Puts request `key` of `path` back as last saved (drops it, if it never was). Only
+   * "Don't save" on closing its own tab calls it, so it changes no request another tab
+   * shows: no `fromElsewhere` needed to leave the Preview tab a Preview tab.
+   */
+  private revertRequest(path: string, key: string) {
     const doc = this.docs[path];
     if (!doc || this.refused(path)) return;
     this.texts.drop(path, sourceView(key));
@@ -1246,18 +1372,13 @@ class AppStore {
    * Opens the file at `path` as one text (its file view, a tab of its own; the one
    * already open, if there is one), made active. With `line` (1-based), the view
    * scrolls that line into view with the caret on it (at character `column`, or its
-   * start); with `key`, it shows that request.
+   * start); with `key`, it shows that request. As `openRequest`: kept, unless
+   * `preview` (a navigation) asks for the Preview tab.
    */
-  async openFileView(path: string, at: { line?: number; column?: number; key?: string } = {}) {
+  async openFileView(path: string, at: { line?: number; column?: number; key?: string } = {}, how: { preview?: boolean } = {}) {
     const doc = await this.loadDoc(path);
     if (!doc) return;
-    let tab = this.tabs.find((t) => t.kind === "file" && t.path === path);
-    if (!tab) {
-      tab = newFileTab(path);
-      const i = this.tabs.findIndex((t) => t.id === this.activeTabId);
-      this.tabs.splice(i < 0 ? this.tabs.length : i + 1, 0, tab);
-    }
-    this.activeTabId = tab.id;
+    const tab = this.showView(path, fileView, how);
     if (at.line) this.fileLineWanted = { tabId: tab.id, line: at.line, column: at.column };
     if (at.key) this.fileRequestWanted = { tabId: tab.id, key: at.key };
   }
@@ -1380,14 +1501,16 @@ class AppStore {
     if (wasClean) await this.save(path);
   }
 
-  async renameRequest(path: string, key: string) {
+  /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
+  async renameRequest(path: string, key: string, fromTab?: string) {
     const doc = await this.loadDoc(path);
     const req = doc?.file.requests.find((r) => r._key === key);
     if (!req || this.refused(path, [key])) return;
     const r = await this.prompt("Rename request", displayName(req));
     if (r === null || !r.trim()) return;
     const wasClean = !this.isDocDirty(path);
-    req.name = r.trim();
+    if (fromTab) this.keepTab(fromTab);
+    this.fromElsewhere(() => (req.name = r.trim()));
     if (wasClean) await this.save(path);
   }
 
@@ -1572,6 +1695,7 @@ class AppStore {
 
   async send(tabId: string) {
     const typing = this.tabs.find((t) => t.id === tabId);
+    this.keepTab(tabId);
     if (typing?.kind === "file") return this.sendUnderCursor(typing);
     // Text typed in the Source view a moment ago is sent too (and only then awaited).
     if (typing && this.texts.waiting(typing.path, sourceView(typing.key))) await this.texts.readNow(typing.path, sourceView(typing.key));
@@ -1849,6 +1973,11 @@ class AppStore {
         }
       },
       toast: (kind, message) => store.toast(kind, message),
+      typed: (path, view) => {
+        const tab = store.tabs.find((t) => showsView(t, path, view));
+        if (tab) store.keepTab(tab.id);
+      },
+      fromFileView: (change) => store.fromElsewhere(change),
     };
   }
 
@@ -1873,6 +2002,9 @@ class AppStore {
       set expanded(expanded) {
         store.expanded = expanded;
       },
+      get previewTabs() {
+        return store.previewTabs;
+      },
       get docs() {
         return store.docs;
       },
@@ -1881,6 +2013,10 @@ class AppStore {
       restoring: (ready) => {
         store.unshown = new Set(ready.keys());
         store.reattaching = ready;
+      },
+      // A restored Preview tab's request is as the tab finds it: only changes from here on keep it.
+      restored: (id) => {
+        if (store.tabs.find((t) => t.id === id)?.preview) store.notePreviewShown();
       },
       toast: (kind, message) => store.toast(kind, message),
     };
@@ -2288,7 +2424,7 @@ class AppStore {
       const doc = await this.loadDoc(path);
       if (!doc || doc.missing) continue;
       const wasClean = !this.isDocDirty(path);
-      renameInFile(doc.file, list, name, next);
+      this.fromElsewhere(() => renameInFile(doc.file, list, name, next));
       edited++;
       if (!wasClean) unsaved.push(basename(path));
       else await this.save(path); // a failure is reported; the rename stays on screen, unsaved

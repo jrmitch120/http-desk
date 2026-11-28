@@ -423,6 +423,96 @@ describe("closing an Orphaned tab", () => {
   });
 });
 
+describe("Preview tabs (#248)", () => {
+  beforeEach(() => {
+    // Forget the tabs earlier tests closed, so the reopen list holds only this test's.
+    while (canRun("reopen-tab")) runCommand("reopen-tab");
+    app.tabs = [];
+    app.activeTabId = null;
+  });
+
+  const books = () => fileOf(["GET", "List", "https://x/books"], ["DELETE", "Remove", "https://x/books/1"]);
+  const names = () => app.tabs.map((t) => app.requestFor(t)?.name);
+
+  it("a Preview tab whose request vanishes on reload closes instead of becoming an Orphaned tab", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    await app.openRequest(PATH, { index: 1 }, { preview: true });
+    const remove = app.tabs[1];
+    app.runs[remove.id] = { runId: "r1", loading: false, startedAt: 0, response: { status: 204 } as HttpResponse };
+
+    // Another editor removed the request.
+    readHttpFile.mockResolvedValueOnce(fileOf(["GET", "List", "https://x/books"]));
+    await app.reload(PATH);
+
+    expect(names()).toEqual(["List"]);
+    expect(app.activeTabId).toBe(app.tabs[0].id);
+    expect(app.docs[PATH].orphans).toEqual([]);
+    expect(app.runs[remove.id]).toBeUndefined();
+    expect(canRun("reopen-tab")).toBe(false);
+    expect(app.toasts).toEqual([]);
+  });
+
+  it("a Preview tab whose file is deleted closes; kept tabs of it stay as Orphaned tabs", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    await app.openRequest(PATH, { index: 1 }, { preview: true });
+    const list = app.tabs[0];
+
+    pathExists.mockResolvedValueOnce(false);
+    await app.onExternalChange([PATH]);
+
+    expect(app.tabs).toEqual([list]);
+    expect(app.isOrphaned(list)).toBe(true);
+    expect(canRun("reopen-tab")).toBe(false);
+    expect(app.toasts).toEqual([]);
+  });
+
+  it("a Preview tab whose file can't be read on reload closes too", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 }, { preview: true });
+
+    readHttpFile.mockRejectedValueOnce("not found");
+    await app.reload(PATH);
+
+    expect(app.tabs).toEqual([]);
+    expect(canRun("reopen-tab")).toBe(false);
+  });
+
+  it("a kept tab whose request vanishes still becomes an Orphaned tab", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 }, { preview: true });
+    await app.openRequest(PATH, { index: 1 });
+    const remove = app.tabs[1];
+
+    readHttpFile.mockResolvedValueOnce(fileOf(["GET", "List", "https://x/books"]));
+    await app.reload(PATH);
+
+    expect(names()).toEqual(["List", "Remove"]);
+    expect(app.isOrphaned(remove)).toBe(true);
+    expect(app.tabs[0].preview).toBe(true);
+  });
+
+  // A revert only ever comes from closing the reverted request's own tab ("Don't save"),
+  // so it never changes the request another tab, the Preview tab, shows.
+  it("Don't save on closing another tab of the file leaves the Preview tab a Preview tab", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    await app.openRequest(PATH, { index: 1 }, { preview: true });
+    const [list, remove] = app.tabs;
+    app.requestFor(list)!.url += "?edited";
+
+    const closing = app.closeTab(list.id);
+    await answer("discard");
+    await closing;
+    app.noteTabEdits(remove.id);
+
+    expect(app.tabs).toEqual([remove]);
+    expect(remove.preview).toBe(true);
+    expect(app.dirtyDocs()).toEqual([]);
+  });
+});
+
 describe("restoring a workspace's Layout", () => {
   const WS = "/ws";
   const placed = (path: string, name: string, position: number) => ({ path, name, method: "GET", url: `https://x/${name}`, position, section: "params", responseView: { tab: "body", mode: "pretty", wrap: false } });
@@ -493,6 +583,112 @@ describe("restoring a workspace's Layout", () => {
     await vi.waitFor(() => expect(restoring()).toEqual([[null, false]]));
     expect(app.requestFor(app.tabs[0])?.name).toBe("List");
     expect(app.toasts).toEqual([]);
+  });
+});
+
+describe("Preview tabs (#249)", () => {
+  // The Layout keeps which tab is the Preview tab, alongside "restoring a workspace's Layout".
+  const WS = "/ws";
+  const placed = (path: string, name: string, position: number, more: object = {}) => ({ path, name, method: "GET", url: `https://x/${name}`, position, section: "params", responseView: { tab: "body", mode: "pretty", wrap: false }, ...more });
+  const books = () => fileOf(["GET", "List", "https://x/List"], ["GET", "Create", "https://x/Create"], ["GET", "Get", "https://x/Get"]);
+  const shown = () => app.tabs.map((t) => [t.kind === "file" ? `file ${basename(t.path)}` : app.requestFor(t)?.name, !!t.preview]);
+  const ready = () => vi.waitFor(() => expect(app.tabs.some((t) => t.restoring)).toBe(false));
+
+  beforeEach(() => {
+    openWorkspace.mockResolvedValue({ root: WS, tree: { name: "ws", path: WS, kind: "dir", children: [] }, gitignoreUpdated: false });
+    getSettings.mockResolvedValue({ environments: {} });
+    loadEnvironments.mockResolvedValue({ shared: [], environments: [], privateFileIgnored: true });
+    api.saveLayout.mockResolvedValue(undefined);
+    readHttpFile.mockImplementation(async () => books());
+  });
+
+  it("reopening the workspace brings back its Preview tab as the Preview tab, and every other tab kept", async () => {
+    api.loadLayout.mockResolvedValue({ tabs: [placed("a.http", "List", 0), placed("a.http", "Create", 1, { preview: true }), placed("a.http", "Get", 2)], active: 0, expanded: [] });
+
+    await app.openWorkspace(WS);
+    await ready();
+
+    expect(shown()).toEqual([["List", false], ["Create", true], ["Get", false]]);
+  });
+
+  it("the restored Preview tab stays one when its editor first shows its request, and the next navigation replaces it", async () => {
+    api.loadLayout.mockResolvedValue({ tabs: [placed("a.http", "List", 0), placed("a.http", "Create", 1, { preview: true })], active: 1, expanded: [] });
+
+    await app.openWorkspace(WS);
+    await ready();
+    // What the restored tab's editor does when it first shows.
+    app.noteTabEdits(app.tabs[1].id);
+    expect(shown()).toEqual([["List", false], ["Create", true]]);
+
+    await app.openRequest(`${WS}/a.http`, { index: 2 }, { preview: true });
+    expect(shown()).toEqual([["List", false], ["Get", true]]);
+  });
+
+  /** The Layout the app saves once its changes settle (what its effect does on each change). */
+  async function savedLayout() {
+    api.saveLayout.mockClear();
+    await vi.waitFor(async () => {
+      app.layout.track();
+      await app.layout.flush();
+      expect(api.saveLayout).toHaveBeenCalled();
+    });
+    return api.saveLayout.mock.lastCall![1];
+  }
+
+  it("the saved Layout marks the Preview tab, and no longer once it's kept", async () => {
+    api.loadLayout.mockResolvedValue({ tabs: [placed("a.http", "List", 0)], active: 0, expanded: [] });
+    await app.openWorkspace(WS);
+    await ready();
+    await savedLayout();
+
+    await app.openRequest(`${WS}/a.http`, { index: 1 }, { preview: true });
+    let saved = await savedLayout();
+    expect(saved.tabs.map((t: { name: string; preview?: boolean }) => [t.name, t.preview])).toEqual([["List", undefined], ["Create", true]]);
+
+    app.keepTab(app.tabs[1].id);
+    saved = await savedLayout();
+    expect(saved.tabs.map((t: { name: string; preview?: boolean }) => [t.name, t.preview])).toEqual([["List", undefined], ["Create", undefined]]);
+  });
+
+  it("a file view that's the Preview tab comes back as it, and is saved as it", async () => {
+    api.loadLayout.mockResolvedValue({ tabs: [placed("a.http", "List", 0), { kind: "file", path: "a.http", preview: true }], active: 0, expanded: [] });
+
+    await app.openWorkspace(WS);
+    await ready();
+
+    expect(shown()).toEqual([["List", false], ["file a.http", true]]);
+    expect((await savedLayout()).tabs).toEqual([expect.not.objectContaining({ preview: true }), { kind: "file", path: "a.http", preview: true }]);
+  });
+
+  it("of several tabs a damaged Layout marks as the Preview tab, only the first comes back as it", async () => {
+    api.loadLayout.mockResolvedValue({ tabs: [placed("a.http", "List", 0), placed("a.http", "Create", 1, { preview: true }), { kind: "file", path: "a.http", preview: true }, placed("a.http", "Get", 2, { preview: true })], active: 0, expanded: [] });
+
+    await app.openWorkspace(WS);
+    await ready();
+
+    expect(shown()).toEqual([["List", false], ["Create", true], ["file a.http", false], ["Get", false]]);
+  });
+
+  it("a Layout saved before Preview tabs brings every tab back kept", async () => {
+    api.loadLayout.mockResolvedValue({ tabs: [placed("a.http", "List", 0), { kind: "file", path: "a.http" }, placed("a.http", "Get", 2, { preview: "yes" })], active: 2, expanded: [] });
+
+    await app.openWorkspace(WS);
+    await ready();
+
+    expect(shown()).toEqual([["List", false], ["file a.http", false], ["Get", false]]);
+  });
+
+  it("a restored Preview tab whose request is gone is dropped like any other such tab", async () => {
+    api.loadLayout.mockResolvedValue({ tabs: [placed("a.http", "List", 0), placed("a.http", "Gone", 3, { preview: true })], active: 1, expanded: [] });
+
+    await app.openWorkspace(WS);
+    await ready();
+
+    expect(shown()).toEqual([["List", false]]);
+    await vi.waitFor(() => expect(app.toasts.map((t) => t.message)).toEqual(["1 tab wasn't restored: its request no longer exists."]));
+    // With no Preview tab left, the next navigation opens one beside the active tab.
+    await app.openRequest(`${WS}/a.http`, { index: 1 }, { preview: true });
+    expect(shown()).toEqual([["List", false], ["Create", true]]);
   });
 });
 
@@ -817,6 +1013,83 @@ describe("saving settings", () => {
     await app.selectEnvironment("staging");
     expect(app.envName).toBe("staging");
     expect(app.toasts.map((t) => t.kind)).toEqual(["error"]);
+  });
+});
+
+describe("Preview tabs (#250)", () => {
+  const settings = (patch: Partial<AppSettings> = {}) => ({ theme: "dark", recentWorkspaces: [], environments: {}, ...patch }) as unknown as AppSettings;
+
+  beforeEach(() => {
+    vi.stubGlobal("document", { documentElement: { dataset: {} } });
+    app.settings = settings();
+  });
+
+  it("the Preview tabs setting is on by default, including in settings saved before it existed, and is saved as an app setting", async () => {
+    expect(app.previewTabs).toBe(true);
+
+    await app.setPreviewTabs(false);
+    expect(app.previewTabs).toBe(false);
+    expect(api.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({ previewTabs: false }));
+
+    await app.setPreviewTabs(true);
+    expect(api.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({ previewTabs: true }));
+  });
+
+  const books = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]);
+  const shown = () => app.tabs.map((t) => [app.requestFor(t)?.name, !!t.preview]);
+  /** Navigates to request `index` of PATH as the sidebar's single click, Enter or Open does. */
+  const browse = (index: number) => app.openRequest(PATH, { index }, { preview: true });
+
+  it("while it's off, every navigation opens a kept tab", async () => {
+    app.settings = settings({ previewTabs: false });
+    readHttpFile.mockResolvedValueOnce(books());
+
+    await browse(0);
+    await browse(1);
+    expect(shown()).toEqual([["List", false], ["Create", false]]);
+  });
+
+  it("while it's off, a File view opened as a navigation is kept too", async () => {
+    app.settings = settings({ previewTabs: false });
+    readHttpFile.mockResolvedValueOnce(books());
+
+    await browse(0);
+    await app.openFileView(PATH, {}, { preview: true });
+    expect(app.tabs.map((t) => [t.kind === "file" ? "file" : app.requestFor(t)?.name, !!t.preview])).toEqual([["List", false], ["file", false]]);
+  });
+
+  it("turning it off makes the open Preview tab kept; turning it back on affects only later navigations", async () => {
+    readHttpFile.mockResolvedValueOnce(fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"], ["GET", "Get", "https://x/books/1"]));
+    await browse(0);
+    expect(shown()).toEqual([["List", true]]);
+
+    // As the Settings window's switch changes it.
+    await app.updateSettings({ previewTabs: false });
+    expect(shown()).toEqual([["List", false]]);
+
+    await app.setPreviewTabs(true);
+    expect(shown()).toEqual([["List", false]]);
+    await browse(1);
+    await browse(2);
+    expect(shown()).toEqual([["List", false], ["Get", true]]);
+  });
+
+  it("while it's off, a workspace whose Layout was saved with a Preview tab reopens with every tab kept", async () => {
+    const WS = "/ws";
+    const placed = (name: string, position: number, more: object = {}) => ({ path: "a.http", name, method: "GET", url: `https://x/${name}`, position, section: "params", responseView: { tab: "body", mode: "pretty", wrap: false }, ...more });
+    openWorkspace.mockResolvedValue({ root: WS, tree: { name: "ws", path: WS, kind: "dir", children: [] }, gitignoreUpdated: false });
+    // Turned off earlier, in another workspace.
+    app.settings = settings({ previewTabs: false });
+    getSettings.mockResolvedValue(settings({ previewTabs: false }));
+    loadEnvironments.mockResolvedValue({ shared: [], environments: [], privateFileIgnored: true });
+    api.saveLayout.mockResolvedValue(undefined);
+    readHttpFile.mockImplementation(async () => books());
+    api.loadLayout.mockResolvedValue({ tabs: [placed("List", 0), placed("Create", 1, { preview: true })], active: 1, expanded: [] });
+
+    await app.openWorkspace(WS);
+    await vi.waitFor(() => expect(app.tabs.some((t) => t.restoring)).toBe(false));
+
+    expect(shown()).toEqual([["List", false], ["Create", false]]);
   });
 });
 
@@ -4187,5 +4460,456 @@ describe("the request under a file view's cursor (#167)", () => {
     await app.openFileView(PATH);
     await app.openFileView(PATH, { key: keyOf("Create") });
     expect(app.fileRequestWanted).toEqual({ tabId: fileTab().id, key: keyOf("Create") });
+  });
+});
+
+describe("Preview tabs (#245)", () => {
+  beforeEach(() => {
+    // Forget the tabs earlier tests closed, so the reopen list holds only this test's.
+    while (canRun("reopen-tab")) runCommand("reopen-tab");
+    app.tabs = [];
+    app.activeTabId = null;
+  });
+
+  const books = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"], ["GET", "Get", "https://x/books/1"]);
+  const shown = () => app.tabs.map((t) => [app.requestFor(t)?.name, !!t.preview]);
+  /** Navigates to request `index` of PATH as the sidebar's single click does. */
+  const browse = async (index: number) => app.openRequest(PATH, { key: (await app.loadDoc(PATH))!.file.requests[index]._key }, { preview: true });
+  /** What the active tab's editor does whenever its request changes, whatever changed it. */
+  const editorSees = () => app.activeTabId && app.noteTabEdits(app.activeTabId);
+
+  it("a navigation opens a Preview tab just after the active tab, and the next one replaces it in place", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    await app.openRequest(PATH, { index: 2 });
+    app.activeTabId = app.tabs[0].id;
+
+    await browse(1);
+    expect(shown()).toEqual([["List", false], ["Create", true], ["Get", false]]);
+    expect(app.requestFor(app.activeTab)?.name).toBe("Create");
+
+    app.activeTabId = app.tabs[0].id;
+    readHttpFile.mockResolvedValueOnce(fileOf(["GET", "Authors", "https://x/authors"]));
+    await app.openRequest("/ws/api/authors.http", { index: 0 }, { preview: true });
+    expect(shown()).toEqual([["List", false], ["Authors", true], ["Get", false]]);
+    expect(app.requestFor(app.activeTab)?.name).toBe("Authors");
+  });
+
+  it("opening a request is kept unless asked for a Preview tab, so other ways of opening are as before", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    await app.openRequest(PATH, { index: 1 });
+    expect(shown()).toEqual([["List", false], ["Create", false]]);
+  });
+
+  it("navigating to a request already open in any tab focuses that tab and leaves the Preview tab alone", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    await browse(1);
+    const tabs = [...app.tabs];
+
+    await browse(0);
+    expect(app.tabs).toEqual(tabs);
+    expect(shown()).toEqual([["List", false], ["Create", true]]);
+    expect(app.activeTabId).toBe(tabs[0].id);
+
+    await browse(1);
+    expect(app.tabs).toEqual(tabs);
+    expect(app.activeTabId).toBe(tabs[1].id);
+  });
+
+  it("a replaced Preview tab doesn't go on the Reopen Closed Tab list; one the user closes does", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await browse(0);
+    await browse(1);
+    expect(canRun("reopen-tab")).toBe(false);
+
+    await app.closeTab(app.tabs[0].id);
+    runCommand("reopen-tab");
+    expect(shown()).toEqual([["Create", false]]);
+    expect(canRun("reopen-tab")).toBe(false);
+  });
+
+  it("the first change made in the Preview tab's editor keeps it", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await browse(0);
+    const [tab] = app.tabs;
+    // As the URL bar, a section or a rename in the tab does: straight into the request.
+    app.requestFor(tab)!.headers.items.push({ enabled: true, name: "X-Trace", value: "on" });
+    editorSees();
+    expect(shown()).toEqual([["List", false]]);
+
+    await browse(1);
+    expect(shown()).toEqual([["List", false], ["Create", true]]);
+  });
+
+  it("text typed in the Preview tab's Source view keeps it at once", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await browse(0);
+    const [tab] = app.tabs as RequestTab[];
+    void app.texts.edit(PATH, sourceView(tab.key), "### List\nGET https://x/books?page=2\n");
+    expect(shown()).toEqual([["List", false]]);
+  });
+
+  it("Rename from the Preview tab keeps it; Rename from the explorer doesn't", async () => {
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+    readHttpFile.mockResolvedValueOnce(books());
+    await browse(0);
+    const renaming = app.renameRequest(PATH, (app.tabs[0] as RequestTab).key);
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    app.closeDialog("ok", "Listing");
+    await renaming;
+    editorSees();
+    expect(shown()).toEqual([["Listing", true]]);
+
+    runCommand("rename-request");
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    app.closeDialog("ok", "All books");
+    await vi.waitFor(() => expect(shown()).toEqual([["All books", false]]));
+  });
+
+  it("a replaced Preview tab lets go of its response", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await browse(0);
+    const [tab] = app.tabs;
+    app.runs[tab.id] = { runId: "r", loading: false, startedAt: 0, response: { id: "r1", status: 200 } as HttpResponse };
+    await browse(1);
+    expect(app.runs[tab.id]).toBeUndefined();
+    expect(api.releaseResponse.mock.calls.map(([id]) => id)).toEqual(["r1"]);
+  });
+
+  it("a Send from the Preview tab keeps it", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await browse(0);
+    api.sendRequest.mockResolvedValueOnce({ id: "r1", status: 200 } as HttpResponse);
+    await app.send(app.tabs[0].id);
+    expect(shown()).toEqual([["List", false]]);
+  });
+
+  it("looking around the Preview tab (its section, its response view) leaves it a Preview tab", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await browse(0);
+    const [tab] = app.tabs as RequestTab[];
+    app.showSection(tab.id, "headers");
+    tab.responseView.tab = "headers";
+    tab.responseView.wrap = true;
+    editorSees();
+    expect(shown()).toEqual([["List", true]]);
+  });
+
+  it("a Run that includes the Preview tab's request leaves it a Preview tab", async () => {
+    app.root = "/ws";
+    app.settings = null;
+    app.envName = null;
+    app.envSet = null;
+    app.envFolders = [];
+    api.runRequests.mockResolvedValue({ cancelled: false });
+    readHttpFile.mockResolvedValueOnce(books());
+    await browse(0);
+
+    await app.runFile(PATH);
+    editorSees();
+
+    expect(api.runRequests).toHaveBeenCalled();
+    expect(shown()).toEqual([["List", true]]);
+  });
+
+  it("Rename variable rewriting the Preview tab's request leaves it a Preview tab", async () => {
+    app.root = "/ws";
+    app.envFolders = [];
+    app.envSet = { shared: [], environments: [{ name: "dev", variables: [{ name: "token", value: "t", secret: true }] }], privateFileIgnored: true };
+    saveEnvironments.mockResolvedValue({ gitignoreUpdated: false });
+    loadEnvironments.mockImplementation(async () => structuredClone(saveEnvironments.mock.lastCall?.[0] ?? app.envSet));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+    readHttpFile.mockResolvedValueOnce(fileOf(["GET", "List", "{{token}}/books"], ["GET", "Get", "https://x/1"]));
+    await browse(0);
+
+    const done = app.renameVariable("token");
+    app.closeRenaming({
+      name: "apiToken",
+      usages: [{ kind: "request", path: PATH, index: 0, name: "List", method: "GET", url: "{{token}}/books", field: { kind: "url" }, disabled: false, start: 0, end: 9 }],
+    });
+    expect(await done).toBe(true);
+    editorSees();
+
+    expect(app.requestFor(app.tabs[0])?.url).toBe("{{apiToken}}/books");
+    expect(shown()).toEqual([["List", true]]);
+  });
+
+  describe("with edits made elsewhere", () => {
+    // The real core (WASM) reads and writes the file view's text, as the shell does.
+    const TEXT = "@host = https://example.com\n\n### List\nGET {{host}}/books\n\n### Create\nPOST {{host}}/books\n";
+    beforeEach(() => {
+      api.parseFileText.mockImplementation(async (text: string) => invokeCore("parse_file_text", { text }));
+      api.fileText.mockImplementation(async (f: HttpFile) => invokeCore("file_text", { file: f }));
+      api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+      api.requestSource.mockImplementation(async (request: unknown) => invokeCore("request_source", { request }));
+      readHttpFile.mockResolvedValueOnce(invokeCore<HttpFile>("parse_file", { text: TEXT }));
+    });
+
+    it("replaces a Preview tab with unsaved edits without asking, and the edits stay in the document", async () => {
+      await app.openFileView(PATH);
+      await browse(0);
+      await app.texts.edit(PATH, fileView, TEXT.replace("### List", "### Listing"));
+      const list = app.docs[PATH].file.requests[0];
+      expect(app.isRequestDirty(PATH, list._key!)).toBe(true);
+      editorSees();
+      // Changed from the file view, not from the tab: still a Preview tab.
+      expect(shown()).toEqual([[undefined, false], ["Listing", true]]);
+
+      await browse(1);
+
+      expect(app.dialog).toBeNull();
+      expect(shown()).toEqual([[undefined, false], ["Create", true]]);
+      expect(app.docs[PATH].file.requests[0].name).toBe("Listing");
+      expect(app.isRequestDirty(PATH, list._key!)).toBe(true);
+    });
+  });
+
+  it("a kept open (the sidebar's double-click) of the request in the Preview tab keeps that tab: one tab, kept", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    // The double-click's first click opened the Preview tab.
+    await browse(0);
+    await app.openRequest(PATH, { key: app.docs[PATH].file.requests[0]._key });
+    expect(shown()).toEqual([["List", false]]);
+
+    await browse(1);
+    expect(shown()).toEqual([["List", false], ["Create", true]]);
+    await app.openRequest(PATH, { key: app.docs[PATH].file.requests[0]._key });
+    expect(shown()).toEqual([["List", false], ["Create", true]]);
+  });
+});
+
+describe("Preview tabs (#246)", () => {
+  beforeEach(() => {
+    // Forget the tabs earlier tests closed, so the reopen list holds only this test's.
+    while (canRun("reopen-tab")) runCommand("reopen-tab");
+    app.tabs = [];
+    app.activeTabId = null;
+  });
+
+  const books = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]);
+  const shown = () => app.tabs.map((t) => [app.requestFor(t)?.name, !!t.preview]);
+  /** Navigates to request `index` of PATH as the sidebar's single click does. */
+  const browse = async (index: number) => app.openRequest(PATH, { key: (await app.loadDoc(PATH))!.file.requests[index]._key }, { preview: true });
+
+  it("Keep open is enabled only on the Preview tab and keeps it: the next navigation opens a new Preview tab beside it", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    expect(canRun("keep-tab")).toBe(false);
+
+    await browse(1);
+    expect(canRun("keep-tab")).toBe(true);
+    expect(runCommand("keep-tab")).toBe(true);
+    expect(shown()).toEqual([["List", false], ["Create", false]]);
+    expect(canRun("keep-tab")).toBe(false);
+
+    readHttpFile.mockResolvedValueOnce(fileOf(["GET", "Authors", "https://x/authors"]));
+    await app.openRequest("/ws/api/authors.http", { index: 0 }, { preview: true });
+    expect(shown()).toEqual([["List", false], ["Create", false], ["Authors", true]]);
+  });
+
+  it("keeping a kept tab (a double-click on it) changes nothing", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    await browse(1);
+    app.keepTab(app.tabs[0].id);
+    expect(shown()).toEqual([["List", false], ["Create", true]]);
+  });
+});
+
+describe("Preview tabs (#247)", () => {
+  beforeEach(() => {
+    // Forget the tabs earlier tests closed, so the reopen list holds only this test's.
+    while (canRun("reopen-tab")) runCommand("reopen-tab");
+    app.tabs = [];
+    app.activeTabId = null;
+  });
+
+  const books = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"], ["GET", "Get", "https://x/books/1"]);
+  /** Each tab, as [its request's name (a file view: "file"), whether it's the Preview tab]. */
+  const shown = () => app.tabs.map((t) => [t.kind === "file" ? "file" : app.requestFor(t)?.name, !!t.preview]);
+  /** Navigates to request `index` of PATH as the sidebar's single click does. */
+  const browse = async (index: number) => app.openRequest(PATH, { key: (await app.loadDoc(PATH))!.file.requests[index]._key }, { preview: true });
+
+  it("a File view opened as a navigation is the Preview tab: it replaces the one there is, and the next navigation replaces it", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    await browse(1);
+
+    await app.openFileView(PATH, {}, { preview: true });
+    expect(shown()).toEqual([["List", false], ["file", true]]);
+    expect(app.activeTab?.kind).toBe("file");
+
+    await browse(2);
+    expect(shown()).toEqual([["List", false], ["Get", true]]);
+  });
+
+  it("opening a File view is kept unless asked for a Preview tab; a kept open of the previewed File view keeps it", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openFileView(PATH);
+    expect(shown()).toEqual([["file", false]]);
+
+    app.tabs = [];
+    await app.openFileView(PATH, {}, { preview: true });
+    await app.openFileView(PATH);
+    expect(shown()).toEqual([["file", false]]);
+  });
+
+  it("navigating to a File view already open focuses it and leaves the Preview tab alone", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openFileView(PATH);
+    await browse(0);
+    const tabs = [...app.tabs];
+
+    await app.openFileView(PATH, { line: 4 }, { preview: true });
+    expect(app.tabs).toEqual(tabs);
+    expect(shown()).toEqual([["file", false], ["List", true]]);
+    expect(app.activeTabId).toBe(tabs[0].id);
+    expect(app.fileLineWanted).toEqual({ tabId: tabs[0].id, line: 4 });
+  });
+
+  it("the first text edit in a File view Preview tab keeps it", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openFileView(PATH, {}, { preview: true });
+    void app.texts.edit(PATH, fileView, "### List\nGET https://x/books?page=2\n");
+    expect(shown()).toEqual([["file", false]]);
+  });
+
+  it("a sidebar search hit opens a Preview tab, and the next one replaces it", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    await app.openSearchHit({ path: PATH, index: 1, name: "Create", method: "POST", url: "https://x/books" });
+    expect(shown()).toEqual([["List", false], ["Create", true]]);
+
+    await app.openSearchHit({ path: PATH, index: 2, name: "Get", method: "GET", url: "https://x/books/1" });
+    expect(shown()).toEqual([["List", false], ["Get", true]]);
+
+    // One already open is focused, the Preview tab left alone.
+    await app.openSearchHit({ path: PATH, index: 0, name: "List", method: "GET", url: "https://x/books" });
+    expect(shown()).toEqual([["List", false], ["Get", true]]);
+    expect(app.activeTabId).toBe(app.tabs[0].id);
+  });
+
+  it("a Find usages result opens its request in a Preview tab, on the field holding it", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openRequest(PATH, { index: 0 });
+    const usage = (index: number, name: string, method: string, url: string): Usage => ({
+      kind: "request",
+      path: PATH,
+      index,
+      name,
+      method,
+      url,
+      field: { kind: "url" },
+      disabled: false,
+      start: 0,
+      end: 4,
+    });
+
+    await app.openUsage(usage(1, "Create", "POST", "https://x/books"));
+    expect(shown()).toEqual([["List", false], ["Create", true]]);
+    expect(app.fieldWanted).toEqual({ tabId: app.activeTabId, field: { kind: "url" } });
+
+    await app.openUsage(usage(2, "Get", "GET", "https://x/books/1"));
+    expect(shown()).toEqual([["List", false], ["Get", true]]);
+  });
+
+  it("a File variable's Find usages result opens its file's request in a Preview tab", async () => {
+    readHttpFile.mockResolvedValueOnce(books());
+    await app.openUsage({ kind: "fileVariable", path: PATH, index: 0, name: "base", start: 0, end: 8 });
+    expect(shown()).toEqual([["List", true]]);
+  });
+
+  describe("what creates or changes something opens a kept tab, beside the Preview tab", () => {
+    beforeEach(async () => {
+      saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+      readHttpFile.mockResolvedValueOnce(books());
+      await app.openRequest(PATH, { index: 0 });
+      await browse(1);
+      app.activeTabId = app.tabs[0].id;
+    });
+
+    it("new request", async () => {
+      await app.addRequest(PATH, { ...newRequest("Archive"), method: "POST", url: "https://x/archive" });
+      expect(shown()).toEqual([["List", false], ["Archive", false], ["Create", true]]);
+    });
+
+    it("new file", async () => {
+      readHttpFile.mockResolvedValueOnce(fileOf(["GET", "New request", "https://httpbin.org/get"]));
+      await answerPrompt(app.createFile("/ws"), "new.http");
+      expect(shown()).toEqual([["List", false], ["New request", false], ["Create", true]]);
+    });
+
+    it("Duplicate", async () => {
+      await app.duplicateRequest(PATH, (app.tabs[0] as RequestTab).key);
+      expect(shown()).toEqual([["List", false], ["List copy", false], ["Create", true]]);
+    });
+
+    it("History's Restore request", async () => {
+      api.parseRequest.mockImplementationOnce(async (text: string) => invokeCore("parse_request", { text }));
+      await app.restoreRequest(PATH, null, "### Restored\nGET https://x/restored\n");
+      expect(shown()).toEqual([["List", false], ["Restored", false], ["Create", true]]);
+    });
+
+    it("Send `name` first", async () => {
+      app.envName = null;
+      app.envSet = null;
+      app.envFolders = [];
+      app.docs[PATH].file.requests[2].directives = [{ name: "name", value: "item" }];
+      api.sendRequest.mockResolvedValueOnce({ id: "r1", status: 200 } as HttpResponse);
+      await app.sendFirst(app.tabs[0].id, "item");
+      expect(shown()).toEqual([["List", false], ["Get", false], ["Create", true]]);
+    });
+
+    it("Reopen Closed Tab", async () => {
+      await app.closeTab(app.tabs[0].id);
+      app.reopenClosedTab();
+      expect(shown()).toEqual([["List", false], ["Create", true]]);
+    });
+  });
+
+  it("a request typed back into the File view comes back in a kept tab, as it was", async () => {
+    const TEXT = "@host = https://example.com\n\n### List\nGET {{host}}/books\n\n### Create\nPOST {{host}}/books\n";
+    api.parseFileText.mockImplementation(async (text: string) => invokeCore("parse_file_text", { text }));
+    api.fileText.mockImplementation(async (f: HttpFile) => invokeCore("file_text", { file: f }));
+    readHttpFile.mockResolvedValueOnce(invokeCore<HttpFile>("parse_file", { text: TEXT }));
+    await app.openRequest(PATH, { index: 0 });
+    await app.openFileView(PATH);
+    await browse(1);
+    app.activeTabId = app.tabs[1].id;
+
+    await app.texts.edit(PATH, fileView, "@host = https://example.com\n\n### Create\nPOST {{host}}/books\n");
+    expect(shown()).toEqual([["file", false], ["Create", true]]);
+    await app.texts.edit(PATH, fileView, TEXT);
+    expect(shown()).toEqual([["List", false], ["file", false], ["Create", true]]);
+  });
+
+  describe("a Send from a File view", () => {
+    const TEXT = "@host = https://example.com\n\n### List\nGET {{host}}/books\n\n### Create\nPOST {{host}}/books\n";
+    beforeEach(() => {
+      api.parseFileText.mockImplementation(async (text: string) => invokeCore("parse_file_text", { text }));
+      api.fileText.mockImplementation(async (f: HttpFile) => invokeCore("file_text", { file: f }));
+      readHttpFile.mockResolvedValueOnce(invokeCore<HttpFile>("parse_file", { text: TEXT }));
+      api.sendRequest.mockResolvedValueOnce({ id: "r1", status: 201 } as HttpResponse);
+    });
+    const fileTab = () => app.tabs.find((t) => t.kind === "file")!;
+
+    it("from the Preview tab keeps it, and opens the request under the cursor in a kept tab", async () => {
+      await app.openFileView(PATH, {}, { preview: true });
+      app.setFileCursor(fileTab().id, 1);
+      await app.send(fileTab().id);
+      expect(shown()).toEqual([["file", false], ["Create", false]]);
+      expect(app.requestFor(app.activeTab)?.name).toBe("Create");
+    });
+
+    it("keeps the Preview tab already showing the request under the cursor", async () => {
+      await app.openFileView(PATH);
+      await browse(1);
+      app.activeTabId = fileTab().id;
+      app.setFileCursor(fileTab().id, 1);
+      await app.send(fileTab().id);
+      expect(shown()).toEqual([["file", false], ["Create", false]]);
+    });
   });
 });
