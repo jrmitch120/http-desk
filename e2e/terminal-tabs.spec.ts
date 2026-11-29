@@ -308,23 +308,8 @@ test("a tab is named after the program running in its Terminal, and after its sh
   await expect(tabs(page)).toHaveText(["zsh", "claude"]);
 });
 
-test("only the Terminal showing is asked which program it runs, and none while the panel is hidden", async ({ page }) => {
-  await openApp(page);
-  await startTerminals(page, 2);
-  await expect(tabs(page)).toHaveText(["zsh", "zsh"]);
-  const asked = () => mock(page, (m) => m.terminalForegroundAsked);
-  const before = (await asked()).length;
-
-  await expect.poll(async () => (await asked()).length, { timeout: 10_000 }).toBeGreaterThan(before + 1);
-  expect((await asked()).slice(before)).not.toContain(1);
-
-  await page.getByRole("radio", { name: "Session" }).click();
-  await expect(panel(page)).toBeHidden();
-  const hidden = (await asked()).length;
-  await page.waitForTimeout(2500);
-
-  expect(await asked()).toHaveLength(hidden);
-});
+// Which Terminals are asked which program they run, and when: e2e/terminal-bottom-bar.spec.ts
+// (#258: the bottom bar's item asks the ones the panel doesn't show).
 
 test("on Windows a tab keeps its shell's name whatever runs in it", async ({ page }) => {
   await openApp(page, "?platform=windows");

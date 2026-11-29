@@ -69,7 +69,8 @@ src-tauri/              thin Tauri shell: commands, app state
 src/                    Svelte 5 frontend
   lib/terminals.svelte.ts  the workspace's Terminals as the page has them: each one's xterm.js emulator and its DOM, kept outside the Terminal panel so hiding it ends nothing
   lib/terminalKeys.ts      which keys a focused Terminal takes and which stay the app's, per OS (ADR-0005's amendment)
-  components/TerminalPanel.svelte  the Terminal panel: shows the active Terminal; showing it with none starts one; the Terminal's context menu; asks it every 1.5 s which program it runs
+  lib/terminalSummary.ts   what the bottom bar's Terminal item says: the count of Terminals, and the program one runs
+  components/TerminalPanel.svelte  the Terminal panel: shows the active Terminal; showing it with none starts one; the Terminal's context menu; asks it every 1.5 s which program it runs (the bottom bar's Terminal item asks the others)
   components/TerminalTabs.svelte  the Terminal panel's tabs in the panel area's header: one per Terminal, named after its program or shell, and New Terminal
   lib/history.svelte.ts History as the page sees it: each History view (`HistoryViewId`: a tab's, the sidebar's) and the entry it opened, what Compare compares an entry with (`compareTarget`), comparisons, a restored tab's last response, deleting and clearing (Restore request is `app.restoreRequest`)
   components/HistoryView.svelte, HistoryList.svelte  a History view, shared by both: filters (status class, text), pages, opening an entry, the row menu (Open, Compare, Delete), Compare selected, and (the sidebar's only) Clear workspace history; and its rows
@@ -1090,7 +1091,15 @@ Decisions made during implementation, beyond the plan above:
   (`app.trust.skipped`). Skipped, clicking it asks again (`app.trust.askAgain`, #228);
   otherwise it opens Settings at Trusted workspaces, where trust is kept and revoked
   (the open workspace is listed there once trusted; the section says HttpDesk asks the
-  first time a send would run a script). **Portability**, at the left end, sized for
+  first time a send would run a script). **Terminal** (#258), left of them all and the one item of the group that comes and
+  goes (nothing follows it there): only while the workspace has a Terminal, in a slot
+  sized for "2 · claude running". It reads the count ("2 Terminals"), and while a
+  Terminal runs a program other than its shell the count and the program
+  ("2 · claude running"; "3 · 2 running" with several), in the text colour, with the
+  whole sentence in its tooltip and accessible name (`terminalSummary`,
+  `src/lib/terminalSummary.ts`); on Windows, where the program can't be seen, only the
+  count. A pressed toggle for the Terminal panel: a click shows it and focuses its
+  Terminal, or hides it. **Portability**, left of History, sized for
   "VS Code · Rider": the editors turned on in Settings → Portability ("VS Code",
   "Rider", "VS Code · Rider"), or "HttpDesk only" with both off, when no Portability
   notes show (`portabilityLabel`); it opens Settings at Portability (#230). The top bar
@@ -1225,10 +1234,12 @@ Decisions made during implementation, beyond the plan above:
   (`tcgetpgrp`), null when that is the shell's own, else its leader's name
   (`/proc/<pid>/comm` on Linux, `proc_name` on macOS); always null on Windows. It
   takes the Terminal's PTY lock, never the writer's, so it answers while a write
-  waits on a full PTY. Only the Terminal on screen is asked, every 1.5 s, by the
+  waits on a full PTY. The Terminal on screen is asked every 1.5 s by the
   panel while it is mounted (`Terminal.refreshProgram`, which anything else that
-  needs the answer now can call for any Terminal); the other tabs keep what they
-  last said.
+  needs the answer now can call for any Terminal). The others, and all of them
+  while the panel is hidden, are asked every 2 s by the bottom bar's Terminal
+  item (#258), which is there exactly while the workspace has a Terminal: with
+  none, nothing is asked. So every tab's label follows, the ones not showing too.
   The dev mock has a fake Terminal that echoes what is written to it and runs `zsh`
   (`__mock.terminals`, `terminalOutput`, `terminalExit`, `terminalFlood`,
   `terminalProgram(id, name | null)` for its foreground program, never reported
