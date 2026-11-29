@@ -2,9 +2,9 @@
 // (src/dev/mock.ts) echoes what is written to it; `__mock.terminals` lists the
 // ones running, and `__mock.terminalOutput` / `terminalExit` stand in for a shell.
 import { expect, test, type Page } from "@playwright/test";
-import { menuClick, openApp, openRequest, urlBar } from "./helpers";
+import { hasRing, menuClick, menuItem, openApp, openRequest, treeItem, urlBar } from "./helpers";
 
-type FakeTerminal = { id: number; cwd: string; cols: number; rows: number; written: string };
+type FakeTerminal = { id: number; cwd: string; cols: number; rows: number; written: string; bytes: number[]; acked: number };
 type TerminalMock = {
   terminals: FakeTerminal[];
   terminalsStarted: number;
@@ -57,6 +57,35 @@ for (const platform of ["mac", "windows", "linux"]) {
     expect(await terminals(page)).toHaveLength(1);
   });
 }
+
+test("Ctrl+` from a clicked Explorer row and back shows the focus ring on the row: the command moved focus", async ({ page }) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  const row = treeItem(page, "Create pet");
+  await row.click();
+  await expect(row).toBeFocused();
+  expect(await hasRing(row)).toBe(false);
+
+  await page.keyboard.press("Control+`");
+  await expect(input(page)).toBeFocused();
+  await page.keyboard.press("Control+`");
+
+  await expect(row).toBeFocused();
+  await expect.poll(() => hasRing(row)).toBe(true);
+});
+
+test("View → Toggle Terminal Panel is ticked while the Terminal panel shows, like the other panels' items", async ({ page }) => {
+  await openApp(page);
+  expect(await menuItem(page, "toggle-terminal")).toMatchObject({ checked: false });
+
+  await page.keyboard.press("Control+`");
+
+  await expect.poll(() => menuItem(page, "toggle-terminal")).toMatchObject({ checked: true });
+
+  await page.getByRole("radio", { name: "Session" }).click();
+
+  await expect.poll(() => menuItem(page, "toggle-terminal")).toMatchObject({ checked: false });
+});
 
 test("View → Toggle Terminal Panel shows the panel and starts a Terminal", async ({ page }) => {
   await openApp(page);
@@ -184,7 +213,12 @@ test("restoring a workspace starts no shell, and nothing about the Terminal is s
   await expect(page.getByRole("tab", { name: /List pets/ })).toBeVisible();
 
   await expect(panel(page)).toBeHidden();
+  // The reloaded page's own count (the mock starts again with the page): none started
+  // while the workspace was restored, and none a moment later either.
   expect(await started(page)).toBe(0);
+  await page.waitForTimeout(500);
+  expect(await started(page)).toBe(0);
+  expect(await terminals(page)).toEqual([]);
 });
 
 test("when the shell exits, the panel has nothing to show and hides", async ({ page }) => {
@@ -221,6 +255,45 @@ test("a flood of output leaves the window responsive, and the Terminal ends on i
   await page.keyboard.press("Control+`");
 
   await expect(screen(page)).toContainText("line 200000", { timeout: 20_000 });
+});
+
+test("the page tells the shell side how much output it has drawn, as it draws it, and nothing for a little", async ({ page }) => {
+  await openApp(page);
+  await showTerminal(page);
+  const acked = async () => (await terminals(page))[0].acked;
+  await page.keyboard.type("a few keys");
+  await expect(screen(page)).toContainText("a few keys");
+  // A quiet Terminal costs no messages.
+  expect(await acked()).toBe(0);
+
+  const lines = 50_000;
+  await mock(page, (m) => m.terminalFlood(1, 50_000));
+
+  // "$ ", the keys echoed, then "line N\r\n" for each line.
+  const sent = 2 + "a few keys".length + Array.from({ length: lines }, (_, i) => `line ${i + 1}\r\n`.length).reduce((a, b) => a + b);
+  await expect(screen(page)).toContainText(`line ${lines}`, { timeout: 20_000 });
+  // All of it but the last step's worth, which waits for more.
+  await expect.poll(acked).toBeGreaterThan(sent - 128 * 1024);
+  expect(await acked()).toBeLessThanOrEqual(sent);
+});
+
+test("a mouse report with bytes that are no text reaches the shell byte for byte", async ({ page }) => {
+  await openApp(page);
+  await showTerminal(page);
+  const { cols } = (await terminals(page))[0];
+  expect(cols).toBeGreaterThan(110);
+  // A program asks for mouse clicks (as `vim` and `htop` do), in the encoding of one byte per coordinate.
+  await mock(page, (m) => m.terminalOutput(1, [...new TextEncoder().encode("\x1b[?1000h")]));
+  const box = (await screen(page).boundingBox())!;
+  const before = (await terminals(page))[0].bytes.length;
+
+  // In column 101 or so of the first row: its byte is 32 + the column, above 127.
+  await page.mouse.click(box.x + (box.width / cols) * 100.5, box.y + 4);
+
+  await expect.poll(async () => (await terminals(page))[0].bytes.length).toBe(before + 12);
+  const report = (await terminals(page))[0].bytes.slice(before);
+  // Press, then release: ESC [ M, the button, the column, the row.
+  expect(report).toEqual([27, 91, 77, 32, 133, 33, 27, 91, 77, 35, 133, 33]);
 });
 
 test("the Terminal's input is one the OS doesn't autocomplete, autocorrect, capitalize or spell-check", async ({ page }) => {

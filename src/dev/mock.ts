@@ -707,7 +707,11 @@ type FakeTerminal = {
   cwd: string;
   cols: number;
   rows: number;
+  /** Everything written to it: the bytes, and the same as text. */
+  bytes: number[];
   written: string;
+  /** How many bytes of its output the page has said it has drawn (`terminal_ack`). */
+  acked: number;
   /** The program in its foreground; null while only the shell runs. */
   program: string | null;
   output: { onmessage: (message: unknown) => void };
@@ -726,7 +730,7 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
 (window as unknown as { __mock: unknown }).__mock = {
   /** The fake Terminals running now, with everything written to each. */
   get terminals() {
-    return fakeTerminals.map(({ id, cwd, cols, rows, written, program }) => ({ id, cwd, cols, rows, written, program }));
+    return fakeTerminals.map(({ id, cwd, cols, rows, bytes, written, acked, program }) => ({ id, cwd, cols, rows, bytes: [...bytes], written, acked, program }));
   },
   /** Whether a Terminal started from now on fails to start. */
   get terminalFails() {
@@ -807,10 +811,11 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   get clipboardWrites() {
     return [...clipboardWrites];
   },
-  /** Makes the clipboard plugin's writes fail, or succeed again. */
+  /** Makes the browser fail to open a Terminal's link, or open it again. */
   set browserFails(fails: boolean) {
     browserFails = fails;
   },
+  /** Makes the clipboard plugin's writes fail, or succeed again. */
   set clipboardFails(fails: boolean) {
     clipboardFails = fails;
   },
@@ -1800,7 +1805,7 @@ mockIPC(
         return true;
       case "terminal_start": {
         if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
-        const terminal: FakeTerminal = { id: ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, written: "", program: null, output: args.onOutput };
+        const terminal: FakeTerminal = { id: ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };
         fakeTerminals.push(terminal);
         queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode("$ ")));
         return { id: terminal.id, shell: "zsh" };
@@ -1815,8 +1820,16 @@ mockIPC(
       case "terminal_write": {
         const terminal = fakeTerminal(args.id);
         if (!terminal) throw "The Terminal is no longer running";
-        terminal.written += args.data;
-        terminalOutput(terminal.id, new TextEncoder().encode(args.data.replaceAll("\r", "\r\n$ ")));
+        // Bytes, as typed. What is text among them is echoed; a mouse report isn't text.
+        const text = new TextDecoder().decode(Uint8Array.from(args.data));
+        terminal.bytes.push(...args.data);
+        terminal.written += text;
+        terminalOutput(terminal.id, new TextEncoder().encode(text.replaceAll("\r", "\r\n$ ")));
+        return null;
+      }
+      case "terminal_ack": {
+        const terminal = fakeTerminal(args.id);
+        if (terminal) terminal.acked += args.bytes;
         return null;
       }
       case "terminal_resize": {

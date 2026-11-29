@@ -3,8 +3,8 @@
   Terminal (its tabs are in the panel area's header, TerminalTabs.svelte). Showing
   it with no Terminal starts one. The Terminal itself, its emulator and
   scrollback, belongs to `app.terminals` (src/lib/terminals.svelte.ts), so hiding
-  this panel ends nothing. While it shows, the active Terminal is asked now and
-  then which program it's running, for its tab.
+  this panel ends nothing. Which program a Terminal runs, for its tab, is asked
+  there too (`Terminals.watch`).
 
   A right-click on the Terminal opens the app's own menu (ADR-0002), not the
   edit menu a text field gets: the emulator's input is a textarea, but nothing
@@ -16,9 +16,6 @@
   import { runCommand } from "../lib/commands";
   import { menu } from "../lib/menu.svelte";
 
-  /** How often the Terminal showing is asked for its foreground program. */
-  const PROGRAM_POLL_MS = 1500;
-
   let body: HTMLElement | undefined = $state();
 
   onMount(() => app.terminals.ensure());
@@ -28,15 +25,6 @@
     if (!terminal || !body) return;
     terminal.attach(body);
     return () => terminal.detach();
-  });
-
-  // Only the Terminal on screen is asked: the others' tabs keep what they last said.
-  $effect(() => {
-    const terminal = app.terminals.active;
-    if (!terminal) return;
-    void terminal.refreshProgram();
-    const poll = setInterval(() => void terminal.refreshProgram(), PROGRAM_POLL_MS);
-    return () => clearInterval(poll);
   });
 
   function contextMenu(e: MouseEvent) {

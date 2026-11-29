@@ -46,6 +46,17 @@ function types(e: KeyboardEvent): boolean {
 }
 
 const SCROLLBACK = 10_000;
+/**
+ * How much output is drawn before the shell side is told (`terminal_ack`). It
+ * stops sending when the page is a megabyte behind (`UNDRAWN`,
+ * src-tauri/src/terminals.rs), so this is well under that, and enough that a
+ * Terminal at a prompt sends nothing.
+ */
+const ACK_BYTES = 128 * 1024;
+/** How often the Terminal the panel shows is asked for its foreground program, for its tab. */
+const PROGRAM_POLL_MS = 1500;
+/** The other Terminals are asked every this many times, for the bottom bar's item. */
+const OTHERS_EVERY = 2;
 /** The editors' size (src/lib/codemirror/setup.ts). App zoom scales the webview, so this with it. */
 const FONT_SIZE = 12.5;
 
@@ -69,6 +80,9 @@ function themeColors(): ITheme {
   return theme;
 }
 
+/** Typed text goes to the shell as UTF-8. */
+const TEXT = new TextEncoder();
+
 /** What a Terminal's tab says before its shell has started, or when it couldn't. */
 const UNNAMED = "Terminal";
 
@@ -87,15 +101,17 @@ export class Terminal {
   private readonly fit = new FitAddon();
   /** Output is one UTF-8 stream: a character split between two messages is put back together. */
   private readonly decoder = new TextDecoder("utf-8");
-  /** The shell's id in the app's shell (src-tauri/src/terminals.rs), while it runs. */
+  /** The Terminal's id on the shell side (src-tauri/src/terminals.rs), while its shell runs. */
   private id: number | null = null;
   private started = false;
   private disposed = false;
   /** The size the shell was last told. */
   private told = { cols: 0, rows: 0 };
-  /** Typed text not yet sent, and whether a write is under way: writes go one at a time, in order. */
-  private unsent = "";
+  /** Typed bytes not yet sent, and whether a write is under way: writes go one at a time, in order. */
+  private unsent: number[] = [];
   private writing = false;
+  /** How many bytes of output the emulator has drawn since the shell side was last told. */
+  private drawn = 0;
   private resizes: ResizeObserver | null = null;
   /** Whether any of the Terminal's text is selected. */
   hasSelection = $state(false);
@@ -120,7 +136,9 @@ export class Terminal {
     this.xterm.loadAddon(terminalLinks(failed));
     // False: the emulator leaves the app's keys alone, and they reach the page's key handler (`handleKey`).
     this.xterm.attachCustomKeyEventHandler((e) => terminalKeyRoute(e, currentOS()) === "terminal");
-    this.xterm.onData((data) => this.type(data));
+    this.xterm.onData((data) => this.type(TEXT.encode(data)));
+    // What isn't text: a mouse report whose coordinates are bytes above 127. One byte a character.
+    this.xterm.onBinary((data) => this.type(Uint8Array.from(data, (byte) => byte.charCodeAt(0))));
     this.xterm.onResize(() => this.tellSize());
     this.xterm.onSelectionChange(() => (this.hasSelection = this.xterm.hasSelection()));
   }
@@ -128,7 +146,8 @@ export class Terminal {
   /**
    * Shows the Terminal in `container` (the Terminal panel's body), sized to it, and
    * keeps it sized as the container changes. The first time, this starts the shell,
-   * at the size the emulator has there.
+   * at the size the emulator has there. Its foreground program is asked for now,
+   * for its tab.
    */
   attach(container: HTMLElement): void {
     container.appendChild(this.element);
@@ -141,6 +160,12 @@ export class Terminal {
     this.resizes = new ResizeObserver(() => this.fit.fit());
     this.resizes.observe(container);
     if (!this.started) void this.start();
+    else void this.refreshProgram();
+  }
+
+  /** Whether the Terminal panel is showing this Terminal. */
+  get showing(): boolean {
+    return this.resizes !== null;
   }
 
   /** Takes the Terminal out of the panel. Its shell keeps running and its output keeps arriving. */
@@ -269,7 +294,8 @@ export class Terminal {
   private receive(message: TerminalOutput): void {
     if (this.disposed) return;
     if (message instanceof ArrayBuffer) {
-      this.xterm.write(this.decoder.decode(message, { stream: true }));
+      const bytes = message.byteLength;
+      this.xterm.write(this.decoder.decode(message, { stream: true }), () => this.drew(bytes));
     } else {
       // The shell exited by itself: the shell side has let go of it already.
       this.id = null;
@@ -278,16 +304,28 @@ export class Terminal {
     }
   }
 
-  private type(data: string): void {
-    this.unsent += data;
+  /**
+   * The emulator has drawn `bytes` more of the output. The shell side is told in
+   * steps: it holds a program back that writes faster than this draws, so output
+   * never piles up here.
+   */
+  private drew(bytes: number): void {
+    this.drawn += bytes;
+    if (this.drawn < ACK_BYTES || this.id === null) return;
+    void api.terminalAck(this.id, this.drawn).catch(() => {});
+    this.drawn = 0;
+  }
+
+  private type(data: Uint8Array): void {
+    for (const byte of data) this.unsent.push(byte);
     this.send();
   }
 
   /** Sends what was typed since the last write, once that one is done. */
   private send(): void {
-    if (this.writing || this.id === null || !this.unsent) return;
+    if (this.writing || this.id === null || !this.unsent.length) return;
     const data = this.unsent;
-    this.unsent = "";
+    this.unsent = [];
     this.writing = true;
     api
       .terminalWrite(this.id, data)
@@ -318,6 +356,9 @@ export class Terminals {
    * command to put it back (never something in the panel area itself).
    */
   focusBefore: HTMLElement | null = null;
+  /** Asks the Terminals which programs they run, while there is a Terminal (`watch`). */
+  private poll: ReturnType<typeof setInterval> | null = null;
+  private polls = 0;
 
   constructor(private readonly host: TerminalsHost) {}
 
@@ -344,7 +385,29 @@ export class Terminals {
     });
     this.list = [...this.list, terminal];
     this.active = terminal;
+    this.watch();
     return terminal;
+  }
+
+  /**
+   * The one place the Terminals are asked, now and then, which program each runs
+   * (`Terminal.program`: its tab's name, and the bottom bar's Terminal item). The
+   * Terminal the panel shows is asked every 1.5 s; the others, and all of them
+   * while the panel is hidden, half as often: the bottom bar's item tells of every
+   * Terminal, hidden ones too. Only while there is a Terminal. (A Terminal is also
+   * asked when the panel shows it, and all of them before leaving the workspace:
+   * `attach`, `running`.)
+   */
+  private watch(): void {
+    if (!this.list.length) {
+      if (this.poll !== null) clearInterval(this.poll);
+      this.poll = null;
+    } else if (this.poll === null) {
+      this.poll = setInterval(() => {
+        const all = ++this.polls % OTHERS_EVERY === 0;
+        for (const terminal of this.list) if (all || terminal.showing) void terminal.refreshProgram();
+      }, PROGRAM_POLL_MS);
+    }
   }
 
   /** Makes the Terminal `by` places after the active one the active one (-1: the one before), going round at the ends. */
@@ -391,6 +454,7 @@ export class Terminals {
     terminal.dispose();
     this.list = this.list.filter((t) => t !== terminal);
     if (this.active === terminal) this.active = this.list[at] ?? this.list.at(-1) ?? null;
+    this.watch();
     if (!this.list.length) this.host.emptied();
     // Once the panel shows the one that took its place.
     else if (focusHere) void tick().then(() => this.focus());
@@ -413,5 +477,6 @@ export class Terminals {
     this.list = [];
     this.active = null;
     this.focusBefore = null;
+    this.watch();
   }
 }

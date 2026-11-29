@@ -1,3 +1,5 @@
+import { joinAnd } from "./http";
+
 /** What the bottom bar's Terminal item says. */
 export interface TerminalSummary {
   /** The item's text, short: "2 Terminals", "2 · claude running", "3 · 2 running". */
@@ -19,10 +21,9 @@ export function terminalSummary(programs: readonly (string | null)[]): TerminalS
   const counted = `${count} ${count === 1 ? "Terminal" : "Terminals"}`;
   const running = programs.filter((p): p is string => p !== null);
   if (!running.length) return { label: counted, text: counted, running: false };
-  const named = running.length === 1 ? running[0] : `${running.slice(0, -1).join(", ")} and ${running.at(-1)}`;
   return {
     label: `${count} · ${running.length === 1 ? running[0] : running.length} running`,
-    text: `${counted}, ${named} running`,
+    text: `${counted}, ${joinAnd(running)} running`,
     running: true,
   };
 }

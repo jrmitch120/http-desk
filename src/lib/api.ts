@@ -85,8 +85,10 @@ export const api = {
    *  shell's name (`zsh`). Its output arrives on `onOutput`. */
   terminalStart: (cwd: string, cols: number, rows: number, onOutput: Channel<TerminalOutput>) =>
     invoke<{ id: number; shell: string }>("terminal_start", { cwd, cols, rows, onOutput }),
-  /** Sends `data` to Terminal `id`, as typed. */
-  terminalWrite: (id: number, data: string) => invoke<void>("terminal_write", { id, data }),
+  /** Sends the bytes `data` to Terminal `id`, as typed. */
+  terminalWrite: (id: number, data: number[]) => invoke<void>("terminal_write", { id, data }),
+  /** The page has drawn `bytes` more of Terminal `id`'s output: the shell sends no more than it can keep up with. */
+  terminalAck: (id: number, bytes: number) => invoke<void>("terminal_ack", { id, bytes }),
   terminalResize: (id: number, cols: number, rows: number) => invoke<void>("terminal_resize", { id, cols, rows }),
   /** Ends Terminal `id`: its shell is killed. */
   terminalClose: (id: number) => invoke<void>("terminal_close", { id }),

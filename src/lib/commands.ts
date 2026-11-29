@@ -110,7 +110,7 @@ const withRequest = () => {
 const withSettings = () => app.settings !== null;
 const withTerminal = () => app.terminals.active !== null;
 /** There's another Terminal to go to. */
-const withTerminals = () => app.terminals.list.length > 1;
+const withOtherTerminal = () => app.terminals.list.length > 1;
 /** Focus is in the panel area (PanelArea.svelte): a panel's command hides it from there. */
 const focusInPanel = () => !!globalThis.document?.activeElement?.closest("[data-panel-area]");
 
@@ -361,11 +361,17 @@ const COMMANDS: Command[] = [
   },
   {
     // The same key on every OS, as in VS Code: ⌘` is macOS's own (the app's next window).
+    // Like the other commands that move focus, the Terminal ones turn the focus marks on:
+    // nothing is drawn in a Terminal, but this one also puts focus back where it was.
     id: "toggle-terminal",
     label: "Toggle Terminal Panel",
     shortcut: { ctrl: true, key: "`" },
     enabled: inWorkspace,
-    run: () => app.toggleTerminalPanel(),
+    checked: () => app.panel === "terminal",
+    run: () => {
+      showFocusMarks();
+      app.toggleTerminalPanel();
+    },
   },
   {
     // As in VS Code, and Ctrl itself on macOS like the panel's own key.
@@ -373,7 +379,10 @@ const COMMANDS: Command[] = [
     label: "New Terminal",
     shortcut: { ctrl: true, shift: true, key: "`" },
     enabled: inWorkspace,
-    run: () => app.newTerminal(),
+    run: () => {
+      showFocusMarks();
+      app.newTerminal();
+    },
   },
   {
     id: "close-terminal",
@@ -381,8 +390,24 @@ const COMMANDS: Command[] = [
     enabled: withTerminal,
     run: () => app.terminals.active && app.terminals.close(app.terminals.active),
   },
-  { id: "next-terminal", label: "Next Terminal", enabled: withTerminals, run: () => app.stepTerminal(1) },
-  { id: "previous-terminal", label: "Previous Terminal", enabled: withTerminals, run: () => app.stepTerminal(-1) },
+  {
+    id: "next-terminal",
+    label: "Next Terminal",
+    enabled: withOtherTerminal,
+    run: () => {
+      showFocusMarks();
+      app.stepTerminal(1);
+    },
+  },
+  {
+    id: "previous-terminal",
+    label: "Previous Terminal",
+    enabled: withOtherTerminal,
+    run: () => {
+      showFocusMarks();
+      app.stepTerminal(-1);
+    },
+  },
   {
     // ⌘K as in Terminal.app, on macOS only (elsewhere Ctrl+K is the shell's) and only
     // from inside a Terminal: anywhere else ⌘K searches. Listed before Search Requests,
@@ -392,7 +417,7 @@ const COMMANDS: Command[] = [
     shortcut: { mod: true, key: "k" },
     keysOn: ["mac"],
     keysWhen: () => app.terminals.focused,
-    enabled: () => app.terminals.active !== null,
+    enabled: withTerminal,
     run: () => app.terminals.active?.clear(),
   },
   { id: "clear-session", label: "Clear Session…", enabled: inWorkspace, run: () => void app.clearSession() },

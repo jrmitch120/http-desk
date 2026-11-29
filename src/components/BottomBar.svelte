@@ -33,7 +33,6 @@
   under the shown text), so it follows the font rather than a guessed pixel width.
 -->
 <script lang="ts">
-  import { untrack } from "svelte";
   import { app } from "../lib/store.svelte";
   import { runCommand } from "../lib/commands";
   import { tooltip } from "../lib/popup/tooltip.svelte";
@@ -99,23 +98,9 @@
   const historyOn = $derived(app.history.enabled);
 
   // The Terminal item: only while the workspace has a Terminal. It tells of every
-  // Terminal, and the Terminal panel asks only the one it shows which program it runs
-  // (TerminalPanel.svelte), so the item asks the others: when a Terminal comes or goes,
-  // then every 2 s, and only while there is an item to show it.
-  const TERMINAL_POLL_MS = 2000;
+  // Terminal, from what each last said it runs: the Terminals keep that current
+  // themselves, hidden ones too (`Terminals.watch`, src/lib/terminals.svelte.ts).
   const terminals = $derived(terminalSummary(app.terminals.list.map((t) => t.program)));
-  $effect(() => {
-    const list = app.terminals.list;
-    if (!list.length) return;
-    const ask = () => {
-      for (const terminal of list) {
-        if (!(app.panel === "terminal" && terminal === app.terminals.active)) void terminal.refreshProgram();
-      }
-    };
-    untrack(ask);
-    const poll = setInterval(ask, TERMINAL_POLL_MS);
-    return () => clearInterval(poll);
-  });
 </script>
 
 <footer class="bottom-bar" aria-label="Bottom bar">

@@ -91,7 +91,7 @@ test("the item names the program a Terminal runs, whichever Terminal it is and w
   await expect(terminalItem(page)).toHaveText("2 Terminals");
 });
 
-// The panel asks the Terminal it shows (for its tab); the item asks the rest, and
+// The Terminal the panel shows is asked for its tab; the rest for the item, and
 // all of them while the panel is hidden. With no Terminal there's no item and nothing to ask.
 test("every Terminal is asked which program it runs while there is one, and none is once the last has gone", async ({ page }) => {
   await openApp(page);

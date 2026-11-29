@@ -309,7 +309,7 @@ test("a tab is named after the program running in its Terminal, and after its sh
 });
 
 // Which Terminals are asked which program they run, and when: e2e/terminal-bottom-bar.spec.ts
-// (#258: the bottom bar's item asks the ones the panel doesn't show).
+// (#258: the bottom bar's item tells of the ones the panel doesn't show, so they are asked too).
 
 test("on Windows a tab keeps its shell's name whatever runs in it", async ({ page }) => {
   await openApp(page, "?platform=windows");

@@ -2,33 +2,18 @@
   The Terminal panel's tabs, in the panel area's header (PanelArea.svelte): one
   tab per Terminal, named after the program running in it, else its shell
   (`Terminal.label`), then New Terminal. A tab's × and a middle-click end its
-  Terminal. Keys as on the file tabs (TabBar.svelte): Left/Right (wrapping) and
-  Home/End move focus between tabs, Enter and Space show the focused one.
+  Terminal. Keys as on the file tabs (`tabStripKey`, src/lib/tabStrip.ts): Left/Right
+  (wrapping) and Home/End move focus between tabs, Enter and Space show the focused one.
 -->
 <script lang="ts">
   import { app } from "../lib/store.svelte";
-  import type { Terminal } from "../lib/terminals.svelte";
+  import { tabStripKey } from "../lib/tabStrip";
   import { shortcutHint } from "../lib/commands";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import Icon from "./Icon.svelte";
 
   let strip: HTMLDivElement | undefined = $state();
 
-  function onTabKey(e: KeyboardEvent, terminal: Terminal) {
-    if (e.target !== e.currentTarget) return; // keys on the close button
-    if (e.ctrlKey || e.metaKey || e.altKey) return; // the app's shortcuts
-    const all = [...(strip?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
-    const i = all.indexOf(e.currentTarget as HTMLElement);
-    let to: HTMLElement | undefined;
-    if (e.key === "ArrowRight") to = all[(i + 1) % all.length];
-    else if (e.key === "ArrowLeft") to = all[(i - 1 + all.length) % all.length];
-    else if (e.key === "Home") to = all[0];
-    else if (e.key === "End") to = all[all.length - 1];
-    else if (e.key === "Enter" || e.key === " ") app.terminals.active = terminal;
-    else return;
-    e.preventDefault();
-    to?.focus();
-  }
 </script>
 
 <div class="strip" bind:this={strip} role="tablist" aria-label="Terminals" onwheel={(e) => strip && (strip.scrollLeft += e.deltaY)}>
@@ -42,7 +27,7 @@
       aria-selected={active}
       tabindex={active ? 0 : -1}
       onclick={() => app.showTerminal(terminal)}
-      onkeydown={(e) => onTabKey(e, terminal)}
+      onkeydown={(e) => tabStripKey(e, () => (app.terminals.active = terminal))}
       onauxclick={(e) => e.button === 1 && app.terminals.close(terminal)}
     >
       <span class="name ellipsis">{terminal.label}</span>
