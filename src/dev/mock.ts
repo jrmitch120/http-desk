@@ -687,7 +687,43 @@ window.addEventListener(
   { capture: true },
 );
 
+
+// ------------------------------------------------------------------ Terminals
+// A fake Terminal (#253): it echoes what is written to it, Enter as a new line,
+// on the output channel `terminal_start` was given, as raw bytes like the shell's.
+// `?terminal=fail` makes every start fail, as a shell that isn't there does.
+type FakeTerminal = { id: number; cwd: string; cols: number; rows: number; written: string; output: { onmessage: (message: unknown) => void } };
+let fakeTerminals: FakeTerminal[] = [];
+let terminalsStarted = 0;
+const terminalFails = new URLSearchParams(location.search).get("terminal") === "fail";
+const fakeTerminal = (id: number) => fakeTerminals.find((t) => t.id === id);
+/** Sends `bytes` on the Terminal's channel, as one message. */
+function terminalOutput(id: number, bytes: number[] | Uint8Array) {
+  fakeTerminal(id)?.output.onmessage(Uint8Array.from(bytes).buffer);
+}
+
 (window as unknown as { __mock: unknown }).__mock = {
+  /** The fake Terminals running now, with everything written to each. */
+  get terminals() {
+    return fakeTerminals.map(({ id, cwd, cols, rows, written }) => ({ id, cwd, cols, rows, written }));
+  },
+  /** How many Terminals were ever started. */
+  get terminalsStarted() {
+    return terminalsStarted;
+  },
+  /** Terminal `id`'s shell writes `bytes`, as one message. */
+  terminalOutput,
+  /** Terminal `id`'s shell writes `lines` lines, 64 KB a message, like a noisy program. */
+  terminalFlood(id: number, lines: number) {
+    const text = new TextEncoder().encode(Array.from({ length: lines }, (_, i) => `line ${i + 1}\r\n`).join(""));
+    for (let at = 0; at < text.length; at += 65536) terminalOutput(id, text.subarray(at, at + 65536));
+  },
+  /** Terminal `id`'s shell exits by itself with `code`. */
+  terminalExit(id: number, code: number | null) {
+    const terminal = fakeTerminal(id);
+    fakeTerminals = fakeTerminals.filter((t) => t !== terminal);
+    terminal?.output.onmessage({ exit: code });
+  },
   sent,
   sentPrompts,
   sentSkipScripts,
@@ -1721,7 +1757,32 @@ mockIPC(
         return clone(settings.trustedWorkspaces);
       case "path_exists":
         return true;
+      case "terminal_start": {
+        if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
+        const terminal: FakeTerminal = { id: ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, written: "", output: args.onOutput };
+        fakeTerminals.push(terminal);
+        queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode("$ ")));
+        return terminal.id;
+      }
+      case "terminal_write": {
+        const terminal = fakeTerminal(args.id);
+        if (!terminal) throw "The Terminal is no longer running";
+        terminal.written += args.data;
+        terminalOutput(terminal.id, new TextEncoder().encode(args.data.replaceAll("\r", "\r\n$ ")));
+        return null;
+      }
+      case "terminal_resize": {
+        const terminal = fakeTerminal(args.id);
+        if (!terminal) throw "The Terminal is no longer running";
+        Object.assign(terminal, { cols: args.cols, rows: args.rows });
+        return null;
+      }
+      case "terminal_close":
+        fakeTerminals = fakeTerminals.filter((t) => t.id !== args.id);
+        return null;
       case "open_workspace":
+        // Like the shell, the last workspace's Terminals end.
+        fakeTerminals = [];
         // Like the shell, the opened folder goes to the top of the recent workspaces
         // (the mock always opens the demo workspace, though).
         settings.recentWorkspaces = [args.path, ...settings.recentWorkspaces.filter((p: string) => p !== args.path)];

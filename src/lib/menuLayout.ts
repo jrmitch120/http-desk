@@ -89,6 +89,7 @@ export function menuLayout(os: OS): TopMenu[] {
     cmd("toggle-session"),
     cmd("toggle-runner"),
     cmd("toggle-problems"),
+    cmd("toggle-terminal"),
     SEP,
     cmd("zoom-in"),
     cmd("zoom-out"),

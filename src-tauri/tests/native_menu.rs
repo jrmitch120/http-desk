@@ -131,6 +131,19 @@ fn save(enabled: bool) -> Value {
     json!({ "kind": "item", "id": "save", "label": label, "accelerator": accelerator, "enabled": enabled, "checked": null })
 }
 
+/// View → Toggle Terminal Panel as the page sends it on this OS. Its key is Ctrl+`
+/// on every OS, so the macOS key equivalent is on Control, not Cmd.
+fn toggle_terminal() -> Value {
+    let (label, accelerator) = if cfg!(target_os = "macos") {
+        ("Toggle Terminal Panel", json!("Ctrl+`"))
+    } else if cfg!(windows) {
+        ("Toggle Terminal Panel\tCtrl+`", Value::Null)
+    } else {
+        ("Toggle Terminal Panel", Value::Null)
+    };
+    json!({ "kind": "item", "id": "toggle-terminal", "label": label, "accelerator": accelerator, "enabled": true, "checked": null })
+}
+
 /// A layout like the page's, small enough to read.
 fn layout(recents: &[&str]) -> Value {
     let recent: Vec<Value> = recents
@@ -149,6 +162,7 @@ fn layout(recents: &[&str]) -> Value {
             { "kind": "predefined", "item": "paste", "label": "Paste" },
         ]},
         { "label": "View", "items": [
+            toggle_terminal(),
             { "kind": "submenu", "label": "Theme", "enabled": true, "items": [
                 { "kind": "item", "id": "theme-light", "label": "Light", "accelerator": null, "enabled": true, "checked": false },
                 { "kind": "item", "id": "theme-dark", "label": "Dark", "accelerator": null, "enabled": true, "checked": true },
@@ -168,7 +182,7 @@ fn builds_the_menu_bar_from_the_layout() {
         [
             r#"File: open-folder "Open Folder…", Open Recent: open-recent:/work/api "api", -, save "Save" (off)"#,
             "Edit: (Copy), (Paste)",
-            r#"View: Theme: [ ] theme-light "Light", [x] theme-dark "Dark""#,
+            r#"View: toggle-terminal "Toggle Terminal Panel", Theme: [ ] theme-light "Light", [x] theme-dark "Dark""#,
             r#"Request: save "Save" (off)"#,
         ]
     );
@@ -227,7 +241,10 @@ fn the_page_greys_out_and_ticks_items_by_id() {
     // Both Save items: File's and Request's.
     assert!(bar[0].ends_with(r#"save "Save""#), "{bar:?}");
     assert!(bar[0].starts_with(r#"File: open-folder "Open Folder…" (off)"#), "{bar:?}");
-    assert_eq!(bar[2], r#"View: Theme: [x] theme-light "Light", [ ] theme-dark "Dark""#);
+    assert_eq!(
+        bar[2],
+        r#"View: toggle-terminal "Toggle Terminal Panel", Theme: [x] theme-light "Light", [ ] theme-dark "Dark""#
+    );
     assert_eq!(bar[3], r#"Request: save "Save""#);
 }
 

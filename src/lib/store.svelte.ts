@@ -1,6 +1,6 @@
 // Global application state (Svelte 5 runes). Documents are parsed `.http`
 // files; tabs point at a request inside a document by a frontend-only key.
-import { untrack } from "svelte";
+import { tick, untrack } from "svelte";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -31,6 +31,7 @@ import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.sve
 import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
+import { Terminals } from "./terminals.svelte";
 import type { FileFact } from "./fileFacts";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
@@ -174,7 +175,7 @@ class PendingForm<S, C> {
 
 export type ModalKind = "env" | "openapi" | "settings" | "about" | null;
 /** A panel in the panel area below the requests (`PanelArea.svelte`). */
-export type PanelId = "session" | "runner" | "problems";
+export type PanelId = "session" | "runner" | "problems" | "terminal";
 /** What the sidebar shows (`Sidebar.svelte`): the Explorer, or the workspace's History. */
 export type SidebarView = "explorer" | "history";
 /** A category of the Settings modal: a tab in its rail and the page it shows (`SettingsModal.svelte`). */
@@ -607,6 +608,10 @@ class AppStore {
       this.runs = {};
       this.runnerStore.reset();
       if (this.panel === "runner") this.panel = null;
+      // The shell ended the last workspace's Terminals (ADR-0012). This one starts none
+      // until the user shows the Terminal panel.
+      this.terminals.reset();
+      if (this.panel === "terminal") this.panel = null;
       this.activeTabId = null;
       this.expanded = { [info.root]: true };
       this.clearTreeSelection();
@@ -1657,6 +1662,23 @@ class AppStore {
     this.panelFocusWanted = true;
   }
 
+  /**
+   * Toggle Terminal Panel (Ctrl+`): shows the Terminal panel and puts focus in its
+   * Terminal; with the panel showing and focus elsewhere, only focuses the Terminal;
+   * from inside the Terminal, hides the panel and puts focus back where it was.
+   */
+  toggleTerminalPanel() {
+    if (this.panel === "terminal" && this.terminals.focused) {
+      const before = this.terminals.focusBefore;
+      this.panel = null;
+      // After the panel area has gone (App.svelte hands focus to the active tab then).
+      void tick().then(() => before?.isConnected && before.focus());
+      return;
+    }
+    this.panel = "terminal";
+    this.panelFocusWanted = true;
+  }
+
   /** Hides `panel` if it's the one showing, wherever focus is (the topbar's pressed Problems button). */
   hidePanel(panel: PanelId) {
     if (this.panel === panel) this.panel = null;
@@ -1916,6 +1938,11 @@ class AppStore {
   readonly layout: LayoutStore = new LayoutStore(this.layoutHost());
   /** The Problems panel's list: every file's problems and portability notes (workspaceProblems.svelte.ts). */
   readonly problems: WorkspaceProblems = new WorkspaceProblems(this.problemsHost());
+  /** The workspace's Terminals (terminals.svelte.ts). */
+  readonly terminals: Terminals = new Terminals({
+    root: () => this.root,
+    emptied: () => this.hidePanel("terminal"),
+  });
   /** Text typed in each document's views, its Source views and file view (textViews.svelte.ts). */
   readonly texts: TextViews = new TextViews(this.textViewsHost());
 

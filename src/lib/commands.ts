@@ -45,6 +45,7 @@ export type CommandId =
   | "toggle-session"
   | "toggle-runner"
   | "toggle-problems"
+  | "toggle-terminal"
   | "clear-session"
   | "zoom-in"
   | "zoom-out"
@@ -343,6 +344,14 @@ const COMMANDS: Command[] = [
       showFocusMarks();
       app.togglePanel("problems", focusInPanel());
     },
+  },
+  {
+    // The same key on every OS, as in VS Code: ⌘` is macOS's own (the app's next window).
+    id: "toggle-terminal",
+    label: "Toggle Terminal Panel",
+    shortcut: { ctrl: true, key: "`" },
+    enabled: inWorkspace,
+    run: () => app.toggleTerminalPanel(),
   },
   { id: "clear-session", label: "Clear Session…", enabled: inWorkspace, run: () => void app.clearSession() },
   zoomStep("zoom-in", "Zoom In", zoomIn, {

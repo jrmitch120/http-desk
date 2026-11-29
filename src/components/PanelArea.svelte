@@ -3,8 +3,8 @@
   from a switcher, with a button hiding the area. App.svelte docks it in a
   resizable split. A new panel is a `PanelId`, a line in PANELS and a command
   that shows it (src/lib/commands.ts). A panel's command asks for focus
-  (`app.panelFocusWanted`): it goes to the panel's list (`focusList`), else to the
-  panel's body. It's marked `data-panel-area`, for code that asks whether focus is in it.
+  (`app.panelFocusWanted`): it goes where the panel's line says (`focus`), else to
+  the panel's list (`focusList`), else to the panel's body. It's marked `data-panel-area`, for code that asks whether focus is in it.
 -->
 <script lang="ts">
   import { tick, type Component } from "svelte";
@@ -16,13 +16,15 @@
   import SessionPanel from "./SessionPanel.svelte";
   import RunnerPanel from "./RunnerPanel.svelte";
   import ProblemsPanel from "./ProblemsPanel.svelte";
+  import TerminalPanel from "./TerminalPanel.svelte";
   import { focusList } from "../lib/rovingList";
 
   const problems = $derived(app.problems.count);
-  const PANELS: { value: PanelId; label: string; component: Component; command: CommandId; count?: number }[] = $derived([
+  const PANELS: { value: PanelId; label: string; component: Component; command: CommandId; count?: number; focus?: () => void }[] = $derived([
     { value: "session", label: "Session", component: SessionPanel, command: "toggle-session" },
     { value: "runner", label: "Runner", component: RunnerPanel, command: "toggle-runner" },
     { value: "problems", label: "Problems", component: ProblemsPanel, command: "toggle-problems", count: problems || undefined },
+    { value: "terminal", label: "Terminal", component: TerminalPanel, command: "toggle-terminal", focus: () => app.terminals.focus() },
   ]);
 
   const shown = $derived(PANELS.find((p) => p.value === app.panel) ?? PANELS[0]);
@@ -33,7 +35,8 @@
     if (!app.panelFocusWanted || !body) return;
     app.panelFocusWanted = false;
     const area = body;
-    void tick().then(() => focusList(area) || area.focus());
+    const focus = shown.focus;
+    void tick().then(() => (focus ? focus() : focusList(area) || area.focus()));
   });
 </script>
 

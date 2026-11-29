@@ -30,6 +30,14 @@ describe("commandForKey", () => {
     expect(on("linux", press(",", { ctrlKey: true }))).toBe("settings");
   });
 
+  it("toggles the Terminal panel with Ctrl+` on every OS, macOS included", () => {
+    const backquote = (mods: Partial<KeyPress>) => press("`", { code: "Backquote", ...mods });
+    expect(on("mac", backquote({ ctrlKey: true }))).toBe("toggle-terminal");
+    expect(on("windows", backquote({ ctrlKey: true }))).toBe("toggle-terminal");
+    expect(on("linux", backquote({ ctrlKey: true }))).toBe("toggle-terminal");
+    expect(on("mac", backquote({ metaKey: true }))).toBeUndefined();
+  });
+
   it("leaves the other OS's modifier alone: Ctrl+S on macOS, the Windows key elsewhere", () => {
     expect(on("mac", press("s", { ctrlKey: true }))).toBeUndefined();
     expect(on("mac", press("t", { ctrlKey: true }))).toBeUndefined();

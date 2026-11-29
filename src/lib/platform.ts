@@ -31,12 +31,15 @@ export function forceOS(os: string | null): void {
 
 /**
  * A keyboard shortcut. `mod` is the platform's primary modifier: ⌘ on macOS,
- * Ctrl elsewhere. `key` is a `KeyboardEvent.key` value: a letter ("s"), a
- * named key ("Enter", "F4") or a character (",").
+ * Ctrl elsewhere. `ctrl` is Ctrl itself on every OS, macOS included, for the few
+ * shortcuts that are the same key everywhere (Ctrl+`); a shortcut has one or the
+ * other. `key` is a `KeyboardEvent.key` value: a letter ("s"), a named key
+ * ("Enter", "F4") or a character (",").
  */
 export interface Shortcut {
   key: string;
   mod?: boolean;
+  ctrl?: boolean;
   alt?: boolean;
   shift?: boolean;
 }
@@ -46,7 +49,7 @@ const MAC_KEYS: Record<string, string> = { Enter: "↩" };
 /** How a shortcut reads on `os`: "⇧⌘S" on macOS, "Ctrl+Shift+S" elsewhere. */
 export function formatShortcut(s: Shortcut, os: OS = currentOS()): string {
   const key = keyLabel(s.key, os);
-  if (os === "mac") return (s.alt ? "⌥" : "") + (s.shift ? "⇧" : "") + (s.mod ? "⌘" : "") + key;
+  if (os === "mac") return (s.ctrl ? "⌃" : "") + (s.alt ? "⌥" : "") + (s.shift ? "⇧" : "") + (s.mod ? "⌘" : "") + key;
   return joinShortcut(s, "Ctrl");
 }
 
@@ -57,7 +60,7 @@ export function formatShortcut(s: Shortcut, os: OS = currentOS()): string {
  */
 export function joinShortcut(s: Shortcut, mod: string): string {
   const key = s.key.length === 1 ? s.key.toUpperCase() : s.key;
-  return [s.mod && mod, s.alt && "Alt", s.shift && "Shift", key].filter(Boolean).join("+");
+  return [s.ctrl && "Ctrl", s.mod && mod, s.alt && "Alt", s.shift && "Shift", key].filter(Boolean).join("+");
 }
 
 /**
@@ -79,12 +82,16 @@ export const plainEnter = (e: KeyPress): boolean => e.key === "Enter" && !e.meta
 
 /**
  * Whether `e` is shortcut `s` on `os`. Mod is ⌘ on macOS and Ctrl elsewhere,
- * and the other one must not be held; Alt and Shift must match exactly.
+ * and the other one must not be held (for a `ctrl` shortcut, Ctrl without ⌘ or
+ * the Windows key, on every OS); Alt and Shift must match exactly.
  */
 export function matchesShortcut(e: KeyPress, s: Shortcut, os: OS = currentOS()): boolean {
-  const [mod, other] = os === "mac" ? [e.metaKey, e.ctrlKey] : [e.ctrlKey, e.metaKey];
-  if (other || mod !== !!s.mod || e.altKey !== !!s.alt || e.shiftKey !== !!s.shift) return false;
+  const [mod, other] = s.ctrl || os !== "mac" ? [e.ctrlKey, e.metaKey] : [e.metaKey, e.ctrlKey];
+  if (other || mod !== !!(s.mod || s.ctrl) || e.altKey !== !!s.alt || e.shiftKey !== !!s.shift) return false;
   if (e.key.toLowerCase() === s.key.toLowerCase()) return true;
+  // Ctrl (and Shift, and some layouts) make another character of the backquote
+  // key, so it counts as the physical key, as in VS Code.
+  if (s.key === "`") return e.code === "Backquote";
   // ⌥ turns a letter into another character or a dead key on macOS (⌥E is
   // the acute accent), so there the physical key counts.
   return os === "mac" && !!s.alt && /^[a-z]$/i.test(s.key) && e.code === `Key${s.key.toUpperCase()}`;

@@ -1,5 +1,5 @@
 // Typed wrappers around Tauri commands (src-tauri/src/lib.rs).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type Channel } from "@tauri-apps/api/core";
 import type {
   AppInfo,
   AppSettings,
@@ -71,12 +71,24 @@ export type RunSummary = { cancelled: boolean; requests: RunRequestReport[] };
 /** The formats a run's results export as. */
 export type RunExportFormat = "junit" | "json";
 
+/** What a Terminal's output channel carries (`terminal_start`): the bytes its shell
+ *  wrote, then its exit code (null if unknown) if the shell exits by itself. */
+export type TerminalOutput = ArrayBuffer | { exit: number | null };
+
 /** Which form of a stored response body `api.responseBody` fetches. `compare`: the text
  *  Compare diffs (JSON laid out with its keys sorted, XML as Pretty, else Raw). */
 export type BodyFetchView = "raw" | "pretty" | "bytes" | "compare";
 
 export const api = {
   openWorkspace: (path: string) => invoke<WorkspaceInfo>("open_workspace", { path }),
+  /** Starts a shell in `cwd`, `cols` by `rows`, and resolves with the Terminal's id. Its output arrives on `onOutput`. */
+  terminalStart: (cwd: string, cols: number, rows: number, onOutput: Channel<TerminalOutput>) =>
+    invoke<number>("terminal_start", { cwd, cols, rows, onOutput }),
+  /** Sends `data` to Terminal `id`, as typed. */
+  terminalWrite: (id: number, data: string) => invoke<void>("terminal_write", { id, data }),
+  terminalResize: (id: number, cols: number, rows: number) => invoke<void>("terminal_resize", { id, cols, rows }),
+  /** Ends Terminal `id`: its shell is killed. */
+  terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
   getTree: () => invoke<TreeNode>("get_tree"),
   searchRequests: (query: string) => invoke<SearchHit[]>("search_requests", { query }),
   /** Find usages of `{{name}}`; `open` documents are searched as given (unsaved edits included). */

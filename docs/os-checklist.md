@@ -92,6 +92,25 @@ control or the popup layer.
       the URL bar with the sidebar collapsed: each opens it on its view with a row ringed,
       and the arrow keys move from there. Each runs once on macOS, not twice.
 
+## Terminal
+
+The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/sh` or
+`cmd.exe`. Only the app itself, on each OS, shows a real shell in the real webview.
+
+- [ ] Ctrl+` (Control on macOS too) and View → Toggle Terminal Panel show the Terminal
+      panel with a prompt in the workspace folder (`pwd`), in your login shell (`echo
+      $SHELL`, your aliases and PATH; on Windows PowerShell 7 if installed, else Windows
+      PowerShell). Ctrl+` again from inside hides it and focus returns where it was.
+- [ ] A full-screen program (`vim`, `htop`, `less`, `claude`) draws correctly, in colour,
+      and redraws when the panel or the window is resized; `stty size` matches what you see.
+- [ ] `printf 'é ✓ 😀 ┌─┐\n'` shows each character, and `yes | head -n 200000` scrolls by
+      with the window still responsive.
+- [ ] Hiding the panel, or switching to Session, Runner or Problems, then showing it
+      again shows the same shell with its scrollback.
+- [ ] With `sleep 600` running in the Terminal: opening another workspace, reloading the
+      page (dev builds) and quitting each leave no `sleep` and no shell behind (`ps`, Task
+      Manager). After a restart, no shell starts until the panel is shown.
+
 ## Request editor
 
 - [ ] Method Select: coloured methods in the list and on the trigger; type `purge` to
