@@ -81,6 +81,8 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    // A focused Terminal takes the keyboard, but for the keys its rules leave to the app (ADR-0005).
+    if (app.terminals.handleKey(e)) return;
     // Already handled by an editor's keymap (CodeMirror prevents default).
     if (e.defaultPrevented) return;
     if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") return keyboardContextMenu(e);

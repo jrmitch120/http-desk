@@ -8,6 +8,10 @@ import { Terminal as Xterm, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api, errorMessage, type TerminalOutput } from "./api";
+import { readClipboard, writeClipboard } from "./clipboard";
+import type { EditActions } from "./editMenu";
+import { currentOS } from "./platform";
+import { terminalEditKey, terminalKeyRoute } from "./terminalKeys";
 import { textFieldAttrs } from "./textField";
 
 /** What the Terminals need from the app (the store). */
@@ -18,8 +22,24 @@ export interface TerminalsHost {
   emptied(): void;
 }
 
-/** A key the app takes instead of the Terminal (its own shortcuts). */
-export type AppKeys = (e: KeyboardEvent) => boolean;
+/** Emulators' Terminals, by the element that holds each: which Terminal an element is in. */
+const terminalsByElement = new WeakMap<Element, Terminal>();
+
+/** The Terminal `el` is in (its emulator's input, when it has keyboard focus), if any. */
+export function terminalAt(el: EventTarget | null): Terminal | null {
+  const holder = el instanceof Element ? el.closest(".terminal-emulator") : null;
+  return (holder && terminalsByElement.get(holder)) ?? null;
+}
+
+/**
+ * Whether a key the Terminal takes may keep its default: the ones that type. A
+ * character reaches the emulator through the events that follow its keydown, so
+ * preventing that would lose it (Ctrl+Alt is AltGr; "Dead" and "Process" are
+ * a character being composed).
+ */
+function types(e: KeyboardEvent): boolean {
+  return e.isComposing || (!(e.ctrlKey || e.metaKey) && e.key !== "Escape") || (e.ctrlKey && e.altKey);
+}
 
 const SCROLLBACK = 10_000;
 /** The editors' size (src/lib/codemirror/setup.ts). App zoom scales the webview, so this with it. */
@@ -63,13 +83,15 @@ export class Terminal {
   private unsent = "";
   private writing = false;
   private resizes: ResizeObserver | null = null;
-  private appKeys: AppKeys = () => false;
+  /** Whether any of the Terminal's text is selected. */
+  hasSelection = $state(false);
 
   constructor(
     readonly cwd: string,
     private readonly ended: (terminal: Terminal) => void,
   ) {
     this.element.className = "terminal-emulator";
+    terminalsByElement.set(this.element, this);
     this.xterm = new Xterm({
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim(),
       fontSize: FONT_SIZE,
@@ -79,19 +101,19 @@ export class Terminal {
       theme: themeColors(),
     });
     this.xterm.loadAddon(this.fit);
-    // False: the emulator leaves the key alone, and it reaches the page's key handler (ADR-0005).
-    this.xterm.attachCustomKeyEventHandler((e) => !this.appKeys(e));
+    // False: the emulator leaves the app's keys alone, and they reach the page's key handler (`handleKey`).
+    this.xterm.attachCustomKeyEventHandler((e) => terminalKeyRoute(e, currentOS()) === "terminal");
     this.xterm.onData((data) => this.type(data));
     this.xterm.onResize(() => this.tellSize());
+    this.xterm.onSelectionChange(() => (this.hasSelection = this.xterm.hasSelection()));
   }
 
   /**
    * Shows the Terminal in `container` (the Terminal panel's body), sized to it, and
    * keeps it sized as the container changes. The first time, this starts the shell,
-   * at the size the emulator has there. `appKeys` are the keys the app keeps.
+   * at the size the emulator has there.
    */
-  attach(container: HTMLElement, appKeys: AppKeys): void {
-    this.appKeys = appKeys;
+  attach(container: HTMLElement): void {
     container.appendChild(this.element);
     if (!this.xterm.element) {
       this.xterm.open(this.element);
@@ -123,6 +145,62 @@ export class Terminal {
   /** Whether keyboard focus is in this Terminal. */
   get focused(): boolean {
     return this.element.contains(document.activeElement);
+  }
+
+  /**
+   * A key pressed with focus in this Terminal, as the page's key handler gets it
+   * (ADR-0005's amendment). True if it was the Terminal's: the app's commands
+   * don't get it. A key the Terminal takes has its default prevented even when
+   * the emulator did nothing with it, so the macOS menu doesn't run it either;
+   * so do Copy, Paste and Select All, which are the Terminal's own here.
+   */
+  handleKey(e: KeyboardEvent): boolean {
+    const os = currentOS();
+    if (terminalKeyRoute(e, os) === "terminal") {
+      if (!types(e)) e.preventDefault();
+      return true;
+    }
+    const edit = terminalEditKey(e, os);
+    if (!edit) return false;
+    e.preventDefault();
+    if (edit === "copy") this.copy();
+    else if (edit === "paste") void this.paste();
+    else this.selectAll();
+    return true;
+  }
+
+  /**
+   * Copy, Paste and Select All on this Terminal, as its context menu and Linux's
+   * Edit menu offer them (src/lib/editMenu.ts). Its text isn't edited in place,
+   * so there's no Undo, Redo or Cut.
+   */
+  get editActions(): EditActions {
+    return {
+      copy: { disabled: !this.hasSelection, run: () => this.copy() },
+      paste: { disabled: false, run: () => void this.paste() },
+      "select-all": { disabled: false, run: () => this.selectAll() },
+    };
+  }
+
+  /** Copies the selected text, if there is any. */
+  copy(): void {
+    const text = this.xterm.getSelection();
+    if (text) void writeClipboard(text).catch(() => {});
+  }
+
+  /** Pastes the clipboard's text as the program expects it (bracketed, if it asked for that). */
+  async paste(): Promise<void> {
+    const text = await readClipboard().catch(() => "");
+    if (text && !this.disposed) this.xterm.paste(text);
+  }
+
+  selectAll(): void {
+    this.xterm.selectAll();
+  }
+
+  /** Clears the screen and the scrollback, keeping the line the cursor is on (the prompt). */
+  clear(): void {
+    this.xterm.clear();
   }
 
   /** Ends the Terminal: its shell is killed, and its emulator and scrollback are gone. */
@@ -226,6 +304,15 @@ export class Terminals {
   /** Whether keyboard focus is in a Terminal. */
   get focused(): boolean {
     return this.list.some((t) => t.focused);
+  }
+
+  /**
+   * The page's key handler asks first: a key pressed with focus in a Terminal is
+   * the Terminal's unless the Terminal's key rules leave it to the app. True if
+   * it was the Terminal's.
+   */
+  handleKey(e: KeyboardEvent): boolean {
+    return terminalAt(e.target)?.handleKey(e) ?? false;
   }
 
   /** Puts keyboard focus in the active Terminal. */
