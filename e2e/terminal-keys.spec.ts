@@ -144,3 +144,107 @@ test("on macOS, ⌘S still saves and ⌘T still opens a tab while a Terminal is 
   await page.waitForTimeout(200);
   await expect(tabs(page)).toHaveCount(2);
 });
+
+/** Runs `echo hello` in the fake Terminal, which echoes it. */
+async function echoHello(page: Page) {
+  await page.keyboard.type("echo hello");
+  await page.keyboard.press("Enter");
+  await expect(screen(page)).toContainText("$ echo hello");
+}
+
+test("on macOS, ⌘K clears the focused Terminal and doesn't search; with focus elsewhere it still searches", async ({ page }) => {
+  await openWithTerminal(page, "mac");
+  await echoHello(page);
+
+  await page.keyboard.press("Meta+K");
+
+  await expect(screen(page)).not.toContainText("echo hello");
+  // The prompt's own line stays.
+  await expect(screen(page)).toContainText("$");
+  expect(await lastKeyPrevented(page)).toBe(true);
+  await page.waitForTimeout(200);
+  await expect(input(page)).toBeFocused();
+  expect(await written(page)).toBe("echo hello\r");
+
+  await urlBar(page).click();
+  await page.keyboard.press("Meta+K");
+
+  await expect(searchBox(page)).toBeFocused();
+});
+
+for (const platform of ["windows", "linux"]) {
+  test(`on ${platform}, Ctrl+K is the shell's, not Clear Terminal or search`, async ({ page }) => {
+    await openWithTerminal(page, platform);
+    await echoHello(page);
+
+    await page.keyboard.press("Control+K");
+
+    await expect.poll(() => written(page)).toBe("echo hello\r\x0b");
+    await expect(screen(page)).toContainText("echo hello");
+    await expect(input(page)).toBeFocused();
+  });
+}
+
+test("View → Clear Terminal clears the Terminal; it's greyed out without one, and shows ⌘K on macOS only", async ({ page }) => {
+  await openApp(page);
+  await expect.poll(() => menuItem(page, "clear-terminal")).toMatchObject({ label: "Clear Terminal", enabled: false, accelerator: "Cmd+K" });
+  await showTerminal(page);
+  await echoHello(page);
+  await expect.poll(() => menuItem(page, "clear-terminal")).toMatchObject({ enabled: true });
+
+  await menuClick(page, "clear-terminal");
+
+  await expect(screen(page)).not.toContainText("echo hello");
+
+  await openApp(page, "?platform=windows");
+  await expect.poll(() => menuItem(page, "clear-terminal")).toMatchObject({ label: "Clear Terminal" });
+});
+
+test("on macOS, ⌘A selects everything in the Terminal, ⌘C copies it and ⌘V pastes", async ({ page }) => {
+  await openWithTerminal(page, "mac");
+  await echoHello(page);
+  await setClipboard(page, "nothing copied yet");
+
+  // Nothing is selected: nothing to copy.
+  await page.keyboard.press("Meta+C");
+  expect(await lastKeyPrevented(page)).toBe(true);
+  await page.keyboard.press("Meta+A");
+  expect(await lastKeyPrevented(page)).toBe(true);
+  expect(await clipboard(page)).toBe("nothing copied yet");
+  await page.keyboard.press("Meta+C");
+
+  await expect.poll(() => clipboard(page)).toMatch(/^\$ echo hello\n\$\s*$/);
+
+  await setClipboard(page, "ls -la");
+  await page.keyboard.press("Meta+V");
+
+  await expect.poll(() => written(page)).toBe("echo hello\rls -la");
+  expect(await lastKeyPrevented(page)).toBe(true);
+  await expect(input(page)).toBeFocused();
+});
+
+for (const platform of ["windows", "linux"]) {
+  test(`on ${platform}, Ctrl+Shift+C copies the Terminal's selection and Ctrl+Shift+V pastes; Ctrl+C and Ctrl+V are the shell's`, async ({ page }) => {
+    await openWithTerminal(page, platform);
+    await echoHello(page);
+    // A double-click on the "l" of "$ echo hello" selects the word.
+    const row = (await screen(page).locator("> div").first().boundingBox())!;
+    const { cols } = (await terminals(page))[0];
+    await page.mouse.dblclick(row.x + (row.width / cols) * 9.5, row.y + row.height / 2);
+
+    await page.keyboard.press("Control+Shift+C");
+
+    await expect.poll(() => clipboard(page)).toBe("hello");
+
+    await setClipboard(page, "ls -la");
+    await page.keyboard.press("Control+Shift+V");
+
+    await expect.poll(() => written(page)).toBe("echo hello\rls -la");
+
+    await page.keyboard.press("Control+V");
+    await page.keyboard.press("Control+C");
+
+    await expect.poll(() => written(page)).toBe("echo hello\rls -la\x16\x03");
+    expect(await clipboard(page)).toBe("ls -la");
+  });
+}
