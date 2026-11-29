@@ -110,11 +110,12 @@ impl Terminals {
         let (program, args) = self.shell();
         let failed = |e: &dyn std::fmt::Display| format!("Could not start {program}: {e}");
         let pair = native_pty_system().openpty(size(cols, rows)).map_err(|e| failed(&e))?;
+        // Both ends of our side first: once the shell runs, nothing here fails and leaves it behind.
+        let mut reader = pair.master.try_clone_reader().map_err(|e| failed(&e))?;
+        let writer = pair.master.take_writer().map_err(|e| failed(&e))?;
         let child = pair.slave.spawn_command(command(&program, &args, cwd)).map_err(|e| failed(&e))?;
         // The shell has the PTY's other end now; ours would keep it open after the shell exits.
         drop(pair.slave);
-        let mut reader = pair.master.try_clone_reader().map_err(|e| failed(&e))?;
-        let writer = pair.master.take_writer().map_err(|e| failed(&e))?;
 
         let id = self.0.last_id.fetch_add(1, Ordering::Relaxed) + 1;
         let closed = Arc::new(AtomicBool::new(false));
