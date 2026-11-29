@@ -42,7 +42,7 @@ use bodies::{KeptBodies, KeptBody};
 use copying::Clipboard;
 use deleting::{DeleteOutcome, Trash};
 use json_docs::JsonDocs;
-use opening::Opener;
+use opening::{Browser, Opener};
 use self_writes::SelfWrites;
 
 type CmdResult<T> = Result<T, String>;
@@ -306,6 +306,8 @@ struct AppState {
     clipboard: Clipboard,
     /// What opens script files in the default editor (the OS; tests replace it).
     opener: Opener,
+    /// What opens a Terminal's links in the browser (the OS; tests replace it).
+    browser: Browser,
     running: Mutex<HashMap<String, tokio::task::AbortHandle>>,
     /// Runs under way, by run id, to stop them (`cancel_request`).
     runs: Mutex<HashMap<String, run::Cancel>>,
@@ -993,6 +995,14 @@ async fn check_script_file<R: tauri::Runtime>(
     off_main(app, move |state| script_files(state, file_path.as_deref())?.locate(&path).map(drop)).await
 }
 
+/// Opens a link from Terminal output in the default browser (ADR-0012). Only an
+/// `http` or `https` URL: see `opening.rs`.
+#[tauri::command]
+async fn open_terminal_link<R: tauri::Runtime>(app: AppHandle<R>, url: String) -> CmdResult<()> {
+    let handle = app.clone();
+    off_main(app, move |state| state.browser.open(&handle, &url)).await
+}
+
 /// "Open in default editor" for a script file reference, checked like
 /// `check_script_file`. Only a `.js` file is opened: the default app for other
 /// kinds (`.command`, `.app`, …) may run them.
@@ -1653,6 +1663,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             export_run,
             check_script_file,
             open_script_file,
+            open_terminal_link,
             preview_request,
             cancel_request,
             prompt_answers,

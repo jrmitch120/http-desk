@@ -128,6 +128,10 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
 - [ ] A right-click on a Terminal opens HttpDesk's menu (Copy, Paste, Select all, Clear,
       Hide panel), never the webview's, and each item works. Typing accented characters
       (dead keys, AltGr on Windows and Linux, an IME) still works in a Terminal.
+- [ ] `echo https://example.com/a?b=1 file:///etc/hosts`: ⌘-click (Ctrl-click on Windows
+      and Linux) on the https URL opens it in the default browser; a plain click opens
+      nothing, and the `file:` URL isn't a link. A URL long enough to wrap (Claude Code's
+      login URL) opens whole.
 
 ## Request editor
 

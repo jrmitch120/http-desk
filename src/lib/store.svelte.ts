@@ -1989,6 +1989,7 @@ class AppStore {
   readonly terminals: Terminals = new Terminals({
     root: () => this.root,
     emptied: () => this.hidePanel("terminal"),
+    failed: (message) => this.toast("error", message),
   });
   /** Text typed in each document's views, its Source views and file view (textViews.svelte.ts). */
   readonly texts: TextViews = new TextViews(this.textViewsHost());
