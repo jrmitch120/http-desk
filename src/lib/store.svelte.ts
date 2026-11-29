@@ -398,8 +398,8 @@ class AppStore {
     );
     await listen<RunProgress>("run-progress", (e) => this.onRunProgress(e.payload));
     // The window's close button, and on macOS ⌘Q / Dock Quit (the shell always
-    // turns those into a close request; see quit.rs). With nothing unsaved the
-    // window closes at once, which quits the app.
+    // turns those into a close request; see quit.rs). With nothing unsaved and
+    // no program running in a Terminal the window closes at once, which quits the app.
     await getCurrentWindow().onCloseRequested(async (e) => {
       if (!(await this.confirmQuit())) e.preventDefault();
     });
@@ -540,17 +540,36 @@ class AppStore {
     }
   }
 
-  /** The unsaved-changes flow for leaving the open documents behind (closing the
-   *  window, quitting, switching workspace). True to go ahead: nothing was
-   *  unsaved, the user chose Don't save, or Save all saved every file. */
-  async confirmUnsaved(question = ""): Promise<boolean> {
+  /**
+   * The one question asked before leaving the open workspace behind (closing the
+   * window, which quits, or opening another workspace): about files with unsaved
+   * changes, and about programs still running in Terminals, which leaving ends.
+   * A Terminal at its shell's prompt is ended without asking. True to go ahead:
+   * there was nothing to ask about, or the user said to (and Save all saved
+   * every file).
+   */
+  private async confirmLeaving(to: "quit" | "workspace"): Promise<boolean> {
     // Text typed a moment ago counts: it's read before the documents are asked about.
     const typing = Object.keys(this.docs).filter((p) => this.texts.waiting(p));
-    if (typing.length) await Promise.all(typing.map((p) => this.texts.readNow(p)));
+    const [programs] = await Promise.all([this.terminals.running(), ...typing.map((p) => this.texts.readNow(p))]);
     const dirty = this.dirtyDocs();
-    if (!dirty.length) return true;
+    if (!dirty.length && !programs.length) return true;
+    const names = [...new Set(programs)];
+    const running = programs.length
+      ? `${joinAnd(names)} ${names.length > 1 ? "are" : "is"} still running in ${programs.length > 1 ? "Terminals" : "a Terminal"}. ` +
+        `${to === "quit" ? "Quitting" : "Opening another workspace"} ends ${names.length > 1 ? "them" : "it"}.`
+      : "";
+    if (!dirty.length) {
+      // Nothing can bring a program back: a stray Enter ends none.
+      const r = await this.choose(`Program${names.length > 1 ? "s" : ""} still running`, running, [
+        { ...CANCEL, focus: true },
+        { label: to === "quit" ? "Quit" : "Open workspace", value: "go", role: "primary", danger: true },
+      ]);
+      return r.button === "go";
+    }
     const summary = `${dirty.length} file${dirty.length > 1 ? "s have" : " has"} unsaved changes.`;
-    const r = await this.choose("Unsaved changes", question ? `${summary} ${question}` : summary, [
+    const question = to === "workspace" ? "Save them before opening another workspace?" : "";
+    const r = await this.choose("Unsaved changes", [summary, running, question].filter(Boolean).join(" "), [
       CANCEL,
       { label: "Don't save", value: "discard", role: "destructive", danger: true },
       { label: "Save all", value: "save", role: "primary" },
@@ -565,13 +584,14 @@ class AppStore {
 
   private quitting = false;
 
-  /** Whether the window may close (and the app quit). Asks about unsaved files;
-   *  a request made while one is already asking is turned down. */
+  /** Whether the window may close (and the app quit). Asks about unsaved files
+   *  and programs running in Terminals; a request made while one is already
+   *  asking is turned down. */
   async confirmQuit(): Promise<boolean> {
     if (this.quitting) return false;
     this.quitting = true;
     try {
-      if (!(await this.confirmUnsaved())) return false;
+      if (!(await this.confirmLeaving("quit"))) return false;
       await this.layout.flush();
       return true;
     } finally {
@@ -585,7 +605,7 @@ class AppStore {
   }
 
   async openWorkspace(path: string) {
-    if (!(await this.confirmUnsaved("Save them before opening another workspace?"))) return;
+    if (!(await this.confirmLeaving("workspace"))) return;
     await this.layout.flush();
     try {
       const info = await api.openWorkspace(path);

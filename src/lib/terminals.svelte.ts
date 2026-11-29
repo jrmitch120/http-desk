@@ -390,6 +390,17 @@ export class Terminals {
     else if (focusHere) void tick().then(() => this.focus());
   }
 
+  /**
+   * The programs running in the Terminals now, one for each Terminal that runs
+   * one: every Terminal is asked, not only the one showing. Terminals at their
+   * shell's prompt aren't in it; on Windows, where a Terminal's program can't be
+   * seen, none is.
+   */
+  async running(): Promise<string[]> {
+    const programs = await Promise.all(this.list.map((terminal) => terminal.refreshProgram()));
+    return programs.filter((program) => program !== null);
+  }
+
   /** Ends every Terminal: another workspace opened, and they belonged to the last one. */
   reset(): void {
     for (const terminal of this.list) terminal.dispose();
