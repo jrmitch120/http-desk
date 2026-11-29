@@ -222,3 +222,13 @@ test("a flood of output leaves the window responsive, and the Terminal ends on i
 
   await expect(screen(page)).toContainText("line 200000", { timeout: 20_000 });
 });
+
+test("the Terminal's input is one the OS doesn't autocomplete, autocorrect, capitalize or spell-check", async ({ page }) => {
+  await openApp(page);
+  await showTerminal(page);
+
+  // xterm.js draws it, not the app, so it's given what every text field of the app's has (src/lib/textField.ts).
+  for (const [name, value] of [["autocomplete", "off"], ["autocorrect", "off"], ["autocapitalize", "off"], ["spellcheck", "false"]]) {
+    await expect(input(page)).toHaveAttribute(name, value);
+  }
+});

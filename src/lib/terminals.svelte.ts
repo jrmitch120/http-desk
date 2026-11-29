@@ -8,6 +8,7 @@ import { Terminal as Xterm, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api, errorMessage, type TerminalOutput } from "./api";
+import { textFieldAttrs } from "./textField";
 
 /** What the Terminals need from the app (the store). */
 export interface TerminalsHost {
@@ -92,7 +93,11 @@ export class Terminal {
   attach(container: HTMLElement, appKeys: AppKeys): void {
     this.appKeys = appKeys;
     container.appendChild(this.element);
-    if (!this.xterm.element) this.xterm.open(this.element);
+    if (!this.xterm.element) {
+      this.xterm.open(this.element);
+      // The emulator's own input, drawn by xterm.js: like every text field of the app's, the OS leaves it alone.
+      for (const [name, value] of Object.entries(textFieldAttrs)) this.xterm.textarea?.setAttribute(name, String(value));
+    }
     this.fit.fit();
     this.resizes = new ResizeObserver(() => this.fit.fit());
     this.resizes.observe(container);
