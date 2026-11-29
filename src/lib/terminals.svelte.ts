@@ -9,6 +9,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api, errorMessage, type TerminalOutput } from "./api";
 import { textFieldAttrs } from "./textField";
+import { terminalLinks } from "./terminalLinks";
 
 /** What the Terminals need from the app (the store). */
 export interface TerminalsHost {
@@ -16,6 +17,8 @@ export interface TerminalsHost {
   root(): string | null;
   /** The last Terminal ended: the Terminal panel has nothing to show. */
   emptied(): void;
+  /** Something a Terminal was asked to do failed (a link that couldn't be opened). */
+  failed(message: string): void;
 }
 
 /** A key the app takes instead of the Terminal (its own shortcuts). */
@@ -68,6 +71,8 @@ export class Terminal {
   constructor(
     readonly cwd: string,
     private readonly ended: (terminal: Terminal) => void,
+    /** Told when something asked of the Terminal failed. */
+    failed: (message: string) => void,
   ) {
     this.element.className = "terminal-emulator";
     this.xterm = new Xterm({
@@ -79,6 +84,7 @@ export class Terminal {
       theme: themeColors(),
     });
     this.xterm.loadAddon(this.fit);
+    this.xterm.loadAddon(terminalLinks(failed));
     // False: the emulator leaves the key alone, and it reaches the page's key handler (ADR-0005).
     this.xterm.attachCustomKeyEventHandler((e) => !this.appKeys(e));
     this.xterm.onData((data) => this.type(data));
@@ -209,7 +215,7 @@ export class Terminals {
   ensure(): void {
     const root = this.host.root();
     if (this.list.length || !root) return;
-    const terminal = new Terminal(root, (ended) => this.close(ended));
+    const terminal = new Terminal(root, (ended) => this.close(ended), (message) => this.host.failed(message));
     terminal.element.addEventListener("focusin", (e) => {
       const from = e.relatedTarget;
       if (from instanceof HTMLElement && !from.closest("[data-panel-area]")) this.focusBefore = from;

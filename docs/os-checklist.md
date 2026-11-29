@@ -110,6 +110,10 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
 - [ ] With `sleep 600` running in the Terminal: opening another workspace, reloading the
       page (dev builds) and quitting each leave no `sleep` and no shell behind (`ps`, Task
       Manager). After a restart, no shell starts until the panel is shown.
+- [ ] `echo https://example.com/a?b=1 file:///etc/hosts`: ⌘-click (Ctrl-click on Windows
+      and Linux) on the https URL opens it in the default browser; a plain click opens
+      nothing, and the `file:` URL isn't a link. A URL long enough to wrap (Claude Code's
+      login URL) opens whole.
 
 ## Request editor
 

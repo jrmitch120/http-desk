@@ -628,8 +628,10 @@ let windowClosed = false;
 let webviewZoom: number | null = null;
 /** The `.http` files `save_http_file` wrote, in order. */
 const savedPaths: string[] = [];
-/** The URLs the opener opened, in order. */
+/** The URLs the opener opened, and the links of a Terminal the shell opened, in order. */
 const openedUrls: string[] = [];
+/** Whether the browser fails to open a Terminal's link (a test sets it). */
+let browserFails = false;
 /** The script files "Open in default editor" opened, in order. */
 const openedPaths: string[] = [];
 /** The OS clipboard, as the clipboard plugin reads and writes it. */
@@ -771,6 +773,9 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
     return [...clipboardWrites];
   },
   /** Makes the clipboard plugin's writes fail, or succeed again. */
+  set browserFails(fails: boolean) {
+    browserFails = fails;
+  },
   set clipboardFails(fails: boolean) {
     clipboardFails = fails;
   },
@@ -1777,6 +1782,12 @@ mockIPC(
         Object.assign(terminal, { cols: args.cols, rows: args.rows });
         return null;
       }
+      case "open_terminal_link":
+        // Like the shell (src-tauri/src/opening.rs): a web address and nothing else.
+        if (!/^https?:\/\/[\p{L}\p{N}[]\S*$/iu.test(args.url)) throw "Only http and https links can be opened from a Terminal";
+        if (browserFails) throw "No application knows how to open the URL";
+        openedUrls.push(args.url);
+        return null;
       case "terminal_close":
         fakeTerminals = fakeTerminals.filter((t) => t.id !== args.id);
         return null;
