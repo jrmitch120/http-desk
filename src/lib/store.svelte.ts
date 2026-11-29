@@ -453,7 +453,12 @@ class AppStore {
 
   /** Applies the theme to the page and to the native window (title bar, scrollbars). */
   applyTheme() {
-    document.documentElement.dataset.theme = this.effectiveTheme;
+    const root = document.documentElement;
+    if (root.dataset.theme !== this.effectiveTheme) {
+      root.dataset.theme = this.effectiveTheme;
+      // Open Terminals hold the colours they were given: they read the new ones, now that the page has them.
+      this.terminals.recolor();
+    }
     // The shell pins the window for a fixed theme; System lets it (and so prefers-color-scheme)
     // follow the OS, so an OS change while on System needs no call.
     const theme = this.themeChoice;

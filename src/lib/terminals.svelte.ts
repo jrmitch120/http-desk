@@ -165,6 +165,11 @@ export class Terminal {
     return (this.program = this.id === id ? program : null);
   }
 
+  /** Repaints in the colours of the theme now in effect. On screen or not: a hidden Terminal is right when shown. */
+  recolor(): void {
+    this.xterm.options.theme = themeColors();
+  }
+
   /** Whether keyboard focus is in this Terminal. */
   get focused(): boolean {
     return this.element.contains(document.activeElement);
@@ -361,6 +366,11 @@ export class Terminals {
   /** Puts keyboard focus in the active Terminal. */
   focus(): void {
     this.active?.focus();
+  }
+
+  /** The effective theme changed (and the page has it): every Terminal takes its colours. */
+  recolor(): void {
+    for (const terminal of this.list) terminal.recolor();
   }
 
   /**
