@@ -33,7 +33,7 @@ describe("the menu layout", () => {
       "HttpDesk: about, -, settings, check-updates, -, (services), -, (hide), (hideOthers), (showAll), -, (quit)",
       "File: open-folder, Open Recent ▸ [[recent]], -, new-request, new-file, new-folder, -, import-openapi, -, save, save-all, -, keep-tab, close-tab, reopen-tab, close-window",
       "Edit: (undo), (redo), -, (cut), (copy), (paste), (selectAll)",
-      "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
+      "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, clear-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
       "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, clear-session",
       "Window: (minimize), (zoom), -, (bringAllToFront)",
       "Help: documentation, release-notes, -, report-issue",
@@ -44,7 +44,7 @@ describe("the menu layout", () => {
     expect(outline(menuLayout("windows"))).toEqual([
       "File: open-folder, Open Recent ▸ [[recent]], -, new-request, new-file, new-folder, -, import-openapi, -, save, save-all, -, settings, -, keep-tab, close-tab, reopen-tab, close-window, -, quit",
       "Edit: (undo), (redo), -, (cut), (copy), (paste), (selectAll)",
-      "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
+      "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, clear-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
       "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, clear-session",
       "Help: documentation, release-notes, -, report-issue, -, check-updates, -, about",
     ]);
@@ -54,7 +54,7 @@ describe("the menu layout", () => {
     expect(outline(menuLayout("linux"))).toEqual([
       "File: open-folder, Open Recent ▸ [[recent]], -, new-request, new-file, new-folder, -, import-openapi, -, save, save-all, -, settings, -, keep-tab, close-tab, reopen-tab, close-window, -, quit",
       "Edit: undo, redo, -, cut, copy, paste, select-all",
-      "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
+      "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, clear-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
       "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, clear-session",
       "Help: documentation, release-notes, -, report-issue, -, check-updates, -, about",
     ]);
@@ -113,6 +113,7 @@ describe("the menu the shell builds", () => {
     expect(item(mac, "toggle-response-position")).toMatchObject({ label: "Toggle Response Position", accelerator: "Cmd+Alt+R" });
     // Ctrl itself, not ⌘: the same key as on the other OSes.
     expect(item(mac, "toggle-terminal")).toMatchObject({ label: "Toggle Terminal Panel", accelerator: "Ctrl+`" });
+    expect(item(mac, "clear-terminal")).toMatchObject({ label: "Clear Terminal", accelerator: "Cmd+K" });
   });
 
   it("shows shortcuts in the label on Windows, binding nothing", () => {
@@ -128,6 +129,8 @@ describe("the menu the shell builds", () => {
     expect(item(win, "zoom-reset")).toMatchObject({ label: "Actual Size\tCtrl+0", accelerator: null });
     expect(item(win, "toggle-response-position")).toMatchObject({ label: "Toggle Response Position\tCtrl+Alt+R", accelerator: null });
     expect(item(win, "toggle-terminal")).toMatchObject({ label: "Toggle Terminal Panel\tCtrl+`", accelerator: null });
+    // ⌘K clears on macOS only: Ctrl+K is the shell's.
+    expect(item(win, "clear-terminal")).toMatchObject({ label: "Clear Terminal", accelerator: null });
   });
 
   it("shows no shortcuts for app commands on Linux", () => {
