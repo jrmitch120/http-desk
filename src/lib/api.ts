@@ -92,6 +92,8 @@ export const api = {
   terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
   /** The program running in Terminal `id`'s foreground (`claude`), or null while only its shell is. Always null on Windows. */
   terminalForeground: (id: number) => invoke<string | null>("terminal_foreground", { id }),
+  /** Opens a link from a Terminal's output in the browser. The shell opens only http and https URLs. */
+  openTerminalLink: (url: string) => invoke<void>("open_terminal_link", { url }),
   getTree: () => invoke<TreeNode>("get_tree"),
   searchRequests: (query: string) => invoke<SearchHit[]>("search_requests", { query }),
   /** Find usages of `{{name}}`; `open` documents are searched as given (unsaved edits included). */
