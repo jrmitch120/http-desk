@@ -127,3 +127,15 @@ _Avoid_: file tab, raw view, file source
 An open tab whose request no longer exists in the file on disk (the file was deleted, or the request was changed beyond recognition by another editor).
 It keeps the user's edits and last response, and saving writes the request back into the file.
 _Avoid_: stale tab, dead tab
+
+### Terminal
+
+**Terminal**:
+A shell the user started inside HttpDesk, running in the workspace folder.
+It belongs to the workspace: it ends when another workspace opens or HttpDesk quits, and never comes back after a restart. It isn't gated by Trusted workspace, since it runs only what the user types.
+_Avoid_: shell session, console, session
+
+**Terminal panel**:
+The bottom panel that holds the workspace's Terminals, one tab each.
+Hiding it leaves its Terminals running.
+_Avoid_: terminal drawer, console

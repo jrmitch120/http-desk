@@ -18,3 +18,13 @@ Every app command (Save, Send, Close Tab, New Request…) is run from the page's
 
 - The Linux menu shows no shortcut hints for app commands. The in-app hints and tooltips still show them.
 - A shortcut handled by the page must call `preventDefault()`, or on macOS the menu item runs it a second time.
+
+## Amendment: a focused Terminal takes the keyboard
+
+A Terminal (ADR-0012) runs full-screen programs such as Claude Code, which need Ctrl+C, Esc, Shift+Tab, Ctrl+R and the arrows, so while a Terminal has focus the page hands it almost every key instead of the command registry:
+
+- **macOS:** ⌘ combinations still go to the registry, and every Ctrl key reaches the shell. ⌘C, ⌘V and ⌘A act on the Terminal, and ⌘K clears it.
+- **Windows and Linux:** Ctrl+Shift combinations still go to the registry. Copy and paste are Ctrl+Shift+C/V. Plain Ctrl keys reach the shell, so app shortcuts such as Ctrl+T, Ctrl+W, Ctrl+S and Ctrl+P don't work while a Terminal is focused.
+- **Every OS:** Ctrl+` (show, focus or hide the Terminal panel) and Ctrl+Shift+` (new Terminal) always reach the registry. Esc always reaches the shell.
+
+Keys the Terminal takes are still `preventDefault()`ed by the page, so on macOS the menu doesn't also run them.
