@@ -110,6 +110,11 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
 - [ ] With `sleep 600` running in the Terminal: opening another workspace, reloading the
       page (dev builds) and quitting each leave no `sleep` and no shell behind (`ps`, Task
       Manager). After a restart, no shell starts until the panel is shown.
+- [ ] macOS and Linux, with `sleep 600` running in a Terminal: File → Open Recent, the
+      window's close button and (macOS) ⌘Q and Dock → Quit each ask first, naming
+      `sleep`; Cancel keeps the workspace, the app and the `sleep`. With an unsaved file
+      too there is one question, not two. At the shell's prompt, and on Windows, nothing
+      is asked.
 - [ ] With a Terminal focused, the keys are the shell's: Ctrl+C interrupts `sleep 600`,
       Ctrl+R searches history, Ctrl+W erases a word, Esc and Shift+Tab reach `claude` or
       `vim`, and none of them closes a tab or runs anything in HttpDesk. On Windows and
