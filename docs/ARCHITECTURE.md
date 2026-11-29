@@ -68,7 +68,8 @@ src-tauri/              thin Tauri shell: commands, app state
   terminals.rs          Terminals (ADR-0012): each a shell in a PTY (`portable-pty`), its output batched to its own `ipc::Channel`; start, write, resize, close (kill and reap), close all
 src/                    Svelte 5 frontend
   lib/terminals.svelte.ts  the workspace's Terminals as the page has them: each one's xterm.js emulator and its DOM, kept outside the Terminal panel so hiding it ends nothing
-  components/TerminalPanel.svelte  the Terminal panel: shows the active Terminal; showing it with none starts one
+  lib/terminalKeys.ts      which keys a focused Terminal takes and which stay the app's, per OS (ADR-0005's amendment)
+  components/TerminalPanel.svelte  the Terminal panel: shows the active Terminal; showing it with none starts one; the Terminal's context menu
   lib/history.svelte.ts History as the page sees it: each History view (`HistoryViewId`: a tab's, the sidebar's) and the entry it opened, what Compare compares an entry with (`compareTarget`), comparisons, a restored tab's last response, deleting and clearing (Restore request is `app.restoreRequest`)
   components/HistoryView.svelte, HistoryList.svelte  a History view, shared by both: filters (status class, text), pages, opening an entry, the row menu (Open, Compare, Delete), Compare selected, and (the sidebar's only) Clear workspace history; and its rows
   components/RequestHistory.svelte  the request's History view in the response pane
@@ -1173,9 +1174,33 @@ Decisions made during implementation, beyond the plan above:
   with none left the panel hides. Opening another workspace disposes them
   (`Terminals.reset`) and hides the panel. xterm.js builds its own helper
   `<textarea>`, inside the dependency: the text-fields guardrail scans the app's
-  source, and nothing in it creates one. Until the Terminal's key rules (ADR-0005's
-  amendment, #255), a key that is an app shortcut stays the app's while a Terminal
-  has focus (the panel's `appKeys`), and everything else goes to the shell.
+  source, and nothing in it creates one.
+  *Keys* (ADR-0005's amendment): a focused Terminal takes the keyboard.
+  `terminalKeyRoute(key, os)` (`src/lib/terminalKeys.ts`, pure) says where a key
+  pressed in one goes: Esc to the Terminal; Ctrl+` and Ctrl+Shift+` to the app; on
+  macOS ⌘ combinations to the app and the rest, every Ctrl key included, to the
+  Terminal; on Windows and Linux Ctrl+Shift combinations to the app and the rest,
+  plain Ctrl keys included, to the Terminal. Two callers ask it. The emulator's
+  custom key handler returns false for an app key, so xterm.js leaves it alone and
+  it bubbles. The window's key handler (`App.svelte` `onKey`) calls
+  `app.terminals.handleKey(e)` first, which finds the Terminal the key was pressed
+  in (`terminalAt`): a Terminal key stops there, with its default prevented even
+  when the emulator made nothing of it (Ctrl+, on Windows), so no app command and
+  no macOS menu item runs; only a key that types keeps its default, since the
+  character arrives in the events after its keydown. Of the app's keys, the
+  Terminal's own come first (`terminalEditKey`): ⌘C, ⌘V and ⌘A on macOS,
+  Ctrl+Shift+C and Ctrl+Shift+V elsewhere copy the selection, paste (xterm's
+  `paste`, bracketed when the program asked) and select all, through the clipboard
+  plugin. The rest go to the command registry as anywhere. **Clear Terminal**
+  (View menu) has ⌘K on macOS only, and only from inside a Terminal (`keysWhen` on
+  its command): from anywhere else ⌘K is still Search Requests' alias. The menu
+  shows a command's shortcut only on the OSes in its `keysOn`.
+  *Context menu*: a right-click on the Terminal (`TerminalPanel.svelte`) opens the
+  app's Menu with Copy, Paste, Select all, Clear and Hide panel, not the edit menu
+  the emulator's textarea would get as a text field. Shift+F10 and the Menu key
+  are the shell's, like every other key. On Linux, where the Edit menu's items are
+  app commands, they act on a focused Terminal too (`Terminal.editActions`: Copy,
+  Paste, Select All).
   The dev mock has a fake Terminal that echoes what is written to it
   (`__mock.terminals`, `terminalOutput`, `terminalExit`, `terminalFlood`;
   `?terminal=fail` fails every start).

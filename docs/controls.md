@@ -206,6 +206,9 @@ the app's Menu instead:
   (a set matrix cell's padding). Every item has an icon, contextual ones too
   (`e2e/edit-menu.spec.ts` checks).
 - Anything else gets no menu at all.
+- A Terminal is not a text field, though the emulator's input is a `<textarea>`:
+  `TerminalPanel.svelte` shows its own context menu (Copy, Paste, Select all, Clear,
+  Hide panel; `e2e/terminal-keys.spec.ts`).
 - Shift+F10 and the Menu key open it at the caret (`openFromKeyboard`); a handler
   can tell with `fromKeyboard(e)`.
 - Paste reads the clipboard through Tauri's clipboard plugin (`src/lib/clipboard.ts`;

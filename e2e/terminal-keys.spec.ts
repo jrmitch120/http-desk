@@ -248,3 +248,91 @@ for (const platform of ["windows", "linux"]) {
     expect(await clipboard(page)).toBe("ls -la");
   });
 }
+
+/** Right-clicks in the Terminal. */
+const rightClick = (page: Page) => panel(page).locator(".xterm-screen").click({ button: "right", position: { x: 120, y: 30 } });
+
+const MENU = ["Copy", "Paste", "Select all", "Clear", "Hide panel"];
+const contextMenuPrevented = (page: Page) => page.evaluate(() => (window as unknown as { __lastContextMenu: MouseEvent | null }).__lastContextMenu?.defaultPrevented ?? null);
+
+test("a right-click on a Terminal opens the app's own menu, never the webview's or a text field's edit menu", async ({ page }) => {
+  await openWithTerminal(page, "mac");
+  await echoHello(page);
+
+  await rightClick(page);
+
+  await expect(menuItems(page)).toHaveText(MENU);
+  // Every item draws an icon.
+  await expect(menuItems(page).filter({ has: page.locator(".ico svg path:not([d=''])") })).toHaveText(MENU);
+  expect(await contextMenuPrevented(page)).toBe(true);
+  // Nothing is selected yet.
+  await expect(item(page, "Copy")).toBeDisabled();
+  await expect(item(page, "Paste")).toBeEnabled();
+
+  await page.keyboard.press("Escape");
+
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(input(page)).toBeFocused();
+  // Esc closed the menu; it wasn't the shell's.
+  expect(await written(page)).toBe("echo hello\r");
+});
+
+test("the Terminal's menu selects all, copies, pastes and clears, and leaves focus in the Terminal", async ({ page }) => {
+  await openWithTerminal(page, "mac");
+  await echoHello(page);
+  // From elsewhere: the menu's actions are the Terminal's all the same.
+  await urlBar(page).click();
+
+  await rightClick(page);
+  await item(page, "Select all").click();
+  await rightClick(page);
+  await item(page, "Copy").click();
+
+  await expect.poll(() => clipboard(page)).toMatch(/^\$ echo hello\n\$\s*$/);
+  await expect(input(page)).toBeFocused();
+
+  await setClipboard(page, "ls -la");
+  await rightClick(page);
+  await item(page, "Paste").click();
+
+  await expect.poll(() => written(page)).toBe("echo hello\rls -la");
+  await expect(input(page)).toBeFocused();
+
+  await rightClick(page);
+  await item(page, "Clear").click();
+
+  await expect(screen(page)).not.toContainText("echo hello");
+  await expect(screen(page)).toContainText("$ ls -la");
+  await expect(input(page)).toBeFocused();
+});
+
+test("the Terminal's menu hides the panel, with the Terminal still running and focus back in the requests", async ({ page }) => {
+  await openWithTerminal(page, "mac");
+
+  await rightClick(page);
+  await item(page, "Hide panel").click();
+
+  await expect(panel(page)).toBeHidden();
+  await expect(activeTab(page)).toBeFocused();
+  expect(await terminals(page)).toHaveLength(1);
+});
+
+test("on Linux, the Edit menu acts on the focused Terminal: Copy, Paste and Select All, with no Undo, Redo or Cut", async ({ page }) => {
+  await openWithTerminal(page, "linux");
+  await echoHello(page);
+
+  await expect.poll(() => menuItem(page, "select-all")).toMatchObject({ enabled: true });
+  for (const id of ["undo", "redo", "cut", "copy"]) expect(await menuItem(page, id), id).toMatchObject({ enabled: false });
+  expect(await menuItem(page, "paste")).toMatchObject({ enabled: true });
+
+  await menuClick(page, "select-all");
+  await expect.poll(() => menuItem(page, "copy")).toMatchObject({ enabled: true });
+  await menuClick(page, "copy");
+
+  await expect.poll(() => clipboard(page)).toMatch(/^\$ echo hello\n\$\s*$/);
+
+  await setClipboard(page, "ls -la");
+  await menuClick(page, "paste");
+
+  await expect.poll(() => written(page)).toBe("echo hello\rls -la");
+});

@@ -9,6 +9,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api, errorMessage, type TerminalOutput } from "./api";
 import { readClipboard, writeClipboard } from "./clipboard";
+import type { EditActions } from "./editMenu";
 import { currentOS } from "./platform";
 import { terminalEditKey, terminalKeyRoute } from "./terminalKeys";
 import { textFieldAttrs } from "./textField";
@@ -82,6 +83,8 @@ export class Terminal {
   private unsent = "";
   private writing = false;
   private resizes: ResizeObserver | null = null;
+  /** Whether any of the Terminal's text is selected. */
+  hasSelection = $state(false);
 
   constructor(
     readonly cwd: string,
@@ -102,6 +105,7 @@ export class Terminal {
     this.xterm.attachCustomKeyEventHandler((e) => terminalKeyRoute(e, currentOS()) === "terminal");
     this.xterm.onData((data) => this.type(data));
     this.xterm.onResize(() => this.tellSize());
+    this.xterm.onSelectionChange(() => (this.hasSelection = this.xterm.hasSelection()));
   }
 
   /**
@@ -160,9 +164,17 @@ export class Terminal {
     return true;
   }
 
-  /** Whether any of the Terminal's text is selected. */
-  get hasSelection(): boolean {
-    return this.xterm.hasSelection();
+  /**
+   * Copy, Paste and Select All on this Terminal, as its context menu and Linux's
+   * Edit menu offer them (src/lib/editMenu.ts). Its text isn't edited in place,
+   * so there's no Undo, Redo or Cut.
+   */
+  get editActions(): EditActions {
+    return {
+      copy: { disabled: !this.hasSelection, run: () => this.copy() },
+      paste: { disabled: false, run: () => void this.paste() },
+      "select-all": { disabled: false, run: () => this.selectAll() },
+    };
   }
 
   /** Copies the selected text, if there is any. */
