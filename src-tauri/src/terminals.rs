@@ -48,6 +48,15 @@ pub enum Output {
     Exit(Option<u32>),
 }
 
+/// A Terminal that has just started.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Started {
+    pub id: u32,
+    /// The shell's name, without its folder or `.exe` (`zsh`, `pwsh`): what the
+    /// Terminal is called while nothing else runs in it.
+    pub shell: String,
+}
+
 /// Where a Terminal's output goes: the page's channel, or a test's.
 pub type Sink = Arc<dyn Fn(Output) + Send + Sync>;
 
@@ -101,9 +110,9 @@ impl Exited {
 
 impl Terminals {
     /// Starts a shell in `cwd` in a PTY of `cols` by `rows`, its output going to
-    /// `sink`, and returns the new Terminal's id. The shell is the user's login
+    /// `sink`, and returns the new Terminal's id and its shell's name. The shell is the user's login
     /// shell (`$SHELL -l`); on Windows `pwsh.exe` if it's on PATH, else `powershell.exe`.
-    pub fn start(&self, cwd: &Path, cols: u16, rows: u16, sink: Sink) -> Result<u32, String> {
+    pub fn start(&self, cwd: &Path, cols: u16, rows: u16, sink: Sink) -> Result<Started, String> {
         if !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
@@ -185,7 +194,15 @@ impl Terminals {
             send(Output::Exit(status.ok().map(|s| s.exit_code())));
             closed.store(true, Ordering::SeqCst);
         });
-        Ok(id)
+        let shell = Path::new(&program).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        Ok(Started { id, shell })
+    }
+
+    /// The program running in Terminal `id`'s foreground (`sleep`, `claude`), or
+    /// none while only its shell is. Always none on Windows, which can't tell.
+    /// Takes no lock a write holds, so it answers while a write waits on a full PTY.
+    pub fn foreground(&self, id: u32) -> Result<Option<String>, String> {
+        Ok(self.get(id)?.foreground())
     }
 
     /// Sends `data` to Terminal `id`, as typed.
@@ -290,10 +307,56 @@ impl Terminal {
     /// running, or the shell itself at its prompt.
     #[cfg(unix)]
     fn signal_foreground(&self, sig: libc::c_int) {
-        if let Some(group) = self.master.lock().unwrap().process_group_leader().filter(|g| *g > 1) {
+        if let Some(group) = self.foreground_group() {
             signal(-group, sig);
         }
     }
+
+    /// The PTY's foreground process group, which is the process id of its leader.
+    #[cfg(unix)]
+    fn foreground_group(&self) -> Option<libc::pid_t> {
+        self.master.lock().unwrap().process_group_leader().filter(|g| *g > 1)
+    }
+
+    /// The name of the program in the foreground, unless that is the shell itself
+    /// (the shell leads its own group, so the group is then its process id).
+    #[cfg(unix)]
+    fn foreground(&self) -> Option<String> {
+        let group = self.foreground_group()?;
+        if u32::try_from(group).ok() == self.pid {
+            return None;
+        }
+        program_name(group)
+    }
+
+    /// Windows has no foreground process group to ask about.
+    #[cfg(not(unix))]
+    fn foreground(&self) -> Option<String> {
+        None
+    }
+}
+
+/// The name of process `pid`'s program, if the process is there.
+#[cfg(target_os = "linux")]
+fn program_name(pid: libc::pid_t) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    Some(name.trim_end_matches('\n').to_string()).filter(|n| !n.is_empty())
+}
+
+/// The name of process `pid`'s program, if the process is there.
+#[cfg(target_os = "macos")]
+fn program_name(pid: libc::pid_t) -> Option<String> {
+    let mut name = [0u8; 256];
+    // SAFETY: proc_name writes at most the given size into the buffer, which is that long.
+    let len = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+    let len = usize::try_from(len).ok().filter(|l| *l > 0)?;
+    Some(String::from_utf8_lossy(&name[..len.min(name.len())]).into_owned())
+}
+
+/// No way to ask on this OS.
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn program_name(_pid: libc::pid_t) -> Option<String> {
+    None
 }
 
 /// `kill(2)`: `to` is a process id, or a negated process group id.
@@ -346,7 +409,7 @@ fn command(program: &str, args: &[String], cwd: &Path) -> CommandBuilder {
 
 // ------------------------------------------------------------------ commands
 
-/// Starts a Terminal in `cwd` and returns its id. Its output arrives on
+/// Starts a Terminal in `cwd` and returns its id and its shell's name. Its output arrives on
 /// `on_output`: raw bytes (an `ArrayBuffer`) as the shell writes, then
 /// `{ "exit": code | null }` if the shell exits by itself.
 #[tauri::command]
@@ -356,7 +419,7 @@ pub async fn terminal_start<R: tauri::Runtime>(
     cols: u16,
     rows: u16,
     on_output: Channel<InvokeResponseBody>,
-) -> CmdResult<u32> {
+) -> CmdResult<Started> {
     let sink: Sink = Arc::new(move |output| {
         let _ = on_output.send(match output {
             Output::Data(bytes) => InvokeResponseBody::Raw(bytes),
@@ -385,4 +448,11 @@ pub async fn terminal_close<R: tauri::Runtime>(app: AppHandle<R>, id: u32) -> Cm
         Ok(())
     })
     .await
+}
+
+/// The program running in Terminal `id`'s foreground, or null while only its shell is
+/// (always null on Windows).
+#[tauri::command]
+pub async fn terminal_foreground<R: tauri::Runtime>(app: AppHandle<R>, id: u32) -> CmdResult<Option<String>> {
+    off_main(app, move |state| state.terminals.foreground(id)).await
 }
