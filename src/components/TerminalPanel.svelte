@@ -7,7 +7,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
-  import { commandForKey } from "../lib/commands";
 
   let body: HTMLElement | undefined = $state();
 
@@ -16,8 +15,7 @@
   $effect(() => {
     const terminal = app.terminals.active;
     if (!terminal || !body) return;
-    // Until the Terminal's own key rules (ADR-0005's amendment): an app shortcut stays the app's.
-    terminal.attach(body, (e) => !!commandForKey(e));
+    terminal.attach(body);
     return () => terminal.detach();
   });
 </script>
