@@ -383,3 +383,25 @@ test("the Terminal tabs show only with the Terminal panel", async ({ page }) => 
   await expect(page.getByRole("tablist", { name: "Terminals" })).toBeHidden();
   await expect(page.getByRole("button", { name: /^New Terminal/ })).toBeHidden();
 });
+
+test("the Terminal's own menu starts another Terminal and closes the one showing", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  const rightClick = () => panel(page).locator(".xterm-screen").click({ button: "right", position: { x: 120, y: 30 } });
+
+  await rightClick();
+  await page.getByRole("menuitem", { name: "New Terminal" }).click();
+
+  await expect(tabs(page)).toHaveCount(2);
+  await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(input(page)).toBeFocused();
+  await expect.poll(() => running(page)).toEqual([1, 2]);
+
+  await rightClick();
+  await page.getByRole("menuitem", { name: "Close Terminal" }).click();
+
+  await expect(tabs(page)).toHaveCount(1);
+  await expect.poll(() => running(page)).toEqual([1]);
+  await expect(screen(page)).toContainText("terminal 1");
+  await expect(input(page)).toBeFocused();
+});

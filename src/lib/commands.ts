@@ -50,6 +50,7 @@ export type CommandId =
   | "close-terminal"
   | "next-terminal"
   | "previous-terminal"
+  | "clear-terminal"
   | "clear-session"
   | "zoom-in"
   | "zoom-out"
@@ -83,6 +84,12 @@ export interface Command {
   aliases?: Shortcut[];
   /** The OSes where the page takes the command's keys; every OS if not given. */
   keysOn?: OS[];
+  /**
+   * When the command's keys are its own: while this holds. Otherwise they are
+   * another command's, or nobody's (⌘K clears a focused Terminal, and searches
+   * from anywhere else). Always, if not given.
+   */
+  keysWhen?(): boolean;
   /** Whether the command applies now. A disabled command's keys are still swallowed. */
   enabled(): boolean;
   /** Runs even while a modal or dialog is open, like the window's close button (Quit). */
@@ -376,6 +383,18 @@ const COMMANDS: Command[] = [
   },
   { id: "next-terminal", label: "Next Terminal", enabled: withTerminals, run: () => app.stepTerminal(1) },
   { id: "previous-terminal", label: "Previous Terminal", enabled: withTerminals, run: () => app.stepTerminal(-1) },
+  {
+    // ⌘K as in Terminal.app, on macOS only (elsewhere Ctrl+K is the shell's) and only
+    // from inside a Terminal: anywhere else ⌘K searches. Listed before Search Requests,
+    // which the key would otherwise find first.
+    id: "clear-terminal",
+    label: "Clear Terminal",
+    shortcut: { mod: true, key: "k" },
+    keysOn: ["mac"],
+    keysWhen: () => app.terminals.focused,
+    enabled: () => app.terminals.active !== null,
+    run: () => app.terminals.active?.clear(),
+  },
   { id: "clear-session", label: "Clear Session…", enabled: inWorkspace, run: () => void app.clearSession() },
   zoomStep("zoom-in", "Zoom In", zoomIn, {
     shortcut: { mod: true, key: "=" },
@@ -494,7 +513,7 @@ export function shortcutHint(id: CommandId): string {
 export function commandForKey(e: KeyPress): Command | undefined {
   const os = currentOS();
   return COMMANDS.find(
-    (c) => (!c.keysOn || c.keysOn.includes(os)) && [c.shortcut, ...(c.aliases ?? [])].some((s) => s && matchesShortcut(e, s, os)),
+    (c) => (!c.keysOn || c.keysOn.includes(os)) && (!c.keysWhen || c.keysWhen()) && [c.shortcut, ...(c.aliases ?? [])].some((s) => s && matchesShortcut(e, s, os)),
   );
 }
 

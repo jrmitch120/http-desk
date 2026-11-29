@@ -94,6 +94,7 @@ export function menuLayout(os: OS): TopMenu[] {
     cmd("close-terminal"),
     cmd("next-terminal"),
     cmd("previous-terminal"),
+    cmd("clear-terminal"),
     SEP,
     cmd("zoom-in"),
     cmd("zoom-out"),
@@ -194,7 +195,8 @@ export function nativeMenu(layout: TopMenu[], opts: { os: OS; recents: string[];
     switch (e.kind) {
       case "command": {
         const c = command(e.id);
-        return [item(e.id, e.label ?? c.label, e.shortcut ?? c.shortcut)];
+        // A command's own shortcut shows only where its keys are the page's (Clear Terminal's ⌘K: macOS).
+        return [item(e.id, e.label ?? c.label, e.shortcut ?? (!c.keysOn || c.keysOn.includes(os) ? c.shortcut : undefined))];
       }
       case "separator":
         return [e];

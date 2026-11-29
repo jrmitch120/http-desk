@@ -110,6 +110,19 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
 - [ ] With `sleep 600` running in the Terminal: opening another workspace, reloading the
       page (dev builds) and quitting each leave no `sleep` and no shell behind (`ps`, Task
       Manager). After a restart, no shell starts until the panel is shown.
+- [ ] With a Terminal focused, the keys are the shell's: Ctrl+C interrupts `sleep 600`,
+      Ctrl+R searches history, Ctrl+W erases a word, Esc and Shift+Tab reach `claude` or
+      `vim`, and none of them closes a tab or runs anything in HttpDesk. On Windows and
+      Linux, Ctrl+T, Ctrl+S and Ctrl+P do nothing in HttpDesk either.
+- [ ] With a Terminal focused, the app's keys still work, once each: on macOS ⌘S, ⌘T, ⌘W
+      and ⌘,; on Windows and Linux Ctrl+Shift+S and Ctrl+Shift+E.
+- [ ] macOS: ⌘A selects everything in the Terminal, ⌘C copies the selection, ⌘V pastes
+      (once, not twice), ⌘K clears it; with focus outside a Terminal ⌘K searches. Edit →
+      Copy and Paste work on the Terminal too. Windows and Linux: Ctrl+Shift+C and
+      Ctrl+Shift+V copy and paste, and on Linux so do Edit → Copy, Paste and Select All.
+- [ ] A right-click on a Terminal opens HttpDesk's menu (Copy, Paste, Select all, Clear,
+      Hide panel), never the webview's, and each item works. Typing accented characters
+      (dead keys, AltGr on Windows and Linux, an IME) still works in a Terminal.
 
 ## Request editor
 

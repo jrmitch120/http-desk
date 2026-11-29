@@ -48,6 +48,12 @@ describe("commandForKey", () => {
     expect(on("mac", tilde({ ctrlKey: true, altKey: true }))).toBeUndefined();
   });
 
+  it("leaves ⌘K to Search Requests while no Terminal has focus (Clear Terminal's key is its own only in a Terminal)", () => {
+    expect(on("mac", press("k", { metaKey: true }))).toBe("search");
+    expect(on("windows", press("k", { ctrlKey: true }))).toBe("search");
+    expect(on("linux", press("k", { ctrlKey: true }))).toBe("search");
+  });
+
   it("leaves the other OS's modifier alone: Ctrl+S on macOS, the Windows key elsewhere", () => {
     expect(on("mac", press("s", { ctrlKey: true }))).toBeUndefined();
     expect(on("mac", press("t", { ctrlKey: true }))).toBeUndefined();
