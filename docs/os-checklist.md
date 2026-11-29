@@ -104,7 +104,15 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
 - [ ] A full-screen program (`vim`, `htop`, `less`, `claude`) draws correctly, in colour,
       and redraws when the panel or the window is resized; `stty size` matches what you see.
 - [ ] `printf 'é ✓ 😀 ┌─┐\n'` shows each character, and `yes | head -n 200000` scrolls by
-      with the window still responsive.
+      with the window still responsive. `yes` alone, left running for a minute, keeps
+      the window responsive and the app's memory level, and Ctrl+C stops it at once.
+- [ ] The mouse works in a full-screen program (`vim` with `:set mouse=a`, `htop`), also
+      right of column 95, where a click is reported in bytes that aren't text.
+- [ ] A tab is named after what was typed: `npm run dev` (or any CLI that is a script
+      run by `node` or `python`) is `npm`, not `node`; `cat file | less` is `less` and
+      is asked about before quitting; `vim script.sh` is `vim`. (macOS reads another
+      process's arguments with `KERN_PROCARGS2` and its group with `proc_listpgrppids`:
+      nothing but the app itself on macOS exercises those.)
 - [ ] Hiding the panel, or switching to Session, Runner or Problems, then showing it
       again shows the same shell with its scrollback.
 - [ ] With `sleep 600` running in the Terminal: opening another workspace, reloading the
@@ -126,7 +134,7 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
       Copy and Paste work on the Terminal too. Windows and Linux: Ctrl+Shift+C and
       Ctrl+Shift+V copy and paste, and on Linux so do Edit → Copy, Paste and Select All.
 - [ ] A right-click on a Terminal opens HttpDesk's menu (Copy, Paste, Select all, Clear,
-      Hide panel), never the webview's, and each item works. Typing accented characters
+      New Terminal, Close Terminal, Hide panel), never the webview's, and each item works. Typing accented characters
       (dead keys, AltGr on Windows and Linux, an IME) still works in a Terminal.
 - [ ] Explorer: Open in Terminal on a folder starts a Terminal whose `pwd` is that
       folder, and on a file one in the file's folder; the Terminal panel shows with

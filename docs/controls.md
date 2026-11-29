@@ -566,8 +566,8 @@ file view's outline, History, the Session panel, Problems, the Runner and Find u
 it: the Settings rail (#240), one tab per Settings category. The file tabs
 (`TabBar.svelte`) are a horizontal strip and keep their own keys (they wrap, and Enter
 switches), as do SegmentedControl's. The Terminal panel's tabs (`TerminalTabs.svelte`)
-follow the file tabs: the same keys, a close button in each tab, and a middle-click
-closes.
+follow the file tabs: the same keys (one handler for both, `tabStripKey` in
+`src/lib/tabStrip.ts`), a close button in each tab, and a middle-click closes.
 
 - Roles: a `role="tablist"` with an `aria-label` and `aria-orientation="vertical"`, the
   action on it; inside, `role="tab"` buttons styled `.list-row`, each with
