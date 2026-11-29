@@ -691,11 +691,25 @@ window.addEventListener(
 // ------------------------------------------------------------------ Terminals
 // A fake Terminal (#253): it echoes what is written to it, Enter as a new line,
 // on the output channel `terminal_start` was given, as raw bytes like the shell's.
-// `?terminal=fail` makes every start fail, as a shell that isn't there does.
-type FakeTerminal = { id: number; cwd: string; cols: number; rows: number; written: string; output: { onmessage: (message: unknown) => void } };
+// Its shell is `zsh`. A test tells it which program is in its foreground
+// (`__mock.terminalProgram`), makes its shell exit (`terminalExit`), and makes
+// starts fail, as a shell that isn't there does: every one with `?terminal=fail`,
+// or from when `__mock.terminalFails` is set.
+type FakeTerminal = {
+  id: number;
+  cwd: string;
+  cols: number;
+  rows: number;
+  written: string;
+  /** The program in its foreground; null while only the shell runs. */
+  program: string | null;
+  output: { onmessage: (message: unknown) => void };
+};
 let fakeTerminals: FakeTerminal[] = [];
 let terminalsStarted = 0;
-const terminalFails = new URLSearchParams(location.search).get("terminal") === "fail";
+let terminalFails = new URLSearchParams(location.search).get("terminal") === "fail";
+/** The id each `terminal_foreground` asked about, in order. */
+const terminalForegroundAsked: number[] = [];
 const fakeTerminal = (id: number) => fakeTerminals.find((t) => t.id === id);
 /** Sends `bytes` on the Terminal's channel, as one message. */
 function terminalOutput(id: number, bytes: number[] | Uint8Array) {
@@ -705,7 +719,23 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
 (window as unknown as { __mock: unknown }).__mock = {
   /** The fake Terminals running now, with everything written to each. */
   get terminals() {
-    return fakeTerminals.map(({ id, cwd, cols, rows, written }) => ({ id, cwd, cols, rows, written }));
+    return fakeTerminals.map(({ id, cwd, cols, rows, written, program }) => ({ id, cwd, cols, rows, written, program }));
+  },
+  /** Whether a Terminal started from now on fails to start. */
+  get terminalFails() {
+    return terminalFails;
+  },
+  set terminalFails(fails: boolean) {
+    terminalFails = fails;
+  },
+  /** Terminal `id` has `program` running in its foreground; null: only its shell again. */
+  terminalProgram(id: number, program: string | null) {
+    const terminal = fakeTerminal(id);
+    if (terminal) terminal.program = program;
+  },
+  /** The id of the Terminal each foreground query asked about, in order. */
+  get terminalForegroundAsked() {
+    return [...terminalForegroundAsked];
   },
   /** How many Terminals were ever started. */
   get terminalsStarted() {
@@ -1759,10 +1789,17 @@ mockIPC(
         return true;
       case "terminal_start": {
         if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
-        const terminal: FakeTerminal = { id: ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, written: "", output: args.onOutput };
+        const terminal: FakeTerminal = { id: ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, written: "", program: null, output: args.onOutput };
         fakeTerminals.push(terminal);
         queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode("$ ")));
-        return terminal.id;
+        return { id: terminal.id, shell: "zsh" };
+      }
+      case "terminal_foreground": {
+        const terminal = fakeTerminal(args.id);
+        if (!terminal) throw "The Terminal is no longer running";
+        terminalForegroundAsked.push(terminal.id);
+        // Windows can't tell.
+        return currentOS() === "windows" ? null : terminal.program;
       }
       case "terminal_write": {
         const terminal = fakeTerminal(args.id);

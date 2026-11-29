@@ -46,6 +46,10 @@ export type CommandId =
   | "toggle-runner"
   | "toggle-problems"
   | "toggle-terminal"
+  | "new-terminal"
+  | "close-terminal"
+  | "next-terminal"
+  | "previous-terminal"
   | "clear-session"
   | "zoom-in"
   | "zoom-out"
@@ -97,6 +101,9 @@ const withRequest = () => {
   return !!tab && !app.isOrphaned(tab) && !!app.requestFor(tab);
 };
 const withSettings = () => app.settings !== null;
+const withTerminal = () => app.terminals.active !== null;
+/** There's another Terminal to go to. */
+const withTerminals = () => app.terminals.list.length > 1;
 /** Focus is in the panel area (PanelArea.svelte): a panel's command hides it from there. */
 const focusInPanel = () => !!globalThis.document?.activeElement?.closest("[data-panel-area]");
 
@@ -353,6 +360,22 @@ const COMMANDS: Command[] = [
     enabled: inWorkspace,
     run: () => app.toggleTerminalPanel(),
   },
+  {
+    // As in VS Code, and Ctrl itself on macOS like the panel's own key.
+    id: "new-terminal",
+    label: "New Terminal",
+    shortcut: { ctrl: true, shift: true, key: "`" },
+    enabled: inWorkspace,
+    run: () => app.newTerminal(),
+  },
+  {
+    id: "close-terminal",
+    label: "Close Terminal",
+    enabled: withTerminal,
+    run: () => app.terminals.active && app.terminals.close(app.terminals.active),
+  },
+  { id: "next-terminal", label: "Next Terminal", enabled: withTerminals, run: () => app.stepTerminal(1) },
+  { id: "previous-terminal", label: "Previous Terminal", enabled: withTerminals, run: () => app.stepTerminal(-1) },
   { id: "clear-session", label: "Clear Session…", enabled: inWorkspace, run: () => void app.clearSession() },
   zoomStep("zoom-in", "Zoom In", zoomIn, {
     shortcut: { mod: true, key: "=" },

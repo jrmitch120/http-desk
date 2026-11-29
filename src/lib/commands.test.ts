@@ -38,6 +38,16 @@ describe("commandForKey", () => {
     expect(on("mac", backquote({ metaKey: true }))).toBeUndefined();
   });
 
+  it("starts a new Terminal with Ctrl+Shift+` on every OS, whatever character Shift makes of the key", () => {
+    // A US keyboard reports "~" with Shift held; the key is still the backquote key.
+    const tilde = (mods: Partial<KeyPress>) => press("~", { code: "Backquote", shiftKey: true, ...mods });
+    expect(on("mac", tilde({ ctrlKey: true }))).toBe("new-terminal");
+    expect(on("windows", tilde({ ctrlKey: true }))).toBe("new-terminal");
+    expect(on("linux", tilde({ ctrlKey: true }))).toBe("new-terminal");
+    expect(on("mac", tilde({ metaKey: true }))).toBeUndefined();
+    expect(on("mac", tilde({ ctrlKey: true, altKey: true }))).toBeUndefined();
+  });
+
   it("leaves the other OS's modifier alone: Ctrl+S on macOS, the Windows key elsewhere", () => {
     expect(on("mac", press("s", { ctrlKey: true }))).toBeUndefined();
     expect(on("mac", press("t", { ctrlKey: true }))).toBeUndefined();

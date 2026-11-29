@@ -81,14 +81,17 @@ export type BodyFetchView = "raw" | "pretty" | "bytes" | "compare";
 
 export const api = {
   openWorkspace: (path: string) => invoke<WorkspaceInfo>("open_workspace", { path }),
-  /** Starts a shell in `cwd`, `cols` by `rows`, and resolves with the Terminal's id. Its output arrives on `onOutput`. */
+  /** Starts a shell in `cwd`, `cols` by `rows`, and resolves with the Terminal's id and its
+   *  shell's name (`zsh`). Its output arrives on `onOutput`. */
   terminalStart: (cwd: string, cols: number, rows: number, onOutput: Channel<TerminalOutput>) =>
-    invoke<number>("terminal_start", { cwd, cols, rows, onOutput }),
+    invoke<{ id: number; shell: string }>("terminal_start", { cwd, cols, rows, onOutput }),
   /** Sends `data` to Terminal `id`, as typed. */
   terminalWrite: (id: number, data: string) => invoke<void>("terminal_write", { id, data }),
   terminalResize: (id: number, cols: number, rows: number) => invoke<void>("terminal_resize", { id, cols, rows }),
   /** Ends Terminal `id`: its shell is killed. */
   terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
+  /** The program running in Terminal `id`'s foreground (`claude`), or null while only its shell is. Always null on Windows. */
+  terminalForeground: (id: number) => invoke<string | null>("terminal_foreground", { id }),
   getTree: () => invoke<TreeNode>("get_tree"),
   searchRequests: (query: string) => invoke<SearchHit[]>("search_requests", { query }),
   /** Find usages of `{{name}}`; `open` documents are searched as given (unsaved edits included). */

@@ -31,7 +31,7 @@ import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.sve
 import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
-import { Terminals } from "./terminals.svelte";
+import { Terminals, type Terminal } from "./terminals.svelte";
 import type { FileFact } from "./fileFacts";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
@@ -1677,6 +1677,28 @@ class AppStore {
     }
     this.panel = "terminal";
     this.panelFocusWanted = true;
+  }
+
+  /**
+   * New Terminal (Ctrl+Shift+`): starts another Terminal in `cwd` (the workspace
+   * folder if not given), shows it in the Terminal panel and puts focus in it.
+   */
+  newTerminal(cwd?: string) {
+    if (this.terminals.add(cwd)) this.showTerminal();
+  }
+
+  /** Shows `terminal` (the active one if not given) in the Terminal panel and puts focus in it. */
+  showTerminal(terminal: Terminal | null = this.terminals.active) {
+    if (!terminal) return;
+    this.terminals.active = terminal;
+    this.panel = "terminal";
+    this.panelFocusWanted = true;
+  }
+
+  /** Next Terminal (1) and Previous Terminal (-1): shows that one, going round at the ends, and puts focus in it. */
+  stepTerminal(by: 1 | -1) {
+    this.terminals.step(by);
+    this.showTerminal();
   }
 
   /** Hides `panel` if it's the one showing, wherever focus is (the topbar's pressed Problems button). */
