@@ -1250,6 +1250,10 @@ Decisions made during implementation, beyond the plan above:
   while the panel is hidden, are asked every 2 s by the bottom bar's Terminal
   item (#258), which is there exactly while the workspace has a Terminal: with
   none, nothing is asked. So every tab's label follows, the ones not showing too.
+  *Open in Terminal* (#259): the Explorer's context menu on a folder and on a file
+  (`TreeItem.svelte`, after the item that shows it in the file manager) calls
+  `app.newTerminal` with the folder, or the file's folder: a new Terminal there, in
+  the Terminal panel, focused. Request rows don't have it.
   The dev mock has a fake Terminal that echoes what is written to it and runs `zsh`
   (`__mock.terminals`, `terminalOutput`, `terminalExit`, `terminalFlood`,
   `terminalProgram(id, name | null)` for its foreground program, never reported

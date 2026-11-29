@@ -3,7 +3,7 @@
   import { app } from "../lib/store.svelte";
   import { menu, type MenuItem } from "../lib/menu.svelte";
   import { currentOS, plainEnter } from "../lib/platform";
-  import { basename, displayName, joinPath } from "../lib/http";
+  import { basename, dirname, displayName, joinPath } from "../lib/http";
   import type { TreeNode } from "../lib/types";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
@@ -31,6 +31,9 @@
 
   const reveal = () => revealItemInDir(node.path).catch((e) => app.toast("error", String(e)));
 
+  /** Open in Terminal: a new Terminal in this folder, or in this file's folder. */
+  const openInTerminal = () => app.newTerminal(isDir ? node.path : dirname(node.path));
+
   function contextMenu(e: MouseEvent) {
     if (isDir) {
       menu.show(e, [
@@ -40,6 +43,7 @@
         { separator: true },
         { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
         { label: wording().reveal, icon: "reveal", action: reveal },
+        { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
         { separator: true },
         { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
       ]);
@@ -52,6 +56,7 @@
         { separator: true },
         { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
         { label: wording().reveal, icon: "reveal", action: reveal },
+        { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
         { separator: true },
         { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
       ]);
