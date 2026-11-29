@@ -1168,7 +1168,13 @@ Decisions made during implementation, beyond the plan above:
   between two messages shows whole. What is typed is sent one write at a time, in
   order, joining what was typed meanwhile. The colours are the `--term-*` variables
   (`src/app.css`, both themes: background, text, cursor, selection and the 16 ANSI
-  colours), read when a Terminal is created. A shell that can't start leaves the
+  colours), read when a Terminal is created and again whenever the effective theme
+  changes: `applyTheme` calls `Terminals.recolor` once `html[data-theme]` holds the
+  new theme (a chosen theme, or the OS appearance under System), and every Terminal
+  repaints, hidden ones too. App zoom is the webview's zoom, so it scales the
+  Terminal's text with the editors' and nothing multiplies the font size; the
+  panel then holds fewer or more cells, which the `ResizeObserver` refits (a hidden
+  Terminal is refitted when attached) and the shell is told. A shell that can't start leaves the
   Terminal open with the reason in red; a shell that exits closes its Terminal, and
   with none left the panel hides. Opening another workspace disposes them
   (`Terminals.reset`) and hides the panel. xterm.js builds its own helper
@@ -1178,7 +1184,9 @@ Decisions made during implementation, beyond the plan above:
   has focus (the panel's `appKeys`), and everything else goes to the shell.
   The dev mock has a fake Terminal that echoes what is written to it
   (`__mock.terminals`, `terminalOutput`, `terminalExit`, `terminalFlood`;
-  `?terminal=fail` fails every start).
+  `?terminal=fail` fails every start). `?zoom=page` has the mock zoom the page (CSS
+  `zoom` on the root) when the app sets the webview zoom, which otherwise it only
+  records.
 * **Extract to variable** writes no new syntax. A File variable is a standard
   `@name = value` line at the top of the file (or a new value for the same-named File
   variable the request uses), an in-memory edit like any other, so it shows as unsaved

@@ -626,6 +626,11 @@ let windowCloseRequests = 0;
 let windowClosed = false;
 /** The webview zoom the app last set (the shell's starts at the saved one, as theme.rs applies it). */
 let webviewZoom: number | null = null;
+/**
+ * `?zoom=page`: setting the webview zoom also zooms the page (CSS `zoom` on the root), as the
+ * webview does: everything is drawn larger, in a window that holds less.
+ */
+const zoomsPage = new URLSearchParams(location.search).get("zoom") === "page";
 /** The `.http` files `save_http_file` wrote, in order. */
 const savedPaths: string[] = [];
 /** The URLs the opener opened, in order. */
@@ -1736,6 +1741,7 @@ mockIPC(
         return null;
       case "plugin:webview|set_webview_zoom":
         webviewZoom = args.value;
+        if (zoomsPage) document.documentElement.style.zoom = String(args.value);
         return null;
       case "get_settings":
         if (settingsDelay) await delay(settingsDelay);
