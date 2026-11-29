@@ -123,6 +123,9 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
 - [ ] A right-click on a Terminal opens HttpDesk's menu (Copy, Paste, Select all, Clear,
       Hide panel), never the webview's, and each item works. Typing accented characters
       (dead keys, AltGr on Windows and Linux, an IME) still works in a Terminal.
+- [ ] Explorer: Open in Terminal on a folder starts a Terminal whose `pwd` is that
+      folder, and on a file one in the file's folder; the Terminal panel shows with
+      focus in the new Terminal.
 
 ## Request editor
 

@@ -1229,6 +1229,10 @@ Decisions made during implementation, beyond the plan above:
   panel while it is mounted (`Terminal.refreshProgram`, which anything else that
   needs the answer now can call for any Terminal); the other tabs keep what they
   last said.
+  *Open in Terminal* (#259): the Explorer's context menu on a folder and on a file
+  (`TreeItem.svelte`, after the item that shows it in the file manager) calls
+  `app.newTerminal` with the folder, or the file's folder: a new Terminal there, in
+  the Terminal panel, focused. Request rows don't have it.
   The dev mock has a fake Terminal that echoes what is written to it and runs `zsh`
   (`__mock.terminals`, `terminalOutput`, `terminalExit`, `terminalFlood`,
   `terminalProgram(id, name | null)` for its foreground program, never reported
