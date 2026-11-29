@@ -1181,7 +1181,15 @@ Decisions made during implementation, beyond the plan above:
   Terminal is refitted when attached) and the shell is told. A shell that can't start leaves the
   Terminal open with the reason in red; a shell that exits closes its Terminal, and
   with none left the panel hides. Opening another workspace disposes them
-  (`Terminals.reset`) and hides the panel. xterm.js builds its own helper
+  (`Terminals.reset`) and hides the panel. **Leaving asks first** when a Terminal is
+  running a program: `app.confirmLeaving`, before another workspace opens
+  (`openWorkspace`) and before the window closes (`confirmQuit`), asks every Terminal
+  which program it runs (`Terminals.running`, not the polled label, which only the
+  Terminal showing keeps current) and, if any does, names them in a "Program still
+  running" question (Cancel focused; Quit or Open workspace). With unsaved files too
+  it is the one "Unsaved changes" question, which then also names the programs.
+  Shells at their prompt never cause a question, and neither does Windows, where
+  the query answers none (`e2e/terminal-confirm.spec.ts`). xterm.js builds its own helper
   `<textarea>`, inside the dependency: the text-fields guardrail scans the app's
   source, and nothing in it creates one.
   *Keys* (ADR-0005's amendment): a focused Terminal takes the keyboard.
@@ -1822,5 +1830,6 @@ Decisions made during implementation, beyond the plan above:
 * A description line typed as `@word` comes back as `@ word` after a save (§2).
 * On macOS, a logout or shutdown (unlike ⌘Q) relies on the unsaved flag the frontend
   reports, so it isn't blocked when nothing is unsaved; a flag that never arrived would
-  let it through without asking.
+  let it through without asking. The flag says nothing about Terminals: a logout or
+  shutdown ends a program running in one without asking.
 * No code signing or notarization in the release workflow.
