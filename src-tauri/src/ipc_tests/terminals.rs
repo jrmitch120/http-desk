@@ -42,7 +42,23 @@ impl<'h> Tapped<'h> {
     fn start(&self, cwd: &Path) -> u32 {
         let id =
             self.h.ok("terminal_start", json!({ "cwd": cwd, "cols": 200, "rows": 24, "onOutput": "__CHANNEL__:7" }));
-        id.as_u64().expect("a Terminal id") as u32
+        id["id"].as_u64().expect("a Terminal id") as u32
+    }
+
+    /// The program in Terminal `id`'s foreground, as the page asks for it.
+    #[cfg(unix)]
+    fn foreground(&self, id: u32) -> serde_json::Value {
+        self.h.ok("terminal_foreground", json!({ "id": id }))
+    }
+
+    /// Waits for Terminal `id`'s foreground program to be `program` (null: only its shell).
+    #[cfg(unix)]
+    fn expect_foreground(&self, id: u32, program: serde_json::Value) {
+        let deadline = Instant::now() + WAIT;
+        while self.foreground(id) != program {
+            assert!(Instant::now() < deadline, "the foreground program is {}, not {program}", self.foreground(id));
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Types `text` and Enter into Terminal `id`.
@@ -98,6 +114,76 @@ fn a_terminal_starts_in_the_folder_it_is_given() {
 
     // The typed command names no folder, so this is the shell's answer.
     t.expect(id, &root.join("api").to_string_lossy());
+}
+
+#[test]
+fn a_started_terminal_says_which_shell_it_runs() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let _t = Tapped::new(&h);
+
+    let started = h.ok("terminal_start", json!({ "cwd": root, "cols": 80, "rows": 24, "onOutput": "__CHANNEL__:7" }));
+
+    // The program's name, without its folder or `.exe`.
+    assert_eq!(started["shell"], if cfg!(windows) { "cmd" } else { "sh" });
+}
+
+#[cfg(unix)]
+#[test]
+fn the_foreground_query_names_the_program_while_it_runs_and_nothing_at_the_prompt() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let mut t = Tapped::new(&h);
+    let id = t.start(&root);
+    let other = t.start(&root);
+    t.enter(id, "echo re''ady");
+    t.expect(id, "ready");
+    assert_eq!(t.foreground(id), json!(null));
+
+    t.enter(id, "sleep 600");
+
+    t.expect_foreground(id, json!("sleep"));
+    // Each Terminal answers for itself.
+    assert_eq!(t.foreground(other), json!(null));
+
+    // Ctrl+C ends it.
+    h.ok("terminal_write", json!({ "id": id, "data": "\u{3}" }));
+
+    t.expect_foreground(id, json!(null));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_foreground_query_answers_while_a_write_to_the_terminal_is_stuck() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let t = Tapped::new(&h);
+    let id = t.start(&root);
+    // A program that reads nothing: what is written to it fills the PTY, and the write waits.
+    t.enter(id, "sleep 600");
+    t.expect_foreground(id, json!("sleep"));
+    let webview = h.webview.clone();
+    std::thread::spawn(move || {
+        let _ = super::call_on(&webview, "terminal_write", json!({ "id": id, "data": "x\n".repeat(2 << 20) }));
+    });
+    std::thread::sleep(Duration::from_millis(300));
+
+    assert_eq!(t.foreground(id), json!("sleep"));
+
+    h.ok("terminal_close", json!({ "id": id }));
+}
+
+#[test]
+fn the_foreground_query_fails_for_a_terminal_that_is_gone() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let t = Tapped::new(&h);
+    let id = t.start(&root);
+    h.ok("terminal_close", json!({ "id": id }));
+
+    let gone = h.call("terminal_foreground", json!({ "id": id })).unwrap_err();
+
+    assert_eq!(gone, "The Terminal is no longer running");
 }
 
 #[test]

@@ -17,6 +17,7 @@
   import RunnerPanel from "./RunnerPanel.svelte";
   import ProblemsPanel from "./ProblemsPanel.svelte";
   import TerminalPanel from "./TerminalPanel.svelte";
+  import TerminalTabs from "./TerminalTabs.svelte";
   import { focusList } from "../lib/rovingList";
 
   const problems = $derived(app.problems.count);
@@ -43,6 +44,8 @@
 <div class="panel-area" data-panel-area>
   <div class="head">
     <SegmentedControl options={PANELS} value={shown.value} label="Panels" onchange={(p) => (app.panel = p)} />
+    <!-- The Terminal panel's own header: a tab per Terminal, and New Terminal. -->
+    {#if shown.value === "terminal"}<TerminalTabs />{/if}
     <span class="spacer"></span>
     <button class="icon-btn" aria-label="Hide panel ({shortcutHint(shown.command)})" use:tooltip onclick={() => (app.panel = null)}>
       <Icon name="x" size={12} />
@@ -68,7 +71,14 @@
     padding: 6px 8px 0 12px;
     flex: none;
   }
-  .spacer {
+  .head > :global(*) {
+    flex: none;
+  }
+  /* The Terminal tabs give way (and scroll) before the buttons do. */
+  .head > :global([role="tablist"]) {
+    flex: 0 1 auto;
+  }
+  .head > .spacer {
     flex: 1;
   }
   .body {

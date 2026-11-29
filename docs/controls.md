@@ -208,7 +208,7 @@ the app's Menu instead:
 - Anything else gets no menu at all.
 - A Terminal is not a text field, though the emulator's input is a `<textarea>`:
   `TerminalPanel.svelte` shows its own context menu (Copy, Paste, Select all, Clear,
-  Hide panel; `e2e/terminal-keys.spec.ts`).
+  New Terminal, Close Terminal, Hide panel; `e2e/terminal-keys.spec.ts`).
 - Shift+F10 and the Menu key open it at the caret (`openFromKeyboard`); a handler
   can tell with `fromKeyboard(e)`.
 - Paste reads the clipboard through Tauri's clipboard plugin (`src/lib/clipboard.ts`;
@@ -565,7 +565,9 @@ file view's outline, History, the Session panel, Problems, the Runner and Find u
 `src/lib/rovingTabs.ts`. A vertical tablist whose selected tab shows its page beside
 it: the Settings rail (#240), one tab per Settings category. The file tabs
 (`TabBar.svelte`) are a horizontal strip and keep their own keys (they wrap, and Enter
-switches), as do SegmentedControl's.
+switches), as do SegmentedControl's. The Terminal panel's tabs (`TerminalTabs.svelte`)
+follow the file tabs: the same keys, a close button in each tab, and a middle-click
+closes.
 
 - Roles: a `role="tablist"` with an `aria-label` and `aria-orientation="vertical"`, the
   action on it; inside, `role="tab"` buttons styled `.list-row`, each with

@@ -252,7 +252,7 @@ for (const platform of ["windows", "linux"]) {
 /** Right-clicks in the Terminal. */
 const rightClick = (page: Page) => panel(page).locator(".xterm-screen").click({ button: "right", position: { x: 120, y: 30 } });
 
-const MENU = ["Copy", "Paste", "Select all", "Clear", "Hide panel"];
+const MENU = ["Copy", "Paste", "Select all", "Clear", "New Terminal", "Close Terminal", "Hide panel"];
 const contextMenuPrevented = (page: Page) => page.evaluate(() => (window as unknown as { __lastContextMenu: MouseEvent | null }).__lastContextMenu?.defaultPrevented ?? null);
 
 test("a right-click on a Terminal opens the app's own menu, never the webview's or a text field's edit menu", async ({ page }) => {

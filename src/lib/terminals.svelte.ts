@@ -3,6 +3,7 @@
 // Terminal panel (TerminalPanel.svelte), which only shows the active one: hiding
 // the panel or switching to another leaves the shell running and its scrollback
 // in place. Nothing here is saved: not in the Layout, not in settings.
+import { tick } from "svelte";
 import { Channel } from "@tauri-apps/api/core";
 import { Terminal as Xterm, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -68,8 +69,18 @@ function themeColors(): ITheme {
   return theme;
 }
 
+/** What a Terminal's tab says before its shell has started, or when it couldn't. */
+const UNNAMED = "Terminal";
+
 /** One Terminal: a shell in `cwd`, and the emulator that shows it. */
 export class Terminal {
+  /** The shell's name (`zsh`), once it has started. */
+  shell = $state<string | null>(null);
+  /**
+   * The program running in the foreground (`claude`), as last asked
+   * (`refreshProgram`); null while only the shell is. Always null on Windows.
+   */
+  program = $state<string | null>(null);
   /** Holds the emulator. The Terminal panel puts it in its body while it shows this Terminal. */
   readonly element: HTMLDivElement = document.createElement("div");
   private readonly xterm: Xterm;
@@ -141,6 +152,23 @@ export class Terminal {
 
   focus(): void {
     this.xterm.focus();
+  }
+
+  /** What the Terminal's tab says: the program running in it, else its shell's name. */
+  get label(): string {
+    return this.program ?? this.shell ?? UNNAMED;
+  }
+
+  /**
+   * Asks the shell side which program is in the foreground now, and resolves with
+   * it (null: only the shell, or no shell). `program` and `label` follow.
+   */
+  async refreshProgram(): Promise<string | null> {
+    const id = this.id;
+    if (id === null) return (this.program = null);
+    const program = await api.terminalForeground(id).catch(() => null);
+    // Meanwhile the shell may have gone.
+    return (this.program = this.id === id ? program : null);
   }
 
   /** Repaints in the colours of the theme now in effect. On screen or not: a hidden Terminal is right when shown. */
@@ -225,10 +253,11 @@ export class Terminal {
     this.told = { cols, rows };
     const output = new Channel<TerminalOutput>((message) => this.receive(message));
     try {
-      const id = await api.terminalStart(this.cwd, cols, rows, output);
+      const { id, shell } = await api.terminalStart(this.cwd, cols, rows, output);
       // Ended while its shell was starting.
       if (this.disposed) return void api.terminalClose(id).catch(() => {});
       this.id = id;
+      this.shell = shell;
       this.tellSize();
       this.send();
     } catch (e) {
@@ -244,6 +273,7 @@ export class Terminal {
     } else {
       // The shell exited by itself: the shell side has let go of it already.
       this.id = null;
+      this.program = null;
       this.ended(this);
     }
   }
@@ -279,7 +309,7 @@ export class Terminal {
 
 /** The open workspace's Terminals. */
 export class Terminals {
-  /** In the order they were started. */
+  /** In the order they were started: the order of their tabs. */
   list = $state.raw<Terminal[]>([]);
   /** The one the Terminal panel shows. */
   active = $state.raw<Terminal | null>(null);
@@ -293,18 +323,36 @@ export class Terminals {
 
   /**
    * The Terminal panel is showing: starts a Terminal in the workspace folder if
-   * there is none. A shell starts only this way, by the user's doing (ADR-0012).
+   * there is none. A shell starts only by the user's doing (ADR-0012): this, or `add`.
    */
   ensure(): void {
-    const root = this.host.root();
-    if (this.list.length || !root) return;
-    const terminal = new Terminal(root, (ended) => this.close(ended), (message) => this.host.failed(message));
+    if (!this.list.length) this.add();
+  }
+
+  /**
+   * A new Terminal in `cwd` (the workspace folder if not given), after the others
+   * and the active one. Its shell starts when the Terminal panel first shows it.
+   * Null with no workspace open.
+   */
+  add(cwd: string | null = this.host.root()): Terminal | null {
+    if (!cwd) return null;
+    // A shell that exits by itself closes its Terminal, whatever its exit code.
+    const terminal = new Terminal(cwd, (ended) => this.close(ended), (message) => this.host.failed(message));
     terminal.element.addEventListener("focusin", (e) => {
       const from = e.relatedTarget;
       if (from instanceof HTMLElement && !from.closest("[data-panel-area]")) this.focusBefore = from;
     });
     this.list = [...this.list, terminal];
     this.active = terminal;
+    return terminal;
+  }
+
+  /** Makes the Terminal `by` places after the active one the active one (-1: the one before), going round at the ends. */
+  step(by: number): void {
+    const at = this.active ? this.list.indexOf(this.active) : -1;
+    if (at < 0) return;
+    const count = this.list.length;
+    this.active = this.list[(((at + by) % count) + count) % count];
   }
 
   /** Whether keyboard focus is in a Terminal. */
@@ -331,12 +379,21 @@ export class Terminals {
     for (const terminal of this.list) terminal.recolor();
   }
 
-  /** Ends `terminal`. With none left, the panel has nothing to show. */
+  /**
+   * Ends `terminal`. If it was the active one, the next (else the one before)
+   * takes its place, and takes keyboard focus if the panel had it. With none
+   * left, the panel has nothing to show.
+   */
   close(terminal: Terminal): void {
+    const at = this.list.indexOf(terminal);
+    if (at < 0) return;
+    const focusHere = this.active === terminal && !!document.activeElement?.closest("[data-panel-area]");
     terminal.dispose();
     this.list = this.list.filter((t) => t !== terminal);
-    if (this.active === terminal) this.active = this.list.at(-1) ?? null;
+    if (this.active === terminal) this.active = this.list[at] ?? this.list.at(-1) ?? null;
     if (!this.list.length) this.host.emptied();
+    // Once the panel shows the one that took its place.
+    else if (focusHere) void tick().then(() => this.focus());
   }
 
   /** Ends every Terminal: another workspace opened, and they belonged to the last one. */
