@@ -1711,6 +1711,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             layout::save_layout,
             terminals::terminal_start,
             terminals::terminal_write,
+            terminals::terminal_ack,
             terminals::terminal_resize,
             terminals::terminal_close,
             terminals::terminal_foreground,

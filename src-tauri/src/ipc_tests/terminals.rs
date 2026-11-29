@@ -64,7 +64,30 @@ impl<'h> Tapped<'h> {
     /// Types `text` and Enter into Terminal `id`.
     fn enter(&self, id: u32, text: &str) {
         let newline = if cfg!(windows) { "\r\n" } else { "\n" };
-        self.h.ok("terminal_write", json!({ "id": id, "data": format!("{text}{newline}") }));
+        self.write(id, format!("{text}{newline}").as_bytes());
+    }
+
+    /// Writes `bytes` to Terminal `id`, as the page sends what was typed.
+    fn write(&self, id: u32, bytes: &[u8]) {
+        self.h.ok("terminal_write", json!({ "id": id, "data": bytes }));
+    }
+
+    /// Takes in what has arrived until nothing more does for `quiet`.
+    #[cfg(unix)]
+    fn settle(&mut self, quiet: Duration) {
+        while let Ok(event) = self.events.recv_timeout(quiet) {
+            self.seen.push(event);
+        }
+    }
+
+    /// How many bytes Terminal `id` has written.
+    #[cfg(unix)]
+    fn bytes(&self, id: u32) -> usize {
+        self.seen
+            .iter()
+            .filter(|(of, _)| *of == id)
+            .map(|(_, o)| if let Output::Data(d) = o { d.len() } else { 0 })
+            .sum()
     }
 
     /// Everything Terminal `id` has written, as text.
@@ -147,30 +170,172 @@ fn the_foreground_query_names_the_program_while_it_runs_and_nothing_at_the_promp
     assert_eq!(t.foreground(other), json!(null));
 
     // Ctrl+C ends it.
-    h.ok("terminal_write", json!({ "id": id, "data": "\u{3}" }));
+    t.write(id, b"\x03");
 
     t.expect_foreground(id, json!(null));
 }
 
 #[cfg(unix)]
 #[test]
-fn the_foreground_query_answers_while_a_write_to_the_terminal_is_stuck() {
+fn the_foreground_query_names_a_program_whose_first_process_has_exited() {
     let h = Harness::new();
     let (_ws, root) = workspace();
     let t = Tapped::new(&h);
     let id = t.start(&root);
+
+    // As `cat file | less`: the pipeline's first process leads its group, and is soon gone.
+    t.enter(id, "true | sleep 600");
+
+    t.expect_foreground(id, json!("sleep"));
+    // And it stays so: the program is still running.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(t.foreground(id), json!("sleep"));
+}
+
+/// Writes an executable script `name` in `dir`, run by the interpreter its first line names.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn script(dir: &Path, name: &str, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_foreground_query_names_a_script_as_typed_not_its_interpreter() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let t = Tapped::new(&h);
+    let id = t.start(&root);
+    // As `npm` and other CLIs are: a script the OS runs with the interpreter `env` finds,
+    // so the process is the interpreter's (`sh` here, `node` for those).
+    script(&root, "mytool", "#!/usr/bin/env sh\nsleep 600\n:\n");
+
+    t.enter(id, &format!("{}/mytool", root.display()));
+
+    t.expect_foreground(id, json!("mytool"));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_foreground_query_names_the_interpreter_when_a_script_is_only_its_argument() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let t = Tapped::new(&h);
+    let id = t.start(&root);
+    // An executable script, but `cat` isn't running it: it's reading it.
+    script(&root, "mytool", "#!/usr/bin/env sh\nsleep 600\n");
+
+    t.enter(id, &format!("cat - {}/mytool", root.display()));
+
+    t.expect_foreground(id, json!("cat"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_foreground_query_names_a_program_that_retitled_itself_by_its_first_word() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let t = Tapped::new(&h);
+    let id = t.start(&root);
+
+    // As npm does ("npm run dev"): the title a process gives itself has its arguments in it.
+    t.enter(id, "sh -c 'printf \"npm run dev\" > /proc/$$/comm; sleep 600; :'");
+
+    t.expect_foreground(id, json!("npm"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stuck_write_holds_up_neither_the_foreground_query_nor_another_terminal() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let mut t = Tapped::new(&h);
+    let id = t.start(&root);
+    let other = t.start(&root);
     // A program that reads nothing: what is written to it fills the PTY, and the write waits.
     t.enter(id, "sleep 600");
     t.expect_foreground(id, json!("sleep"));
     let webview = h.webview.clone();
+    let (done, write_done) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = super::call_on(&webview, "terminal_write", json!({ "id": id, "data": "x\n".repeat(2 << 20) }));
+        let _ =
+            super::call_on(&webview, "terminal_write", json!({ "id": id, "data": "x\n".repeat(2 << 20).as_bytes() }));
+        let _ = done.send(());
     });
-    std::thread::sleep(Duration::from_millis(300));
+    assert!(write_done.recv_timeout(Duration::from_millis(500)).is_err(), "the write was not stuck");
 
     assert_eq!(t.foreground(id), json!("sleep"));
+    assert_eq!(t.foreground(other), json!(null));
+    t.enter(other, "echo $((1234567 * 3))");
+    t.expect(other, "3703701");
 
+    // It was stuck all the while.
+    assert!(write_done.try_recv().is_err(), "the write was not stuck");
     h.ok("terminal_close", json!({ "id": id }));
+}
+
+#[cfg(unix)]
+#[test]
+fn bytes_that_are_not_text_reach_the_program_as_written() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let mut t = Tapped::new(&h);
+    let id = t.start(&root);
+    t.enter(id, "od -An -tu1 -N4 | tr -s ' ' ,");
+    t.expect_foreground(id, json!("od"));
+
+    // As a mouse report is: bytes that are no UTF-8 text.
+    t.write(id, &[0xff, 0x80, 0xc3, b'\n']);
+
+    t.expect(id, ",255,128,195,10");
+}
+
+/// How long with no output counts as a Terminal held back.
+#[cfg(unix)]
+const HELD: Duration = Duration::from_millis(700);
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_never_stops_writing_is_held_back_until_the_page_has_caught_up() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let mut t = Tapped::new(&h);
+    let id = t.start(&root);
+    let other = t.start(&root);
+
+    // The page acknowledges nothing: it has drawn none of this yet.
+    t.enter(id, "yes");
+    t.settle(HELD);
+
+    let held_at = t.bytes(id);
+    assert!(held_at >= 1 << 20, "only {held_at} bytes before output stopped");
+    assert!(held_at < 2 << 20, "{held_at} bytes and the program was not held back");
+    // Another Terminal carries on meanwhile.
+    t.enter(other, "echo $((1234567 * 3))");
+    t.expect(other, "3703701");
+    assert_eq!(t.bytes(id), held_at);
+
+    // The page has drawn it all: the program writes again, and is held back again.
+    h.ok("terminal_ack", json!({ "id": id, "bytes": held_at }));
+    t.until(id, "more output", |t| t.bytes(id) > held_at);
+    t.settle(HELD);
+    assert!(t.bytes(id) < held_at + (2 << 20), "{} bytes and the program was not held back", t.bytes(id));
+
+    // Held back or not, the Terminal closes.
+    h.ok("terminal_close", json!({ "id": id }));
+}
+
+#[test]
+fn acknowledging_output_of_a_terminal_that_is_gone_is_nothing() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let t = Tapped::new(&h);
+    let id = t.start(&root);
+    h.ok("terminal_close", json!({ "id": id }));
+
+    h.ok("terminal_ack", json!({ "id": id, "bytes": 4096 }));
 }
 
 #[test]
@@ -242,6 +407,30 @@ fn the_shell_is_told_which_terminal_it_runs_in() {
     t.expect(id, &format!("[xterm-256color truecolor HttpDesk {}]", env!("CARGO_PKG_VERSION")));
 }
 
+#[cfg(unix)]
+#[test]
+fn the_shell_gets_a_utf8_locale_when_the_app_has_none() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let mut t = Tapped::new(&h);
+    let terminals = &h.app.state::<crate::AppState>().terminals;
+
+    // As the app has it: unset (started from the Dock), empty, the ASCII locale, and one of the user's.
+    for (app_has, shell_gets) in [
+        (None, "en_US.UTF-8"),
+        (Some(""), "en_US.UTF-8"),
+        (Some("C"), "en_US.UTF-8"),
+        (Some("fr_FR.UTF-8"), "fr_FR.UTF-8"),
+    ] {
+        terminals.use_lang(app_has);
+        let id = t.start(&root);
+
+        t.enter(id, "echo [$LANG]");
+
+        t.expect(id, &format!("[{shell_gets}]"));
+    }
+}
+
 #[test]
 fn a_shell_that_exits_sends_its_exit_code_last_and_the_terminal_is_gone() {
     let h = Harness::new();
@@ -255,7 +444,7 @@ fn a_shell_that_exits_sends_its_exit_code_last_and_the_terminal_is_gone() {
     assert_eq!(t.seen.last(), Some(&(id, Output::Exit(Some(3)))));
     std::thread::sleep(Duration::from_millis(300));
     assert!(t.events.try_recv().is_err(), "something followed the exit message");
-    let gone = h.call("terminal_write", json!({ "id": id, "data": "x" })).unwrap_err();
+    let gone = h.call("terminal_write", json!({ "id": id, "data": [120] })).unwrap_err();
     assert_eq!(gone, "The Terminal is no longer running");
 }
 
@@ -300,11 +489,31 @@ fn closing_a_terminal_reaps_its_shell_before_it_returns() {
     // Not even a zombie: `kill -0` still finds one of those.
     assert!(!alive(shell), "the shell is still there after close");
     assert_eq!(
-        h.call("terminal_write", json!({ "id": id, "data": "x" })).unwrap_err(),
+        h.call("terminal_write", json!({ "id": id, "data": [120] })).unwrap_err(),
         "The Terminal is no longer running"
     );
     // Closing it again is nothing.
     h.ok("terminal_close", json!({ "id": id }));
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_a_terminal_reaps_a_shell_that_ignores_being_hung_up_on() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let mut t = Tapped::new(&h);
+    h.app
+        .state::<crate::AppState>()
+        .terminals
+        .use_shell("/bin/sh", &["-c", "trap '' HUP; echo re''ady; exec sleep 600"]);
+    let id = t.start(&root);
+    let shell = pid(&h, id);
+    // The trap is set.
+    t.expect(id, "ready");
+
+    h.ok("terminal_close", json!({ "id": id }));
+
+    assert!(!alive(shell), "the shell is still there after close");
 }
 
 #[cfg(unix)]
@@ -343,7 +552,7 @@ fn opening_another_workspace_ends_every_terminal() {
     assert!(!shells.iter().any(|p| alive(*p)), "a shell outlived its workspace");
     for id in ids {
         assert_eq!(
-            h.call("terminal_write", json!({ "id": id, "data": "x" })).unwrap_err(),
+            h.call("terminal_write", json!({ "id": id, "data": [120] })).unwrap_err(),
             "The Terminal is no longer running"
         );
     }

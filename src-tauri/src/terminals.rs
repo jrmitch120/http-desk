@@ -7,6 +7,11 @@
 //! output sink, and a waiter reaps the shell when it exits. Nothing a Terminal
 //! writes is kept here or written to disk.
 //!
+//! The page says how much of a Terminal's output it has drawn (`ack`). The batcher
+//! hands over no more than `UNDRAWN` bytes beyond that, so a program that writes
+//! faster than the page draws is held back by its PTY, as in any terminal, and
+//! its output doesn't pile up in the page.
+//!
 //! The list of Terminals is locked only to find one. A write then takes that
 //! Terminal's own lock, so a write a full PTY blocks never stalls another Terminal.
 
@@ -24,13 +29,20 @@ use tauri::AppHandle;
 
 use crate::{off_main, CmdResult};
 
+#[cfg(unix)]
+mod naming;
+
 /// A batch is handed over once it's this big, however much more is coming.
 const BATCH_BYTES: usize = 64 * 1024;
 /// A batch is handed over once the PTY has been quiet this long.
 const BATCH_QUIET: Duration = Duration::from_millis(4);
 /// Reads waiting for the batcher. When it's full the reader stops reading, and the PTY
-/// fills up and holds the program back.
+/// fills up and holds the program back. It fills when the batcher waits: for the page
+/// to draw what it was sent (`UNDRAWN`).
 const READS_WAITING: usize = 32;
+/// How much output the page may have been sent and not yet drawn before the batcher
+/// sends no more. The page acknowledges in steps much smaller than this.
+const UNDRAWN: usize = 1024 * 1024;
 /// How long a shell that exited by itself waits for the last of its output before
 /// its exit is reported (the PTY may be held open by a program it left running).
 const LAST_OUTPUT: Duration = Duration::from_millis(250);
@@ -71,6 +83,9 @@ struct Live {
     /// The shell tests run instead of the user's, with its arguments.
     #[cfg(test)]
     shell: Mutex<Option<(String, Vec<String>)>>,
+    /// What tests have the app's own `LANG` be (none inside: unset).
+    #[cfg(test)]
+    lang: Mutex<Option<Option<String>>>,
     /// Sees every Terminal's output, with its id: the mock runtime delivers no channel message.
     #[cfg(test)]
     tap: Mutex<Option<Tap>>,
@@ -89,6 +104,40 @@ struct Terminal {
     /// Set when the Terminal is closed: nothing more goes to its sink.
     closed: Arc<AtomicBool>,
     exited: Arc<Exited>,
+    undrawn: Arc<Undrawn>,
+}
+
+/// How many bytes the page was sent and hasn't said it has drawn, and whether the
+/// Terminal has ended (nothing waits for the page then).
+#[derive(Default)]
+struct Undrawn(Mutex<(usize, bool)>, Condvar);
+
+impl Undrawn {
+    /// `bytes` more went to the page. Waits while it has too much still to draw.
+    fn sent(&self, bytes: usize) {
+        let mut state = self.0.lock().unwrap();
+        state.0 += bytes;
+        drop(self.1.wait_while(state, |(undrawn, ended)| *undrawn >= UNDRAWN && !*ended).unwrap());
+    }
+
+    /// The page has drawn `bytes` more.
+    fn drawn(&self, bytes: usize) {
+        let mut state = self.0.lock().unwrap();
+        state.0 = state.0.saturating_sub(bytes);
+        self.1.notify_all();
+    }
+
+    /// The Terminal has ended: nothing waits for the page any more.
+    fn end(&self) {
+        self.0.lock().unwrap().1 = true;
+        self.1.notify_all();
+    }
+
+    /// Whether output is waiting for the page to draw what it has.
+    fn waiting(&self) -> bool {
+        let state = self.0.lock().unwrap();
+        state.0 >= UNDRAWN && !state.1
+    }
 }
 
 /// Whether the shell has exited and been reaped; `wait` blocks until then.
@@ -106,6 +155,11 @@ impl Exited {
         let (done, _) = self.1.wait_timeout_while(self.0.lock().unwrap(), limit, |done| !*done).unwrap();
         *done
     }
+
+    /// Waits until the shell has been reaped, however long that takes.
+    fn wait_until_reaped(&self) {
+        drop(self.1.wait_while(self.0.lock().unwrap(), |done| !*done).unwrap());
+    }
 }
 
 impl Terminals {
@@ -122,13 +176,14 @@ impl Terminals {
         // Both ends of our side first: once the shell runs, nothing here fails and leaves it behind.
         let mut reader = pair.master.try_clone_reader().map_err(|e| failed(&e))?;
         let writer = pair.master.take_writer().map_err(|e| failed(&e))?;
-        let child = pair.slave.spawn_command(command(&program, &args, cwd)).map_err(|e| failed(&e))?;
+        let child = pair.slave.spawn_command(command(&program, &args, cwd, self.lang())).map_err(|e| failed(&e))?;
         // The shell has the PTY's other end now; ours would keep it open after the shell exits.
         drop(pair.slave);
 
         let id = self.0.last_id.fetch_add(1, Ordering::Relaxed) + 1;
         let closed = Arc::new(AtomicBool::new(false));
         let exited = Arc::new(Exited::default());
+        let undrawn = Arc::new(Undrawn::default());
         let terminal = Arc::new(Terminal {
             writer: Mutex::new(writer),
             master: Mutex::new(pair.master),
@@ -136,6 +191,7 @@ impl Terminals {
             pid: child.process_id(),
             closed: closed.clone(),
             exited: exited.clone(),
+            undrawn: undrawn.clone(),
         });
         self.0.terminals.lock().unwrap().insert(id, terminal);
 
@@ -167,6 +223,7 @@ impl Terminals {
         });
         let (drained, last_output) = mpsc::channel::<()>();
         let batches = send.clone();
+        let page = undrawn.clone();
         std::thread::spawn(move || {
             while let Ok(mut batch) = waiting.recv() {
                 while batch.len() < BATCH_BYTES {
@@ -175,7 +232,10 @@ impl Terminals {
                         Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
                     }
                 }
+                let bytes = batch.len();
                 batches(Output::Data(batch));
+                // Here the batcher waits for the page, the reads pile up behind it, and the reader stops.
+                page.sent(bytes);
             }
             let _ = drained.send(());
         });
@@ -187,12 +247,17 @@ impl Terminals {
             if closed.load(Ordering::SeqCst) {
                 return;
             }
-            // The shell exited by itself: what it wrote last comes first.
-            let _ = last_output.recv_timeout(LAST_OUTPUT);
+            // The shell exited by itself: what it wrote last comes first, however long the
+            // page takes to draw what is before it.
+            while last_output.recv_timeout(LAST_OUTPUT) == Err(RecvTimeoutError::Timeout)
+                && undrawn.waiting()
+                && !closed.load(Ordering::SeqCst)
+            {}
             // Dropping the Terminal closes the PTY, which ends the reader where the shell's exit didn't.
             live.terminals.lock().unwrap().remove(&id);
             send(Output::Exit(status.ok().map(|s| s.exit_code())));
             closed.store(true, Ordering::SeqCst);
+            undrawn.end();
         });
         let shell = Path::new(&program).file_stem().unwrap_or_default().to_string_lossy().into_owned();
         Ok(Started { id, shell })
@@ -215,6 +280,14 @@ impl Terminals {
             .map_err(|e| format!("Could not write to the Terminal: {e}"))
     }
 
+    /// The page has drawn `bytes` more of Terminal `id`'s output: that much more may be
+    /// sent to it. Nothing to do for a Terminal that's gone.
+    pub fn ack(&self, id: u32, bytes: usize) {
+        if let Ok(terminal) = self.get(id) {
+            terminal.undrawn.drawn(bytes);
+        }
+    }
+
     /// Tells Terminal `id`'s shell its window is now `cols` by `rows`.
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
         let terminal = self.get(id)?;
@@ -222,8 +295,8 @@ impl Terminals {
         master.resize(size(cols, rows)).map_err(|e| format!("Could not resize the Terminal: {e}"))
     }
 
-    /// Ends Terminal `id`: kills its shell and waits until it's reaped. Nothing
-    /// to do for a Terminal that's already gone.
+    /// Ends Terminal `id`: kills its shell and returns once it has been reaped,
+    /// never before. Nothing to do for a Terminal that's already gone.
     pub fn close(&self, id: u32) {
         let terminal = self.0.terminals.lock().unwrap().remove(&id);
         if let Some(terminal) = terminal {
@@ -259,6 +332,21 @@ impl Terminals {
         login_shell()
     }
 
+    /// The app's own `LANG`.
+    fn lang(&self) -> Option<String> {
+        #[cfg(test)]
+        if let Some(lang) = self.0.lang.lock().unwrap().clone() {
+            return lang;
+        }
+        std::env::var("LANG").ok()
+    }
+
+    /// Makes every Terminal started from now on take `lang` for the app's own `LANG` (none: unset).
+    #[cfg(test)]
+    pub fn use_lang(&self, lang: Option<&str>) {
+        *self.0.lang.lock().unwrap() = Some(lang.map(str::to_string));
+    }
+
     /// Makes every Terminal started from now on run `program args` instead of the user's shell.
     #[cfg(test)]
     pub fn use_shell(&self, program: &str, args: &[&str]) {
@@ -282,13 +370,16 @@ impl Terminal {
     /// Tells the shell, and the program running in it, to end. Nothing more reaches the sink.
     fn hang_up(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.undrawn.end();
         #[cfg(unix)]
         self.signal_foreground(libc::SIGHUP);
         // SIGHUP on Unix, which an interactive shell passes on to its jobs; TerminateProcess on Windows.
         let _ = self.killer.lock().unwrap().kill();
     }
 
-    /// Waits until the shell has been reaped, killing it outright if it outlasts the grace period.
+    /// Returns once the shell has been reaped, and not before. A shell that outlasts
+    /// the grace period is killed outright, which no process can refuse, so the wait
+    /// after that is for the OS alone and has no limit.
     fn reap(&self) {
         if self.exited.wait(GRACE) {
             return;
@@ -300,7 +391,10 @@ impl Terminal {
                 signal(pid as libc::pid_t, libc::SIGKILL);
             }
         }
-        self.exited.wait(GRACE);
+        // TerminateProcess once more: there is nothing stronger to send.
+        #[cfg(not(unix))]
+        let _ = self.killer.lock().unwrap().kill();
+        self.exited.wait_until_reaped();
     }
 
     /// Signals the PTY's foreground process group: the program the shell is
@@ -319,14 +413,16 @@ impl Terminal {
     }
 
     /// The name of the program in the foreground, unless that is the shell itself
-    /// (the shell leads its own group, so the group is then its process id).
+    /// (the shell leads its own group, so the group is then its process id). A
+    /// program is named after its group's leader, or, once that has exited (the
+    /// `cat` of `cat file | less`), after the first of the group that is left.
     #[cfg(unix)]
     fn foreground(&self) -> Option<String> {
         let group = self.foreground_group()?;
         if u32::try_from(group).ok() == self.pid {
             return None;
         }
-        program_name(group)
+        naming::program_name(group).or_else(|| naming::group_members(group).into_iter().find_map(naming::program_name))
     }
 
     /// Windows has no foreground process group to ask about.
@@ -334,29 +430,6 @@ impl Terminal {
     fn foreground(&self) -> Option<String> {
         None
     }
-}
-
-/// The name of process `pid`'s program, if the process is there.
-#[cfg(target_os = "linux")]
-fn program_name(pid: libc::pid_t) -> Option<String> {
-    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-    Some(name.trim_end_matches('\n').to_string()).filter(|n| !n.is_empty())
-}
-
-/// The name of process `pid`'s program, if the process is there.
-#[cfg(target_os = "macos")]
-fn program_name(pid: libc::pid_t) -> Option<String> {
-    let mut name = [0u8; 256];
-    // SAFETY: proc_name writes at most the given size into the buffer, which is that long.
-    let len = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
-    let len = usize::try_from(len).ok().filter(|l| *l > 0)?;
-    Some(String::from_utf8_lossy(&name[..len.min(name.len())]).into_owned())
-}
-
-/// No way to ask on this OS.
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn program_name(_pid: libc::pid_t) -> Option<String> {
-    None
 }
 
 /// `kill(2)`: `to` is a process id, or a negated process group id.
@@ -392,7 +465,8 @@ fn login_shell() -> (String, Vec<String>) {
 }
 
 /// `program args` in `cwd`, with the app's environment and what tells programs which terminal this is.
-fn command(program: &str, args: &[String], cwd: &Path) -> CommandBuilder {
+/// `lang` is the app's own `LANG`.
+fn command(program: &str, args: &[String], cwd: &Path, lang: Option<String>) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(program);
     cmd.args(args);
     cmd.cwd(cwd);
@@ -401,9 +475,7 @@ fn command(program: &str, args: &[String], cwd: &Path) -> CommandBuilder {
     cmd.env("TERM_PROGRAM", "HttpDesk");
     cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
     // An app started from the Dock or Finder has no locale; without one, programs take the terminal for ASCII.
-    if std::env::var("LANG").map_or(true, |lang| lang.is_empty() || lang == "C") {
-        cmd.env("LANG", "en_US.UTF-8");
-    }
+    cmd.env("LANG", lang.filter(|lang| !lang.is_empty() && lang != "C").unwrap_or_else(|| "en_US.UTF-8".to_string()));
     cmd
 }
 
@@ -430,9 +502,16 @@ pub async fn terminal_start<R: tauri::Runtime>(
 }
 
 /// Sends `data` to Terminal `id` as typed. Off the main thread: a full PTY blocks the write.
+/// `data` is bytes, not text: what a program asked for may be no UTF-8 (a mouse report).
 #[tauri::command]
-pub async fn terminal_write<R: tauri::Runtime>(app: AppHandle<R>, id: u32, data: String) -> CmdResult<()> {
-    off_main(app, move |state| state.terminals.write(id, data.as_bytes())).await
+pub async fn terminal_write<R: tauri::Runtime>(app: AppHandle<R>, id: u32, data: Vec<u8>) -> CmdResult<()> {
+    off_main(app, move |state| state.terminals.write(id, &data)).await
+}
+
+/// The page has drawn `bytes` more of Terminal `id`'s output (see `UNDRAWN`).
+#[tauri::command]
+pub fn terminal_ack(state: tauri::State<'_, crate::AppState>, id: u32, bytes: usize) {
+    state.terminals.ack(id, bytes);
 }
 
 #[tauri::command]
