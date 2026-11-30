@@ -107,9 +107,25 @@ impl<'h> Tapped<'h> {
         while !done(self) {
             let left = deadline.checked_duration_since(Instant::now()).unwrap_or_default();
             match self.events.recv_timeout(left) {
-                Ok(event) => self.seen.push(event),
+                Ok(event) => {
+                    self.answer_cursor_query(&event);
+                    self.seen.push(event);
+                }
                 Err(_) => panic!("{what} never happened; Terminal {id} wrote: {:?}", self.text(id)),
             }
+        }
+    }
+
+    /// Answers a Terminal that asks where the cursor is, as the emulator on the page does.
+    /// ConPTY asks when it starts and writes nothing more until it is told.
+    fn answer_cursor_query(&self, (id, output): &(u32, Output)) {
+        const QUERY: &[u8] = b"\x1b[6n";
+        if !cfg!(windows) {
+            return;
+        }
+        let asked = matches!(output, Output::Data(data) if data.windows(QUERY.len()).any(|w| w == QUERY));
+        if asked {
+            self.write(*id, b"\x1b[1;1R");
         }
     }
 
