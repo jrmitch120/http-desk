@@ -446,10 +446,10 @@ function parseText(input: { read(from: number, to: number): string }, length: nu
     let tree = f < fragments.length && fragments[f].from <= from ? keptBlock(fragments[f], from) : null;
     // Kept only if a `###` line (or the text's end) still follows it. One did where the
     // fragment holds the four characters after it too, so they aren't read: a keystroke
-    // doesn't read the text once for each of the file's other requests (#263).
-    const end = tree ? from + tree.length : 0;
-    if (tree && end !== length && end + 4 > fragments[f].to && input.read(end, end + 4) !== "\n###") tree = null;
-    const to = tree ? from + tree.length : blockEnd(input, from, length);
+    // doesn't read the text once for each block it keeps (#263).
+    const kept = tree ? from + tree.length : null;
+    if (kept !== null && kept !== length && kept + 4 > fragments[f].to && input.read(kept, kept + 4) !== "\n###") tree = null;
+    const to = tree && kept !== null ? kept : blockEnd(input, from, length);
     children.push(tree ?? toTree(block(linesOf(input.read(from, to), from))));
     positions.push(from);
     if (to >= length) break;
