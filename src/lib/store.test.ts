@@ -86,7 +86,7 @@ const webview = vi.hoisted(() => ({ setZoom: vi.fn(async (_zoom: number) => {}) 
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ setZoom: webview.setZoom }) }));
 
 import { app } from "./store.svelte";
-import { fileView, sourceView } from "./textViews.svelte";
+import { fileView, MOVE_MEASURE, sourceView } from "./textViews.svelte";
 import { WORKSPACE_HISTORY } from "./history.svelte";
 import { forceOS } from "./platform";
 import { canRun, command, runCommand } from "./commands";
@@ -3818,6 +3818,26 @@ describe("viewing a whole file as text (#166)", () => {
     // The change came from the text, so the text stays as typed.
     expect(app.texts.typed(PATH, fileView)?.text).toBe(typed);
     expect(await app.texts.textFor(PATH, fileView)).toBe(typed);
+  });
+
+  it("marks the task in which a request typed above others moves them along, and no other read", async () => {
+    await openAll(parsed());
+    await app.openFileView(PATH);
+    const moves = () => performance.getEntriesByName(MOVE_MEASURE, "measure").length;
+    performance.clearMeasures(MOVE_MEASURE);
+
+    // A request changed where it is, and one added after the last: none moves.
+    const changed = TEXT.replace("### Create", "### Create it");
+    await app.texts.edit(PATH, fileView, changed);
+    await app.texts.edit(PATH, fileView, `${changed}\n### Last\nGET {{host}}/last\n`);
+    expect(moves()).toBe(0);
+
+    // `@page`, not yet a File variable, reads as a request above the others.
+    await app.texts.edit(PATH, fileView, `${changed}\n### Last\nGET {{host}}/last\n`.replace("\n\n### List", "\n@page\n\n### List"));
+    expect(moves()).toBe(1);
+    // The request going moves them back, and that read's measure replaces the last one's.
+    await app.texts.edit(PATH, fileView, `${changed}\n### Last\nGET {{host}}/last\n`);
+    expect(moves()).toBe(1);
   });
 
   it("an edit in a request tab shows in the file view", async () => {

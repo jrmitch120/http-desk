@@ -104,6 +104,19 @@ export const TEXT_READ_DELAY_MS = 150;
 export const VIEW_REFRESH_DELAY_MS = 120;
 
 /**
+ * The name of the performance measure around the one step of reading typed text into a
+ * file (`readLater`'s timer, `TEXT_READ_DELAY_MS` after typing pauses) that grows with the file: a request
+ * appearing or going above others moves each later one a place along in the document's
+ * list, a write per request, and what shows the list follows in the same task. It is one
+ * splice, so there is nothing to give a turn of its own to. Under the dev build, which
+ * the perf tests run against, Svelte also renames every moved request's signals, about
+ * half of the step: with 1,000 requests after it, the task takes 40-60 ms on CI's
+ * runners. So this task alone may run past 50 ms (#262); the perf tests read the measure
+ * to tell it from any other long task. Each such read replaces the last one's measure.
+ */
+export const MOVE_MEASURE = "textViews: move the requests after an edit";
+
+/**
  * Runs `task` after `ms` (`VIEW_REFRESH_DELAY_MS` by default) and gives what it finds to
  * `then`, unless the effect calling it runs again or ends meanwhile: call it from an
  * effect and return what it returns. How a view asks the core about its text once typing pauses.
@@ -696,7 +709,15 @@ export class TextViews {
       return structuredClone(r);
     });
     const { head, tail } = sharedEnds(old.length, requests.length, (i, j) => old[i] === requests[j]);
-    if (head + tail < Math.max(old.length, requests.length)) old.splice(head, old.length - head - tail, ...requests.slice(head, requests.length - tail));
+    if (head + tail < Math.max(old.length, requests.length)) {
+      const moves = tail > 0 && requests.length !== old.length;
+      const start = performance.now();
+      old.splice(head, old.length - head - tail, ...requests.slice(head, requests.length - tail));
+      if (moves) {
+        performance.clearMeasures(MOVE_MEASURE);
+        performance.measure(MOVE_MEASURE, { start });
+      }
+    }
     // As put in (the document's own object for it).
     for (const i of added) readAs.set(old[i], freshShot(fresh.requests[i]));
     if (JSON.stringify(fresh.header) !== JSON.stringify(doc.file.header)) doc.file.header = structuredClone(fresh.header);

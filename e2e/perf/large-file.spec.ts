@@ -2,7 +2,9 @@
 // thread's work for a keystroke, handling the key and painting the frame that
 // shows it, fits in a frame (16 ms), so the keystroke shows on the next one; and
 // reading the typed text into the file, once typing pauses, blocks nothing
-// either. Run with `pnpm test:perf`.
+// either, but for one kind of task: a request appearing or going above the
+// file's others moves each of them along (`MOVE_MEASURE`), and only such a
+// task may take up to 100 ms (#262). Run with `pnpm test:perf`.
 //
 // Every keystroke must fit in a frame. What a request appearing or going costs (`@` at
 // the top reads as a request line until ` = ` follows) waits until typing pauses: the
@@ -17,12 +19,15 @@
 // large-response.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
 import { activeTab, openApp, tab, treeItem, treeMenu } from "../helpers";
-import { expectNoLongTasks } from "./longtasks";
+import { MOVE_MEASURE } from "../../src/lib/textViews.svelte";
+import { expectNoLongTasks, type Allowance } from "./longtasks";
 
 /** How many requests the large file has. */
 const REQUESTS = 1000;
 /** A frame at 60 Hz: the most a keystroke's work may take. */
 const FRAME_MS = 16;
+/** The tasks allowed past 50 ms: a read that moves every request after one that appeared or went along. */
+const MOVE_ALLOWANCE: Allowance = { measure: MOVE_MEASURE, maxMs: 100 };
 
 // A Playwright trace snapshots the page's DOM, in the page, for each action: each keystroke here.
 test.use({ trace: "off" });
@@ -108,9 +113,10 @@ function report(label: string, times: number[]): void {
 
 /**
  * Types `bursts` at the caret, a pause after each long enough for the text to be
- * read into the file, and checks every keystroke fits in a frame.
+ * read into the file, and checks every keystroke fits in a frame, and that no task
+ * blocks the main thread but the one `allow` covers.
  */
-async function typeAndMeasure(page: Page, label: string, bursts: string[]): Promise<void> {
+async function typeAndMeasure(page: Page, label: string, bursts: string[], allow?: Allowance): Promise<void> {
   // A character typed and taken back first: an editor's first edit runs its code for
   // the first time, and costs as much in a file of 8 requests (11–15 ms, measured on
   // #168) as in one of a thousand. Then a pause, so what that set off is done.
@@ -125,7 +131,7 @@ async function typeAndMeasure(page: Page, label: string, bursts: string[]): Prom
         await page.waitForTimeout(400);
       }
     });
-  });
+  }, allow);
   const work = keystrokes(tasks);
   expect(work).toHaveLength(bursts.join("").length);
   report(`${label}, each keystroke's work`, work);
@@ -159,6 +165,6 @@ test("typing a new request between two in the middle of a 1,000-request file", a
 test("typing in the File variables at the top of a 1,000-request file", async ({ page }) => {
   await openLargeFile(page);
   await caretAfter(page, "@token = secret-token");
-  await typeAndMeasure(page, "The File variables", ["-2", "\n@page", " = 1"]);
+  await typeAndMeasure(page, "The File variables", ["-2", "\n@page", " = 1"], MOVE_ALLOWANCE);
   await expect(line(page, "@page = 1")).toBeVisible();
 });
