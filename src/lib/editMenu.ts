@@ -13,12 +13,17 @@
 //
 // Linux's native Edit menu runs the same actions on the focused field
 // (`focusedEditActions`, ADR-0005), plus Undo and Redo.
+//
+// A Terminal isn't a text field: it shows a menu of its own
+// (TerminalPanel.svelte), and Linux's Edit menu gets its Copy, Paste and Select
+// All (`Terminal.editActions`).
 import { redo, undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { createSubscriber } from "svelte/reactivity";
 import { menu, type MenuItem } from "./menu.svelte";
 import { readClipboard, writeClipboard } from "./clipboard";
 import { hold, unhold } from "./codemirror/holds";
+import { terminalAt } from "./terminals.svelte";
 
 const added = new WeakMap<Event, MenuItem[][]>();
 
@@ -189,6 +194,9 @@ const focusChanges = createSubscriber((update) => {
 export function focusedEditActions(): EditActions {
   focusChanges();
   const el = document.activeElement;
+  // A Terminal's input is the emulator's own textarea, not a text field of the app's.
+  const terminal = terminalAt(el);
+  if (terminal) return terminal.editActions;
   const view = editorAt(el);
   if (view) return textActions(editorField(view));
   const field = textField(el);

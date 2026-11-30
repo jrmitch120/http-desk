@@ -1,5 +1,5 @@
 // Typed wrappers around Tauri commands (src-tauri/src/lib.rs).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type Channel } from "@tauri-apps/api/core";
 import type {
   AppInfo,
   AppSettings,
@@ -71,12 +71,31 @@ export type RunSummary = { cancelled: boolean; requests: RunRequestReport[] };
 /** The formats a run's results export as. */
 export type RunExportFormat = "junit" | "json";
 
+/** What a Terminal's output channel carries (`terminal_start`): the bytes its shell
+ *  wrote, then its exit code (null if unknown) if the shell exits by itself. */
+export type TerminalOutput = ArrayBuffer | { exit: number | null };
+
 /** Which form of a stored response body `api.responseBody` fetches. `compare`: the text
  *  Compare diffs (JSON laid out with its keys sorted, XML as Pretty, else Raw). */
 export type BodyFetchView = "raw" | "pretty" | "bytes" | "compare";
 
 export const api = {
   openWorkspace: (path: string) => invoke<WorkspaceInfo>("open_workspace", { path }),
+  /** Starts a shell in `cwd`, `cols` by `rows`, and resolves with the Terminal's id and its
+   *  shell's name (`zsh`). Its output arrives on `onOutput`. */
+  terminalStart: (cwd: string, cols: number, rows: number, onOutput: Channel<TerminalOutput>) =>
+    invoke<{ id: number; shell: string }>("terminal_start", { cwd, cols, rows, onOutput }),
+  /** Sends the bytes `data` to Terminal `id`, as typed. */
+  terminalWrite: (id: number, data: number[]) => invoke<void>("terminal_write", { id, data }),
+  /** The page has drawn `bytes` more of Terminal `id`'s output: the shell sends no more than it can keep up with. */
+  terminalAck: (id: number, bytes: number) => invoke<void>("terminal_ack", { id, bytes }),
+  terminalResize: (id: number, cols: number, rows: number) => invoke<void>("terminal_resize", { id, cols, rows }),
+  /** Ends Terminal `id`: its shell is killed. */
+  terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
+  /** The program running in Terminal `id`'s foreground (`claude`), or null while only its shell is. Always null on Windows. */
+  terminalForeground: (id: number) => invoke<string | null>("terminal_foreground", { id }),
+  /** Opens a link from a Terminal's output in the browser. The shell opens only http and https URLs. */
+  openTerminalLink: (url: string) => invoke<void>("open_terminal_link", { url }),
   getTree: () => invoke<TreeNode>("get_tree"),
   searchRequests: (query: string) => invoke<SearchHit[]>("search_requests", { query }),
   /** Find usages of `{{name}}`; `open` documents are searched as given (unsaved edits included). */

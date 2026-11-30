@@ -45,6 +45,12 @@ export type CommandId =
   | "toggle-session"
   | "toggle-runner"
   | "toggle-problems"
+  | "toggle-terminal"
+  | "new-terminal"
+  | "close-terminal"
+  | "next-terminal"
+  | "previous-terminal"
+  | "clear-terminal"
   | "clear-session"
   | "zoom-in"
   | "zoom-out"
@@ -78,6 +84,12 @@ export interface Command {
   aliases?: Shortcut[];
   /** The OSes where the page takes the command's keys; every OS if not given. */
   keysOn?: OS[];
+  /**
+   * When the command's keys are its own: while this holds. Otherwise they are
+   * another command's, or nobody's (⌘K clears a focused Terminal, and searches
+   * from anywhere else). Always, if not given.
+   */
+  keysWhen?(): boolean;
   /** Whether the command applies now. A disabled command's keys are still swallowed. */
   enabled(): boolean;
   /** Runs even while a modal or dialog is open, like the window's close button (Quit). */
@@ -96,6 +108,9 @@ const withRequest = () => {
   return !!tab && !app.isOrphaned(tab) && !!app.requestFor(tab);
 };
 const withSettings = () => app.settings !== null;
+const withTerminal = () => app.terminals.active !== null;
+/** There's another Terminal to go to. */
+const withOtherTerminal = () => app.terminals.list.length > 1;
 /** Focus is in the panel area (PanelArea.svelte): a panel's command hides it from there. */
 const focusInPanel = () => !!globalThis.document?.activeElement?.closest("[data-panel-area]");
 
@@ -344,6 +359,67 @@ const COMMANDS: Command[] = [
       app.togglePanel("problems", focusInPanel());
     },
   },
+  {
+    // The same key on every OS, as in VS Code: ⌘` is macOS's own (the app's next window).
+    // Like the other commands that move focus, the Terminal ones turn the focus marks on:
+    // nothing is drawn in a Terminal, but this one also puts focus back where it was.
+    id: "toggle-terminal",
+    label: "Toggle Terminal Panel",
+    shortcut: { ctrl: true, key: "`" },
+    enabled: inWorkspace,
+    checked: () => app.panel === "terminal",
+    run: () => {
+      showFocusMarks();
+      app.toggleTerminalPanel();
+    },
+  },
+  {
+    // As in VS Code, and Ctrl itself on macOS like the panel's own key.
+    id: "new-terminal",
+    label: "New Terminal",
+    shortcut: { ctrl: true, shift: true, key: "`" },
+    enabled: inWorkspace,
+    run: () => {
+      showFocusMarks();
+      app.newTerminal();
+    },
+  },
+  {
+    id: "close-terminal",
+    label: "Close Terminal",
+    enabled: withTerminal,
+    run: () => app.terminals.active && app.terminals.close(app.terminals.active),
+  },
+  {
+    id: "next-terminal",
+    label: "Next Terminal",
+    enabled: withOtherTerminal,
+    run: () => {
+      showFocusMarks();
+      app.stepTerminal(1);
+    },
+  },
+  {
+    id: "previous-terminal",
+    label: "Previous Terminal",
+    enabled: withOtherTerminal,
+    run: () => {
+      showFocusMarks();
+      app.stepTerminal(-1);
+    },
+  },
+  {
+    // ⌘K as in Terminal.app, on macOS only (elsewhere Ctrl+K is the shell's) and only
+    // from inside a Terminal: anywhere else ⌘K searches. Listed before Search Requests,
+    // which the key would otherwise find first.
+    id: "clear-terminal",
+    label: "Clear Terminal",
+    shortcut: { mod: true, key: "k" },
+    keysOn: ["mac"],
+    keysWhen: () => app.terminals.focused,
+    enabled: withTerminal,
+    run: () => app.terminals.active?.clear(),
+  },
   { id: "clear-session", label: "Clear Session…", enabled: inWorkspace, run: () => void app.clearSession() },
   zoomStep("zoom-in", "Zoom In", zoomIn, {
     shortcut: { mod: true, key: "=" },
@@ -462,7 +538,7 @@ export function shortcutHint(id: CommandId): string {
 export function commandForKey(e: KeyPress): Command | undefined {
   const os = currentOS();
   return COMMANDS.find(
-    (c) => (!c.keysOn || c.keysOn.includes(os)) && [c.shortcut, ...(c.aliases ?? [])].some((s) => s && matchesShortcut(e, s, os)),
+    (c) => (!c.keysOn || c.keysOn.includes(os)) && (!c.keysWhen || c.keysWhen()) && [c.shortcut, ...(c.aliases ?? [])].some((s) => s && matchesShortcut(e, s, os)),
   );
 }
 

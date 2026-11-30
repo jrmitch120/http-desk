@@ -7,6 +7,7 @@
   import TestMark from "./TestMark.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import { shortcutHint } from "../lib/commands";
+  import { tabStripKey } from "../lib/tabStrip";
 
   let strip: HTMLDivElement | undefined = $state();
 
@@ -31,23 +32,6 @@
   function newRequest() {
     if (app.activeTab) app.addRequest(app.activeTab.path);
     else if (app.root) app.createFile(app.root);
-  }
-
-  /** Left/Right (wrapping), Home/End move focus between tabs; Enter/Space switch to the focused one. */
-  function onTabKey(e: KeyboardEvent, tab: Tab) {
-    if (e.target !== e.currentTarget) return; // keys on the close button
-    if (e.ctrlKey || e.metaKey) return; // shortcuts (⌘Enter / Ctrl+Enter sends) pass through
-    const all = [...(strip?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
-    const i = all.indexOf(e.currentTarget as HTMLElement);
-    let to: HTMLElement | undefined;
-    if (e.key === "ArrowRight") to = all[(i + 1) % all.length];
-    else if (e.key === "ArrowLeft") to = all[(i - 1 + all.length) % all.length];
-    else if (e.key === "Home") to = all[0];
-    else if (e.key === "End") to = all[all.length - 1];
-    else if (e.key === "Enter" || e.key === " ") app.activeTabId = tab.id;
-    else return;
-    e.preventDefault();
-    to?.focus();
   }
 
   $effect(() => {
@@ -78,7 +62,7 @@
         use:tooltip={asText ? `${tab.path} as text` : `${shown?.name ?? ""} — ${orphaned ? `no longer in ${basename(tab.path)}` : basename(tab.path)}`}
         onclick={() => (app.activeTabId = tab.id)}
         ondblclick={() => app.keepTab(tab.id)}
-        onkeydown={(e) => onTabKey(e, tab)}
+        onkeydown={(e) => tabStripKey(e, () => (app.activeTabId = tab.id))}
         onauxclick={(e) => e.button === 1 && app.closeTab(tab.id)}
         oncontextmenu={(e) => tabMenu(e, tab)}
       >

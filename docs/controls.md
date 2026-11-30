@@ -206,6 +206,9 @@ the app's Menu instead:
   (a set matrix cell's padding). Every item has an icon, contextual ones too
   (`e2e/edit-menu.spec.ts` checks).
 - Anything else gets no menu at all.
+- A Terminal is not a text field, though the emulator's input is a `<textarea>`:
+  `TerminalPanel.svelte` shows its own context menu (Copy, Paste, Select all, Clear,
+  New Terminal, Close Terminal, Hide panel; `e2e/terminal-keys.spec.ts`).
 - Shift+F10 and the Menu key open it at the caret (`openFromKeyboard`); a handler
   can tell with `fromKeyboard(e)`.
 - Paste reads the clipboard through Tauri's clipboard plugin (`src/lib/clipboard.ts`;
@@ -562,7 +565,9 @@ file view's outline, History, the Session panel, Problems, the Runner and Find u
 `src/lib/rovingTabs.ts`. A vertical tablist whose selected tab shows its page beside
 it: the Settings rail (#240), one tab per Settings category. The file tabs
 (`TabBar.svelte`) are a horizontal strip and keep their own keys (they wrap, and Enter
-switches), as do SegmentedControl's.
+switches), as do SegmentedControl's. The Terminal panel's tabs (`TerminalTabs.svelte`)
+follow the file tabs: the same keys (one handler for both, `tabStripKey` in
+`src/lib/tabStrip.ts`), a close button in each tab, and a middle-click closes.
 
 - Roles: a `role="tablist"` with an `aria-label` and `aria-orientation="vertical"`, the
   action on it; inside, `role="tab"` buttons styled `.list-row`, each with
@@ -772,8 +777,8 @@ Save); "status bar" alone names neither.
   it** (a panel, a Settings category via `app.openSettings(category)`, a prompt). No item
   toggles a setting or changes anything by itself, so clicking around the bar never
   surprises.
-- **Nothing moves.** Every item of the right group has a permanent slot of fixed
-  width; a condition changes only what's inside its slot (its text, its tone), never
+- **Nothing moves.** Every item of the right group has a slot of fixed
+  width, and all but Terminal are always there; a condition changes only what's inside its slot (its text, its tone), never
   whether the slot is there or how wide it is. Each reads its state: muted in the
   normal states ("History on", "Scripts trusted", "Scripts ask"), toned in the others.
   A slot's width comes from its widest text (`data-widest` on a `.slot`, plus
@@ -787,7 +792,15 @@ Save); "status bar" alone names neither.
   nothing follows it, and its changing caret has a minimum width ("Ln 9999, Col 999").
   Centre: the Runner, in the true centre of the window (the side columns share what's
   left equally); it's there only while there's a Run, and its column keeps the sides
-  where they are whether it is or not, so it comes and goes without moving anything. Right, left to right: Portability, History, Scripts, Problems.
+  where they are whether it is or not, so it comes and goes without moving anything. Right, left to right: Terminal, Portability, History, Scripts, Problems.
+- **Terminal** is the one item of the right group that comes and goes: there only while
+  the workspace has a Terminal, at the group's left end, where nothing follows it. Its
+  slot has a fixed width (`data-widest="2 · claude running"`). It shows the count
+  ("1 Terminal", "2 Terminals"), and with a program running in one the count and the
+  program ("2 · claude running"; with several, how many: "3 · 2 running"), the whole
+  sentence ("3 Terminals, claude and npm running") in its tooltip and accessible name
+  (`terminalSummary`). Muted while only shells run, in the text colour while a program
+  does. A pressed toggle for the Terminal panel.
 - Items sit `--space-3` apart.
 - A clickable item is an owned `.icon-btn.quiet` button, 20 px high in the 24 px bar,
   with `use:tooltip` naming the state and what clicking opens. A panel's item is a
@@ -798,7 +811,7 @@ Save); "status bar" alone names neither.
 - A display-only item (the file's facts) is text, not a button, with a tooltip
   explaining it; give it `tabindex="0"` so keyboard users can reach its tooltip
   ([Tooltip](#tooltip)).
-- Tones: muted for a quiet fact, warning-toned for something that changes what a send
+- Tones: muted for a quiet fact, the text colour for something still at work (a Run to look at, a Terminal running a program), warning-toned for something that changes what a send
   does (and a Run's failures); accent is not used. The Runner's progress line alone
   uses the success colour, for the passed share.
 

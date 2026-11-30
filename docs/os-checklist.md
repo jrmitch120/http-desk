@@ -92,6 +92,58 @@ control or the popup layer.
       the URL bar with the sidebar collapsed: each opens it on its view with a row ringed,
       and the arrow keys move from there. Each runs once on macOS, not twice.
 
+## Terminal
+
+The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/sh` or
+`cmd.exe`. Only the app itself, on each OS, shows a real shell in the real webview.
+
+- [ ] Ctrl+` (Control on macOS too) and View → Toggle Terminal Panel show the Terminal
+      panel with a prompt in the workspace folder (`pwd`), in your login shell (`echo
+      $SHELL`, your aliases and PATH; on Windows PowerShell 7 if installed, else Windows
+      PowerShell). Ctrl+` again from inside hides it and focus returns where it was.
+- [ ] A full-screen program (`vim`, `htop`, `less`, `claude`) draws correctly, in colour,
+      and redraws when the panel or the window is resized; `stty size` matches what you see.
+- [ ] `printf 'é ✓ 😀 ┌─┐\n'` shows each character, and `yes | head -n 200000` scrolls by
+      with the window still responsive. `yes` alone, left running for a minute, keeps
+      the window responsive and the app's memory level, and Ctrl+C stops it at once.
+- [ ] The mouse works in a full-screen program (`vim` with `:set mouse=a`, `htop`), also
+      right of column 95, where a click is reported in bytes that aren't text.
+- [ ] A tab is named after what was typed: `npm run dev` (or any CLI that is a script
+      run by `node` or `python`) is `npm`, not `node`; `cat file | less` is `less` and
+      is asked about before quitting; `vim script.sh` is `vim`. (macOS reads another
+      process's arguments with `KERN_PROCARGS2` and its group with `proc_listpgrppids`:
+      nothing but the app itself on macOS exercises those.)
+- [ ] Hiding the panel, or switching to Session, Runner or Problems, then showing it
+      again shows the same shell with its scrollback.
+- [ ] With `sleep 600` running in the Terminal: opening another workspace, reloading the
+      page (dev builds) and quitting each leave no `sleep` and no shell behind (`ps`, Task
+      Manager). After a restart, no shell starts until the panel is shown.
+- [ ] macOS and Linux, with `sleep 600` running in a Terminal: File → Open Recent, the
+      window's close button and (macOS) ⌘Q and Dock → Quit each ask first, naming
+      `sleep`; Cancel keeps the workspace, the app and the `sleep`. With an unsaved file
+      too there is one question, not two. At the shell's prompt, and on Windows, nothing
+      is asked.
+- [ ] With a Terminal focused, the keys are the shell's: Ctrl+C interrupts `sleep 600`,
+      Ctrl+R searches history, Ctrl+W erases a word, Esc and Shift+Tab reach `claude` or
+      `vim`, and none of them closes a tab or runs anything in HttpDesk. On Windows and
+      Linux, Ctrl+T, Ctrl+S and Ctrl+P do nothing in HttpDesk either.
+- [ ] With a Terminal focused, the app's keys still work, once each: on macOS ⌘S, ⌘T, ⌘W
+      and ⌘,; on Windows and Linux Ctrl+Shift+S and Ctrl+Shift+E.
+- [ ] macOS: ⌘A selects everything in the Terminal, ⌘C copies the selection, ⌘V pastes
+      (once, not twice), ⌘K clears it; with focus outside a Terminal ⌘K searches. Edit →
+      Copy and Paste work on the Terminal too. Windows and Linux: Ctrl+Shift+C and
+      Ctrl+Shift+V copy and paste, and on Linux so do Edit → Copy, Paste and Select All.
+- [ ] A right-click on a Terminal opens HttpDesk's menu (Copy, Paste, Select all, Clear,
+      New Terminal, Close Terminal, Hide panel), never the webview's, and each item works. Typing accented characters
+      (dead keys, AltGr on Windows and Linux, an IME) still works in a Terminal.
+- [ ] Explorer: Open in Terminal on a folder starts a Terminal whose `pwd` is that
+      folder, and on a file one in the file's folder; the Terminal panel shows with
+      focus in the new Terminal.
+- [ ] `echo https://example.com/a?b=1 file:///etc/hosts`: ⌘-click (Ctrl-click on Windows
+      and Linux) on the https URL opens it in the default browser; a plain click opens
+      nothing, and the `file:` URL isn't a link. A URL long enough to wrap (Claude Code's
+      login URL) opens whole.
+
 ## Request editor
 
 - [ ] Method Select: coloured methods in the list and on the trigger; type `purge` to

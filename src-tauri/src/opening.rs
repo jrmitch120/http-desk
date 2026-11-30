@@ -1,6 +1,10 @@
 //! "Open in default editor" for script files (#142). The shell opens the file
 //! itself, after confining it to the workspace (`ScriptFiles::locate`), so the
 //! webview has no permission to open paths (see `tests/capabilities.rs`).
+//!
+//! And links in Terminal output (#257, ADR-0012): the shell opens an `http` or
+//! `https` URL in the browser itself, so the webview's own permission to open
+//! URLs stays the project's GitHub pages (`capabilities/default.json`).
 
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -34,4 +38,42 @@ impl Opener {
         let with = if cfg!(windows) { Some("notepad.exe") } else { None };
         plugin.open_path(path.to_string_lossy(), with).map_err(|e| e.to_string())
     }
+}
+
+/// Opens a URL.
+pub type BrowseFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+
+/// What opens a link in the user's browser: the OS, through the opener plugin.
+/// Replaceable like [`Opener`], so tests record what would be opened.
+#[derive(Default)]
+pub struct Browser(RwLock<Option<Arc<BrowseFn>>>);
+
+impl Browser {
+    #[cfg(test)]
+    pub fn replace(&self, f: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static) {
+        *self.0.write().unwrap() = Some(Arc::new(f));
+    }
+
+    /// Opens `url` in the default browser, if it is a web address ([`is_web_url`]).
+    /// Anything else is refused: Terminal output is whatever a program printed, and
+    /// the OS would hand a `file:` or app-scheme URL to whichever app claims it.
+    pub fn open<R: Runtime>(&self, app: &AppHandle<R>, url: &str) -> Result<(), String> {
+        if !is_web_url(url) {
+            return Err("Only http and https links can be opened from a Terminal".into());
+        }
+        if let Some(f) = self.0.read().unwrap().clone() {
+            return f(url);
+        }
+        let plugin = app.try_state::<tauri_plugin_opener::Opener<R>>().ok_or("Links can't be opened here")?;
+        plugin.open_url(url, None::<&str>).map_err(|e| e.to_string())
+    }
+}
+
+/// Whether `url` is `http://` or `https://` (in any case) followed by a host, with
+/// no whitespace or control character anywhere in it.
+fn is_web_url(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else { return false };
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && rest.starts_with(|c: char| c.is_alphanumeric() || c == '[')
+        && !url.contains(|c: char| c.is_whitespace() || c.is_control())
 }

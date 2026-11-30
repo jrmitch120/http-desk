@@ -25,6 +25,8 @@ mod script_files;
 mod scripts;
 mod session;
 mod source;
+mod terminal_links;
+mod terminals;
 mod usages;
 mod watcher;
 mod window_state;

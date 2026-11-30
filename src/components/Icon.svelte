@@ -59,6 +59,7 @@
     fold: "M7 20l5-5 5 5M7 4l5 5 5-5",
     unfold: "M7 15l5 5 5-5M7 9l5-5 5 5",
     reveal: "M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+    terminal: "M4 17l6-6-6-6M12 19h8",
   };
   // Even sizes only: centred in an icon button (all even-sized), an even icon sits a
   // whole pixel in from each edge; an odd one sits half a pixel in and is drawn a

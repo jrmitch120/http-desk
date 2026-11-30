@@ -167,3 +167,40 @@ describe("wording", () => {
     expect(w.trashUnavailable).toBe("Couldn't Move to the Trash");
   });
 });
+
+describe("a shortcut on Ctrl itself (Ctrl+`, the same key on every OS)", () => {
+  const toggle = { ctrl: true, key: "`" };
+  const backquote = (mods: Partial<KeyPress>) => press("`", { code: "Backquote", ...mods });
+
+  it("is Ctrl on macOS too, where Mod is ⌘", () => {
+    expect(matchesShortcut(backquote({ ctrlKey: true }), toggle, "mac")).toBe(true);
+    expect(matchesShortcut(backquote({ metaKey: true }), toggle, "mac")).toBe(false);
+    expect(matchesShortcut(backquote({ ctrlKey: true, metaKey: true }), toggle, "mac")).toBe(false);
+    expect(matchesShortcut(backquote({}), toggle, "mac")).toBe(false);
+  });
+
+  it.each(["windows", "linux"] as const)("is Ctrl on %s", (os) => {
+    expect(matchesShortcut(backquote({ ctrlKey: true }), toggle, os)).toBe(true);
+    expect(matchesShortcut(backquote({ ctrlKey: true, metaKey: true }), toggle, os)).toBe(false);
+    expect(matchesShortcut(backquote({ ctrlKey: true, shiftKey: true }), toggle, os)).toBe(false);
+    expect(matchesShortcut(backquote({}), toggle, os)).toBe(false);
+  });
+
+  it("matches the physical key, whatever character Ctrl makes of it", () => {
+    expect(matchesShortcut(press("Dead", { code: "Backquote", ctrlKey: true }), toggle, "mac")).toBe(true);
+    expect(matchesShortcut(press("\u0000", { code: "Backquote", ctrlKey: true }), toggle, "linux")).toBe(true);
+    expect(matchesShortcut(press("1", { code: "Digit1", ctrlKey: true }), toggle, "linux")).toBe(false);
+  });
+
+  it("reads ⌃` on macOS and Ctrl+` elsewhere", () => {
+    expect(formatShortcut(toggle, "mac")).toBe("⌃`");
+    expect(formatShortcut(toggle, "windows")).toBe("Ctrl+`");
+    expect(formatShortcut(toggle, "linux")).toBe("Ctrl+`");
+    expect(formatShortcut({ ctrl: true, shift: true, key: "`" }, "mac")).toBe("⌃⇧`");
+  });
+
+  it("leaves a Mod shortcut alone", () => {
+    expect(matchesShortcut(press("s", { ctrlKey: true }), { mod: true, key: "s" }, "mac")).toBe(false);
+    expect(matchesShortcut(press("s", { ctrlKey: true }), { mod: true, key: "s" }, "windows")).toBe(true);
+  });
+});

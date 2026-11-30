@@ -626,10 +626,17 @@ let windowCloseRequests = 0;
 let windowClosed = false;
 /** The webview zoom the app last set (the shell's starts at the saved one, as theme.rs applies it). */
 let webviewZoom: number | null = null;
+/**
+ * `?zoom=page`: setting the webview zoom also zooms the page (CSS `zoom` on the root), as the
+ * webview does: everything is drawn larger, in a window that holds less.
+ */
+const zoomsPage = new URLSearchParams(location.search).get("zoom") === "page";
 /** The `.http` files `save_http_file` wrote, in order. */
 const savedPaths: string[] = [];
-/** The URLs the opener opened, in order. */
+/** The URLs the opener opened, and the links of a Terminal the shell opened, in order. */
 const openedUrls: string[] = [];
+/** Whether the browser fails to open a Terminal's link (a test sets it). */
+let browserFails = false;
 /** The script files "Open in default editor" opened, in order. */
 const openedPaths: string[] = [];
 /** The OS clipboard, as the clipboard plugin reads and writes it. */
@@ -687,7 +694,77 @@ window.addEventListener(
   { capture: true },
 );
 
+
+// ------------------------------------------------------------------ Terminals
+// A fake Terminal (#253): it echoes what is written to it, Enter as a new line,
+// on the output channel `terminal_start` was given, as raw bytes like the shell's.
+// Its shell is `zsh`. A test tells it which program is in its foreground
+// (`__mock.terminalProgram`), makes its shell exit (`terminalExit`), and makes
+// starts fail, as a shell that isn't there does: every one with `?terminal=fail`,
+// or from when `__mock.terminalFails` is set.
+type FakeTerminal = {
+  id: number;
+  cwd: string;
+  cols: number;
+  rows: number;
+  /** Everything written to it: the bytes, and the same as text. */
+  bytes: number[];
+  written: string;
+  /** How many bytes of its output the page has said it has drawn (`terminal_ack`). */
+  acked: number;
+  /** The program in its foreground; null while only the shell runs. */
+  program: string | null;
+  output: { onmessage: (message: unknown) => void };
+};
+let fakeTerminals: FakeTerminal[] = [];
+let terminalsStarted = 0;
+let terminalFails = new URLSearchParams(location.search).get("terminal") === "fail";
+/** The id each `terminal_foreground` asked about, in order. */
+const terminalForegroundAsked: number[] = [];
+const fakeTerminal = (id: number) => fakeTerminals.find((t) => t.id === id);
+/** Sends `bytes` on the Terminal's channel, as one message. */
+function terminalOutput(id: number, bytes: number[] | Uint8Array) {
+  fakeTerminal(id)?.output.onmessage(Uint8Array.from(bytes).buffer);
+}
+
 (window as unknown as { __mock: unknown }).__mock = {
+  /** The fake Terminals running now, with everything written to each. */
+  get terminals() {
+    return fakeTerminals.map(({ id, cwd, cols, rows, bytes, written, acked, program }) => ({ id, cwd, cols, rows, bytes: [...bytes], written, acked, program }));
+  },
+  /** Whether a Terminal started from now on fails to start. */
+  get terminalFails() {
+    return terminalFails;
+  },
+  set terminalFails(fails: boolean) {
+    terminalFails = fails;
+  },
+  /** Terminal `id` has `program` running in its foreground; null: only its shell again. */
+  terminalProgram(id: number, program: string | null) {
+    const terminal = fakeTerminal(id);
+    if (terminal) terminal.program = program;
+  },
+  /** The id of the Terminal each foreground query asked about, in order. */
+  get terminalForegroundAsked() {
+    return [...terminalForegroundAsked];
+  },
+  /** How many Terminals were ever started. */
+  get terminalsStarted() {
+    return terminalsStarted;
+  },
+  /** Terminal `id`'s shell writes `bytes`, as one message. */
+  terminalOutput,
+  /** Terminal `id`'s shell writes `lines` lines, 64 KB a message, like a noisy program. */
+  terminalFlood(id: number, lines: number) {
+    const text = new TextEncoder().encode(Array.from({ length: lines }, (_, i) => `line ${i + 1}\r\n`).join(""));
+    for (let at = 0; at < text.length; at += 65536) terminalOutput(id, text.subarray(at, at + 65536));
+  },
+  /** Terminal `id`'s shell exits by itself with `code`. */
+  terminalExit(id: number, code: number | null) {
+    const terminal = fakeTerminal(id);
+    fakeTerminals = fakeTerminals.filter((t) => t !== terminal);
+    terminal?.output.onmessage({ exit: code });
+  },
   sent,
   sentPrompts,
   sentSkipScripts,
@@ -733,6 +810,10 @@ window.addEventListener(
   /** The texts the clipboard plugin wrote, in order. */
   get clipboardWrites() {
     return [...clipboardWrites];
+  },
+  /** Makes the browser fail to open a Terminal's link, or open it again. */
+  set browserFails(fails: boolean) {
+    browserFails = fails;
   },
   /** Makes the clipboard plugin's writes fail, or succeed again. */
   set clipboardFails(fails: boolean) {
@@ -1700,6 +1781,7 @@ mockIPC(
         return null;
       case "plugin:webview|set_webview_zoom":
         webviewZoom = args.value;
+        if (zoomsPage) document.documentElement.style.zoom = String(args.value);
         return null;
       case "get_settings":
         if (settingsDelay) await delay(settingsDelay);
@@ -1721,7 +1803,53 @@ mockIPC(
         return clone(settings.trustedWorkspaces);
       case "path_exists":
         return true;
+      case "terminal_start": {
+        if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
+        const terminal: FakeTerminal = { id: ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };
+        fakeTerminals.push(terminal);
+        queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode("$ ")));
+        return { id: terminal.id, shell: "zsh" };
+      }
+      case "terminal_foreground": {
+        const terminal = fakeTerminal(args.id);
+        if (!terminal) throw "The Terminal is no longer running";
+        terminalForegroundAsked.push(terminal.id);
+        // Windows can't tell.
+        return currentOS() === "windows" ? null : terminal.program;
+      }
+      case "terminal_write": {
+        const terminal = fakeTerminal(args.id);
+        if (!terminal) throw "The Terminal is no longer running";
+        // Bytes, as typed. What is text among them is echoed; a mouse report isn't text.
+        const text = new TextDecoder().decode(Uint8Array.from(args.data));
+        terminal.bytes.push(...args.data);
+        terminal.written += text;
+        terminalOutput(terminal.id, new TextEncoder().encode(text.replaceAll("\r", "\r\n$ ")));
+        return null;
+      }
+      case "terminal_ack": {
+        const terminal = fakeTerminal(args.id);
+        if (terminal) terminal.acked += args.bytes;
+        return null;
+      }
+      case "terminal_resize": {
+        const terminal = fakeTerminal(args.id);
+        if (!terminal) throw "The Terminal is no longer running";
+        Object.assign(terminal, { cols: args.cols, rows: args.rows });
+        return null;
+      }
+      case "open_terminal_link":
+        // Like the shell (src-tauri/src/opening.rs): a web address and nothing else.
+        if (!/^https?:\/\/[\p{L}\p{N}[]\S*$/iu.test(args.url)) throw "Only http and https links can be opened from a Terminal";
+        if (browserFails) throw "No application knows how to open the URL";
+        openedUrls.push(args.url);
+        return null;
+      case "terminal_close":
+        fakeTerminals = fakeTerminals.filter((t) => t.id !== args.id);
+        return null;
       case "open_workspace":
+        // Like the shell, the last workspace's Terminals end.
+        fakeTerminals = [];
         // Like the shell, the opened folder goes to the top of the recent workspaces
         // (the mock always opens the demo workspace, though).
         settings.recentWorkspaces = [args.path, ...settings.recentWorkspaces.filter((p: string) => p !== args.path)];

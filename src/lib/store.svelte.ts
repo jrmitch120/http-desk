@@ -1,6 +1,6 @@
 // Global application state (Svelte 5 runes). Documents are parsed `.http`
 // files; tabs point at a request inside a document by a frontend-only key.
-import { untrack } from "svelte";
+import { tick, untrack } from "svelte";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -31,6 +31,7 @@ import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.sve
 import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
+import { Terminals, type Terminal } from "./terminals.svelte";
 import type { FileFact } from "./fileFacts";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
@@ -174,7 +175,7 @@ class PendingForm<S, C> {
 
 export type ModalKind = "env" | "openapi" | "settings" | "about" | null;
 /** A panel in the panel area below the requests (`PanelArea.svelte`). */
-export type PanelId = "session" | "runner" | "problems";
+export type PanelId = "session" | "runner" | "problems" | "terminal";
 /** What the sidebar shows (`Sidebar.svelte`): the Explorer, or the workspace's History. */
 export type SidebarView = "explorer" | "history";
 /** A category of the Settings modal: a tab in its rail and the page it shows (`SettingsModal.svelte`). */
@@ -397,8 +398,8 @@ class AppStore {
     );
     await listen<RunProgress>("run-progress", (e) => this.onRunProgress(e.payload));
     // The window's close button, and on macOS ⌘Q / Dock Quit (the shell always
-    // turns those into a close request; see quit.rs). With nothing unsaved the
-    // window closes at once, which quits the app.
+    // turns those into a close request; see quit.rs). With nothing unsaved and
+    // no program running in a Terminal the window closes at once, which quits the app.
     await getCurrentWindow().onCloseRequested(async (e) => {
       if (!(await this.confirmQuit())) e.preventDefault();
     });
@@ -452,7 +453,12 @@ class AppStore {
 
   /** Applies the theme to the page and to the native window (title bar, scrollbars). */
   applyTheme() {
-    document.documentElement.dataset.theme = this.effectiveTheme;
+    const root = document.documentElement;
+    if (root.dataset.theme !== this.effectiveTheme) {
+      root.dataset.theme = this.effectiveTheme;
+      // Open Terminals hold the colours they were given: they read the new ones, now that the page has them.
+      this.terminals.recolor();
+    }
     // The shell pins the window for a fixed theme; System lets it (and so prefers-color-scheme)
     // follow the OS, so an OS change while on System needs no call.
     const theme = this.themeChoice;
@@ -534,17 +540,36 @@ class AppStore {
     }
   }
 
-  /** The unsaved-changes flow for leaving the open documents behind (closing the
-   *  window, quitting, switching workspace). True to go ahead: nothing was
-   *  unsaved, the user chose Don't save, or Save all saved every file. */
-  async confirmUnsaved(question = ""): Promise<boolean> {
+  /**
+   * The one question asked before leaving the open workspace behind (closing the
+   * window, which quits, or opening another workspace): about files with unsaved
+   * changes, and about programs still running in Terminals, which leaving ends.
+   * A Terminal at its shell's prompt is ended without asking. True to go ahead:
+   * there was nothing to ask about, or the user said to (and Save all saved
+   * every file).
+   */
+  private async confirmLeaving(to: "quit" | "workspace"): Promise<boolean> {
     // Text typed a moment ago counts: it's read before the documents are asked about.
     const typing = Object.keys(this.docs).filter((p) => this.texts.waiting(p));
-    if (typing.length) await Promise.all(typing.map((p) => this.texts.readNow(p)));
+    const [programs] = await Promise.all([this.terminals.running(), ...typing.map((p) => this.texts.readNow(p))]);
     const dirty = this.dirtyDocs();
-    if (!dirty.length) return true;
+    if (!dirty.length && !programs.length) return true;
+    const names = [...new Set(programs)];
+    const running = programs.length
+      ? `${joinAnd(names)} ${names.length > 1 ? "are" : "is"} still running in ${programs.length > 1 ? "Terminals" : "a Terminal"}. ` +
+        `${to === "quit" ? "Quitting" : "Opening another workspace"} ends ${names.length > 1 ? "them" : "it"}.`
+      : "";
+    if (!dirty.length) {
+      // Nothing can bring a program back: a stray Enter ends none.
+      const r = await this.choose(`Program${names.length > 1 ? "s" : ""} still running`, running, [
+        { ...CANCEL, focus: true },
+        { label: to === "quit" ? "Quit" : "Open workspace", value: "go", role: "primary", danger: true },
+      ]);
+      return r.button === "go";
+    }
     const summary = `${dirty.length} file${dirty.length > 1 ? "s have" : " has"} unsaved changes.`;
-    const r = await this.choose("Unsaved changes", question ? `${summary} ${question}` : summary, [
+    const question = to === "workspace" ? "Save them before opening another workspace?" : "";
+    const r = await this.choose("Unsaved changes", [summary, running, question].filter(Boolean).join(" "), [
       CANCEL,
       { label: "Don't save", value: "discard", role: "destructive", danger: true },
       { label: "Save all", value: "save", role: "primary" },
@@ -559,13 +584,14 @@ class AppStore {
 
   private quitting = false;
 
-  /** Whether the window may close (and the app quit). Asks about unsaved files;
-   *  a request made while one is already asking is turned down. */
+  /** Whether the window may close (and the app quit). Asks about unsaved files
+   *  and programs running in Terminals; a request made while one is already
+   *  asking is turned down. */
   async confirmQuit(): Promise<boolean> {
     if (this.quitting) return false;
     this.quitting = true;
     try {
-      if (!(await this.confirmUnsaved())) return false;
+      if (!(await this.confirmLeaving("quit"))) return false;
       await this.layout.flush();
       return true;
     } finally {
@@ -579,7 +605,7 @@ class AppStore {
   }
 
   async openWorkspace(path: string) {
-    if (!(await this.confirmUnsaved("Save them before opening another workspace?"))) return;
+    if (!(await this.confirmLeaving("workspace"))) return;
     await this.layout.flush();
     try {
       const info = await api.openWorkspace(path);
@@ -607,6 +633,10 @@ class AppStore {
       this.runs = {};
       this.runnerStore.reset();
       if (this.panel === "runner") this.panel = null;
+      // The shell ended the last workspace's Terminals (ADR-0012). This one starts none
+      // until the user shows the Terminal panel.
+      this.terminals.reset();
+      if (this.panel === "terminal") this.panel = null;
       this.activeTabId = null;
       this.expanded = { [info.root]: true };
       this.clearTreeSelection();
@@ -1657,6 +1687,45 @@ class AppStore {
     this.panelFocusWanted = true;
   }
 
+  /**
+   * Toggle Terminal Panel (Ctrl+`): shows the Terminal panel and puts focus in its
+   * Terminal; with the panel showing and focus elsewhere, only focuses the Terminal;
+   * from inside the Terminal, hides the panel and puts focus back where it was.
+   */
+  toggleTerminalPanel() {
+    if (this.panel === "terminal" && this.terminals.focused) {
+      const before = this.terminals.focusBefore;
+      this.panel = null;
+      // After the panel area has gone (App.svelte hands focus to the active tab then).
+      void tick().then(() => before?.isConnected && before.focus());
+      return;
+    }
+    this.panel = "terminal";
+    this.panelFocusWanted = true;
+  }
+
+  /**
+   * New Terminal (Ctrl+Shift+`): starts another Terminal in `cwd` (the workspace
+   * folder if not given), shows it in the Terminal panel and puts focus in it.
+   */
+  newTerminal(cwd?: string) {
+    if (this.terminals.add(cwd)) this.showTerminal();
+  }
+
+  /** Shows `terminal` (the active one if not given) in the Terminal panel and puts focus in it. */
+  showTerminal(terminal: Terminal | null = this.terminals.active) {
+    if (!terminal) return;
+    this.terminals.active = terminal;
+    this.panel = "terminal";
+    this.panelFocusWanted = true;
+  }
+
+  /** Next Terminal (1) and Previous Terminal (-1): shows that one, going round at the ends, and puts focus in it. */
+  stepTerminal(by: 1 | -1) {
+    this.terminals.step(by);
+    this.showTerminal();
+  }
+
   /** Hides `panel` if it's the one showing, wherever focus is (the topbar's pressed Problems button). */
   hidePanel(panel: PanelId) {
     if (this.panel === panel) this.panel = null;
@@ -1916,6 +1985,12 @@ class AppStore {
   readonly layout: LayoutStore = new LayoutStore(this.layoutHost());
   /** The Problems panel's list: every file's problems and portability notes (workspaceProblems.svelte.ts). */
   readonly problems: WorkspaceProblems = new WorkspaceProblems(this.problemsHost());
+  /** The workspace's Terminals (terminals.svelte.ts). */
+  readonly terminals: Terminals = new Terminals({
+    root: () => this.root,
+    emptied: () => this.hidePanel("terminal"),
+    failed: (message) => this.toast("error", message),
+  });
   /** Text typed in each document's views, its Source views and file view (textViews.svelte.ts). */
   readonly texts: TextViews = new TextViews(this.textViewsHost());
 

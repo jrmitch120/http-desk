@@ -6,6 +6,8 @@
   it (a panel, a Settings section, a prompt). No item changes anything by itself. And
   nothing moves (#235): every workspace item has a permanent slot of fixed width, and a
   condition changes only what's inside its slot, never whether it's there or how wide.
+  (The Terminal item alone comes and goes, at the left end of its group, where nothing
+  follows it.)
 
   Three columns:
   - Left: the active tab's file, for a request tab or a File view: its line endings and
@@ -15,7 +17,12 @@
     exchange, the environment editor). It comes and goes, but nothing follows it.
   - Centre: the Runner, in the true centre of the window whatever the sides hold; only
     while there's a Run (running or ended), gone once cleared.
-  - Right: workspace-wide, left to right: Portability, History, Scripts, Problems.
+  - Right: workspace-wide, left to right: Terminal, Portability, History, Scripts, Problems.
+
+  Terminal (#258) is there only while the workspace has a Terminal: how many there are
+  ("2 Terminals"), and which program one runs ("2 · claude running"; "3 · 2 running"
+  with several), in the text colour then. Its slot's width is fixed, a longer program
+  name cut off. It shows and hides the Terminal panel.
 
   Problems sits at the right end: its icon and count, "0" included, muted at zero and
   warning-toned with problems. The count is the settled one (`app.problems.count`),
@@ -34,6 +41,7 @@
   import { fileFacts, type FileFact } from "../lib/fileFacts";
   import { WORKSPACE_HISTORY } from "../lib/history.svelte";
   import { runSummary } from "../lib/runSummary";
+  import { terminalSummary } from "../lib/terminalSummary";
   import Icon from "./Icon.svelte";
 
   const problems = $derived(app.problems.count);
@@ -52,7 +60,7 @@
   // A panel item is a pressed toggle: clicking it while its panel is open closes the
   // panel, wherever focus is. (Its command, e.g. ⌘⇧M, closes it only with focus in it,
   // else focuses it.)
-  function togglePanelItem(panel: "problems" | "runner") {
+  function togglePanelItem(panel: "problems" | "runner" | "terminal") {
     if (app.panel === panel) app.hidePanel(panel);
     else runCommand(`toggle-${panel}`);
   }
@@ -88,6 +96,11 @@
   }
 
   const historyOn = $derived(app.history.enabled);
+
+  // The Terminal item: only while the workspace has a Terminal. It tells of every
+  // Terminal, from what each last said it runs: the Terminals keep that current
+  // themselves, hidden ones too (`Terminals.watch`, src/lib/terminals.svelte.ts).
+  const terminals = $derived(terminalSummary(app.terminals.list.map((t) => t.program)));
 </script>
 
 <footer class="bottom-bar" aria-label="Bottom bar">
@@ -127,6 +140,21 @@
     {/if}
   </div>
   <div class="group workspace">
+    <!-- Terminal: only while the workspace has a Terminal, at the left end, so it comes
+         and goes without moving the others. -->
+    {#if terminals}
+    <button
+      class="icon-btn quiet label-item terminals"
+      class:active={app.panel === "terminal"}
+      class:running={terminals.running}
+      aria-label={`Show Terminal panel: ${terminals.text}`}
+      aria-pressed={app.panel === "terminal"}
+      use:tooltip={`${terminals.text}. Click to ${app.panel === "terminal" ? "hide" : "show"} the Terminal panel`}
+      onclick={() => togglePanelItem("terminal")}
+    >
+      <span class="slot" data-widest="2 · claude running"><span class="shown">{terminals.label}</span></span>
+    </button>
+    {/if}
     <!-- Portability: the editors whose Portability notes show (Settings → Portability). -->
     <button
       class="icon-btn quiet label-item portability"
@@ -231,7 +259,7 @@
   .bottom-bar .icon-btn {
     height: 20px;
   }
-  /* Pressed toggles (Problems, Runner) look like any button: the hover background only
+  /* Pressed toggles (Problems, Runner, Terminal) look like any button: the hover background only
      under the pointer, their colours as when not pressed. aria-pressed says they're on. */
   .bottom-bar .icon-btn.quiet.active {
     background: transparent;
@@ -239,7 +267,8 @@
   .bottom-bar .icon-btn.quiet.active:hover {
     background: var(--hover);
   }
-  .bottom-bar .problems.active:not(.attention):not(:hover) {
+  .bottom-bar .problems.active:not(.attention):not(:hover),
+  .bottom-bar .terminals.active:not(.running):not(:hover) {
     color: var(--muted);
   }
   /* With problems, the icon and count stay warning-toned: pressed, hovered or not. */
@@ -285,6 +314,10 @@
     text-align: center;
   }
   .bottom-bar .history.off {
+    color: var(--text);
+  }
+  /* A Terminal running a program is something still at work: in the text colour, like the Runner's. */
+  .bottom-bar .terminals.running {
     color: var(--text);
   }
   .bottom-bar .scripts.skipped {

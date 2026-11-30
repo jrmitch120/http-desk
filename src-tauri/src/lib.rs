@@ -34,6 +34,7 @@ mod opening;
 mod paths;
 mod quit;
 mod self_writes;
+mod terminals;
 mod theme;
 mod watcher;
 mod window_state;
@@ -41,7 +42,7 @@ use bodies::{KeptBodies, KeptBody};
 use copying::Clipboard;
 use deleting::{DeleteOutcome, Trash};
 use json_docs::JsonDocs;
-use opening::Opener;
+use opening::{Browser, Opener};
 use self_writes::SelfWrites;
 
 type CmdResult<T> = Result<T, String>;
@@ -305,6 +306,8 @@ struct AppState {
     clipboard: Clipboard,
     /// What opens script files in the default editor (the OS; tests replace it).
     opener: Opener,
+    /// What opens a Terminal's links in the browser (the OS; tests replace it).
+    browser: Browser,
     running: Mutex<HashMap<String, tokio::task::AbortHandle>>,
     /// Runs under way, by run id, to stop them (`cancel_request`).
     runs: Mutex<HashMap<String, run::Cancel>>,
@@ -320,6 +323,8 @@ struct AppState {
     history: history::History,
     specs: Mutex<HashMap<String, OpenApiDoc>>,
     settings: Mutex<AppSettings>,
+    /// The open workspace's Terminals (see terminals.rs).
+    terminals: terminals::Terminals,
     /// Whether an open file has unsaved edits (reported by the frontend), so a
     /// logout asks first. See quit.rs.
     unsaved: AtomicBool,
@@ -445,6 +450,8 @@ fn open_workspace_blocking<R: tauri::Runtime>(
     *state.root.lock().unwrap() = Some(root.clone());
     // A new workspace starts with nothing remembered from the last one.
     *state.session.lock().unwrap() = Arc::default();
+    // The last workspace's Terminals end with it (ADR-0012), whatever the page does.
+    state.terminals.close_all();
     // Covers private env files created before HttpDesk handled workspaces inside a repo.
     let gitignore_updated = env::ensure_gitignored(&root).unwrap_or(false);
 
@@ -988,6 +995,14 @@ async fn check_script_file<R: tauri::Runtime>(
     off_main(app, move |state| script_files(state, file_path.as_deref())?.locate(&path).map(drop)).await
 }
 
+/// Opens a link from Terminal output in the default browser (ADR-0012). Only an
+/// `http` or `https` URL: see `opening.rs`.
+#[tauri::command]
+async fn open_terminal_link<R: tauri::Runtime>(app: AppHandle<R>, url: String) -> CmdResult<()> {
+    let handle = app.clone();
+    off_main(app, move |state| state.browser.open(&handle, &url)).await
+}
+
 /// "Open in default editor" for a script file reference, checked like
 /// `check_script_file`. Only a `.js` file is opened: the default app for other
 /// kinds (`.command`, `.app`, …) may run them.
@@ -1223,9 +1238,11 @@ fn release_response(state: State<'_, AppState>, response_id: String) {
 }
 
 /// A page load (including a reload): no tab can still refer to a kept body, so
-/// they all go, with everything cached from them.
+/// they all go, with everything cached from them. The Terminals the last page
+/// started end too: nothing shows them any more.
 fn page_loaded(state: &AppState) {
     drop_kept(state, None);
+    state.terminals.close_all();
 }
 
 /// Drops response `response_id`'s kept body, or every kept body (`None`), with
@@ -1646,6 +1663,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             export_run,
             check_script_file,
             open_script_file,
+            open_terminal_link,
             preview_request,
             cancel_request,
             prompt_answers,
@@ -1691,6 +1709,12 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             menu::set_menu_state,
             layout::load_layout,
             layout::save_layout,
+            terminals::terminal_start,
+            terminals::terminal_write,
+            terminals::terminal_ack,
+            terminals::terminal_resize,
+            terminals::terminal_close,
+            terminals::terminal_foreground,
         ])
 }
 
@@ -1708,6 +1732,14 @@ pub mod test_support {
     }
 }
 
+/// What the app does on an event of its run loop, on any runtime.
+fn on_run_event<R: tauri::Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
+    // No shell the app started outlives it (ADR-0012).
+    if let tauri::RunEvent::Exit = event {
+        app.state::<AppState>().terminals.close_all();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     with_commands(
@@ -1722,12 +1754,13 @@ pub fn run() {
     )
     .build(tauri::generate_context!())
     .expect("error while building HttpDesk")
-    .run(|_app, _event| {
+    .run(|app, event| {
         // After setup, on the main thread, with tao's app delegate in place.
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Ready = _event {
-            quit::install(_app);
+        if let tauri::RunEvent::Ready = event {
+            quit::install(app);
         }
+        on_run_event(app, &event);
     });
 }
 
