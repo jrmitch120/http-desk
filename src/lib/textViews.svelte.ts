@@ -105,7 +105,7 @@ export const VIEW_REFRESH_DELAY_MS = 120;
 
 /**
  * The name of the performance measure around the one step of reading typed text into a
- * file (`TEXT_READ_DELAY_MS` after typing pauses) that grows with the file: a request
+ * file (`readLater`'s timer, `TEXT_READ_DELAY_MS` after typing pauses) that grows with the file: a request
  * appearing or going above others moves each later one a place along in the document's
  * list, a write per request, and what shows the list follows in the same task. It is one
  * splice, so there is nothing to give a turn of its own to. Under the dev build, which

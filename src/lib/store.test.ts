@@ -3835,7 +3835,7 @@ describe("viewing a whole file as text (#166)", () => {
     // `@page`, not yet a File variable, reads as a request above the others.
     await app.texts.edit(PATH, fileView, `${changed}\n### Last\nGET {{host}}/last\n`.replace("\n\n### List", "\n@page\n\n### List"));
     expect(moves()).toBe(1);
-    // Each such read replaces the last one's measure.
+    // The request going moves them back, and that read's measure replaces the last one's.
     await app.texts.edit(PATH, fileView, `${changed}\n### Last\nGET {{host}}/last\n`);
     expect(moves()).toBe(1);
   });
