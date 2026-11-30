@@ -14,9 +14,13 @@
 //
 // Timings come from a Chrome trace of the page's main thread (each task's
 // duration), not from timestamps taken in the page: those would also count the
-// wait for the next frame, which is up to a frame whatever the work. The trace
-// adds a little to each task; PERF_CPU_THROTTLE slows the CPU as in
-// large-response.spec.ts.
+// wait for the next frame, which is up to a frame whatever the work.
+// PERF_CPU_THROTTLE slows the CPU as in large-response.spec.ts.
+//
+// Enter is the slowest keystroke in a file of any size (about a third more work
+// than a character, measured on #263): the editor sets the selection itself after
+// a new line, and every line below it is painted again. So a stall on the machine
+// that lands on it is the likeliest to take a keystroke past a frame.
 import { expect, test, type Page } from "@playwright/test";
 import { activeTab, openApp, tab, treeItem, treeMenu } from "../helpers";
 import { MOVE_MEASURE } from "../../src/lib/textViews.svelte";
