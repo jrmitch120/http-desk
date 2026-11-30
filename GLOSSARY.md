@@ -47,6 +47,18 @@ An environment the user has marked as production: sending anything but GET, HEAD
 The mark is an app setting, not part of the env files.
 _Avoid_: live environment, protected environment
 
+### Authentication
+
+**Auth configuration**:
+A named entry under an environment's `Security.Auth` in the environment file, describing how to obtain an OAuth 2.0 token; a request refers to it as `{{$auth.token("name")}}`.
+It is the JetBrains convention, and belongs to the environment, not to a request.
+_Avoid_: OAuth profile, auth provider, token config
+
+**Acquired token**:
+What HttpDesk obtained from an identity provider for one Auth configuration.
+It is held in the Session, never written to disk, and masked wherever a Secret is.
+_Avoid_: cached token, access token (for the concept), OAuth secret
+
 ### Bodies
 
 **File line**:
@@ -70,7 +82,7 @@ Only sends the user makes from a tab are recorded; a Run's sends and requests ma
 _Avoid_: log, request log
 
 **Session**:
-What HttpDesk remembers about a workspace from one send to the next: the latest exchange of each named request, Global variables, cookies and prompt answers.
+What HttpDesk remembers about a workspace from one send to the next: the latest exchange of each named request, Global variables, cookies, prompt answers and Acquired tokens.
 It lives in memory until the workspace is closed or HttpDesk quits, and is never written to disk.
 _Avoid_: context, state
 
