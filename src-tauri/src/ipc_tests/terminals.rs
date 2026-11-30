@@ -524,10 +524,11 @@ fn closing_a_terminal_ends_the_program_running_in_it() {
     let mut t = Tapped::new(&h);
     let id = t.start(&root);
     // A program in the foreground, which says its process id first.
-    t.enter(id, "sh -c 'echo program=$$.; exec sleep 600'");
-    t.until(id, "the program's pid", |t| t.text(id).split("program=").nth(2).is_some_and(|rest| rest.contains('.')));
+    // The quotes keep the typed line, however often the shell echoes it, from reading as the answer.
+    t.enter(id, "sh -c 'echo program\"\"=$$.; exec sleep 600'");
+    t.until(id, "the program's pid", |t| t.text(id).split("program=").nth(1).is_some_and(|rest| rest.contains('.')));
     let text = t.text(id);
-    let program: u32 = text.split("program=").nth(2).unwrap().split('.').next().unwrap().parse().unwrap();
+    let program: u32 = text.split("program=").nth(1).unwrap().split('.').next().unwrap().parse().unwrap();
     assert!(alive(program));
 
     h.ok("terminal_close", json!({ "id": id }));

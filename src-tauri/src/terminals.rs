@@ -342,7 +342,7 @@ impl Terminals {
     }
 
     /// Makes every Terminal started from now on take `lang` for the app's own `LANG` (none: unset).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn use_lang(&self, lang: Option<&str>) {
         *self.0.lang.lock().unwrap() = Some(lang.map(str::to_string));
     }
