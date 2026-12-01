@@ -2,10 +2,12 @@
 // (the JetBrains convention; GLOSSARY "Auth configuration"). Recognising one in a
 // string, writing one, and listing the ones a request makes, as the core's Resolver
 // reads them (`vars.rs`, `auth_token`): the name is the first argument, its quotes
-// (single or double) optional.
+// (single or double) optional. Also what autocomplete offers where a name goes.
 
 import { segments } from "./http";
-import type { Request, Variable } from "./types";
+import type { PathCompletion } from "./requestPaths";
+import { matchSuggestions } from "./suggest";
+import type { EnvironmentSet, Request, Variable } from "./types";
 
 /** Which token of the Auth configuration a reference reads (the core's `vars::AuthMember`). */
 export type AuthMember = "token";
@@ -63,4 +65,41 @@ export function requestAuthReferences(request: Request, fileVariables: Variable[
     ...[...fileVariables, ...request.variables].map((v) => v.value),
   ];
   return authReferencesIn(texts.join("\n"));
+}
+
+// Where a configuration's name is being typed: after the bracket of a member, an
+// optional quote, and no comma or closing bracket yet.
+const NAME_BEING_TYPED = /^\$auth\.(?:token|idToken)\(\s*(["']?)([^"'),]*)$/;
+
+/**
+ * What autocomplete offers with `typed` (a reference's text from after `{{` up to the
+ * caret) when it is at the name of an Auth configuration, as in `$auth.token("ap`:
+ * the `names` in scope for the request (those of environment `envName`, as its folder
+ * gets it) that match what is typed, or why there are none. Null anywhere else.
+ */
+export function authNameCompletion(typed: string, names: readonly string[], envName: string | null): PathCompletion | null {
+  const at = NAME_BEING_TYPED.exec(typed);
+  if (!at) return null;
+  const quote = at[1] || '"';
+  const partial = at[2].trim();
+  const options = matchSuggestions(partial, names).map(({ value }) => ({ label: value, insert: quote + value, detail: "Auth configuration" }));
+  const hint =
+    options.length || names.includes(partial)
+      ? undefined
+      : envName === null
+        ? "No environment selected: Auth configurations belong to one"
+        : names.length
+          ? `No Auth configuration of environment "${envName}" matches`
+          : `Environment "${envName}" has no Auth configurations`;
+  return { from: typed.indexOf("(") + 1, options, ...(hint ? { hint } : {}), closing: `${quote})` };
+}
+
+/**
+ * The names of the Auth configurations in scope for a request: those of environment
+ * `envName` in `set`, its folder's environments (`app.envSetFor`), in file order. None
+ * with no environment selected, or one the folder doesn't define.
+ */
+export function authConfigurationNames(set: EnvironmentSet | null, envName: string | null): string[] {
+  const environment = envName === null ? undefined : set?.environments.find((e) => e.name === envName);
+  return (environment?.authConfigurations ?? []).map((c) => c.name);
 }

@@ -21,6 +21,7 @@ use httpdesk_core::{HttpFile, Request, Variable};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+mod auth;
 mod bodies;
 mod confine;
 mod copying;
@@ -1717,6 +1718,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             menu::set_menu_state,
             layout::load_layout,
             layout::save_layout,
+            auth::acquire_auth_token,
+            auth::auth_token_status,
+            auth::last_token_request,
             terminals::terminal_start,
             terminals::terminal_write,
             terminals::terminal_ack,

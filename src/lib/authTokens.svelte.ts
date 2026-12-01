@@ -1,0 +1,128 @@
+// What the Auth editor knows of one Auth configuration's Acquired token (#270): its
+// status and its last token request, read from the shell and kept current, and the two
+// Acquire actions. The token itself never reaches the page.
+//
+// The status is read again whenever the Session changes (`app.sessionVersion`: a send
+// may have acquired a token, Clear session discarded it), whenever what `changed()`
+// reads does (the environments: an edited configuration no longer uses its old token),
+// and just after a held token stops being used (`nextStatusCheck`).
+import { api } from "./api";
+import { nextStatusCheck } from "./authStatus";
+import { uid } from "./http";
+import { toSendError } from "./sendError";
+import { app } from "./store.svelte";
+import type { AuthConfigurationRef, SendError, TokenRequestRecord, TokenStatus } from "./types";
+
+/** Which Acquire action is under way. */
+export type Acquiring = "refresh" | "force";
+
+/** One Auth configuration's token, as the Auth editor shows it. */
+export interface TokenView {
+  /** Null until the shell first answers, and while there is no configuration to ask about. */
+  readonly status: TokenStatus | null;
+  /** The last token request in this Session; null when there was none. */
+  readonly lastRequest: TokenRequestRecord | null;
+  /** The Acquire action under way, if one is. */
+  readonly acquiring: Acquiring | null;
+  /** Why the last Acquire action failed; null once another starts or succeeds. */
+  readonly error: SendError | null;
+  /** "Acquire or refresh", or "Force acquire" with `force`. Does nothing while one is under way. */
+  acquire(force: boolean): Promise<void>;
+  /** Stops the Acquire action under way. */
+  cancel(): void;
+}
+
+/**
+ * The token of the configuration `configuration()` names (null: none to ask about),
+ * kept current; `changed()` reads whatever else should have it read again. Call while a
+ * component initializes: it reads from effects.
+ */
+export function tokenView(configuration: () => AuthConfigurationRef | null, changed: () => unknown = () => undefined): TokenView {
+  let status = $state<TokenStatus | null>(null);
+  let lastRequest = $state<TokenRequestRecord | null>(null);
+  let acquiring = $state<Acquiring | null>(null);
+  let error = $state<SendError | null>(null);
+  /** Bumped to read the status again when nothing else changed (the token's expiry). */
+  let tick = $state(0);
+  let runId: string | null = null;
+
+  /** As JSON, so the same configuration named again (a re-render) reads nothing. */
+  const key = $derived(JSON.stringify(configuration()));
+
+  // A failure belongs to the configuration it was for.
+  $effect(() => {
+    void key;
+    error = null;
+  });
+
+  $effect(() => {
+    void app.sessionVersion;
+    void tick;
+    changed();
+    const of = JSON.parse(key) as AuthConfigurationRef | null;
+    if (!of) {
+      status = null;
+      lastRequest = null;
+      return;
+    }
+    let live = true;
+    api.authTokenStatus(of).then(
+      (s) => live && (status = s),
+      () => live && (status = { held: false, expiresAt: null }),
+    );
+    api.lastTokenRequest(of).then(
+      (r) => live && (lastRequest = r),
+      () => live && (lastRequest = null),
+    );
+    return () => (live = false);
+  });
+
+  $effect(() => {
+    const wait = nextStatusCheck(status, Date.now());
+    if (wait === null) return;
+    const timer = setTimeout(() => tick++, wait);
+    return () => clearTimeout(timer);
+  });
+
+  async function acquire(force: boolean): Promise<void> {
+    const of = JSON.parse(key) as AuthConfigurationRef | null;
+    if (!of || acquiring) return;
+    acquiring = force ? "force" : "refresh";
+    error = null;
+    const id = (runId = uid());
+    try {
+      await api.acquireAuthToken({ ...of, runId: id, force });
+    } catch (e) {
+      // One the user stopped isn't a failure to explain.
+      if (runId === id) error = toSendError(e);
+    } finally {
+      acquiring = null;
+      runId = null;
+      // The Session has a new token or a new last token request either way: every view of it reads again.
+      app.sessionVersion++;
+    }
+  }
+
+  function cancel(): void {
+    if (!runId) return;
+    void api.cancelRequest(runId);
+    runId = null;
+  }
+
+  return {
+    get status() {
+      return status;
+    },
+    get lastRequest() {
+      return lastRequest;
+    },
+    get acquiring() {
+      return acquiring;
+    },
+    get error() {
+      return error;
+    },
+    acquire,
+    cancel,
+  };
+}
