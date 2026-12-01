@@ -29,17 +29,14 @@ function cancelIfItSignsIn(runId: string): void {
   });
 }
 
-/** Which Acquire action is under way. */
-export type Acquiring = "refresh" | "force";
-
 /** One Auth configuration's token, as the Auth editor shows it. */
 export interface TokenView {
   /** Null until the shell first answers, and while there is no configuration to ask about. */
   readonly status: TokenStatus | null;
   /** The last token request in this Session; null when there was none. */
   readonly lastRequest: TokenRequestRecord | null;
-  /** The Acquire action under way, if one is. */
-  readonly acquiring: Acquiring | null;
+  /** Whether an Acquire action is under way. */
+  readonly acquiring: boolean;
   /** The identity provider's host, while the action under way waits for the user to sign in there (#273). */
   readonly signInHost: string | null;
   /** Why the last Acquire action failed; null once another starts or succeeds. */
@@ -58,7 +55,7 @@ export interface TokenView {
 export function tokenView(configuration: () => AuthConfigurationRef | null, changed: () => unknown = () => undefined): TokenView {
   let status = $state<TokenStatus | null>(null);
   let lastRequest = $state<TokenRequestRecord | null>(null);
-  let acquiring = $state<Acquiring | null>(null);
+  let acquiring = $state(false);
   let error = $state<SendError | null>(null);
   let signInHost = $state<string | null>(null);
   /** Bumped to read the status again when nothing else changed (the token's expiry). */
@@ -90,7 +87,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     if (signInHost !== null) return cancel();
     cancelIfItSignsIn(runId);
     runId = null;
-    acquiring = null;
+    acquiring = false;
   }
 
   $effect(() => {
@@ -137,7 +134,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
   async function acquire(force: boolean): Promise<void> {
     const of = JSON.parse(key) as AuthConfigurationRef | null;
     if (!of || acquiring) return;
-    acquiring = force ? "force" : "refresh";
+    acquiring = true;
     error = null;
     const id = (runId = uid());
     try {
@@ -148,7 +145,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     } finally {
       // Unless the view let go of it meanwhile (`leave`), and may show another by now.
       if (runId === id) {
-        acquiring = null;
+        acquiring = false;
         signInHost = null;
         runId = null;
       }
@@ -163,7 +160,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     void api.cancelRequest(runId);
     runId = null;
     signInHost = null;
-    acquiring = null;
+    acquiring = false;
   }
 
   return {

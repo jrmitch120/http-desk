@@ -869,7 +869,7 @@ fn oauth_plans(doc: &OpenApiDoc, ctx: &Ctx<'_>) -> Vec<(String, OAuthPlan)> {
         };
         let plan = match scheme.get("type").and_then(Value::as_str) {
             Some("openIdConnect") => fallback("uses OpenID Connect discovery, which HttpDesk does not read".into()),
-            Some("oauth2") if !fits_a_reference(name) => fallback(
+            Some("oauth2") if !crate::vars::names_a_configuration(name) => fallback(
                 "has a name an Auth configuration reference cannot hold (quotes, commas, brackets or braces)".into(),
             ),
             Some("oauth2") => match oauth_configuration(doc, ctx, name, scheme) {
@@ -881,13 +881,6 @@ fn oauth_plans(doc: &OpenApiDoc, ctx: &Ctx<'_>) -> Vec<(String, OAuthPlan)> {
         plans.push((name.clone(), plan));
     }
     plans
-}
-
-/// Whether `{{$auth.token("name")}}` reads back as a reference to `name`: the rule the
-/// Environments modal applies to a configuration's name (`nameError` in
-/// `src/lib/authConfiguration.ts`).
-fn fits_a_reference(name: &str) -> bool {
-    !name.is_empty() && name.trim() == name && !name.contains(['"', '\'', ',', '(', ')', '{', '}'])
 }
 
 /// The Auth configuration for `scheme`, an `oauth2` scheme named `name`; `Err` says why
@@ -1012,7 +1005,7 @@ fn apply_security<'a>(
                 // `oauth` is empty unless Auth configurations are generated.
                 let plan = oauth.iter().find(|(name, _)| name == scheme_name).map(|(_, plan)| plan);
                 if let (true, Some(OAuthPlan::Configuration(_))) = (auth_free, plan) {
-                    let token = format!("{{{{$auth.token(\"{scheme_name}\")}}}}");
+                    let token = crate::vars::AuthMember::Token.reference(scheme_name);
                     req.auth = Auth { kind: AuthKind::Bearer, token, ..Default::default() };
                 } else if auth_free {
                     if let Some(OAuthPlan::Fallback(why)) = plan {

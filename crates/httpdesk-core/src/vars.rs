@@ -124,6 +124,25 @@ impl AuthMember {
         let member = if self == AuthMember::Token { AUTH_TOKEN } else { AUTH_ID_TOKEN };
         format!("${member}(\"{name}\")")
     }
+
+    /// The whole reference to this token of configuration `name`, braces included: what
+    /// writes one into a request (the OpenAPI import) spells it here, as it is read.
+    pub fn reference(self, name: &str) -> String {
+        format!("{{{{{}}}}}", self.written(name))
+    }
+}
+
+/// The characters an Auth configuration's name can't contain: with one of them
+/// `{{$auth.token("name")}}` wouldn't read back as a reference to it ([`Resolver`]
+/// takes the first argument and strips its quotes). `NOT_IN_A_CONFIGURATION_NAME` in
+/// `src/lib/authReference.ts`, which a test there keeps equal to this.
+pub const NOT_IN_A_CONFIGURATION_NAME: [char; 7] = ['"', '\'', ',', '(', ')', '{', '}'];
+
+/// Whether `{{$auth.token("name")}}` reads back as a reference to `name`: the rule the
+/// Environments modal applies to a configuration's name (`nameError` in
+/// `src/lib/authConfiguration.ts`).
+pub fn names_a_configuration(name: &str) -> bool {
+    !name.is_empty() && name.trim() == name && !name.contains(NOT_IN_A_CONFIGURATION_NAME)
 }
 
 /// A `{{$auth.…("name")}}` reference a request makes: which Auth configuration, and

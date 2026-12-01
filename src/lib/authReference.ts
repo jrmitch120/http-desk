@@ -36,6 +36,13 @@ export function wholeAuthReference(text: string): AuthReference | null {
   return reference?.member === "token" ? reference : null;
 }
 
+/**
+ * The characters a configuration's name can't contain: with one of them
+ * `{{$auth.token("name")}}` wouldn't read back as a reference to it (the name is the
+ * first argument, its quotes stripped). The core's `vars::NOT_IN_A_CONFIGURATION_NAME`.
+ */
+export const NOT_IN_A_CONFIGURATION_NAME = ['"', "'", ",", "(", ")", "{", "}"];
+
 /** A reference to Auth configuration `name`, as written in a request. */
 export function authReferenceText(name: string): string {
   return `{{$auth.token("${name}")}}`;

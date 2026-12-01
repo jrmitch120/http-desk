@@ -795,34 +795,32 @@ fn the_cores_reader_accepts_each_generated_auth_configuration_once_the_client_is
         let Grant::AuthorizationCode(code) = configurations.resolve("user_login", &variables).unwrap().grant else {
             panic!("user_login is an authorization-code configuration")
         };
-        assert_eq!(code.client_secret, None);
+        assert_eq!(code.token.client_secret, None);
         variables.insert("clientSecret".into(), "s3cr3t".into());
 
         let machine = configurations.resolve("machine", &variables).unwrap();
         assert!(machine.unsupported_keys.is_empty(), "{:?}", machine.unsupported_keys);
         assert_eq!(machine.secret_values, ["s3cr3t"], "masked as a Secret");
-        let Grant::ClientCredentials { token_url, client_id, client_secret, credentials, scope, parameters } =
-            machine.grant
-        else {
+        let Grant::ClientCredentials(client) = machine.grant else {
             panic!("machine is a client-credentials configuration")
         };
-        assert_eq!(token_url, "https://id.example.com/oauth/token");
-        assert_eq!((client_id.as_str(), client_secret.as_str()), ("my-client", "s3cr3t"));
-        assert_eq!(credentials, Placement::Basic);
-        assert_eq!(scope.as_deref(), Some("reports:read reports:write orders:read"));
-        assert!(parameters.is_empty());
+        assert_eq!(client.token_url, "https://id.example.com/oauth/token");
+        assert_eq!((client.client_id.as_str(), client.client_secret.as_deref()), ("my-client", Some("s3cr3t")));
+        assert_eq!(client.credentials, Placement::Basic);
+        assert_eq!(client.scope.as_deref(), Some("reports:read reports:write orders:read"));
+        assert!(client.parameters.is_empty());
 
         let user = configurations.resolve("user_login", &variables).unwrap();
         assert!(user.unsupported_keys.is_empty(), "{:?}", user.unsupported_keys);
         let Grant::AuthorizationCode(code) = user.grant else { panic!("an authorization-code configuration") };
         assert_eq!(code.auth_url, "https://id.example.com/oauth/authorize");
-        assert_eq!(code.token_url, "https://id.example.com/oauth/token");
+        assert_eq!(code.token.token_url, "https://id.example.com/oauth/token");
         assert_eq!(
             (code.redirect.url.as_str(), code.redirect.host.as_str(), code.redirect.port, code.redirect.path.as_str()),
             ("http://localhost:8765/callback", "localhost", 8765, "/callback")
         );
-        assert_eq!((code.client_id.as_str(), code.client_secret.as_deref()), ("my-client", Some("s3cr3t")));
-        assert_eq!(code.scope.as_deref(), Some("profile orders:read"));
+        assert_eq!((code.token.client_id.as_str(), code.token.client_secret.as_deref()), ("my-client", Some("s3cr3t")));
+        assert_eq!(code.token.scope.as_deref(), Some("profile orders:read"));
         let pkce = code.pkce.expect("PKCE is on");
         assert!(pkce.method == ChallengeMethod::S256 && pkce.verifier.is_none());
     }

@@ -48,8 +48,8 @@
     {/if}
   </div>
   <div class="actions">
-    <button class="btn small" disabled={!!problem || !!token.acquiring} onclick={() => token.acquire(false)}>Acquire or refresh</button>
-    <button class="btn small" disabled={!!problem || !!token.acquiring} onclick={() => token.acquire(true)}>Force acquire</button>
+    <button class="btn small" disabled={!!problem || token.acquiring} onclick={() => token.acquire(false)}>Acquire or refresh</button>
+    <button class="btn small" disabled={!!problem || token.acquiring} onclick={() => token.acquire(true)}>Force acquire</button>
     <button class="link" aria-expanded={showRequest} onclick={() => (showRequest = !showRequest)}>Last token request</button>
     {#if token.acquiring}<button class="btn small ghost" onclick={() => token.cancel()}>Cancel</button>{/if}
   </div>

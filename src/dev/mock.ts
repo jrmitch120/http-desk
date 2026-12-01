@@ -1950,7 +1950,7 @@ mockIPC(
       }
       case "open_terminal_link":
         // Like the shell (src-tauri/src/opening.rs): a web address and nothing else.
-        if (!/^https?:\/\/[\p{L}\p{N}[]\S*$/iu.test(args.url)) throw "Only http and https links can be opened from a Terminal";
+        if (!/^https?:\/\/[\p{L}\p{N}[]\S*$/iu.test(args.url)) throw "Only http and https links can be opened";
         if (browserFails) throw "No application knows how to open the URL";
         openedUrls.push(args.url);
         return null;

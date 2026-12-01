@@ -331,17 +331,16 @@ fn client_credentials(entry: &Entry) -> Result<Grant, AuthError> {
     let client_id = entry.required(CLIENT_ID)?;
     let credentials = placement(entry)?;
     let client_secret = match credentials {
-        Placement::None => entry.text(CLIENT_SECRET).unwrap_or_default(),
-        Placement::Basic | Placement::InBody => entry.required(CLIENT_SECRET)?,
+        Placement::None => entry.text(CLIENT_SECRET).filter(|secret| !secret.is_empty()),
+        Placement::Basic | Placement::InBody => Some(entry.required(CLIENT_SECRET)?),
     };
-    Ok(Grant::ClientCredentials {
-        token_url,
-        client_id,
-        client_secret,
-        credentials,
-        scope: entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        parameters: custom_parameters(entry)?,
-    })
+    let (scope, parameters) = (scope(entry), custom_parameters(entry)?);
+    Ok(Grant::ClientCredentials(TokenEndpoint { token_url, client_id, client_secret, credentials, scope, parameters }))
+}
+
+/// `Scope`, trimmed; `None` when it is absent or empty: none is then asked for.
+fn scope(entry: &Entry) -> Option<String> {
+    entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// `Client Credentials`: where the token request carries the client's ID and secret.
@@ -363,19 +362,20 @@ fn placement(entry: &Entry) -> Result<Placement, AuthError> {
 /// The keys of the authorization code grant (RFC 6749 §4.1), with HttpDesk's defaults:
 /// PKCE unless it's turned off, and a public client when there is no client secret.
 fn authorization_code(entry: &Entry) -> Result<Grant, AuthError> {
-    Ok(Grant::AuthorizationCode(AuthorizationCode {
-        auth_url: entry.required(AUTH_URL)?.trim().to_string(),
-        token_url: entry.required(TOKEN_URL)?.trim().to_string(),
-        redirect: redirect(entry)?,
-        client_id: entry.required(CLIENT_ID)?,
-        // Required only for client credentials (the research note): without one this is
-        // a public client.
-        client_secret: entry.text(CLIENT_SECRET).filter(|secret| !secret.is_empty()),
-        credentials: placement(entry)?,
-        scope: entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        pkce: pkce(entry)?,
-        parameters: custom_parameters(entry)?,
-    }))
+    // Read in the order the form shows them: the first key missing is the one reported.
+    let auth_url = entry.required(AUTH_URL)?.trim().to_string();
+    let token_url = entry.required(TOKEN_URL)?.trim().to_string();
+    let redirect = redirect(entry)?;
+    let client_id = entry.required(CLIENT_ID)?;
+    // Required only for client credentials (the research note): without one this is
+    // a public client.
+    let client_secret = entry.text(CLIENT_SECRET).filter(|secret| !secret.is_empty());
+    let credentials = placement(entry)?;
+    let scope = scope(entry);
+    let pkce = pkce(entry)?;
+    let parameters = custom_parameters(entry)?;
+    let token = TokenEndpoint { token_url, client_id, client_secret, credentials, scope, parameters };
+    Ok(Grant::AuthorizationCode(AuthorizationCode { auth_url, redirect, pkce, token }))
 }
 
 /// The `Redirect URL`, which must be one HttpDesk can listen on (ADR-0013):
@@ -499,16 +499,7 @@ pub struct Configuration {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Grant {
     /// The client credentials grant (RFC 6749 §4.4): the client's own ID and secret.
-    ClientCredentials {
-        token_url: String,
-        client_id: String,
-        /// Empty when `credentials` leaves the client's ID and secret out and none is written.
-        client_secret: String,
-        credentials: Placement,
-        scope: Option<String>,
-        /// The `Custom Request Parameters`, in file order.
-        parameters: Vec<CustomParameter>,
-    },
+    ClientCredentials(TokenEndpoint),
     /// The authorization code grant (RFC 6749 §4.1): the user signs in (ADR-0013).
     AuthorizationCode(AuthorizationCode),
     /// `"Type": "Mock"`: no grant at all. The configuration's own `Token` and `ID
@@ -516,25 +507,35 @@ pub enum Grant {
     Mock { token: String, id_token: Option<String> },
 }
 
-/// The resolved values of an authorization-code configuration.
+/// What the token request of either grant is made from: where the token is asked for,
+/// which client asks and how it says so, and what else goes with the request.
 #[derive(Clone, PartialEq, Eq)]
-pub struct AuthorizationCode {
-    /// Where the browser is sent for the user to sign in.
-    pub auth_url: String,
-    /// Where the code the redirect brings is exchanged for the token.
+pub struct TokenEndpoint {
+    /// Where the token is asked for (and, for authorization code, the code exchanged).
     pub token_url: String,
-    pub redirect: Redirect,
     pub client_id: String,
-    /// `None`: a public client, which authenticates with its ID alone (and PKCE).
+    /// `None`: none is written. For authorization code that is a public client, which
+    /// authenticates with its ID alone (and PKCE); client credentials has none only
+    /// when `credentials` leaves the client's ID and secret out.
     pub client_secret: Option<String>,
     /// Where a client with a secret puts its ID and secret in the token request. A
     /// public client's ID goes in the body whatever this says.
     pub credentials: Placement,
     pub scope: Option<String>,
-    /// `None`: PKCE is turned off (`"PKCE": false`).
-    pub pkce: Option<Pkce>,
     /// The `Custom Request Parameters`, in file order.
     pub parameters: Vec<CustomParameter>,
+}
+
+/// The resolved values of an authorization-code configuration.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AuthorizationCode {
+    /// Where the browser is sent for the user to sign in.
+    pub auth_url: String,
+    pub redirect: Redirect,
+    /// `None`: PKCE is turned off (`"PKCE": false`).
+    pub pkce: Option<Pkce>,
+    /// Where the code the redirect brings is exchanged for the token, and by which client.
+    pub token: TokenEndpoint,
 }
 
 /// Where a token request carries the client's ID and secret: `Client Credentials`.

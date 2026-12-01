@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use super::config::{Configuration, ConfigurationKey};
-use super::sign_in::SignIns;
+use super::sign_in::Acquisitions;
 use crate::exec::SentRequest;
 
 /// How long before a token's stated expiry it stops being used, so one about to expire
@@ -30,7 +30,7 @@ pub const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub struct AcquiredTokens {
     held: Mutex<Held>,
-    in_progress: SignIns,
+    in_progress: Acquisitions,
 }
 
 /// What the lock guards.
@@ -92,6 +92,18 @@ pub(crate) struct Granted {
     pub refresh_token: Option<String>,
     /// How long the access token lasts, when the identity provider says.
     pub expires_in: Option<Duration>,
+}
+
+/// Which token request an identity provider's answer is to: what decides whether the
+/// tokens already held survive it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// To a grant's own request (client credentials, a code exchange): it replaces
+    /// everything held.
+    New,
+    /// To a refresh (RFC 6749 §6): the refresh token and the ID token held stay unless
+    /// the answer brings new ones.
+    Refresh,
 }
 
 /// What a request can read of an Acquired token: the access token, and the ID token if
@@ -195,7 +207,7 @@ impl AcquiredTokens {
     /// counts from now. `None`, and nothing is held, if the Session was cleared since
     /// `since`, when the acquisition began.
     pub(crate) fn hold(&self, configuration: &Configuration, granted: Granted, since: Since) -> Option<Acquired> {
-        self.hold_with(configuration, granted, since, false)
+        self.hold_as(Answer::New, configuration, granted, since)
     }
 
     /// [`Self::hold`] for the answer to a refresh (RFC 6749 §6): the refresh token
@@ -207,15 +219,17 @@ impl AcquiredTokens {
         granted: Granted,
         since: Since,
     ) -> Option<Acquired> {
-        self.hold_with(configuration, granted, since, true)
+        self.hold_as(Answer::Refresh, configuration, granted, since)
     }
 
-    fn hold_with(
+    /// Holds `granted`, the identity provider's answer of kind `answer`, as
+    /// `configuration`'s Acquired token (see [`Self::hold`] and [`Self::hold_refreshed`]).
+    fn hold_as(
         &self,
+        answer: Answer,
         configuration: &Configuration,
         granted: Granted,
         since: Since,
-        refreshed: bool,
     ) -> Option<Acquired> {
         let Granted { access_token, mut id_token, mut refresh_token, expires_in } = granted;
         let mut held = self.lock();
@@ -223,7 +237,8 @@ impl AcquiredTokens {
             return None;
         }
         let entry = held.entries.entry(configuration.key.clone()).or_default();
-        let before = entry.token.take().filter(|before| refreshed && before.configuration == *configuration);
+        let before =
+            entry.token.take().filter(|before| answer == Answer::Refresh && before.configuration == *configuration);
         if let Some(before) = before {
             id_token = id_token.or(before.id_token);
             refresh_token = refresh_token.or(before.refresh_token);
@@ -328,7 +343,7 @@ impl AcquiredTokens {
 
     /// The sign-ins and refreshes in progress for the Session's Auth configurations:
     /// what lets sends that need the same one wait on a single one (ADR-0013).
-    pub(crate) fn sign_ins(&self) -> &SignIns {
+    pub(crate) fn in_progress(&self) -> &Acquisitions {
         &self.in_progress
     }
 

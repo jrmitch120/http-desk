@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { authTokenCard, configurationProblem, nextStatusCheck, tokenRequestText, tokenStatusText } from "./authStatus";
+import tokens from "../../crates/httpdesk-core/src/auth/tokens.rs?raw";
+import { authTokenCard, configurationProblem, EXPIRY_MARGIN_MS, nextStatusCheck, tokenRequestText, tokenStatusText } from "./authStatus";
 import type { TokenStatus } from "./types";
 
 /** No token, for a configuration a send acquires one for: what `but` doesn't say otherwise. */
@@ -121,5 +122,13 @@ describe("authTokenCard (what a reference's hover card says it reads)", () => {
   it("says why a reference has no configuration, whatever the status", () => {
     expect(authTokenCard("nope", "dev", ["api"], null, now)).toEqual({ text: 'Environment "dev" has no Auth configuration `nope`.', bad: true });
     expect(authTokenCard("api", null, [], null, now)).toEqual({ text: "No environment is selected. Auth configurations belong to one.", bad: true });
+  });
+});
+
+describe("EXPIRY_MARGIN_MS", () => {
+  it("is the core's EXPIRY_MARGIN, so a status is read again just when the core stops using the token", () => {
+    const seconds = /pub const EXPIRY_MARGIN: Duration = Duration::from_secs\((\d+)\);/.exec(tokens);
+    expect(seconds, "the core no longer writes EXPIRY_MARGIN that way").not.toBeNull();
+    expect(EXPIRY_MARGIN_MS).toBe(Number(seconds![1]) * 1000);
   });
 });

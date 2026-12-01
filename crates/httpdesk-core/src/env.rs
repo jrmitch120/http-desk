@@ -499,14 +499,20 @@ pub fn save_folder(
     Ok(report)
 }
 
+/// `set`'s environment `name`, added at the end, empty, if it has none by that name.
+fn environment_mut<'a>(set: &'a mut EnvironmentSet, name: &str) -> &'a mut Environment {
+    let at = set.environments.iter().position(|e| e.name == name).unwrap_or_else(|| {
+        set.environments.push(Environment { name: name.to_string(), ..Default::default() });
+        set.environments.len() - 1
+    });
+    &mut set.environments[at]
+}
+
 /// Adds variables that don't exist yet to `set`'s `env_name` (creating it if needed).
 /// Existing values are never overwritten. Merge everything first and save once with
 /// [`save_folder`], so each env file is written once.
 pub fn merge_variables(set: &mut EnvironmentSet, env_name: &str, vars: &[(String, String)], secret: bool) {
-    if !set.environments.iter().any(|e| e.name == env_name) {
-        set.environments.push(Environment { name: env_name.to_string(), ..Default::default() });
-    }
-    let env = set.environments.iter_mut().find(|e| e.name == env_name).unwrap();
+    let env = environment_mut(set, env_name);
     for (k, v) in vars {
         if !env.variables.iter().any(|e| &e.name == k) {
             env.variables.push(EnvVar { name: k.clone(), value: v.clone(), secret, ..Default::default() });
@@ -521,10 +527,7 @@ pub fn merge_auth_configurations(set: &mut EnvironmentSet, env_name: &str, confi
     if configurations.is_empty() {
         return;
     }
-    if !set.environments.iter().any(|e| e.name == env_name) {
-        set.environments.push(Environment { name: env_name.to_string(), ..Default::default() });
-    }
-    let env = set.environments.iter_mut().find(|e| e.name == env_name).unwrap();
+    let env = environment_mut(set, env_name);
     for configuration in configurations {
         if !env.auth_configurations.iter().any(|c| c.name == configuration.name) {
             env.auth_configurations.push(configuration.clone());

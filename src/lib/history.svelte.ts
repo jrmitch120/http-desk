@@ -11,7 +11,7 @@
 // the workspace's or all History, closing the opened entries that go with them.
 import { api, errorMessage } from "./api";
 import { CANCEL, type DialogButton } from "./dialog";
-import { formatLimit, getDirective, uid } from "./http";
+import { formatLimit, getDirective, timeOrDate, uid } from "./http";
 import { newTab } from "./tabView";
 import type { RunState, RequestTab } from "./store.svelte";
 import type { HistoryEntry, HistoryEntryLink, HistoryLink, HistorySettings, HistorySummary, HttpResponse, Request } from "./types";
@@ -84,10 +84,7 @@ export function historyLinkKey(file: string | null, link: Omit<HistoryEntryLink,
 const sameRequest = (a: HistorySummary, b: HistorySummary) => historyLinkKey(a.link.file, a.link) === historyLinkKey(b.link.file, b.link);
 
 /** When an entry was sent (RFC 3339): the time of day today, else the date and time. */
-export function sentAt(time: string, now = new Date()): string {
-  const at = new Date(time);
-  return at.toDateString() === now.toDateString() ? at.toLocaleTimeString() : at.toLocaleString();
-}
+export const sentAt = timeOrDate;
 
 /** What an entry is compared with: a response (the tab's current one), or another entry. */
 export type CompareTarget = { response: HttpResponse } | { entry: HistorySummary };

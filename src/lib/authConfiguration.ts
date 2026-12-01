@@ -13,6 +13,7 @@
 // The helpers that write change the entry (or environment) they are given, in place:
 // those are the modal's edited copies, and a key keeps its place in the file that way.
 
+import { NOT_IN_A_CONFIGURATION_NAME } from "./authReference";
 import { segments } from "./http";
 import type { AuthConfigurationEntry, EnvVar, Environment } from "./types";
 
@@ -534,7 +535,7 @@ export function nameError(name: string, others: string[]): string | null {
   const trimmed = name.trim();
   if (!trimmed) return "Give the Auth configuration a name.";
   // As the core reads a reference: the name is the first argument, quotes stripped (authReference.ts).
-  if (/["',(){}]/.test(trimmed)) return 'A name can\'t contain quotes, commas, brackets or braces: requests refer to it as {{$auth.token("name")}}.';
+  if (NOT_IN_A_CONFIGURATION_NAME.some((c) => trimmed.includes(c))) return 'A name can\'t contain quotes, commas, brackets or braces: requests refer to it as {{$auth.token("name")}}.';
   if (others.includes(trimmed)) return `This environment already has an Auth configuration named "${trimmed}".`;
   return null;
 }
