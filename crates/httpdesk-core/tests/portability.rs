@@ -36,6 +36,7 @@ const ROWS: &[(Construct, Support, usize)] = &[
     (C::VscodeDynamicVariable, VscodeOnly, 3),
     (C::VscodeSignInVariable, VscodeOnly, 3),
     (C::ExampleServer, JetbrainsOnly, 2),
+    (C::AuthVariable, JetbrainsOnly, 3),
     (C::RandomIntRange, VscodeOnly, 2),
     (C::TimestampOffset, VscodeOnly, 2),
     (C::GraphqlRequestTypeHeader, VscodeOnly, 4),
@@ -109,6 +110,23 @@ fn a_construct_is_marked_once_per_line() {
     let marks = portability("GET https://example.com/?a={{$uuid}}&b={{$uuid}}&c={{$guid}}\n");
     let found: Vec<_> = marks.iter().map(|m| (m.line, m.construct)).collect();
     assert_eq!(found, [(1, C::JetbrainsDynamicVariable), (1, C::VscodeDynamicVariable)]);
+}
+
+/// #271: REST Client has no `$auth` variable, so a line that reads an Auth configuration's
+/// Acquired token is noted for VS Code, and says the reference won't be resolved there.
+#[test]
+fn an_auth_configuration_reference_is_noted_for_vs_code_as_one_rest_client_will_not_resolve() {
+    let text = "GET https://example.com/\nAuthorization: Bearer {{$auth.token(\"api\")}}\nX-Id: {{ $auth.idToken(\"api\") }}\n";
+    let found: Vec<_> = portability(text).into_iter().map(|m| (m.line, m.construct, m.support, m.hover)).collect();
+    let hover = "VS Code's REST Client won't resolve this $auth reference and sends it as written";
+    assert_eq!(found, [(2, C::AuthVariable, JetbrainsOnly, hover), (3, C::AuthVariable, JetbrainsOnly, hover)]);
+}
+
+#[test]
+fn an_auth_member_neither_editor_documents_is_not_noted() {
+    // Rider documents `$auth.token` and `$auth.idToken` only; anything else is nobody's to resolve.
+    let text = "GET https://example.com/?a={{$auth.refreshToken(\"api\")}}&b={{$authority}}\n";
+    assert_eq!(portability(text).iter().map(|m| m.construct).collect::<Vec<_>>(), []);
 }
 
 #[test]
