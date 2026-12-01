@@ -264,16 +264,61 @@ port is tried, because the identity provider accepts only the registered one.
   is honoured: the method is `SHA-256` (also written `S256`) or `plain`, in any
   case, SHA-256 when left out, and the verifier is generated when left out.
 - **No `Client Secret` means a public client:** the client ID goes in the body
-  of the token request and no `Authorization` header is sent. With a secret,
-  the token request authenticates with HTTP Basic.
+  of the token request and no `Authorization` header is sent, whatever
+  `Client Credentials` says. With a secret, the token request authenticates as
+  `Client Credentials` says: HTTP Basic unless it is set.
 - **`Custom Request Parameters`** such as `audience` or `resource` are sent
-  with both the authorization request and the token request. A value can be a
-  string, an array (sent once per element), or
-  `{ "Value": "…", "Use": "In Auth Request" }` to choose: `Everywhere`,
-  `In Auth Request` or `In Token Request`.
+  with both the authorization request and the token request, unless their
+  `Use` chooses one (see the key table below).
 - **A Run never opens the browser.** A request in a Run that would need a
   sign-in fails as a blocked send; sign in first by sending one request that
   uses the configuration, and the Run then uses that token.
+
+### The keys of an Auth configuration
+
+These are the keys HttpDesk acts on, spelled as JetBrains spells them. Values
+that are words (`Type`, `Grant Type`, `Client Credentials`, `Use`, the PKCE
+method) are read in any case. Every text value may use `{{variables}}` of the
+environment.
+
+| Key | Used by | Default | What it does |
+|---|---|---|---|
+| `Type` | both grants | required | `OAuth2`, the only type supported |
+| `Grant Type` | both grants | required | `Client Credentials` or `Authorization Code` |
+| `Token URL` | both grants | required | Where the token is asked for |
+| `Client ID` | both grants | required (not with `"Client Credentials": "none"` in the client credentials grant) | The client's ID |
+| `Client Secret` | both grants | required for client credentials (not with `"Client Credentials": "none"`); none for authorization code, which is then a public client | The client's secret. Keep it in a variable of the private file |
+| `Client Credentials` | both grants | `basic` | Where the token request carries the client ID and secret: `basic` (an HTTP Basic `Authorization` header), `in body` (the `client_id` and `client_secret` form fields) or `none` (not sent) |
+| `Scope` | both grants | none sent | The scopes to ask for, separated by spaces |
+| `Custom Request Parameters` | both grants | none | Extra parameters by name. A value is a string, an array (the parameter is sent once per element), or `{ "Value": …, "Use": … }` where `Use` is `Everywhere` (the default), `In Auth Request` or `In Token Request`. The client credentials grant has only a token request, so `In Auth Request` parameters aren't sent with it |
+| `Acquire Automatically` | both grants | `true` | With `false`, a send never acquires a token: with no valid one held it is blocked, saying so, until you acquire one yourself |
+| `Auth URL` | authorization code | required | The page the browser opens to sign in |
+| `Redirect URL` | authorization code | required | Where the identity provider sends the browser back: `http://localhost:port/…` or `http://127.0.0.1:port/…` |
+| `PKCE` | authorization code | on, SHA-256, generated verifier | `false` turns it off; `{ "Code Challenge Method": "SHA-256" or "plain", "Code Verifier": "…" }` chooses |
+
+For example, an identity provider that wants the credentials in the body and an
+`audience` (Auth0), with acquisition left to you:
+
+```json
+"api": {
+  "Type": "OAuth2",
+  "Grant Type": "Client Credentials",
+  "Token URL": "https://example.eu.auth0.com/oauth/token",
+  "Client ID": "{{clientId}}",
+  "Client Secret": "{{clientSecret}}",
+  "Client Credentials": "in body",
+  "Custom Request Parameters": { "audience": "https://api.example.com/" },
+  "Acquire Automatically": false
+}
+```
+
+An Acquired token belongs to the configuration as it was when the token was
+acquired: edit a key, or change a variable the configuration uses, and the next
+send acquires a new one with the new settings. HttpDesk keeps the latest token
+request of each configuration for the session so you can see why an identity
+provider refused it; in it, and in the error of a failed token request, the
+client's credentials and every value that came from a Secret (a client ID or a
+tenant in the `Token URL` as much as the client secret) are masked.
 
 ## Dynamic variables
 

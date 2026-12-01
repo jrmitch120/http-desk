@@ -363,3 +363,15 @@ pub fn basic(r: &Received) -> Option<(String, String)> {
     let text = String::from_utf8(decoded).ok()?;
     text.split_once(':').map(|(user, password)| (user.to_string(), password.to_string()))
 }
+
+/// The explicit "Force acquire" action for Auth configuration `name`, as a request in
+/// the workspace root of `ctx` names it: a new token is asked for whatever is held.
+pub async fn acquire_now(ctx: &SendContext, name: &str) -> Result<httpdesk_core::auth::TokenStatus, ExecError> {
+    use httpdesk_core::auth::{actions, Acquire};
+    actions::acquire(ctx, ctx.root.as_deref().unwrap(), name, Acquire::Force).await
+}
+
+/// The value of field `name` in `r`'s form body; the last, when it is repeated.
+pub fn form_field(r: &Received, name: &str) -> Option<String> {
+    form(r).into_iter().filter(|(n, _)| n == name).map(|(_, value)| value).next_back()
+}

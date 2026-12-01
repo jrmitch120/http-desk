@@ -17,7 +17,7 @@ use std::time::Duration;
 use base64::Engine;
 use serde_json::Value;
 
-use super::config::{AuthorizationCode, Configuration, Grant};
+use super::config::{AuthorizationCode, Configuration, CustomParameter, Grant, Placement};
 use super::sign_in;
 use super::tokens::TokenRequestRecord;
 use super::AuthError;
@@ -95,10 +95,18 @@ impl<'a> Acquirer<'a> {
         }
         let name = &configuration.key.name;
         let (request, secrets) = match &configuration.grant {
-            Grant::ClientCredentials { token_url, client_id, client_secret, scope } => (
-                self.client_credentials_request(token_url, client_id, client_secret, scope.as_deref()),
-                MaskedValues::new(vec![client_secret.clone()]),
-            ),
+            Grant::ClientCredentials { token_url, client_id, client_secret, credentials, scope, parameters } => {
+                let mut form = url::form_urlencoded::Serializer::new(String::new());
+                form.append_pair("grant_type", "client_credentials");
+                if let Some(scope) = scope {
+                    form.append_pair("scope", scope);
+                }
+                let client = Client { id: client_id, secret: Some(client_secret), placement: *credentials };
+                (
+                    self.grant_request(token_url, form, client, parameters),
+                    secrets(configuration, [client_secret.as_str()]),
+                )
+            }
             Grant::AuthorizationCode(grant) => return sign_in::acquire(self, configuration, grant).await,
             Grant::Mock { token, .. } => return Ok(token.clone()),
         };
@@ -107,26 +115,6 @@ impl<'a> Acquirer<'a> {
         let TokenResponse { access_token, expires_in } = answer?;
         tokens.hold(configuration, access_token.clone(), expires_in);
         Ok(access_token)
-    }
-
-    /// The token request of the client credentials grant (RFC 6749 §4.4.2), with the
-    /// client's ID and secret as HTTP Basic: the JetBrains default placement.
-    fn client_credentials_request(
-        &self,
-        token_url: &str,
-        client_id: &str,
-        client_secret: &str,
-        scope: Option<&str>,
-    ) -> PreparedRequest {
-        let mut form = url::form_urlencoded::Serializer::new(String::new());
-        form.append_pair("grant_type", "client_credentials");
-        if let Some(scope) = scope {
-            form.append_pair("scope", scope);
-        }
-        // As written, like any HTTP Basic credentials (and as curl and Postman send
-        // them): not form-encoded first, which many identity providers don't undo.
-        let credentials = base64::engine::general_purpose::STANDARD.encode(format!("{client_id}:{client_secret}"));
-        self.form_post(token_url, vec![("Authorization".into(), format!("Basic {credentials}"))], form.finish())
     }
 
     /// Exchanges authorization code `code` for `configuration`'s token at its
@@ -141,8 +129,8 @@ impl<'a> Acquirer<'a> {
     ) -> Result<String, AuthError> {
         let request = self.code_request(grant, code, verifier);
         // The code and the verifier are spent by this request, but they are credentials until then.
-        let secrets = [grant.client_secret.as_deref(), Some(code), verifier].into_iter().flatten();
-        let secrets = MaskedValues::new(secrets.map(str::to_string).collect());
+        let secrets =
+            secrets(configuration, [grant.client_secret.as_deref(), Some(code), verifier].into_iter().flatten());
         let tokens = self.session.acquired_tokens();
         let (answer, record) = self.token_request(&configuration.key.name, request, &secrets).await;
         tokens.record_request(&configuration.key, record);
@@ -151,9 +139,7 @@ impl<'a> Acquirer<'a> {
         Ok(access_token)
     }
 
-    /// The token request of the authorization code grant (RFC 6749 §4.1.3). A client
-    /// with a secret authenticates with HTTP Basic. One without is a public client: its
-    /// ID goes in the body and no `Authorization` header is sent.
+    /// The token request of the authorization code grant (RFC 6749 §4.1.3).
     fn code_request(&self, grant: &AuthorizationCode, code: &str, verifier: Option<&str>) -> PreparedRequest {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
         form.append_pair("grant_type", "authorization_code");
@@ -162,21 +148,45 @@ impl<'a> Acquirer<'a> {
         if let Some(verifier) = verifier {
             form.append_pair("code_verifier", verifier);
         }
+        let client =
+            Client { id: &grant.client_id, secret: grant.client_secret.as_deref(), placement: grant.credentials };
+        self.grant_request(&grant.token_url, form, client, &grant.parameters)
+    }
+
+    /// The token request of either grant: `form` holds the grant's own fields, to which
+    /// this adds what the two share. `client` goes where `Client Credentials` says:
+    /// an HTTP Basic header, the body, or nowhere. A client with no secret is a public
+    /// client, which has nothing to place: its ID goes in the body and no
+    /// `Authorization` header is sent. Then come the `Custom Request Parameters`
+    /// meant for the token request.
+    fn grant_request(
+        &self,
+        token_url: &str,
+        mut form: url::form_urlencoded::Serializer<'_, String>,
+        client: Client,
+        parameters: &[CustomParameter],
+    ) -> PreparedRequest {
         let mut headers = Vec::new();
-        match &grant.client_secret {
-            Some(secret) => {
-                let credentials =
-                    base64::engine::general_purpose::STANDARD.encode(format!("{}:{secret}", grant.client_id));
+        match (client.secret, client.placement) {
+            (None, _) => {
+                form.append_pair("client_id", client.id);
+            }
+            (Some(secret), Placement::Basic) => {
+                // As written, like any HTTP Basic credentials (and as curl and Postman send
+                // them): not form-encoded first, which many identity providers don't undo.
+                let credentials = base64::engine::general_purpose::STANDARD.encode(format!("{}:{secret}", client.id));
                 headers.push(("Authorization".to_string(), format!("Basic {credentials}")));
             }
-            None => {
-                form.append_pair("client_id", &grant.client_id);
+            (Some(secret), Placement::InBody) => {
+                form.append_pair("client_id", client.id);
+                form.append_pair("client_secret", secret);
             }
+            (Some(_), Placement::None) => {}
         }
-        for parameter in grant.parameters.iter().filter(|p| p.to.in_token_request()) {
+        for parameter in parameters.iter().filter(|p| p.to.in_token_request()) {
             form.append_pair(&parameter.name, &parameter.value);
         }
-        self.form_post(&grant.token_url, headers, form.finish())
+        self.form_post(token_url, headers, form.finish())
     }
 
     /// A form POST to the identity provider at `url`, with `headers` first. Redirects
@@ -202,16 +212,17 @@ impl<'a> Acquirer<'a> {
     }
 
     /// Sends token request `request` for configuration `name` and reads the answer.
-    /// Also returns the record of it to keep, with `secrets` and the credentials masked.
+    /// Also returns the record of it to keep. `secrets` and the credentials are masked
+    /// in the record and in the error, whose URL, network message and identity
+    /// provider's answer may each repeat one.
     async fn token_request(
         &self,
         name: &str,
         request: PreparedRequest,
         secrets: &MaskedValues,
     ) -> (Result<TokenResponse, AuthError>, TokenRequestRecord) {
-        let url = request.url.clone();
+        let url = secrets.mask(&request.url);
         let shown = masked(SentRequest::of(&request), secrets);
-        let failed = |message: String| AuthError::TokenRequest { name: name.to_string(), url: url.clone(), message };
         let outcome = match self.clients.checkout(&request, self.settings, self.ssl) {
             Ok(client) => exec::execute_on(&client, request, self.settings, None, |_| {}).await,
             Err(e) => Err(e),
@@ -219,9 +230,9 @@ impl<'a> Acquirer<'a> {
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(e) => {
-                let error = failed(e.to_string());
-                let record = TokenRequestRecord { status: None, request: shown, error: Some(e.to_string()) };
-                return (Err(error), record);
+                let message = secrets.mask(&e.to_string());
+                let error = AuthError::TokenRequest { name: name.to_string(), url, message: message.clone() };
+                return (Err(error), TokenRequestRecord { status: None, request: shown, error: Some(message) });
             }
         };
         let status = outcome.response.status;
@@ -230,16 +241,32 @@ impl<'a> Acquirer<'a> {
         let answer = if (200..300).contains(&status) {
             TokenResponse::read(&body).map_err(|reason| AuthError::InvalidResponse { name: name.to_string(), reason })
         } else {
-            Err(AuthError::Provider { name: name.to_string(), status, body: body.clone() })
+            Err(AuthError::Provider { name: name.to_string(), status, body: secrets.mask(&body) })
         };
         // A successful answer is the token: it isn't kept with the request.
         let error = match &answer {
             Ok(_) => None,
             Err(AuthError::InvalidResponse { reason, .. }) => Some(reason.clone()),
-            Err(_) => Some(body),
+            Err(_) => Some(secrets.mask(&body)),
         };
         (answer, TokenRequestRecord { status: Some(status), request: shown, error })
     }
+}
+
+/// The client a token request is made for, and where the request says so.
+struct Client<'a> {
+    id: &'a str,
+    /// `None`: a public client.
+    secret: Option<&'a str>,
+    placement: Placement,
+}
+
+/// What is masked wherever a token request of `configuration` is shown: the values
+/// its Secrets supplied (a `Client ID` or part of the `Token URL` as much as the
+/// client secret) and `credentials`, the request's own, wherever they came from.
+fn secrets<'a>(configuration: &Configuration, credentials: impl IntoIterator<Item = &'a str>) -> MaskedValues {
+    let credentials = credentials.into_iter().map(str::to_string);
+    MaskedValues::new(configuration.secret_values.iter().cloned().chain(credentials).collect())
 }
 
 /// `request` as the user may see it: its `Authorization` header and every one of
