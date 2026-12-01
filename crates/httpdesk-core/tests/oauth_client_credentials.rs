@@ -702,7 +702,7 @@ async fn with_acquire_automatically_off_a_send_is_blocked_until_a_token_is_acqui
     assert!(server.received_requests().await.unwrap().is_empty(), "neither the provider nor the API hears of it");
 
     // The explicit Acquire action gets the token; sends then use it without asking again.
-    assert_eq!(acquire_now(&ctx, "api").await.unwrap(), "tok-1");
+    assert!(acquire_now(&ctx, "api").await.unwrap().held);
     send_one(&ctx, &file, &text, 0).await.unwrap();
     send_one(&ctx, &file, &text, 0).await.unwrap();
 

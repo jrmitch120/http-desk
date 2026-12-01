@@ -364,16 +364,11 @@ pub fn basic(r: &Received) -> Option<(String, String)> {
     text.split_once(':').map(|(user, password)| (user.to_string(), password.to_string()))
 }
 
-/// The explicit Acquire action for Auth configuration `name`, as a request in the
-/// workspace root of `ctx` names it: a new token is asked for whatever is held.
-pub async fn acquire_now(ctx: &SendContext, name: &str) -> Result<String, httpdesk_core::auth::AuthError> {
-    use httpdesk_core::auth::{self, Acquire, Acquirer};
-    use httpdesk_core::env;
-    let (root, environment) = (ctx.root.as_deref().unwrap(), ctx.environment.as_deref().unwrap());
-    let variables = env::variables(&env::load_for(root, root).unwrap(), Some(environment));
-    let configuration = auth::configurations(root, root, environment).resolve(name, &variables)?;
-    let ssl = env::ssl_config(root, root, environment);
-    Acquirer::new(ctx, &ssl).acquire(&configuration, Acquire::Force).await
+/// The explicit "Force acquire" action for Auth configuration `name`, as a request in
+/// the workspace root of `ctx` names it: a new token is asked for whatever is held.
+pub async fn acquire_now(ctx: &SendContext, name: &str) -> Result<httpdesk_core::auth::TokenStatus, ExecError> {
+    use httpdesk_core::auth::{actions, Acquire};
+    actions::acquire(ctx, ctx.root.as_deref().unwrap(), name, Acquire::Force).await
 }
 
 /// The value of field `name` in `r`'s form body; the last, when it is repeated.

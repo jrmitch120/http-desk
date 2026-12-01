@@ -64,7 +64,7 @@ describe("a send blocked by an Auth configuration", () => {
   it("says a send doesn't acquire for a configuration with Acquire Automatically off, and where to acquire", () => {
     expect(describeSendError(auth({ name: "api", reason: "automaticAcquisitionOff" }))).toEqual({
       heading: "No token acquired",
-      hint: "Nothing was sent. A send doesn't acquire a token for Auth configuration `api`: use Acquire or refresh on the request's Auth tab, or remove \"Acquire Automatically\": false from the configuration.",
+      hint: "Nothing was sent. A send doesn't acquire a token for Auth configuration `api`: use Acquire or refresh on the request's Authorization tab, or remove \"Acquire Automatically\": false from the configuration.",
     });
   });
 

@@ -94,7 +94,7 @@ export function authErrorHint(details: AuthErrorDetails): string | null {
     case "redirectNotLoopback":
       return "Nothing was sent.";
     case "automaticAcquisitionOff":
-      return `Nothing was sent. A send doesn't acquire a token for ${configuration}: use Acquire or refresh on the request's Auth tab, or remove "Acquire Automatically": false from the configuration.`;
+      return `Nothing was sent. A send doesn't acquire a token for ${configuration}: use Acquire or refresh on the request's Authorization tab, or remove "Acquire Automatically": false from the configuration.`;
     case "signInNeeded":
       return "Nothing was sent for this request. The Acquired token is kept for the Session, so one sign-in is enough for the Run.";
     case "portUnavailable":
