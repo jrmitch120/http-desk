@@ -41,6 +41,8 @@ struct Held {
     /// The configuration it was acquired with.
     configuration: Configuration,
     access_token: String,
+    /// The ID token that came with it, when one did.
+    id_token: Option<String>,
     /// When it stops being used: its expiry less [`EXPIRY_MARGIN`]. `None` when the
     /// identity provider gave no `expires_in`: it then lasts for the Session.
     usable_until: Option<Instant>,
@@ -98,10 +100,34 @@ impl AcquiredTokens {
         let held = Held {
             configuration: configuration.clone(),
             access_token,
+            id_token: None,
             usable_until: expires_in.and_then(|d| Instant::now().checked_add(d.saturating_sub(EXPIRY_MARGIN))),
             expires_at: expires_in
                 .and_then(|d| chrono::Duration::from_std(d).ok())
                 .and_then(|d| Utc::now().checked_add_signed(d)),
+        };
+        self.lock().entry(configuration.key.clone()).or_default().token = Some(held);
+    }
+
+    /// The ID token held for `configuration`, if one came with its Acquired token and
+    /// that is still usable (see [`Self::valid`]).
+    pub(crate) fn valid_id_token(&self, configuration: &Configuration) -> Option<String> {
+        let entries = self.lock();
+        let held = entries.get(&configuration.key)?.token.as_ref()?;
+        (held.configuration == *configuration && held.usable()).then(|| held.id_token.clone())?
+    }
+
+    /// Holds the tokens a `Mock` configuration stands in with as its Acquired token,
+    /// replacing any held: like one an identity provider gave, they are then masked
+    /// wherever a request has them, and gone when the Session is cleared. They last
+    /// while the configuration says the same.
+    pub(crate) fn hold_mock(&self, configuration: &Configuration, token: String, id_token: Option<String>) {
+        let held = Held {
+            configuration: configuration.clone(),
+            access_token: token,
+            id_token,
+            usable_until: None,
+            expires_at: None,
         };
         self.lock().entry(configuration.key.clone()).or_default().token = Some(held);
     }
@@ -128,10 +154,12 @@ impl AcquiredTokens {
         self.lock().get(key)?.last_request.clone()
     }
 
-    /// Every token value held, expired ones included: what History and a Run's export
-    /// mask wherever it appears in a request.
+    /// Every token value held, ID tokens and expired ones included: what History and a
+    /// Run's export mask wherever it appears in a request.
     pub fn values(&self) -> Vec<String> {
-        self.lock().values().filter_map(|e| e.token.as_ref()).map(|held| held.access_token.clone()).collect()
+        let entries = self.lock();
+        let held = entries.values().filter_map(|e| e.token.as_ref());
+        held.flat_map(|held| std::iter::once(held.access_token.clone()).chain(held.id_token.clone())).collect()
     }
 
     /// Discards every Acquired token and every token request kept.

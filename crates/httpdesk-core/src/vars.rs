@@ -34,11 +34,24 @@ pub const DYNAMIC_VARIABLES: &[&str] = &[
     "dotenv",
     "env.",
     AUTH_TOKEN,
+    AUTH_ID_TOKEN,
 ];
 
 /// `$auth.token("name")`: the Acquired token of Auth configuration `name` (see
 /// [`Resolver::with_auth_tokens`]).
 const AUTH_TOKEN: &str = "auth.token";
+
+/// `$auth.idToken("name")`: the ID token of Auth configuration `name`, read the same way.
+const AUTH_ID_TOKEN: &str = "auth.idToken";
+
+/// Which token `$name` reads, when it is one of the `$auth.` variables.
+fn auth_member(name: &str) -> Option<AuthMember> {
+    match name {
+        AUTH_TOKEN => Some(AuthMember::Token),
+        AUTH_ID_TOKEN => Some(AuthMember::IdToken),
+        _ => None,
+    }
+}
 
 fn is_dynamic(name: &str) -> bool {
     DYNAMIC_VARIABLES.iter().any(|d| {
@@ -66,7 +79,13 @@ pub(crate) fn references(text: &str) -> impl Iterator<Item = (std::ops::Range<us
 
 /// Dynamic variables that read a value that's already there (`env.` takes a name).
 /// Every other one generates a new value on every send.
-const READING: &[&str] = &["processEnv", "dotenv", "env.", AUTH_TOKEN];
+const READING: &[&str] = &["processEnv", "dotenv", "env.", AUTH_TOKEN, AUTH_ID_TOKEN];
+
+/// Whether dynamic variable `name` reads a value from outside the environment files:
+/// the process's environment, a `.env` file or the Session's Acquired tokens.
+fn reads(name: &str) -> bool {
+    is_dynamic(name) && !generates(name)
+}
 
 /// Whether dynamic variable `name` generates a new value on every send.
 fn generates(name: &str) -> bool {
@@ -95,6 +114,16 @@ fn percent_encoded(c: char) -> String {
 pub enum AuthMember {
     /// `$auth.token("name")`.
     Token,
+    /// `$auth.idToken("name")`.
+    IdToken,
+}
+
+impl AuthMember {
+    /// The reference as a request writes it between the braces, for configuration `name`.
+    fn written(self, name: &str) -> String {
+        let member = if self == AuthMember::Token { AUTH_TOKEN } else { AUTH_ID_TOKEN };
+        format!("${member}(\"{name}\")")
+    }
 }
 
 /// A `{{$auth.…("name")}}` reference a request makes: which Auth configuration, and
@@ -128,21 +157,30 @@ impl std::fmt::Debug for AuthToken {
     }
 }
 
-/// What `{{$auth.token("name")}}` reads: for each Auth configuration in scope for the
-/// request, its Acquired token or why there is none. The Resolver only reads these; it
-/// never acquires (ADR-0014). The default is "no environment selected", in which no
-/// reference can be satisfied.
+/// What `{{$auth.token("name")}}` and `{{$auth.idToken("name")}}` read: for each Auth
+/// configuration in scope for the request, its Acquired token or why there is none.
+/// The Resolver only reads these; it never acquires (ADR-0014). The default is "no
+/// environment selected", in which no reference can be satisfied.
 #[derive(Debug, Clone, Default)]
 pub struct AuthTokens {
     /// The selected environment, which the configurations belong to.
     environment: Option<String>,
     tokens: HashMap<String, AuthToken>,
+    /// What `$auth.idToken` reads, for the configurations that have an ID token to read.
+    id_tokens: HashMap<String, AuthToken>,
+    /// For each configuration with some, what a request that uses it is told besides
+    /// (keys HttpDesk doesn't act on): see [`Resolver::auth_notices`].
+    notices: HashMap<String, Vec<String>>,
 }
 
 impl AuthTokens {
     /// The tokens of `environment`'s Auth configurations, by configuration name.
     pub fn in_environment(environment: &str, tokens: impl IntoIterator<Item = (String, AuthToken)>) -> Self {
-        AuthTokens { environment: Some(environment.to_string()), tokens: tokens.into_iter().collect() }
+        AuthTokens {
+            environment: Some(environment.to_string()),
+            tokens: tokens.into_iter().collect(),
+            ..Default::default()
+        }
     }
 
     /// Makes `token` what a reference to configuration `name` reads.
@@ -150,10 +188,31 @@ impl AuthTokens {
         self.tokens.insert(name.to_string(), token);
     }
 
-    /// What a reference to configuration `name` reads. A name the environment has no
-    /// configuration for is a problem of its own, not an Undefined variable (GLOSSARY).
-    fn get(&self, name: &str) -> AuthToken {
-        match (&self.environment, self.tokens.get(name)) {
+    /// Makes `token` what `$auth.idToken` reads for configuration `name`.
+    pub fn set_id_token(&mut self, name: &str, token: AuthToken) {
+        self.id_tokens.insert(name.to_string(), token);
+    }
+
+    /// Has a request that uses configuration `name` told `notice` as well, as a warning.
+    pub fn notice(&mut self, name: &str, notice: String) {
+        self.notices.entry(name.to_string()).or_default().push(notice);
+    }
+
+    /// What a reference to `member` of configuration `name` reads. A name the
+    /// environment has no configuration for is a problem of its own, not an Undefined
+    /// variable (GLOSSARY).
+    fn get(&self, name: &str, member: AuthMember) -> AuthToken {
+        let token = match (member, self.tokens.get(name), self.id_tokens.get(name)) {
+            (AuthMember::Token, token, _) => token,
+            (AuthMember::IdToken, _, Some(id_token)) => Some(id_token),
+            // The configuration's own problem is its ID token's too.
+            (AuthMember::IdToken, Some(AuthToken::Problem(e)), None) => return AuthToken::Problem(e.clone()),
+            (AuthMember::IdToken, Some(_), None) => {
+                return AuthToken::Problem(AuthError::NoIdToken { name: name.to_string() });
+            }
+            (AuthMember::IdToken, None, None) => None,
+        };
+        match (&self.environment, token) {
             (_, Some(token)) => token.clone(),
             (Some(environment), None) => AuthToken::Problem(AuthError::NoConfiguration {
                 name: name.to_string(),
@@ -227,6 +286,9 @@ pub struct Resolver {
     auth: AuthTokens,
     auth_references: std::cell::RefCell<Vec<AuthReference>>,
     auth_problems: std::cell::RefCell<Vec<AuthError>>,
+    auth_notices: std::cell::RefCell<Vec<String>>,
+    /// Set by [`Resolver::without_reading`]: the reading dynamic variables met, as written.
+    refused: Option<std::cell::RefCell<Vec<String>>>,
 }
 
 impl Resolver {
@@ -307,6 +369,22 @@ impl Resolver {
     pub fn with_auth_tokens(mut self, tokens: AuthTokens) -> Self {
         self.auth = tokens;
         self
+    }
+
+    /// For the values of an Auth configuration: dynamic variables that read a value from
+    /// outside the environment files (`$processEnv`, `$env.`, `$dotenv`, `$auth.…`) are
+    /// not read. Each is left as written and listed by [`Self::refused`]. An environment
+    /// file from someone else's repository could otherwise have HttpDesk send such a
+    /// value to a `Token URL` of its choosing (#266, user story 40).
+    pub fn without_reading(mut self) -> Self {
+        self.refused = Some(Default::default());
+        self
+    }
+
+    /// The reading dynamic variables met and not read (see [`Self::without_reading`]),
+    /// as written between the braces, in the order found.
+    pub fn refused(&self) -> Vec<String> {
+        self.refused.as_ref().map(|refused| refused.borrow().clone()).unwrap_or_default()
     }
 
     /// A throwaway copy of this Resolver for finding the `{{$auth.…}}` references a
@@ -445,6 +523,12 @@ impl Resolver {
         self.auth_problems.borrow().clone()
     }
 
+    /// What the request is told about the Auth configurations its references met so
+    /// far, besides their tokens (see [`AuthTokens::notice`]), in the order found.
+    pub fn auth_notices(&self) -> Vec<String> {
+        self.auth_notices.borrow().clone()
+    }
+
     /// Dynamic variables that failed (bad or out-of-range arguments), as messages.
     pub fn errors(&self) -> Vec<String> {
         self.errors.borrow().clone()
@@ -463,8 +547,16 @@ impl Resolver {
                 Segment::Reference { whole, name } => (whole, name),
             };
             let value = if let Some(dynamic) = inner.strip_prefix('$') {
-                if split_call(dynamic).0 == AUTH_TOKEN {
-                    match self.auth_token(whole, dynamic, chain.is_empty()) {
+                if let Some(refused) = self.refused.as_ref().filter(|_| reads(split_call(dynamic).0)) {
+                    let mut refused = refused.borrow_mut();
+                    if !refused.iter().any(|r| r == inner) {
+                        refused.push(inner.to_string());
+                    }
+                    out.push_str(whole);
+                    continue;
+                }
+                if let Some(member) = auth_member(split_call(dynamic).0) {
+                    match self.auth_token(whole, dynamic, member, chain.is_empty()) {
                         Ok(value) => out.push_str(&value),
                         Err(e) => self.dynamic_error(dynamic, &e, whole, &mut out),
                     }
@@ -550,16 +642,17 @@ impl Resolver {
         out.push_str(whole);
     }
 
-    /// What `$auth.token("name")` (the reference `whole`, written as `dynamic`) resolves
-    /// to; `Err` when it names no configuration. `top` is whether the request wrote it
-    /// itself, as opposed to a variable's value holding it.
-    fn auth_token(&self, whole: &str, dynamic: &str, top: bool) -> Result<String, String> {
+    /// What `$auth.token("name")` or `$auth.idToken("name")` (the reference `whole`,
+    /// written as `dynamic`, reading `member`) resolves to; `Err` when it names no
+    /// configuration. `top` is whether the request wrote it itself, as opposed to a
+    /// variable's value holding it.
+    fn auth_token(&self, whole: &str, dynamic: &str, member: AuthMember, top: bool) -> Result<String, String> {
         let (_, args) = split_call(dynamic);
         let name = args.first().map(|a| a.trim_matches(['"', '\''])).filter(|n| !n.is_empty());
         let Some(name) = name else {
-            return Err("needs the name of an Auth configuration, as in $auth.token(\"name\")".into());
+            return Err(format!("needs the name of an Auth configuration, as in {}", member.written("name")));
         };
-        let reference = AuthReference { name: name.to_string(), member: AuthMember::Token };
+        let reference = AuthReference { name: name.to_string(), member };
         {
             let mut references = self.auth_references.borrow_mut();
             if !references.contains(&reference) {
@@ -575,7 +668,15 @@ impl Resolver {
                 problems.push(e);
             }
         };
-        Ok(match self.auth.get(name) {
+        if let Some(notices) = self.auth.notices.get(name) {
+            let mut told = self.auth_notices.borrow_mut();
+            for notice in notices {
+                if !told.contains(notice) {
+                    told.push(notice.clone());
+                }
+            }
+        }
+        Ok(match self.auth.get(name, member) {
             // Masked wherever a Secret is: marked here, or with the variable whose value holds it.
             AuthToken::Held(token) if previewing && top => {
                 let (open, close) = SECRET_MARKS;
@@ -1044,13 +1145,15 @@ mod tests {
         std::env::set_var("HTTPDESK_LISTED_VAR", "yes");
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".env"), "HTTPDESK_LISTED_VAR=yes\n").unwrap();
-        let held = AuthTokens::in_environment("dev", [("api".to_string(), AuthToken::Held("tok".into()))]);
+        let mut held = AuthTokens::in_environment("dev", [("api".to_string(), AuthToken::Held("tok".into()))]);
+        held.set_id_token("api", AuthToken::Held("id-tok".into()));
         let r = Resolver::for_request(&HashMap::new(), &[], &[], Some(dir.path())).with_auth_tokens(held);
         for name in DYNAMIC_VARIABLES {
             let reference = match *name {
                 "processEnv" | "dotenv" => format!("{{{{${name} HTTPDESK_LISTED_VAR}}}}"),
                 "env." => "{{$env.HTTPDESK_LISTED_VAR}}".to_string(),
                 AUTH_TOKEN => "{{$auth.token(\"api\")}}".to_string(),
+                AUTH_ID_TOKEN => "{{$auth.idToken(\"api\")}}".to_string(),
                 _ => format!("{{{{${name}}}}}"),
             };
             assert!(!r.resolve(&reference).contains("{{"), "{reference} was not generated");

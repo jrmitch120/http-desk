@@ -26,3 +26,15 @@ export const scriptFileMissing = (reference: string) => `Script file ${reference
 /** The warning on a send whose folder (`folder`: `api/` or "the workspace root") doesn't define `environment` (send.rs `scope`). */
 export const environmentMissing = (environment: string, folder: string) =>
   `Environment "${environment}" isn't defined for ${folder}, so it's sent with no environment`;
+
+/** `AuthError::NoEnvironment` (auth.rs): a reference to Auth configuration `name` with no environment selected. */
+export const noAuthEnvironment = (name: string) =>
+  `This request uses Auth configuration \`${name}\`, and no environment is selected. Choose the environment that defines it.`;
+
+/** `AuthError::NoConfiguration` (auth.rs): `environment` has no Auth configuration `name` for the request's folder. */
+export const noAuthConfiguration = (name: string, environment: string) =>
+  `There is no Auth configuration \`${name}\` in environment \`${environment}\`. Add it under that environment's Security.Auth in http-client.env.json.`;
+
+/** What loading the environments says of a `Security.Auth` in `$shared` (env.rs `unread_auth_notice`), naming its one configuration `name`. */
+export const unreadSharedAuth = (name: string) =>
+  `Auth configuration \`${name}\` of $shared in http-client.env.json has no effect: HttpDesk reads Auth configurations only from a named environment. Move the Security.Auth into each environment that uses it.`;

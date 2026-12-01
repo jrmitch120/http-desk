@@ -8,6 +8,7 @@
 // Session's Global variables; the panel's list and the toggle's count are read here.
 import { untrack } from "svelte";
 import { api } from "./api";
+import { authConfigurationNames } from "./authReference";
 import { ReferenceChecks, type OutsideScope, type PortabilitySettings } from "./checks";
 import { problemCount, problemFiles, type ProblemFile, type ProblemFilesMemo } from "./problemsList";
 import type { EnvironmentSet, FileProblems, OpenText } from "./types";
@@ -63,7 +64,7 @@ export class WorkspaceProblems {
     const scopeOf = (path: string) => {
       const set = this.host.environmentsOf(path);
       let scope = this.scopes.get(set);
-      if (!scope || scope.envName !== envName || scope.globals !== globals) this.scopes.set(set, (scope = { env: envVariables(set, envName), envName, globals }));
+      if (!scope || scope.envName !== envName || scope.globals !== globals) this.scopes.set(set, (scope = { env: envVariables(set, envName), envName, globals, authConfigurations: authConfigurationNames(set, envName) }));
       return scope;
     };
     const kept = (path: string) => {

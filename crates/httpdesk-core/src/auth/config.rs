@@ -10,6 +10,15 @@
 //!   prompts: a configuration that resolved differently per request would keep
 //!   discarding its own Acquired token. (So would a dynamic variable that generates a
 //!   new value each time; JetBrains documents none inside a configuration.)
+//! - A dynamic variable that reads a value from this computer (`$processEnv`, `$env.`,
+//!   `$dotenv`) is not resolved inside a configuration, directly or through a variable:
+//!   the shared file of a repository someone cloned could otherwise send such a value
+//!   to a `Token URL` of its own choosing on any send (#266, user story 40). It is
+//!   reported, naming the key, and nothing is sent.
+//! - What is wrong with a configuration is found when it is used, never when the file is
+//!   read: each problem is an [`AuthError`] that blocks the send. Keys HttpDesk doesn't
+//!   act on are no problem: they are listed ([`Configuration::unsupported_keys`]) for
+//!   the request that uses the configuration to be told, and stay in the file.
 //! - Key names are the JetBrains ones, spaces included, kept here as constants so that
 //!   whatever writes a configuration spells them the same way.
 
@@ -41,6 +50,33 @@ pub const PKCE: &str = "PKCE";
 pub const CUSTOM_REQUEST_PARAMETERS: &str = "Custom Request Parameters";
 pub const CLIENT_CREDENTIALS: &str = "Client Credentials";
 pub const ACQUIRE_AUTOMATICALLY: &str = "Acquire Automatically";
+pub const USE_ID_TOKEN: &str = "Use ID Token";
+
+/// The keys of a `Mock` configuration: the tokens it stands in with.
+pub const TOKEN: &str = "Token";
+pub const ID_TOKEN: &str = "ID Token";
+
+/// Every key HttpDesk acts on (#266, "Reading Auth configurations"), whatever the
+/// `Type` or grant: a key of another grant is no surprise in a configuration whose
+/// `Type` or `Grant Type` is switched back and forth. Any other key is reported when
+/// the configuration is used.
+const SUPPORTED_KEYS: &[&str] = &[
+    TYPE,
+    GRANT_TYPE,
+    TOKEN_URL,
+    CLIENT_ID,
+    CLIENT_SECRET,
+    CLIENT_CREDENTIALS,
+    SCOPE,
+    ACQUIRE_AUTOMATICALLY,
+    CUSTOM_REQUEST_PARAMETERS,
+    AUTH_URL,
+    REDIRECT_URL,
+    PKCE,
+    USE_ID_TOKEN,
+    TOKEN,
+    ID_TOKEN,
+];
 
 /// The keys of the object form of [`PKCE`].
 pub const CODE_CHALLENGE_METHOD: &str = "Code Challenge Method";
@@ -52,6 +88,7 @@ pub const USE: &str = "Use";
 
 /// The values of [`TYPE`] and [`GRANT_TYPE`] read here, matched without regard to case.
 pub const TYPE_OAUTH2: &str = "OAuth2";
+pub const TYPE_MOCK: &str = "Mock";
 pub const GRANT_CLIENT_CREDENTIALS: &str = "Client Credentials";
 pub const GRANT_AUTHORIZATION_CODE: &str = "Authorization Code";
 
@@ -148,20 +185,15 @@ impl AuthConfigurations {
         let Some(entry) = self.raw.get(name).and_then(Value::as_object) else {
             return Err(AuthError::NoConfiguration { name: name.to_string(), environment: self.environment.clone() });
         };
-        let entry =
-            Entry { name, entry, variables: Resolver::new(variables.clone()), resolved: RefCell::new(Vec::new()) };
-        let kind = entry.text(TYPE).unwrap_or_default();
-        if !kind.eq_ignore_ascii_case(TYPE_OAUTH2) {
-            return Err(AuthError::UnsupportedType { name: name.to_string(), value: kind });
+        let resolver = Resolver::new(variables.clone()).without_reading();
+        let (resolved, refused_in) = (RefCell::new(Vec::new()), RefCell::new(None));
+        let entry = Entry { name, entry, variables: resolver, resolved, refused_in };
+        let grant = entry.grant();
+        // First, whatever else is wrong: nothing of this computer's goes into a configuration.
+        if let Some((key, variable)) = entry.refused_in.take() {
+            return Err(AuthError::ReadsOutside { name: name.to_string(), key, variable });
         }
-        let grant = entry.text(GRANT_TYPE).unwrap_or_default();
-        let grant = if grant.eq_ignore_ascii_case(GRANT_CLIENT_CREDENTIALS) {
-            client_credentials(&entry)?
-        } else if grant.eq_ignore_ascii_case(GRANT_AUTHORIZATION_CODE) {
-            authorization_code(&entry)?
-        } else {
-            return Err(AuthError::UnsupportedGrant { name: name.to_string(), value: grant });
-        };
+        let grant = grant?;
         let undefined = entry.variables.undefined();
         if !undefined.is_empty() {
             return Err(AuthError::UndefinedVariables {
@@ -190,8 +222,13 @@ impl AuthConfigurations {
             grant,
             secret_values,
             acquire_automatically: acquire_automatically(entry.entry),
-            use_id_token: false,
-            unsupported_keys: Vec::new(),
+            use_id_token: entry.entry.get(USE_ID_TOKEN) == Some(&Value::Bool(true)),
+            unsupported_keys: entry
+                .entry
+                .keys()
+                .filter(|key| !SUPPORTED_KEYS.contains(&key.as_str()))
+                .cloned()
+                .collect(),
         })
     }
 }
@@ -215,23 +252,51 @@ struct Entry<'a> {
     variables: Resolver,
     /// Every value read so far, resolved: what tells which Secrets the configuration used.
     resolved: RefCell<Vec<String>>,
+    /// The first key whose value uses a dynamic variable that isn't read here (see the
+    /// module docs), with that variable as written.
+    refused_in: RefCell<Option<(String, String)>>,
 }
 
 impl Entry<'_> {
-    /// The value of `key` with its variables resolved; `None` when it's absent or not text.
-    fn text(&self, key: &str) -> Option<String> {
-        self.entry.get(key).and_then(Value::as_str).map(|written| self.resolve(written))
+    /// How the configuration's token is obtained, by its `Type` and `Grant Type`
+    /// (matched without regard to case), with the keys that takes.
+    fn grant(&self) -> Result<Grant, AuthError> {
+        let kind = self.required(TYPE)?;
+        if kind.eq_ignore_ascii_case(TYPE_MOCK) {
+            return mock(self);
+        }
+        if !kind.eq_ignore_ascii_case(TYPE_OAUTH2) {
+            return Err(AuthError::UnsupportedType { name: self.name.to_string(), value: kind });
+        }
+        let grant = self.required(GRANT_TYPE)?;
+        if grant.eq_ignore_ascii_case(GRANT_CLIENT_CREDENTIALS) {
+            client_credentials(self)
+        } else if grant.eq_ignore_ascii_case(GRANT_AUTHORIZATION_CODE) {
+            authorization_code(self)
+        } else {
+            Err(AuthError::UnsupportedGrant { name: self.name.to_string(), value: grant })
+        }
     }
 
-    /// `written`, a text value anywhere in the entry, with its variables resolved.
-    /// Every value goes through here, so that `resolved` misses none.
-    fn resolve(&self, written: &str) -> String {
+    /// `written`, the text at `key` (a path of keys, for a nested one), with its
+    /// variables resolved. Every value goes through here, so that `resolved` misses
+    /// none, and neither does the refusal to read from this computer.
+    fn resolve(&self, key: &str, written: &str) -> String {
+        let before = self.variables.refused().len();
         let resolved = self.variables.resolve(written);
+        if let Some(variable) = self.variables.refused().get(before) {
+            self.refused_in.borrow_mut().get_or_insert_with(|| (key.to_string(), format!("{{{{{variable}}}}}")));
+        }
         self.resolved.borrow_mut().push(resolved.clone());
         resolved
     }
 
-    /// The value of `key`, which the grant can't do without.
+    /// The value of `key` with its variables resolved; `None` when it's absent or not text.
+    fn text(&self, key: &str) -> Option<String> {
+        self.entry.get(key).and_then(Value::as_str).map(|written| self.resolve(key, written))
+    }
+
+    /// The value of `key`, which the configuration can't do without.
     fn required(&self, key: &str) -> Result<String, AuthError> {
         self.text(key)
             .filter(|value| !value.trim().is_empty())
@@ -243,6 +308,13 @@ impl Entry<'_> {
     fn unsupported_value(&self, key: &str, value: String, allowed: String) -> AuthError {
         AuthError::UnsupportedValue { name: self.name.to_string(), key: key.to_string(), value, allowed }
     }
+}
+
+/// The keys of a `Mock` configuration (the research note): `Token` stands in for the
+/// access token and `ID Token`, if there is one, for the ID token. Nothing is asked of
+/// an identity provider.
+fn mock(entry: &Entry) -> Result<Grant, AuthError> {
+    Ok(Grant::Mock { token: entry.required(TOKEN)?, id_token: entry.text(ID_TOKEN).filter(|token| !token.is_empty()) })
 }
 
 /// The keys of the client credentials grant, with the defaults: where to ask, the
@@ -307,14 +379,27 @@ fn redirect(entry: &Entry) -> Result<Redirect, AuthError> {
     let url = url::Url::parse(&written).map_err(|_| refused())?;
     let host = url.host_str().filter(|host| matches!(*host, "localhost" | "127.0.0.1")).ok_or_else(refused)?;
     // The port has to be written: the listener binds exactly the one registered with
-    // the identity provider. (`:80` is written too, though the parser drops it as the default.)
-    let port = url.port().or_else(|| written.contains(&format!("//{host}:80")).then_some(80));
+    // the identity provider. The parser drops a written `:80`, the scheme's default,
+    // so that one is read from the text.
+    let port = url.port().or_else(|| written_port(&written)).filter(|port| *port != 0);
     match port {
         Some(port) if url.scheme() == "http" && url.username().is_empty() && url.password().is_none() => {
             Ok(Redirect { host: host.to_string(), port, path: url.path().to_string(), url: written })
         }
         _ => Err(refused()),
     }
+}
+
+/// The port written in the authority of `url` (`scheme://host:port`, RFC 3986 §3.2):
+/// what follows the last colon of the text between `//` and the path, query or
+/// fragment. `None` when none is written there, wherever else the text has one.
+fn written_port(url: &str) -> Option<u16> {
+    let (_, after_scheme) = url.split_once("://")?;
+    // A backslash ends the authority of an `http` URL too, as the parser reads it.
+    let authority = after_scheme.split(['/', '?', '#', '\\']).next()?;
+    let (host, port) = authority.rsplit_once(':')?;
+    // Not the colon of user information, which is refused anyway.
+    (!host.contains('@') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())).then(|| port.parse().ok())?
 }
 
 /// `PKCE`: on with SHA-256 and a generated verifier when the key is absent or `true`
@@ -326,18 +411,21 @@ fn pkce(entry: &Entry) -> Result<Option<Pkce>, AuthError> {
         Some(Value::Object(settings)) => settings,
         _ => return Ok(Some(Pkce { method: ChallengeMethod::S256, verifier: None })),
     };
-    let method = match settings.get(CODE_CHALLENGE_METHOD).and_then(Value::as_str).map(|m| entry.resolve(m)) {
-        None => ChallengeMethod::S256,
-        Some(m) if m.eq_ignore_ascii_case(METHOD_SHA_256) || m.eq_ignore_ascii_case(METHOD_S256) => {
-            ChallengeMethod::S256
-        }
-        Some(m) if m.eq_ignore_ascii_case(METHOD_PLAIN) => ChallengeMethod::Plain,
-        Some(value) => {
-            let allowed = format!("\"{METHOD_SHA_256}\", \"{METHOD_S256}\" or \"{METHOD_PLAIN}\"");
-            return Err(entry.unsupported_value(&format!("{PKCE}.{CODE_CHALLENGE_METHOD}"), value, allowed));
-        }
-    };
-    let verifier = settings.get(CODE_VERIFIER).and_then(Value::as_str).map(|v| entry.resolve(v));
+    let method_key = format!("{PKCE}.{CODE_CHALLENGE_METHOD}");
+    let method =
+        match settings.get(CODE_CHALLENGE_METHOD).and_then(Value::as_str).map(|m| entry.resolve(&method_key, m)) {
+            None => ChallengeMethod::S256,
+            Some(m) if m.eq_ignore_ascii_case(METHOD_SHA_256) || m.eq_ignore_ascii_case(METHOD_S256) => {
+                ChallengeMethod::S256
+            }
+            Some(m) if m.eq_ignore_ascii_case(METHOD_PLAIN) => ChallengeMethod::Plain,
+            Some(value) => {
+                let allowed = format!("\"{METHOD_SHA_256}\", \"{METHOD_S256}\" or \"{METHOD_PLAIN}\"");
+                return Err(entry.unsupported_value(&method_key, value, allowed));
+            }
+        };
+    let verifier_key = format!("{PKCE}.{CODE_VERIFIER}");
+    let verifier = settings.get(CODE_VERIFIER).and_then(Value::as_str).map(|v| entry.resolve(&verifier_key, v));
     Ok(Some(Pkce { method, verifier: verifier.filter(|v| !v.is_empty()) }))
 }
 
@@ -350,9 +438,11 @@ fn custom_parameters(entry: &Entry) -> Result<Vec<CustomParameter>, AuthError> {
     };
     let mut parameters = Vec::new();
     for (name, value) in written {
+        let key = format!("{CUSTOM_REQUEST_PARAMETERS}.{name}");
         let (value, to) = match value {
             Value::Object(restricted) => {
-                let to = match restricted.get(USE).and_then(Value::as_str).map(|u| entry.resolve(u)) {
+                let use_key = format!("{key}.{USE}");
+                let to = match restricted.get(USE).and_then(Value::as_str).map(|u| entry.resolve(&use_key, u)) {
                     None => Use::Everywhere,
                     Some(u) if u.eq_ignore_ascii_case(USE_EVERYWHERE) => Use::Everywhere,
                     Some(u) if u.eq_ignore_ascii_case(USE_IN_AUTH_REQUEST) => Use::InAuthRequest,
@@ -360,8 +450,7 @@ fn custom_parameters(entry: &Entry) -> Result<Vec<CustomParameter>, AuthError> {
                     Some(value) => {
                         let allowed =
                             format!("\"{USE_EVERYWHERE}\", \"{USE_IN_AUTH_REQUEST}\" or \"{USE_IN_TOKEN_REQUEST}\"");
-                        let key = format!("{CUSTOM_REQUEST_PARAMETERS}.{name}.{USE}");
-                        return Err(entry.unsupported_value(&key, value, allowed));
+                        return Err(entry.unsupported_value(&use_key, value, allowed));
                     }
                 };
                 (restricted.get(VALUE).unwrap_or(&Value::Null), to)
@@ -373,7 +462,7 @@ fn custom_parameters(entry: &Entry) -> Result<Vec<CustomParameter>, AuthError> {
             one => vec![one],
         };
         for value in values.into_iter().filter_map(Value::as_str) {
-            let value = entry.resolve(value);
+            let value = entry.resolve(&key, value);
             parameters.push(CustomParameter { name: name.clone(), value, to });
         }
     }
@@ -394,7 +483,8 @@ pub struct Configuration {
     pub acquire_automatically: bool,
     /// Whether `$auth.token` yields the ID token. `false`: the JetBrains default.
     pub use_id_token: bool,
-    /// Keys of the entry that HttpDesk doesn't act on. They stay in the file.
+    /// Keys of the entry that HttpDesk doesn't act on, in file order. They stay in the
+    /// file; a request that uses the configuration is told.
     pub unsupported_keys: Vec<String>,
 }
 
@@ -414,6 +504,9 @@ pub enum Grant {
     },
     /// The authorization code grant (RFC 6749 §4.1): the user signs in (ADR-0013).
     AuthorizationCode(AuthorizationCode),
+    /// `"Type": "Mock"`: no grant at all. The configuration's own `Token` and `ID
+    /// Token` stand in for what an identity provider would give.
+    Mock { token: String, id_token: Option<String> },
 }
 
 /// The resolved values of an authorization-code configuration.
@@ -514,5 +607,25 @@ impl Use {
 impl std::fmt::Debug for Configuration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Configuration").field("key", &self.key).finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_port_of_a_redirect_url_is_the_one_written_in_its_authority_and_nowhere_else() {
+        // What the URL parser leaves out: the default port, when it is written.
+        assert_eq!(written_port("http://localhost:80/callback"), Some(80));
+        assert_eq!(written_port("http://127.0.0.1:80"), Some(80));
+        assert_eq!(written_port("http://localhost:80?next=/"), Some(80));
+        assert_eq!(written_port("http://localhost/callback?next=//localhost:80/"), None);
+        assert_eq!(written_port("http://localhost/a//localhost:80"), None);
+        assert_eq!(written_port("http://localhost#//localhost:80"), None);
+        assert_eq!(written_port("http://localhost\\//localhost:80"), None);
+        assert_eq!(written_port("http://localhost:/callback"), None);
+        assert_eq!(written_port("http://localhost:99999/callback"), None);
+        assert_eq!(written_port("localhost:80"), None);
     }
 }

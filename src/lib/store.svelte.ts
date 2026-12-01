@@ -123,7 +123,7 @@ export interface Toast {
 export { CANCEL, type DialogButton, type DialogField, type DialogState } from "./dialog";
 
 /** A definition's row to open; with `add`, one with an empty value is added if there's none. */
-export type WantedDefinition = Definition & { add?: boolean };
+export type WantedDefinition = Definition & { add?: boolean; auth?: boolean };
 
 /** The user's answer to the Rename variable form: the new name, and the usages
  *  whose references to update (null: rename it in the environments only). */
@@ -2438,6 +2438,22 @@ class AppStore {
    *  view if it's on: a timeout error's "Open request Settings", or a File variable's Edit or Add. */
   showRequestSettings(tabId: string) {
     this.requestSettingsFor = tabId;
+  }
+
+  /** Opens the Environments modal on environment `env`'s Auth configurations, in the
+   *  pair of env files of folder `dir` (without it, the folder the modal would open on):
+   *  where to add the one a `{{$auth.…}}` reference names in vain. */
+  openAuthConfigurations(env: string, dir?: string) {
+    this.definitionWanted = { kind: "env", env, name: "", ...(dir !== undefined ? { dir } : {}), auth: true };
+    this.modal = "env";
+  }
+
+  /** `openAuthConfigurations` for the request of tab `tabId`: in the folder whose
+   *  shared env file supplies `env` to it (a send error's "Open Environments"). */
+  openAuthConfigurationsFor(tabId: string, env: string) {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    const set = tab ? this.envSetFor(tab.path) : null;
+    this.openAuthConfigurations(env, set?.environments.find((e) => e.name === env)?.source?.public ?? undefined);
   }
 
   /** Opens the environment picker in the top bar. */

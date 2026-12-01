@@ -254,6 +254,9 @@ export function makeVarProvider({ env, fileVars, requestVars, globals = {}, preR
     return [...named, ...requests, ...dynamic];
   }
 
+  // What a `{{$auth.…}}` reference can name, where the scope says (`checks.ts` flags the others).
+  const auth = authConfigurations ? { envName, names: authConfigurations } : undefined;
+
   async function pathCompletions(typed: string): Promise<PathCompletion | null> {
     // The name of an Auth configuration, after `$auth.token(`, where the scope says which there are.
     const configuration = authConfigurations ? authNameCompletion(typed, authConfigurations, envName) : null;
@@ -264,7 +267,7 @@ export function makeVarProvider({ env, fileVars, requestVars, globals = {}, preR
     return requestPathCompletion(typed, name, (await exchange?.(name)) ?? null);
   }
 
-  return { resolve, info, completions, pathCompletions };
+  return { resolve, info, completions, pathCompletions, ...(auth ? { auth } : {}) };
 }
 
 /**

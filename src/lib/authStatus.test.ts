@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { configurationProblem, nextStatusCheck, tokenRequestText, tokenStatusText } from "./authStatus";
+import { authTokenCard, configurationProblem, nextStatusCheck, tokenRequestText, tokenStatusText } from "./authStatus";
 
 describe("tokenStatusText (what the Auth editor says of the Acquired token)", () => {
   const now = new Date(2026, 11, 1, 9, 0, 0);
@@ -73,5 +73,29 @@ describe("tokenRequestText (the last token request, as text)", () => {
 
   it("has no blank line and body when the request had none", () => {
     expect(tokenRequestText({ method: "GET", url: "https://id.example.com/x", headers: [], bodyPreview: null, bodySize: 0 })).toBe("GET https://id.example.com/x");
+  });
+});
+
+describe("authTokenCard (what a reference's hover card says it reads)", () => {
+  const now = new Date(2026, 11, 1, 9, 0, 0);
+
+  it("shows a held token masked, never the token, and until when it is held", () => {
+    const at = new Date(2026, 11, 1, 9, 59, 30);
+    expect(authTokenCard("api", "dev", ["api"], { held: true, expiresAt: at.toISOString() }, now)).toEqual({
+      text: `•••••••• Acquired token of \`api\`, held until ${at.toLocaleTimeString()}`,
+      bad: false,
+    });
+    expect(authTokenCard("api", "dev", ["api"], { held: true, expiresAt: null }, now).text).toBe("•••••••• Acquired token of `api`, held for this Session");
+  });
+
+  it("says a send acquires one when none is held, or the status isn't known", () => {
+    const none = { text: "No Acquired token for `api` yet: sending the request acquires one", bad: false };
+    expect(authTokenCard("api", "dev", ["api"], { held: false, expiresAt: null }, now)).toEqual(none);
+    expect(authTokenCard("api", "dev", ["api"], null, now)).toEqual(none);
+  });
+
+  it("says why a reference has no configuration, whatever the status", () => {
+    expect(authTokenCard("nope", "dev", ["api"], null, now)).toEqual({ text: 'Environment "dev" has no Auth configuration `nope`.', bad: true });
+    expect(authTokenCard("api", null, [], null, now)).toEqual({ text: "No environment is selected. Auth configurations belong to one.", bad: true });
   });
 });

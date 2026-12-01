@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { newRequest } from "./http";
 import { makeVarProvider, type Scope } from "./vars";
-import { bodyFilePaths, isNote, portabilityLineMarks, quickFixes, requestChecks, undefinedVariables, type PortabilitySettings, type SourceFindings } from "./checks";
+import { authConfigurationFixes, bodyFilePaths, isNote, missingAuthConfigurations, portabilityLineMarks, quickFixes, requestChecks, undefinedVariables, type PortabilitySettings, type SourceFindings } from "./checks";
 import type { BodyFile, EnvironmentSet, PortabilityMark, Problem, Request, Support } from "./types";
 
 const scope = (over: Partial<Scope> = {}): Scope => ({ env: {}, fileVars: [], requestVars: [], envName: "dev", ...over });
@@ -365,5 +365,49 @@ describe("the source's gutter markers for portability", () => {
   it("are warnings at the warning level, except HttpDesk-only lines", () => {
     const marks = [mark(2, "note-directive", "vscode-only"), mark(4, "disabled-line", "httpdesk-only")];
     expect(portabilityLineMarks(marks, { ...BOTH, level: "warning" }).map((m) => m.kind)).toEqual(["warning", "httpdesk-only"]);
+  });
+});
+
+describe("a reference to an Auth configuration the environment doesn't have", () => {
+  const bearer = (token: string) => request((r) => (r.auth = { ...r.auth, enabled: true, kind: "bearer", token }));
+
+  it("is its own problem, naming the configuration and the environment, and not an Undefined variable", () => {
+    const variables = makeVarProvider(scope({ authConfigurations: ["api"] }));
+    const req = bearer('{{$auth.token("nope")}}');
+    expect(missingAuthConfigurations(req, variables)).toEqual([{ name: "nope", env: "dev", sections: ["auth"] }]);
+    expect(undefinedVariables(req, variables)).toEqual([]);
+    expect(missingAuthConfigurations(bearer('{{$auth.token("api")}}'), variables)).toEqual([]);
+  });
+
+  it("is every reference when no environment is selected", () => {
+    const variables = makeVarProvider(scope({ envName: null, authConfigurations: [] }));
+    expect(missingAuthConfigurations(bearer('{{$auth.token("api")}}'), variables)).toEqual([{ name: "api", env: null, sections: ["auth"] }]);
+  });
+
+  it("is found for either token, once per configuration, wherever it is sent and through a variable's value", () => {
+    const variables = makeVarProvider(scope({ authConfigurations: ["api"], fileVars: [{ name: "auth", value: 'Bearer {{$auth.token("gone")}}' }] }));
+    const req = request((r) => {
+      r.url = 'https://x.test/?t={{$auth.idToken("nope")}}';
+      r.headers.items.push({ enabled: true, name: "Authorization", value: "{{auth}}" }, { enabled: true, name: "X-Token", value: "{{$auth.token('nope')}}" });
+      r.headers.items.push({ enabled: false, name: "X-Off", value: '{{$auth.token("off")}}' });
+    });
+    expect(missingAuthConfigurations(req, variables)).toEqual([
+      { name: "nope", env: "dev", sections: ["url", "headers"] },
+      { name: "gone", env: "dev", sections: ["headers"] },
+    ]);
+  });
+
+  it("isn't looked for where nothing is known of the configurations in scope", () => {
+    expect(missingAuthConfigurations(bearer('{{$auth.token("nope")}}'), makeVarProvider(scope()))).toEqual([]);
+  });
+
+  it("is listed by the strip with a fix that opens the environment's Auth configurations, in the folder that supplies it", () => {
+    const set: EnvironmentSet = { shared: [], privateFileIgnored: null, environments: [{ name: "dev", variables: [], source: { public: "api", private: null } }] };
+    const variables = makeVarProvider(scope({ authConfigurations: [] }));
+    expect(requestChecks(bearer('{{$auth.token("nope")}}'), variables, { set, envName: "dev" })).toEqual([
+      { kind: "authConfiguration", name: "nope", env: "dev", sections: ["auth"], fixes: [{ kind: "openAuthConfigurations", env: "dev", dir: "api" }] },
+    ]);
+    expect(authConfigurationFixes("dev", null)).toEqual([{ kind: "openAuthConfigurations", env: "dev" }]);
+    expect(authConfigurationFixes(null, set)).toEqual([{ kind: "chooseEnvironment" }]);
   });
 });

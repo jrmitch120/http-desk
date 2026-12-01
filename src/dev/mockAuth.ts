@@ -12,6 +12,7 @@
 import { emit } from "@tauri-apps/api/event";
 import { requestAuthReferences } from "../lib/authReference";
 import { MASK } from "../lib/vars";
+import { noAuthConfiguration, noAuthEnvironment } from "./coreMessages";
 import type { AuthConfigurationEntry, EnvironmentSet, Request, SendError, TokenRequestRecord, TokenStatus, Variable } from "../lib/types";
 
 /** How long a made-up token lasts. */
@@ -103,6 +104,22 @@ export function acquireForSend(sent: Request, fileVariables: Variable[], set: En
     newly.push(name);
   }
   return newly;
+}
+
+/**
+ * Like the core's send (`AuthError::NoEnvironment`, `NoConfiguration`): the send error for
+ * the first Auth configuration `sent` refers to that `environment` of `set` (the
+ * request's folder's) doesn't have, or for the first it refers to at all with no
+ * environment selected. Null when every reference names one. Nothing is sent then.
+ */
+export function authProblemForSend(sent: Request, fileVariables: Variable[], set: EnvironmentSet, environment: string | null): SendError | null {
+  for (const { name } of requestAuthReferences(sent, fileVariables)) {
+    if (environment === null) return { kind: "auth", message: noAuthEnvironment(name), details: { name, reason: "noEnvironment" } };
+    if (!configuration(set, environment, name)) {
+      return { kind: "auth", message: noAuthConfiguration(name, environment), details: { name, reason: "noConfiguration", environment } };
+    }
+  }
+  return null;
 }
 
 /**

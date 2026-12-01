@@ -264,7 +264,18 @@
   }
   $effect(() => {
     const want = wanted;
-    if (!want || loading || !(grid || matrix)) return;
+    if (!want || loading) return;
+    if (want.auth) {
+      // An Auth configuration problem's "Open Environments": that environment's Auth
+      // configurations, which only the List view shows.
+      wanted = null;
+      if (!set.environments.some((e) => e.name === want.env)) return;
+      if (view === "matrix") void app.updateSettings({ envView: "list" });
+      selected = want.env;
+      pane = "auth";
+      return;
+    }
+    if (!(grid || matrix)) return;
     wanted = null;
     if (want.env !== SHARED && !set.environments.some((e) => e.name === want.env)) return;
     filter = "";
@@ -437,6 +448,9 @@
 {/snippet}
 
 {#snippet secretsWarning()}
+  {#each set.authNotices ?? [] as notice (notice)}
+    <Banner severity="warning">{notice}</Banner>
+  {/each}
   {#if hasSecrets && set.privateFileIgnored === false}
     <Banner severity="warning">
       <span class="mono">{filePrefix}http-client.private.env.json</span> is not ignored by git. Secrets could be committed — add it to <span class="mono">.gitignore</span>.

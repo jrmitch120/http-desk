@@ -18,6 +18,7 @@
     { "name": "$processEnv", "args": "NAME", "required": true, "reads": true, "description": "An environment variable of HttpDesk's process" },
     { "name": "$dotenv", "args": "NAME", "required": true, "reads": true, "description": "A value from the .env file beside the .http file" },
     { "name": "$env.", "args": "NAME", "required": true, "reads": true, "description": "An environment variable, as $processEnv" },
-    { "name": "$auth.token", "args": "(\"name\")", "required": true, "reads": true, "description": "The OAuth token of Auth configuration name, acquired when the request is sent" }
+    { "name": "$auth.token", "args": "(\"name\")", "required": true, "reads": true, "description": "The OAuth token of Auth configuration name, acquired when the request is sent" },
+    { "name": "$auth.idToken", "args": "(\"name\")", "required": true, "reads": true, "description": "The ID token of Auth configuration name" }
   ]
 }
