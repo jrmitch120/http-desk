@@ -29,7 +29,7 @@ _Avoid_: private variable, credential
 
 **Undefined variable**:
 A `{{name}}` reference with no definition in scope: not in the request, the file, the Global variables, the selected environment or the shared variables, and, for `{{name.response…}}`, no `# @name name` in the file.
-A circular reference, an unanswered Prompt variable, and a Request variable whose request hasn't been sent or whose path matches nothing in its exchange are reported separately, not as undefined.
+A circular reference, an unanswered Prompt variable, a Request variable whose request hasn't been sent or whose path matches nothing in its exchange, and a `{{$auth.…}}` reference naming no Auth configuration in the selected environment are reported separately, not as undefined.
 _Avoid_: unresolved variable, missing variable
 
 **Circular reference**:
