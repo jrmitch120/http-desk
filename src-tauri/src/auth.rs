@@ -14,7 +14,7 @@ use httpdesk_core::auth::{Acquire, TokenRequestRecord, TokenStatus};
 use httpdesk_core::exec::ExecError;
 use tauri::{AppHandle, State};
 
-use crate::{off_main, send_context, AppState, CmdResult};
+use crate::{off_main, send_context, signing_in, AppState, CmdResult};
 
 /// The folder a request of `file_path` reads its environment from, as a send does: its
 /// file's, else the workspace root (an unsaved request).
@@ -28,11 +28,14 @@ fn folder(root: Option<&Path>, file_path: Option<&Path>) -> PathBuf {
 /// "Acquire or refresh" (`force` false: a valid Acquired token is left alone) and
 /// "Force acquire" (`force` true: a new one is always obtained) for Auth configuration
 /// `name` of the request in `file_path`, with `environment` selected. The token request
-/// goes out as a send's would; `cancel_request(run_id)` stops it. Returns the status of
+/// goes out as a send's would, and like a tab's send it may sign the user in through
+/// their browser (ADR-0013), saying so with `sign-in-waiting` events for `run_id`;
+/// `cancel_request(run_id)` stops it, a sign-in's wait included. Returns the status of
 /// the token then held. Like `send_request`, a failure is a classified
 /// `{ kind, message, details }` object, so the editor explains it as a send would.
 #[tauri::command]
-pub async fn acquire_auth_token(
+pub async fn acquire_auth_token<R: tauri::Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     run_id: String,
     file_path: Option<PathBuf>,
@@ -41,7 +44,7 @@ pub async fn acquire_auth_token(
     force: bool,
 ) -> Result<TokenStatus, ExecError> {
     // No script runs here, so whether the workspace is trusted doesn't matter.
-    let ctx = send_context(&state, environment, true);
+    let ctx = send_context(&state, environment, true, signing_in(&app, &run_id));
     let dir = folder(ctx.root.as_deref(), file_path.as_deref());
     let how = if force { Acquire::Force } else { Acquire::OrRefresh };
     let task = tokio::spawn(async move { actions::acquire(&ctx, &dir, &name, how).await });

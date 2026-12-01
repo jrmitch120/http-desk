@@ -250,6 +250,32 @@ fn the_status_stops_saying_held_once_the_configurations_resolved_values_change()
     assert_eq!(status(&h, &root, "dev"), json!({ "held": false, "expiresAt": null }));
 }
 
+#[test]
+fn an_acquire_action_signs_the_user_in_through_the_browser_and_says_it_is_waiting() {
+    use super::auth_sign_in as sign_in;
+    let h = Harness::new();
+    let (token_url, token_request) = super::json_server(r#"{"access_token":"tok-1","token_type":"Bearer"}"#);
+    let (_ws, _request, path) = sign_in::workspace(&h, &token_url, "http://127.0.0.1:9", sign_in::free_port());
+    let (opened, events) = (sign_in::browser(&h), sign_in::waiting_events(&h));
+    let of = json!({ "filePath": path, "environment": "dev", "name": "api" });
+
+    let webview = h.webview.clone();
+    let mut args = of.clone();
+    args["force"] = json!(true);
+    args["runId"] = json!("a1");
+    let action = std::thread::spawn(move || super::call_on(&webview, "acquire_auth_token", args));
+    let url = opened.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        events.recv_timeout(Duration::from_secs(5)).unwrap(),
+        json!({ "runId": "a1", "host": "idp.example.com" })
+    );
+    sign_in::redirect_back(&url);
+
+    assert_eq!(action.join().unwrap().unwrap()["held"], true);
+    assert!(token_request.recv().unwrap().contains("grant_type=authorization_code"));
+    assert_eq!(h.ok("auth_token_status", of)["held"], true);
+}
+
 /// Every file under `dir`.
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();

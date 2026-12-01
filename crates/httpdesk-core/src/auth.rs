@@ -20,12 +20,13 @@
 pub mod acquire;
 pub mod actions;
 pub mod config;
+pub mod sign_in;
 pub mod tokens;
 
 use std::collections::HashMap;
 use std::path::Path;
 
-pub use acquire::{Acquire, Acquirer, AuthHost, OpenUrl};
+pub use acquire::{Acquire, Acquirer, AuthHost, OpenUrl, SignInObserver};
 pub use config::{configurations, AuthConfigurations, Configuration, ConfigurationKey, Grant};
 pub use tokens::{AcquiredTokens, TokenRequestRecord, TokenStatus};
 
@@ -50,7 +51,7 @@ pub enum AuthError {
     #[error("Auth configuration `{name}` has \"Type\": \"{value}\", which HttpDesk doesn't support. Use \"OAuth2\".")]
     UnsupportedType { name: String, value: String },
     /// Its `Grant Type` isn't one HttpDesk acquires a token for.
-    #[error("Auth configuration `{name}` has \"Grant Type\": \"{value}\", which HttpDesk doesn't support. Use \"Client Credentials\".")]
+    #[error("Auth configuration `{name}` has \"Grant Type\": \"{value}\", which HttpDesk doesn't support. Use \"Client Credentials\" or \"Authorization Code\".")]
     UnsupportedGrant { name: String, value: String },
     /// A key its grant needs is missing or empty.
     #[error("Auth configuration `{name}` has no \"{key}\", which its grant needs. Add it to the configuration.")]
@@ -75,6 +76,32 @@ pub enum AuthError {
         "The identity provider's answer to the token request for Auth configuration `{name}` has no token: {reason}"
     )]
     InvalidResponse { name: String, reason: String },
+    /// A key holds a value that isn't one of those it can have. `key` is the path to
+    /// it inside the configuration, and `allowed` lists the values, as a phrase.
+    #[error("Auth configuration `{name}` has \"{key}\": \"{value}\", which HttpDesk doesn't support. Use {allowed}.")]
+    UnsupportedValue { name: String, key: String, value: String, allowed: String },
+    /// Its `Redirect URL` isn't one HttpDesk can listen on (ADR-0013).
+    #[error("Auth configuration `{name}` has \"Redirect URL\": \"{url}\", which HttpDesk can't receive the sign-in on. Rider shows the sign-in in a browser of its own and intercepts the redirect, so any URL works there. HttpDesk signs you in in your own browser and listens for the redirect on this computer, so the URL must be http://localhost:port/… or http://127.0.0.1:port/…. Register one with the identity provider and use it here.")]
+    RedirectNotLoopback { name: String, url: String },
+    /// The token needs the user to sign in, and this send may not open a browser: it
+    /// is part of a Run, which never waits for the user.
+    #[error("Auth configuration `{name}` needs you to sign in, which a Run doesn't wait for. Sign in first by sending a request that uses it, then start the Run again.")]
+    SignInNeeded { name: String },
+    /// The port of its `Redirect URL` couldn't be listened on (`in_use`: because
+    /// something else is). No other port is tried: the identity provider accepts only
+    /// the registered one.
+    #[error("The sign-in for Auth configuration `{name}` couldn't listen on port {port} of this computer, the one in its \"Redirect URL\": {message}. Close what is using the port, or register another Redirect URL with the identity provider.")]
+    PortUnavailable { name: String, port: u16, in_use: bool, message: String },
+    /// The browser couldn't be opened on the identity provider's page.
+    #[error("The browser couldn't be opened to sign in for Auth configuration `{name}`: {message}")]
+    BrowserNotOpened { name: String, message: String },
+    /// Nobody finished signing in before the sign-in gave up waiting.
+    #[error("The sign-in for Auth configuration `{name}` at {host} wasn't finished within {}, so HttpDesk stopped waiting. Send the request again to sign in.", sign_in::duration_text(*waited))]
+    SignInTimedOut { name: String, host: String, waited: std::time::Duration },
+    /// The identity provider redirected back with an error instead of a code
+    /// (RFC 6749 §4.1.2.1). `error` is its code and `description` what it said, if anything.
+    #[error("The identity provider refused the sign-in for Auth configuration `{name}`: {error}{}", description.as_deref().map(|d| format!("\n{d}")).unwrap_or_default())]
+    SignInRefused { name: String, error: String, description: Option<String> },
 }
 
 impl AuthError {
@@ -90,7 +117,14 @@ impl AuthError {
             | AuthError::NotAcquired { name }
             | AuthError::Provider { name, .. }
             | AuthError::TokenRequest { name, .. }
-            | AuthError::InvalidResponse { name, .. } => name,
+            | AuthError::InvalidResponse { name, .. }
+            | AuthError::UnsupportedValue { name, .. }
+            | AuthError::RedirectNotLoopback { name, .. }
+            | AuthError::SignInNeeded { name }
+            | AuthError::PortUnavailable { name, .. }
+            | AuthError::BrowserNotOpened { name, .. }
+            | AuthError::SignInTimedOut { name, .. }
+            | AuthError::SignInRefused { name, .. } => name,
         }
     }
 
@@ -108,6 +142,13 @@ impl AuthError {
             AuthError::Provider { .. } => "provider",
             AuthError::TokenRequest { .. } => "tokenRequest",
             AuthError::InvalidResponse { .. } => "invalidResponse",
+            AuthError::UnsupportedValue { .. } => "unsupportedValue",
+            AuthError::RedirectNotLoopback { .. } => "redirectNotLoopback",
+            AuthError::SignInNeeded { .. } => "signInNeeded",
+            AuthError::PortUnavailable { .. } => "portUnavailable",
+            AuthError::BrowserNotOpened { .. } => "browserNotOpened",
+            AuthError::SignInTimedOut { .. } => "signInTimedOut",
+            AuthError::SignInRefused { .. } => "signInRefused",
         }
     }
 
@@ -130,6 +171,14 @@ impl AuthError {
             AuthError::NoEnvironment { .. } | AuthError::NotAcquired { .. } | AuthError::InvalidResponse { .. } => {
                 json!({})
             }
+            AuthError::UnsupportedValue { key, value, .. } => json!({ "key": key, "value": value }),
+            AuthError::RedirectNotLoopback { url, .. } => json!({ "url": url }),
+            AuthError::PortUnavailable { port, in_use, .. } => json!({ "port": port, "inUse": in_use }),
+            AuthError::SignInTimedOut { host, .. } => json!({ "host": host }),
+            AuthError::SignInRefused { error, description, .. } => {
+                json!({ "error": error, "description": description })
+            }
+            AuthError::SignInNeeded { .. } | AuthError::BrowserNotOpened { .. } => json!({}),
         };
         if let (Some(details), serde_json::Value::Object(more)) = (details.as_object_mut(), more) {
             details.extend(more);

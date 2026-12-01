@@ -6,6 +6,7 @@
 // may have acquired a token, Clear session discarded it), whenever what `changed()`
 // reads does (the environments: an edited configuration no longer uses its old token),
 // and just after a held token stops being used (`nextStatusCheck`).
+import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { nextStatusCheck } from "./authStatus";
 import { uid } from "./http";
@@ -24,6 +25,8 @@ export interface TokenView {
   readonly lastRequest: TokenRequestRecord | null;
   /** The Acquire action under way, if one is. */
   readonly acquiring: Acquiring | null;
+  /** The identity provider's host, while the action under way waits for the user to sign in there (#273). */
+  readonly signInHost: string | null;
   /** Why the last Acquire action failed; null once another starts or succeeds. */
   readonly error: SendError | null;
   /** "Acquire or refresh", or "Force acquire" with `force`. Does nothing while one is under way. */
@@ -42,6 +45,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
   let lastRequest = $state<TokenRequestRecord | null>(null);
   let acquiring = $state<Acquiring | null>(null);
   let error = $state<SendError | null>(null);
+  let signInHost = $state<string | null>(null);
   /** Bumped to read the status again when nothing else changed (the token's expiry). */
   let tick = $state(0);
   let runId: string | null = null;
@@ -77,6 +81,18 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     return () => (live = false);
   });
 
+  // The shell says when the action under way waits on a sign-in, as it does for a send (`sign-in-waiting`).
+  $effect(() => {
+    let live = true;
+    const listening = listen<{ runId: string; host: string | null }>("sign-in-waiting", (e) => {
+      if (live && e.payload.runId === runId) signInHost = e.payload.host;
+    });
+    return () => {
+      live = false;
+      void listening.then((stop) => stop());
+    };
+  });
+
   $effect(() => {
     const wait = nextStatusCheck(status, Date.now());
     if (wait === null) return;
@@ -97,6 +113,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
       if (runId === id) error = toSendError(e);
     } finally {
       acquiring = null;
+      signInHost = null;
       runId = null;
       // The Session has a new token or a new last token request either way: every view of it reads again.
       app.sessionVersion++;
@@ -107,6 +124,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     if (!runId) return;
     void api.cancelRequest(runId);
     runId = null;
+    signInHost = null;
   }
 
   return {
@@ -118,6 +136,9 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     },
     get acquiring() {
       return acquiring;
+    },
+    get signInHost() {
+      return signInHost;
     },
     get error() {
       return error;

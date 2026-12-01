@@ -2,14 +2,17 @@
 // `auth` module), called from mock.ts: which token the mock "acquired" for each Auth
 // configuration, and its last token request, kept like the Session keeps them. No
 // identity provider is involved: a token is made up when a send or an Acquire action
-// needs one, lasts an hour, and is reused until then.
+// needs one, lasts an hour, and is reused until then. For a configuration of the
+// authorization code grant the send first waits for the mock's "user" to sign in
+// (`signInForSend`), without any browser.
 //
 // The mock's Auth configurations themselves are in its environments
 // (`Environment.authConfigurations`), like the core's.
 
+import { emit } from "@tauri-apps/api/event";
 import { requestAuthReferences } from "../lib/authReference";
 import { MASK } from "../lib/vars";
-import type { EnvironmentSet, Request, SendError, TokenRequestRecord, TokenStatus, Variable } from "../lib/types";
+import type { AuthConfigurationEntry, EnvironmentSet, Request, SendError, TokenRequestRecord, TokenStatus, Variable } from "../lib/types";
 
 /** How long a made-up token lasts. */
 const LIFETIME_MS = 60 * 60 * 1000;
@@ -46,7 +49,7 @@ function configuration(set: EnvironmentSet, environment: string, name: string): 
 /** The token request the core would send for `entry`, masked as it keeps it. */
 function tokenRequest(entry: Record<string, unknown>): TokenRequestRecord["request"] {
   const scope = typeof entry.Scope === "string" && entry.Scope ? `&scope=${encodeURIComponent(entry.Scope)}` : "";
-  const body = `grant_type=client_credentials${scope}`;
+  const body = signsIn(entry) ? `grant_type=authorization_code&code=${MASK}` : `grant_type=client_credentials${scope}`;
   return {
     method: "POST",
     url: String(entry["Token URL"] ?? ""),
@@ -59,6 +62,9 @@ function tokenRequest(entry: Record<string, unknown>): TokenRequestRecord["reque
     bodySize: body.length,
   };
 }
+
+/** Whether `entry` is of the authorization code grant: its token takes a sign-in. */
+const signsIn = (entry: Record<string, unknown>) => String(entry["Grant Type"] ?? "").toLowerCase() === "authorization code";
 
 /** The held token of `key`, unless it has expired. */
 function valid(key: string): Held | undefined {
@@ -126,4 +132,71 @@ export function lastTokenRequest(environment: string | null, name: string): Toke
 /** The Acquired token held for configuration `name` in `environment`, if any. */
 export function acquiredToken(environment: string | null, name: string): string | undefined {
   return environment === null ? undefined : valid(tokenKey(environment, name))?.token;
+}
+
+// `?signIn=<ms>` or `?signIn=never`: the `local` environment also has Auth configuration
+// `user`, of the authorization code grant, whose sign-in the mock's user finishes after
+// that long, or never (until the send is cancelled).
+const signIn = new URLSearchParams(location.search).get("signIn");
+
+/** The Auth configuration `?signIn=` adds to the mock's `local` environment, if it's set. */
+export const signInConfiguration: AuthConfigurationEntry | null =
+  signIn === null
+    ? null
+    : {
+        name: "user",
+        value: {
+          Type: "OAuth2",
+          "Grant Type": "Authorization Code",
+          "Auth URL": "https://idp.example.com/authorize",
+          "Token URL": "https://idp.example.com/token",
+          "Redirect URL": "http://localhost:8765/callback",
+          "Client ID": "demo-client",
+          PKCE: true,
+        },
+      };
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Like the core's sign-in (ADR-0013): for each authorization-code Auth configuration
+ * `request` refers to that holds no token, the send `runId` says it is waiting on the
+ * identity provider's host (`sign-in-waiting`) until the mock's user has signed in.
+ * Returns false when `cancelled` said the send was cancelled meanwhile.
+ */
+export async function signInForSend(
+  runId: string,
+  request: Request,
+  fileVariables: Variable[],
+  set: EnvironmentSet,
+  environment: string | null,
+  cancelled: () => boolean,
+): Promise<boolean> {
+  const configurations = set.environments.find((e) => e.name === environment)?.authConfigurations ?? [];
+  for (const { name } of requestAuthReferences(request, fileVariables)) {
+    const value = configurations.find((c) => c.name === name)?.value;
+    if (environment === null || !value || !signsIn(value) || valid(tokenKey(environment, name))) continue;
+    if (!(await userSignsIn(runId, value, cancelled))) return false;
+  }
+  return true;
+}
+
+/** `runId` waits for the mock's user to sign in for the configuration whose entry is `entry`; false when `cancelled` said it was cancelled meanwhile. */
+async function userSignsIn(runId: string, entry: Record<string, unknown>, cancelled: () => boolean): Promise<boolean> {
+  await emit("sign-in-waiting", { runId, host: new URL(String(entry["Auth URL"])).host });
+  const until = signIn === "never" ? Infinity : Date.now() + (Number(signIn) || 0);
+  while (Date.now() < until && !cancelled()) await delay(25);
+  await emit("sign-in-waiting", { runId, host: null });
+  return !cancelled();
+}
+
+/**
+ * Like the core's sign-in for an Acquire action: when the action `runId` would ask for a
+ * token of an authorization-code configuration (`force`, or none valid), it first waits
+ * for the mock's user to sign in. Returns false when it was cancelled meanwhile.
+ */
+export async function signInForAction(runId: string, set: EnvironmentSet, environment: string | null, name: string, force: boolean, cancelled: () => boolean): Promise<boolean> {
+  const entry = environment === null ? undefined : configuration(set, environment, name);
+  if (environment === null || !entry || !signsIn(entry) || (!force && valid(tokenKey(environment, name)))) return true;
+  return userSignsIn(runId, entry, cancelled);
 }

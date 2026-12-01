@@ -11,7 +11,7 @@ import { displayName, hasScripts, promptMasked, requestPrompts, segments } from 
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
 import { authReference } from "../lib/authReference";
-import { acquiredToken, acquireForSend, acquireToken, clearAcquiredTokens, lastTokenRequest, tokenRequests, tokenStatus } from "./mockAuth";
+import { acquiredToken, acquireForSend, acquireToken, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, tokenRequests, tokenStatus } from "./mockAuth";
 import { environmentMissing, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
 import { bmpImage, largeHttpFile, largeJson, toBase64 } from "./perfFixtures";
 import type { BodyFetchView } from "../lib/api";
@@ -256,6 +256,8 @@ let envSet = {
           name: "api",
           value: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "http://127.0.0.1:8765/token", "Client ID": "demo-client", "Client Secret": "{{token}}", Scope: "pets:read" },
         },
+        // `?signIn=`: one the user signs in for (see mockAuth.ts).
+        ...(signInConfiguration ? [signInConfiguration] : []),
       ],
     },
     { name: "staging", variables: [{ name: "baseUrl", value: "https://staging.example.com", secret: false }] },
@@ -1680,6 +1682,13 @@ async function mockSend(args: any) {
       throw { kind: "preRequestScript", message, details: { line: null } };
     }
   }
+  // Like the core: a token that needs the user to sign in is waited for before anything goes out.
+  const signedIn = await signInForSend(args.runId, args.request, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, () => cancelledRuns.has(args.runId));
+  if (!signedIn) {
+    // Cancelled while waiting: nothing went out, so (unlike "cancelled") History records nothing.
+    cancelledRuns.delete(args.runId);
+    throw "cancelled before anything was sent";
+  }
   if (slowDownload) {
     for (let i = 1; i <= 20; i++) {
       await delay(100);
@@ -2033,6 +2042,11 @@ mockIPC(
         return null;
       // The Auth editor's commands (src-tauri/src/auth.rs). With `?sendError=auth` the identity provider refuses.
       case "acquire_auth_token":
+        if (!(await signInForAction(args.runId, envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, () => cancelledRuns.has(args.runId))))
+        {
+          cancelledRuns.delete(args.runId);
+          throw { kind: "other", message: "Token request cancelled", details: null };
+        }
         return acquireToken(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, sendError?.kind === "auth" ? sendError : null);
       case "auth_token_status":
         return tokenStatus(args.environment ?? null, args.name);

@@ -9,7 +9,7 @@
 // The mocked workspace's `local` environment has Auth configuration `api`; `staging`
 // has none. The mock makes its tokens up (they last an hour), lists the token requests
 // its identity provider got in `__mock.tokenRequests`, and refuses them all with
-// `?sendError=auth`.
+// `?sendError=auth`. `?signIn=<ms|never>` adds `user`, which takes a sign-in (#273).
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, fileText, mockState, openApp, openRequest, sentRequests, writeFileText } from "./helpers";
 
@@ -207,4 +207,32 @@ test("autocomplete after $auth.token( offers the Auth configurations in scope fo
   await pick(page, page.getByRole("combobox", { name: "Active environment" }), "staging");
   await retype("{{$auth.token(");
   await expect(list.getByRole("option")).toHaveText('Environment "staging" has no Auth configurations');
+});
+
+test("an Acquire action that needs a sign-in says which host it waits on, and cancelling it acquires nothing", async ({ page }) => {
+  // `?signIn=` adds configuration `user`, of the authorization code grant, to `local`.
+  await authorization(page, "?signIn=never");
+  await pick(page, configuration(page), "user");
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+
+  await force(page).click();
+  await expect(status(page)).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
+  await expect(acquire(page)).toBeDisabled();
+  await token(page).getByRole("button", { name: "Cancel" }).click();
+
+  // Cancelling is no failure to explain, and nothing was acquired.
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+  await expect(token(page).getByRole("alert")).toHaveCount(0);
+  await expect(acquire(page)).toBeEnabled();
+  expect(await tokenRequests(page)).toEqual([]);
+});
+
+test("an Acquire action holds the token once the user has signed in", async ({ page }) => {
+  await authorization(page, "?signIn=400");
+  await pick(page, configuration(page), "user");
+
+  await acquire(page).click();
+  await expect(status(page)).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
+  await expect(status(page)).toHaveText(/^Acquired token held\. It expires at /);
+  expect(await tokenRequests(page)).toEqual([{ name: "user", environment: "local", ok: true }]);
 });

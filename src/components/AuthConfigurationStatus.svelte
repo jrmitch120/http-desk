@@ -39,6 +39,8 @@
   <div class="status" class:problem={!!problem} role="status">
     {#if problem}
       {problem}
+    {:else if token.signInHost}
+      Waiting for sign-in at <span class="mono">{token.signInHost}</span> in your browser…
     {:else if token.acquiring}
       Acquiring a token…
     {:else if token.status}
