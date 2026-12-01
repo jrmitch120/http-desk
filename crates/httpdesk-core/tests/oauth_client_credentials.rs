@@ -13,7 +13,7 @@ use httpdesk_core::history::{self, Finished};
 use httpdesk_core::run::{self, export, Cancel, RunOptions};
 use httpdesk_core::send::{self, Attempt, Outgoing, Scripts};
 use httpdesk_core::session::Session;
-use httpdesk_core::vars::SECRET_MARKS;
+use httpdesk_core::vars::{MASK, SECRET_MARKS};
 use oauth::*;
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
@@ -542,4 +542,322 @@ async fn a_preview_never_acquires_and_shows_the_token_masked_once_one_is_held() 
     let (open, close) = SECRET_MARKS;
     assert_eq!(after.headers[0].1, format!("Bearer {open}tok-1{close}"));
     assert_eq!(token_requests(&server).await.len(), 1);
+}
+
+/// A workspace like [`workspace`], whose configuration `api` is changed by `change`.
+fn workspace_with(server: &MockServer, change: impl FnOnce(Value) -> Value) -> Workspace {
+    let ws = Workspace::new();
+    ws.public_env("", json!({ "dev": with_auth("api", change(client_credentials(&server.uri()))) }))
+        .private_env("", json!({ "dev": { "clientSecret": SECRET } }));
+    ws
+}
+
+/// The latest token request the Session keeps for configuration `api`, as the UI gets it.
+fn last_token_request(ws: &Workspace, session: &Session) -> Value {
+    let key = httpdesk_core::auth::configurations(ws.root(), ws.root(), "dev").key("api");
+    serde_json::to_value(session.acquired_tokens().last_request(&key).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn client_credentials_in_body_sends_the_client_id_and_secret_as_form_fields_and_no_authorization_header() {
+    // Values are matched without regard to case.
+    for written in ["in body", "In Body"] {
+        let server = server(&[token("tok-1")]).await;
+        let ws = workspace_with(&server, |c| with_key(c, "Client Credentials", json!(written)));
+        let session = Arc::new(Session::default());
+        let ctx = context(ws.root(), Some("dev"), &session);
+
+        send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.unwrap();
+
+        let request = token_requests(&server).await.pop().unwrap();
+        assert_eq!(header(&request, "authorization"), None, "{written}");
+        assert_eq!(
+            form(&request),
+            [
+                ("grant_type".to_string(), "client_credentials".to_string()),
+                ("scope".to_string(), "read write".to_string()),
+                ("client_id".to_string(), "my-client".to_string()),
+                ("client_secret".to_string(), SECRET.to_string()),
+            ],
+            "{written}"
+        );
+        // The secret is masked in the body the Session keeps, as it is in the header.
+        let record = last_token_request(&ws, &session).to_string();
+        assert!(record.contains("client_id=my-client") && !record.contains("s3cr3t"), "{record}");
+    }
+}
+
+#[tokio::test]
+async fn client_credentials_basic_is_the_default_and_none_sends_neither_the_client_id_nor_the_secret() {
+    for (written, sent_basic) in [("basic", true), ("none", false)] {
+        let server = server(&[token("tok-1")]).await;
+        let ws = workspace_with(&server, |c| with_key(c, "Client Credentials", json!(written)));
+        let session = Arc::new(Session::default());
+        let ctx = context(ws.root(), Some("dev"), &session);
+
+        send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.unwrap();
+
+        let request = token_requests(&server).await.pop().unwrap();
+        let expected = sent_basic.then(|| ("my-client".to_string(), SECRET.to_string()));
+        assert_eq!(basic(&request), expected, "{written}");
+        assert_eq!(header(&request, "authorization").is_some(), sent_basic, "{written}");
+        assert_eq!(form_field(&request, "client_id"), None, "{written}");
+        assert_eq!(form_field(&request, "client_secret"), None, "{written}");
+        assert_eq!(authorizations(&server, "/me").await, ["Bearer tok-1"], "{written}");
+    }
+}
+
+#[tokio::test]
+async fn a_configuration_that_omits_its_client_credentials_needs_no_client_id_or_secret() {
+    let server = server(&[token("tok-1")]).await;
+    let ws = Workspace::new();
+    let configuration = json!({
+        "Type": "OAuth2",
+        "Grant Type": "Client Credentials",
+        "Token URL": format!("{}{TOKEN_PATH}", server.uri()),
+        "Client Credentials": "none"
+    });
+    ws.public_env("", json!({ "dev": with_auth("api", configuration) }));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+
+    send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.unwrap();
+
+    let request = token_requests(&server).await.pop().unwrap();
+    assert_eq!(header(&request, "authorization"), None);
+    assert_eq!(form(&request), [("grant_type".to_string(), "client_credentials".to_string())]);
+}
+
+#[tokio::test]
+async fn a_client_credentials_value_httpdesk_does_not_know_blocks_the_send_naming_the_values_it_can_have() {
+    let server = server(&[token("tok-1")]).await;
+    let ws = workspace_with(&server, |c| with_key(c, "Client Credentials", json!("in header")));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+
+    let error = send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.err().unwrap();
+
+    let shown = shown(&error);
+    assert_eq!(shown["details"]["reason"], "unsupportedValue");
+    assert_eq!(shown["details"]["key"], "Client Credentials");
+    assert_eq!(shown["details"]["value"], "in header");
+    let message = shown["message"].as_str().unwrap();
+    assert!(message.contains("\"basic\", \"in body\" or \"none\""), "{message}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn custom_request_parameters_go_with_the_token_request_in_each_of_their_forms_unless_for_the_auth_request() {
+    let server = server(&[token("tok-1")]).await;
+    let parameters = json!({
+        "audience": "https://api.example.com/",
+        "resource": ["https://a.example.com", "{{second}}"],
+        "tenant": { "Value": "{{tenant}}", "Use": "In Token Request" },
+        "everywhere": { "Value": "e", "Use": "everywhere" },
+        "bare": { "Value": ["b1", "b2"] },
+        "prompt": { "Value": "consent", "Use": "In Auth Request" }
+    });
+    let ws = workspace_with(&server, |c| with_key(c, "Custom Request Parameters", parameters));
+    let private = json!({ "clientSecret": SECRET, "second": "https://b.example.com", "tenant": "acme" });
+    ws.private_env("", json!({ "dev": private }));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+
+    send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.unwrap();
+
+    let request = token_requests(&server).await.pop().unwrap();
+    let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
+    assert_eq!(
+        form(&request),
+        [
+            pair("grant_type", "client_credentials"),
+            pair("scope", "read write"),
+            pair("audience", "https://api.example.com/"),
+            pair("resource", "https://a.example.com"),
+            pair("resource", "https://b.example.com"),
+            pair("tenant", "acme"),
+            pair("everywhere", "e"),
+            pair("bare", "b1"),
+            pair("bare", "b2"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn with_acquire_automatically_off_a_send_is_blocked_until_a_token_is_acquired_explicitly() {
+    let server = server(&[token("tok-1")]).await;
+    let ws = workspace_with(&server, |c| with_key(c, "Acquire Automatically", json!(false)));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+    let (file, text) = (ws.file("a.http"), bearer(&server, "/me"));
+
+    let error = send_one(&ctx, &file, &text, 0).await.err().unwrap();
+
+    assert!(matches!(error, ExecError::Auth(_)), "{error:?}");
+    let shown = shown(&error);
+    assert_eq!(shown["kind"], "auth");
+    assert_eq!(shown["details"], json!({ "name": "api", "reason": "automaticAcquisitionOff" }));
+    let message = shown["message"].as_str().unwrap();
+    assert!(message.contains("`api`") && message.contains("\"Acquire Automatically\": false"), "{message}");
+    assert!(server.received_requests().await.unwrap().is_empty(), "neither the provider nor the API hears of it");
+
+    // The explicit Acquire action gets the token; sends then use it without asking again.
+    assert!(acquire_now(&ctx, "api").await.unwrap().held);
+    send_one(&ctx, &file, &text, 0).await.unwrap();
+    send_one(&ctx, &file, &text, 0).await.unwrap();
+
+    assert_eq!(authorizations(&server, "/me").await, ["Bearer tok-1", "Bearer tok-1"]);
+    assert_eq!(token_requests(&server).await.len(), 1);
+}
+
+#[tokio::test]
+async fn with_acquire_automatically_off_an_expired_or_outdated_token_blocks_the_send_again() {
+    let server = server(&[expiring("tok-1", 20), token("tok-2")]).await;
+    let ws = workspace_with(&server, |c| with_key(c, "Acquire Automatically", json!(false)));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+    let (file, text) = (ws.file("a.http"), bearer(&server, "/me"));
+
+    // Inside the expiry margin from the start: not valid for a send.
+    acquire_now(&ctx, "api").await.unwrap();
+    let expired = send_one(&ctx, &file, &text, 0).await.err().unwrap();
+    assert_eq!(shown(&expired)["details"]["reason"], "automaticAcquisitionOff");
+
+    acquire_now(&ctx, "api").await.unwrap();
+    send_one(&ctx, &file, &text, 0).await.unwrap();
+    // A changed variable: the token was acquired with other settings.
+    ws.private_env("", json!({ "dev": { "clientSecret": "rotated" } }));
+    let outdated = send_one(&ctx, &file, &text, 0).await.err().unwrap();
+    assert_eq!(shown(&outdated)["details"]["reason"], "automaticAcquisitionOff");
+
+    assert_eq!(authorizations(&server, "/me").await, ["Bearer tok-2"]);
+    assert_eq!(token_requests(&server).await.len(), 2);
+}
+
+#[tokio::test]
+async fn an_edited_key_of_the_configuration_discards_its_token_so_the_next_send_acquires_with_the_new_settings() {
+    let server = server(&[token("tok-1"), token("tok-2")]).await;
+    let ws = workspace(&server);
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+    let (file, text) = (ws.file("a.http"), bearer(&server, "/me"));
+
+    send_one(&ctx, &file, &text, 0).await.unwrap();
+    let edited = with_key(client_credentials(&server.uri()), "Client Credentials", json!("in body"));
+    ws.public_env("", json!({ "dev": with_auth("api", edited) }));
+    send_one(&ctx, &file, &text, 0).await.unwrap();
+
+    assert_eq!(authorizations(&server, "/me").await, ["Bearer tok-1", "Bearer tok-2"]);
+    let requests = token_requests(&server).await;
+    assert!(basic(&requests[0]).is_some());
+    assert_eq!(form_field(&requests[1], "client_secret").as_deref(), Some(SECRET));
+}
+
+#[tokio::test]
+async fn values_that_came_from_secrets_are_masked_in_the_token_request_the_session_keeps() {
+    let server = server(&[token("tok-1")]).await;
+    let ws = Workspace::new();
+    let configuration = json!({
+        "Type": "OAuth2",
+        "Grant Type": "Client Credentials",
+        "Token URL": format!("{}{TOKEN_PATH}?tenant={{{{tenant}}}}", server.uri()),
+        "Client ID": "{{clientId}}",
+        "Client Secret": "{{clientSecret}}",
+        "Client Credentials": "in body",
+        "Scope": "{{scope}}",
+        "Custom Request Parameters": { "audience": "{{audience}}", "plain": "{{plain}}" }
+    });
+    let mut dev = with_auth("api", configuration);
+    dev["plain"] = json!("not-a-secret");
+    ws.public_env("", json!({ "dev": dev }));
+    let private = json!({
+        "tenant": "acme tenant",
+        "clientId": "id-5ecret",
+        "clientSecret": SECRET,
+        "scope": "scope-5ecret",
+        "audience": "aud-5ecret"
+    });
+    ws.private_env("", json!({ "dev": private }));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+
+    send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.unwrap();
+
+    // The identity provider got the values themselves.
+    let request = token_requests(&server).await.pop().unwrap();
+    assert_eq!(request.url.query(), Some("tenant=acme%20tenant"));
+    assert_eq!(form_field(&request, "client_id").as_deref(), Some("id-5ecret"));
+    assert_eq!(form_field(&request, "audience").as_deref(), Some("aud-5ecret"));
+    // What the Session shows of it has none of them, and still shows what was no Secret.
+    let record = last_token_request(&ws, &session).to_string();
+    for secret in ["acme", "id-5ecret", "s3cr3t", "scope-5ecret", "aud-5ecret"] {
+        assert!(!record.contains(secret), "{secret} in {record}");
+    }
+    assert!(record.contains("plain=not-a-secret") && record.contains("grant_type=client_credentials"), "{record}");
+}
+
+#[tokio::test]
+async fn values_that_came_from_secrets_are_masked_in_the_error_of_a_failed_token_request() {
+    let api = server(&[]).await;
+    let ws = Workspace::new();
+    // Nothing listens on port 1.
+    let unreachable = with_key(client_credentials(""), "Token URL", json!("http://127.0.0.1:1/{{tenant}}/token"));
+    let unreachable = with_key(unreachable, "Client ID", json!("{{clientId}}"));
+    let private = json!({ "clientSecret": SECRET, "tenant": "acme-5ecret", "clientId": "id-5ecret" });
+    ws.public_env("", json!({ "dev": with_auth("api", unreachable) })).private_env("", json!({ "dev": private }));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+
+    let error = send_one(&ctx, &ws.file("a.http"), &bearer(&api, "/me"), 0).await.err().unwrap();
+
+    let shown = shown(&error);
+    assert_eq!(shown["details"]["reason"], "tokenRequest");
+    assert_eq!(shown["details"]["url"], format!("http://127.0.0.1:1/{MASK}/token"));
+    assert!(!shown.to_string().contains("5ecret"), "{shown}");
+    assert!(!format!("{error:?}").contains("5ecret"), "{error:?}");
+    let record = last_token_request(&ws, &session).to_string();
+    assert!(!record.contains("5ecret"), "{record}");
+}
+
+#[tokio::test]
+async fn an_identity_providers_refusal_that_repeats_a_secret_value_is_shown_with_it_masked() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(TOKEN_PATH))
+        .respond_with(ResponseTemplate::new(400).set_body_string("unknown client id-5ecret with secret s3cr3t/+="))
+        .mount(&server)
+        .await;
+    let ws = workspace_with(&server, |c| with_key(c, "Client ID", json!("{{clientId}}")));
+    ws.private_env("", json!({ "dev": { "clientSecret": SECRET, "clientId": "id-5ecret" } }));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+
+    let error = send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.err().unwrap();
+
+    let shown = shown(&error);
+    assert_eq!(shown["details"]["reason"], "provider");
+    assert!(shown["message"].as_str().unwrap().contains("unknown client"), "{shown}");
+    let record = last_token_request(&ws, &session).to_string();
+    for text in [shown.to_string(), record] {
+        assert!(!text.contains("5ecret") && !text.contains("s3cr3t"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_said_to_last_longer_than_can_be_counted_is_held_for_the_session() {
+    for expires_in in [json!(9_000_000_000_000u64), json!(u64::MAX), json!(1e300), json!("18446744073709551615")] {
+        let server = server(&[json!({ "access_token": "tok-1", "expires_in": expires_in })]).await;
+        let ws = workspace(&server);
+        let session = Arc::new(Session::default());
+        let ctx = context(ws.root(), Some("dev"), &session);
+        let (file, text) = (ws.file("a.http"), bearer(&server, "/me"));
+
+        send_one(&ctx, &file, &text, 0).await.unwrap();
+        send_one(&ctx, &file, &text, 0).await.unwrap();
+
+        assert_eq!(authorizations(&server, "/me").await, ["Bearer tok-1", "Bearer tok-1"], "{expires_in}");
+        assert_eq!(token_requests(&server).await.len(), 1, "{expires_in}");
+        let key = httpdesk_core::auth::configurations(ws.root(), ws.root(), "dev").key("api");
+        assert!(session.acquired_tokens().status(&key).held, "{expires_in}");
+    }
 }

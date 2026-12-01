@@ -544,3 +544,25 @@ async fn in_a_run_a_request_that_needs_a_sign_in_is_a_blocked_send_and_a_token_a
     assert_eq!(s.browser.opened().len(), 1);
     assert_eq!(token_requests(&s.server).await.len(), 1);
 }
+
+#[tokio::test]
+async fn client_credentials_places_a_confidential_clients_id_and_secret_in_the_code_exchange_too() {
+    for (placement, in_body) in [("in body", true), ("none", false)] {
+        let s = SignIn::with(|c| {
+            with_key(with_key(c, "Client Secret", json!("{{clientSecret}}")), "Client Credentials", json!(placement))
+        })
+        .await;
+        s.ws.private_env("", json!({ "dev": { "clientSecret": "s3cr3t/+=" } }));
+
+        s.send(&s.ctx(), "/me").await.unwrap();
+
+        let request = token_requests(&s.server).await.pop().unwrap();
+        assert_eq!(header(&request, "authorization"), None, "{placement}");
+        assert_eq!(field(&request, "client_id"), in_body.then(|| "my-client".to_string()), "{placement}");
+        assert_eq!(field(&request, "client_secret"), in_body.then(|| "s3cr3t/+=".to_string()), "{placement}");
+        assert_eq!(field(&request, "code").as_deref(), Some("the-code"), "{placement}");
+        let key = httpdesk_core::auth::configurations(s.ws.root(), s.ws.root(), "dev").key("api");
+        let record = serde_json::to_string(&s.session.acquired_tokens().last_request(&key).unwrap().request).unwrap();
+        assert!(!record.contains("s3cr3t"), "{record}");
+    }
+}
