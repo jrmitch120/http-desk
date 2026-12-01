@@ -4,7 +4,7 @@
 // reader accepts), each get a grant's form with a field for every key.
 import { describe, expect, it } from "vitest";
 import generated from "../../crates/httpdesk-core/tests/fixtures/openapi/generated-auth-configurations.json";
-import { grantOf, secretState, textOf, toggleOf, unknownKeys, type AuthConfigurationValue, type ToggleField } from "./authConfiguration";
+import { grantOf, nameError, redirectProblem, secretState, textOf, toggleOf, unknownKeys, type AuthConfigurationValue, type ToggleField } from "./authConfiguration";
 
 const configurations = Object.entries(generated.configurations as Record<string, AuthConfigurationValue>);
 
@@ -30,5 +30,15 @@ describe("an Auth configuration the OpenAPI importer generated", () => {
     expect(pkce.kind).toBe("toggle");
     expect(value.PKCE).toBe(true);
     expect(toggleOf(value, pkce)).toBe(true);
+  });
+
+  it("gives the authorization-code configuration a Redirect URL the form accepts: loopback, with its port written", () => {
+    const value = generated.configurations.user_login as AuthConfigurationValue;
+    expect(textOf(value, "Redirect URL")).toBe("http://localhost:8765/callback");
+    expect(redirectProblem(textOf(value, "Redirect URL"))).toBeNull();
+  });
+
+  it.each(configurations)("%s has a name the form accepts", (name) => {
+    expect(nameError(name, [])).toBeNull();
   });
 });
