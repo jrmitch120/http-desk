@@ -6,8 +6,9 @@
 // Each test crate compiles its own copy and uses only some of these.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use httpdesk_core::auth::AuthHost;
@@ -20,6 +21,9 @@ use wiremock::{Mock, MockServer, Request as Received, ResponseTemplate};
 
 /// The identity provider's token endpoint on the mock server.
 pub const TOKEN_PATH: &str = "/token";
+
+/// The identity provider's authorization endpoint on the mock server (see [`sign_in_server`]).
+pub const AUTHORIZE_PATH: &str = "/authorize";
 
 /// A workspace: a temp dir whose environment files tests write.
 pub struct Workspace(tempfile::TempDir);
@@ -183,6 +187,173 @@ pub async fn self_signed_provider(token: &str) -> String {
         }
     });
     format!("https://{addr}")
+}
+
+/// A port on the loopback address that nothing is listening on, for a `Redirect URL`.
+/// Tests run in parallel: each sign-in needs its own.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// An authorization-code Auth configuration for a public client of the identity
+/// provider at `provider` (a server's URI), whose `Redirect URL` is `/callback` on
+/// loopback port `port`.
+pub fn authorization_code(provider: &str, port: u16) -> Value {
+    json!({
+        "Type": "OAuth2",
+        "Grant Type": "Authorization Code",
+        "Auth URL": format!("{provider}{AUTHORIZE_PATH}"),
+        "Token URL": format!("{provider}{TOKEN_PATH}"),
+        "Redirect URL": format!("http://localhost:{port}/callback"),
+        "Client ID": "my-client",
+        "Scope": "read write"
+    })
+}
+
+/// `configuration` with `key` set to `value`.
+pub fn with_key(mut configuration: Value, key: &str, value: Value) -> Value {
+    configuration[key] = value;
+    configuration
+}
+
+/// The query parameters of `url`, decoded. A repeated name keeps its last value.
+pub fn query(url: &str) -> HashMap<String, String> {
+    url::Url::parse(url).unwrap().query_pairs().into_owned().collect()
+}
+
+/// Mounts the identity provider's authorization endpoint on `server`: it redirects
+/// the browser to the `redirect_uri` it was given, with the query `answer` makes from
+/// the authorization request's parameters.
+pub async fn authorize(
+    server: &MockServer,
+    answer: impl Fn(&HashMap<String, String>) -> String + Send + Sync + 'static,
+) {
+    Mock::given(method("GET"))
+        .and(path(AUTHORIZE_PATH))
+        .respond_with(move |request: &Received| {
+            let asked = query(request.url.as_str());
+            ResponseTemplate::new(302)
+                .insert_header("Location", format!("{}?{}", asked["redirect_uri"], answer(&asked)))
+        })
+        .mount(server)
+        .await;
+}
+
+/// A mock server like [`server`] whose identity provider also signs the user in: its
+/// authorization endpoint redirects back with code `the-code` and the `state` it was given.
+pub async fn sign_in_server(tokens: &[Value]) -> MockServer {
+    let server = MockServer::start().await;
+    authorize(&server, |asked| format!("code=the-code&state={}", asked["state"])).await;
+    provider(&server, tokens).await;
+    Mock::given(any()).respond_with(ResponseTemplate::new(200).set_body_string("API")).mount(&server).await;
+    server
+}
+
+/// What the stand-in browser did: the URLs it was asked to open and the pages it ended
+/// on (status and body of what the redirect led to), in order.
+#[derive(Clone, Default)]
+pub struct Browser {
+    opened: Arc<Mutex<Vec<String>>>,
+    pages: Arc<Mutex<Vec<(u16, String)>>>,
+}
+
+impl Browser {
+    /// The URLs it was asked to open.
+    pub fn opened(&self) -> Vec<String> {
+        self.opened.lock().unwrap().clone()
+    }
+
+    /// The pages it ended on.
+    pub fn pages(&self) -> Vec<(u16, String)> {
+        self.pages.lock().unwrap().clone()
+    }
+
+    /// The URLs it was asked to open, once there are `count` of them.
+    pub async fn opened_after(&self, count: usize) -> Vec<String> {
+        eventually(|| Some(self.opened()).filter(|opened| opened.len() >= count)).await
+    }
+
+    /// The pages it ended on, once there are `count` of them.
+    pub async fn pages_after(&self, count: usize) -> Vec<(u16, String)> {
+        eventually(|| Some(self.pages()).filter(|pages| pages.len() >= count)).await
+    }
+
+    /// The stand-in for "open the browser" of a user who signs in at once: it requests
+    /// the URL from the identity provider and follows its redirect, which is to the
+    /// sign-in's loopback listener.
+    pub fn signing_in(&self) -> AuthHost {
+        self.visiting(|url| url)
+    }
+
+    /// Like [`Self::signing_in`], but the redirect the identity provider answers with
+    /// is changed by `tamper` before the browser follows it.
+    pub fn visiting(&self, tamper: impl Fn(String) -> String + Send + Sync + 'static) -> AuthHost {
+        let browser = self.clone();
+        let tamper = Arc::new(tamper);
+        self.host(move |url| {
+            let (browser, tamper, url) = (browser.clone(), tamper.clone(), url.to_string());
+            tokio::spawn(async move {
+                let redirect = redirect_of(&url).await;
+                let page = get(&tamper(redirect)).await;
+                browser.pages.lock().unwrap().push(page);
+            });
+        })
+    }
+
+    /// The stand-in for a user who never finishes signing in: the URL is only noted.
+    pub fn idle(&self) -> AuthHost {
+        self.host(|_| {})
+    }
+
+    fn host(&self, visit: impl Fn(&str) + Send + Sync + 'static) -> AuthHost {
+        let opened = self.opened.clone();
+        AuthHost {
+            open_url: Some(Arc::new(move |url: &str| {
+                opened.lock().unwrap().push(url.to_string());
+                visit(url);
+                Ok(())
+            })),
+            ..AuthHost::default()
+        }
+    }
+}
+
+/// What `look` finds, as soon as it finds something: for what another task is about to
+/// do. Panics if it hasn't within ten seconds.
+pub async fn eventually<T>(look: impl Fn() -> Option<T>) -> T {
+    for _ in 0..1000 {
+        if let Some(found) = look() {
+            return found;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("it never happened");
+}
+
+/// Whether something is listening on loopback port `port`.
+pub fn listening(port: u16) -> bool {
+    std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+}
+
+/// Where the identity provider redirects a browser that asks for `url`.
+pub async fn redirect_of(url: &str) -> String {
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().build().unwrap();
+    let response = client.get(url).send().await.unwrap();
+    response.headers()["location"].to_str().unwrap().to_string()
+}
+
+/// The status and body a browser gets for `url`; status 0 when nothing answers there.
+pub async fn get(url: &str) -> (u16, String) {
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    match client.get(url).send().await {
+        Ok(response) => (response.status().as_u16(), response.text().await.unwrap_or_default()),
+        Err(_) => (0, String::new()),
+    }
+}
+
+/// [`context`] whose sends may sign in with `host`.
+pub fn signing_in(root: &Path, environment: Option<&str>, session: &Arc<Session>, host: AuthHost) -> SendContext {
+    SendContext { auth: host, ..context(root, environment, session) }
 }
 
 /// The user and password of `r`'s HTTP Basic `Authorization` header.

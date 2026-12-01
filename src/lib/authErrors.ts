@@ -31,6 +31,20 @@ export type AuthErrorDetails = { name: string } & (
   | { reason: "tokenRequest"; url: string }
   /** The identity provider answered with success, but with no token. */
   | { reason: "invalidResponse" }
+  /** Its `key` (a path of keys, for a nested one) holds `value`, which isn't a value it can have. */
+  | { reason: "unsupportedValue"; key: string; value: string }
+  /** Its `Redirect URL`, `url`, isn't a loopback address with a port, which a sign-in listens on (ADR-0013). */
+  | { reason: "redirectNotLoopback"; url: string }
+  /** The token needs a sign-in, and the send was part of a Run, which doesn't wait for one. */
+  | { reason: "signInNeeded" }
+  /** The sign-in couldn't listen on `port`, its `Redirect URL`'s: `inUse` when something else is using it. */
+  | { reason: "portUnavailable"; port: number; inUse: boolean }
+  /** The browser couldn't be opened on the identity provider's page. */
+  | { reason: "browserNotOpened" }
+  /** Nobody finished signing in at `host` in time. */
+  | { reason: "signInTimedOut"; host: string }
+  /** The identity provider redirected back with `error` (and what it said about it) instead of a code. */
+  | { reason: "signInRefused"; error: string; description: string | null }
 );
 
 /** Every reason the core gives. */
@@ -47,10 +61,18 @@ const HEADINGS: Record<AuthErrorReason, string> = {
   provider: "The identity provider refused the token request",
   tokenRequest: "Token request failed",
   invalidResponse: "The identity provider gave no token",
+  unsupportedValue: "Auth configuration not supported",
+  redirectNotLoopback: "Redirect URL not supported",
+  signInNeeded: "Sign-in needed",
+  portUnavailable: "Redirect port unavailable",
+  browserNotOpened: "Could not open the browser",
+  signInTimedOut: "Sign-in timed out",
+  signInRefused: "The identity provider refused the sign-in",
 };
 
 /** The error panel's heading for an Auth configuration problem. */
 export function authErrorHeading(details: AuthErrorDetails): string {
+  if (details.reason === "portUnavailable" && details.inUse) return "Redirect port in use";
   return HEADINGS[details.reason] ?? "Could not get a token";
 }
 
@@ -65,7 +87,19 @@ export function authErrorHint(details: AuthErrorDetails): string | null {
     case "missingKey":
     case "undefinedVariables":
     case "notAcquired":
+    case "unsupportedValue":
+    case "redirectNotLoopback":
       return "Nothing was sent.";
+    case "signInNeeded":
+      return "Nothing was sent for this request. The Acquired token is kept for the Session, so one sign-in is enough for the Run.";
+    case "portUnavailable":
+      return `Nothing was sent, and the browser wasn't opened. HttpDesk listens on the port only while a sign-in for ${configuration} is in progress.`;
+    case "browserNotOpened":
+      return `Nothing was sent. Check the Auth URL of ${configuration}.`;
+    case "signInTimedOut":
+      return "Nothing was sent to the API. The browser tab that was opened no longer leads anywhere: send again for a new one.";
+    case "signInRefused":
+      return `Nothing was sent to the API. Check the Client ID, Scope and Redirect URL of ${configuration} against what is registered with the identity provider.`;
     case "provider":
       return `Nothing was sent to the API. Check the Client ID, Client Secret and Scope of ${configuration}.`;
     case "tokenRequest":

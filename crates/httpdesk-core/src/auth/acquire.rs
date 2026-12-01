@@ -1,7 +1,8 @@
 //! The token acquirer: given a resolved Auth configuration and the Session, leave a
 //! valid Acquired token in the Session, or say why not (ADR-0014).
 //!
-//! It hides the validity check, the token request and storing the result. The token
+//! It hides the validity check, the token request, the sign-in of the authorization
+//! code grant ([`super::sign_in`]) and storing the result. The token
 //! request goes out through the same clients as a send, with the send's TLS settings,
 //! proxy and `SSLConfiguration`, but it is not an Exchange: it never passes through
 //! History or the Session's exchanges, sends no cookies and keeps none. Only its latest
@@ -16,7 +17,8 @@ use std::time::Duration;
 use base64::Engine;
 use serde_json::Value;
 
-use super::config::{Configuration, Grant};
+use super::config::{AuthorizationCode, Configuration, Grant};
+use super::sign_in;
 use super::tokens::TokenRequestRecord;
 use super::AuthError;
 use crate::env::SslConfig;
@@ -28,12 +30,27 @@ use crate::vars::{MaskedValues, MASK};
 /// Opens a URL in the user's browser. The app passes the system opener; tests a stand-in.
 pub type OpenUrl = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
+/// Told when a send starts waiting for the user to sign in, with the identity
+/// provider's host, and with `None` when it stops waiting (signed in, failed or cancelled).
+pub type SignInObserver = Arc<dyn Fn(Option<&str>) + Send + Sync>;
+
 /// What acquisition needs from whoever sends, carried in the [`SendContext`].
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct AuthHost {
     /// How a sign-in opens the identity provider's page (ADR-0013). `None`: nothing may
-    /// open a browser, as in a Run.
+    /// open a browser, as in a Run: a token that needs a sign-in is then a blocked send.
     pub open_url: Option<OpenUrl>,
+    /// Who shows that the send is waiting on a sign-in, if anyone does.
+    pub on_sign_in: Option<SignInObserver>,
+    /// How long a sign-in waits for the user: [`sign_in::SIGN_IN_TIMEOUT`] by default.
+    pub sign_in_timeout: Duration,
+}
+
+impl Default for AuthHost {
+    /// A host that opens no browser.
+    fn default() -> Self {
+        AuthHost { open_url: None, on_sign_in: None, sign_in_timeout: sign_in::SIGN_IN_TIMEOUT }
+    }
 }
 
 /// How a token is asked for.
@@ -51,18 +68,21 @@ pub struct Acquirer<'a> {
     session: &'a Session,
     clients: &'a ClientPool,
     settings: &'a ExecSettings,
-    ssl: &'a SslConfig,
+    pub(super) ssl: &'a SslConfig,
+    /// The send it acquires for: a sign-in takes its Session and its [`AuthHost`] from it.
+    pub(super) ctx: &'a SendContext,
 }
 
 impl<'a> Acquirer<'a> {
     /// An acquirer for the sends of `ctx`, whose environment's `SSLConfiguration` is `ssl`.
     pub fn new(ctx: &'a SendContext, ssl: &'a SslConfig) -> Self {
-        Acquirer { session: &ctx.session, clients: &ctx.clients, settings: &ctx.settings, ssl }
+        Acquirer { session: &ctx.session, clients: &ctx.clients, settings: &ctx.settings, ssl, ctx }
     }
 
     /// The access token of `configuration`, left in the Session as its Acquired token:
     /// the one held, if `how` allows and it is still valid, else a new one from its
-    /// identity provider.
+    /// identity provider. For the authorization code grant that means the user signs
+    /// in (see [`sign_in`]), which this waits for.
     pub async fn acquire(&self, configuration: &Configuration, how: Acquire) -> Result<String, AuthError> {
         let tokens = self.session.acquired_tokens();
         if let (Acquire::OrRefresh, Some(token)) = (how, tokens.valid(configuration)) {
@@ -74,6 +94,7 @@ impl<'a> Acquirer<'a> {
                 self.client_credentials_request(token_url, client_id, client_secret, scope.as_deref()),
                 MaskedValues::new(vec![client_secret.clone()]),
             ),
+            Grant::AuthorizationCode(grant) => return sign_in::acquire(self, configuration, grant).await,
         };
         let (answer, record) = self.token_request(name, request, &secrets).await;
         tokens.record_request(&configuration.key, record);
@@ -100,6 +121,56 @@ impl<'a> Acquirer<'a> {
         // them): not form-encoded first, which many identity providers don't undo.
         let credentials = base64::engine::general_purpose::STANDARD.encode(format!("{client_id}:{client_secret}"));
         self.form_post(token_url, vec![("Authorization".into(), format!("Basic {credentials}"))], form.finish())
+    }
+
+    /// Exchanges authorization code `code` for `configuration`'s token at its
+    /// `Token URL` (RFC 6749 §4.1.3) and leaves it in the Session as its Acquired
+    /// token. `verifier` is the PKCE code verifier of the sign-in, when it used PKCE.
+    pub(super) async fn exchange_code(
+        &self,
+        configuration: &Configuration,
+        grant: &AuthorizationCode,
+        code: &str,
+        verifier: Option<&str>,
+    ) -> Result<String, AuthError> {
+        let request = self.code_request(grant, code, verifier);
+        // The code and the verifier are spent by this request, but they are credentials until then.
+        let secrets = [grant.client_secret.as_deref(), Some(code), verifier].into_iter().flatten();
+        let secrets = MaskedValues::new(secrets.map(str::to_string).collect());
+        let tokens = self.session.acquired_tokens();
+        let (answer, record) = self.token_request(&configuration.key.name, request, &secrets).await;
+        tokens.record_request(&configuration.key, record);
+        let TokenResponse { access_token, expires_in } = answer?;
+        tokens.hold(configuration, access_token.clone(), expires_in);
+        Ok(access_token)
+    }
+
+    /// The token request of the authorization code grant (RFC 6749 §4.1.3). A client
+    /// with a secret authenticates with HTTP Basic. One without is a public client: its
+    /// ID goes in the body and no `Authorization` header is sent.
+    fn code_request(&self, grant: &AuthorizationCode, code: &str, verifier: Option<&str>) -> PreparedRequest {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("grant_type", "authorization_code");
+        form.append_pair("code", code);
+        form.append_pair("redirect_uri", &grant.redirect.url);
+        if let Some(verifier) = verifier {
+            form.append_pair("code_verifier", verifier);
+        }
+        let mut headers = Vec::new();
+        match &grant.client_secret {
+            Some(secret) => {
+                let credentials =
+                    base64::engine::general_purpose::STANDARD.encode(format!("{}:{secret}", grant.client_id));
+                headers.push(("Authorization".to_string(), format!("Basic {credentials}")));
+            }
+            None => {
+                form.append_pair("client_id", &grant.client_id);
+            }
+        }
+        for parameter in grant.parameters.iter().filter(|p| p.to.in_token_request()) {
+            form.append_pair(&parameter.name, &parameter.value);
+        }
+        self.form_post(&grant.token_url, headers, form.finish())
     }
 
     /// A form POST to the identity provider at `url`, with `headers` first. Redirects

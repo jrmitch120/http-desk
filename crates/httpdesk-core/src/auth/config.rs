@@ -34,10 +34,34 @@ pub const TOKEN_URL: &str = "Token URL";
 pub const CLIENT_ID: &str = "Client ID";
 pub const CLIENT_SECRET: &str = "Client Secret";
 pub const SCOPE: &str = "Scope";
+pub const AUTH_URL: &str = "Auth URL";
+pub const REDIRECT_URL: &str = "Redirect URL";
+pub const PKCE: &str = "PKCE";
+pub const CUSTOM_REQUEST_PARAMETERS: &str = "Custom Request Parameters";
+
+/// The keys of the object form of [`PKCE`].
+pub const CODE_CHALLENGE_METHOD: &str = "Code Challenge Method";
+pub const CODE_VERIFIER: &str = "Code Verifier";
+
+/// The keys of the object form of one of the [`CUSTOM_REQUEST_PARAMETERS`].
+pub const VALUE: &str = "Value";
+pub const USE: &str = "Use";
 
 /// The values of [`TYPE`] and [`GRANT_TYPE`] read here, matched without regard to case.
 pub const TYPE_OAUTH2: &str = "OAuth2";
 pub const GRANT_CLIENT_CREDENTIALS: &str = "Client Credentials";
+pub const GRANT_AUTHORIZATION_CODE: &str = "Authorization Code";
+
+/// The values of [`CODE_CHALLENGE_METHOD`], matched without regard to case. `S256` is
+/// RFC 7636's name for what JetBrains documents as `SHA-256`; both are read.
+pub const METHOD_SHA_256: &str = "SHA-256";
+pub const METHOD_S256: &str = "S256";
+pub const METHOD_PLAIN: &str = "plain";
+
+/// The values of [`USE`], matched without regard to case.
+pub const USE_EVERYWHERE: &str = "Everywhere";
+pub const USE_IN_AUTH_REQUEST: &str = "In Auth Request";
+pub const USE_IN_TOKEN_REQUEST: &str = "In Token Request";
 
 /// What an Acquired token is kept under (ADR-0014): two folders that each define a
 /// `dev` environment with a configuration `api` have different keys, and so do two
@@ -112,10 +136,13 @@ impl AuthConfigurations {
             return Err(AuthError::UnsupportedType { name: name.to_string(), value: kind });
         }
         let grant = entry.text(GRANT_TYPE).unwrap_or_default();
-        if !grant.eq_ignore_ascii_case(GRANT_CLIENT_CREDENTIALS) {
+        let grant = if grant.eq_ignore_ascii_case(GRANT_CLIENT_CREDENTIALS) {
+            client_credentials(&entry)?
+        } else if grant.eq_ignore_ascii_case(GRANT_AUTHORIZATION_CODE) {
+            authorization_code(&entry)?
+        } else {
             return Err(AuthError::UnsupportedGrant { name: name.to_string(), value: grant });
-        }
-        let grant = client_credentials(&entry)?;
+        };
         let undefined = entry.variables.undefined();
         if !undefined.is_empty() {
             return Err(AuthError::UndefinedVariables {
@@ -154,6 +181,12 @@ impl Entry<'_> {
             .filter(|value| !value.trim().is_empty())
             .ok_or_else(|| AuthError::MissingKey { name: self.name.to_string(), key: key.to_string() })
     }
+
+    /// `key` (a path of keys, for a nested one) holds `value`, which isn't one of the
+    /// values it can have: `allowed` lists those, as a phrase.
+    fn unsupported_value(&self, key: &str, value: String, allowed: String) -> AuthError {
+        AuthError::UnsupportedValue { name: self.name.to_string(), key: key.to_string(), value, allowed }
+    }
 }
 
 /// The keys of the client credentials grant, with the defaults: the client's ID and
@@ -165,6 +198,104 @@ fn client_credentials(entry: &Entry) -> Result<Grant, AuthError> {
         client_secret: entry.required(CLIENT_SECRET)?,
         scope: entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
     })
+}
+
+/// The keys of the authorization code grant (RFC 6749 §4.1), with HttpDesk's defaults:
+/// PKCE unless it's turned off, and a public client when there is no client secret.
+fn authorization_code(entry: &Entry) -> Result<Grant, AuthError> {
+    Ok(Grant::AuthorizationCode(AuthorizationCode {
+        auth_url: entry.required(AUTH_URL)?.trim().to_string(),
+        token_url: entry.required(TOKEN_URL)?.trim().to_string(),
+        redirect: redirect(entry)?,
+        client_id: entry.required(CLIENT_ID)?,
+        // Required only for client credentials (the research note): without one this is
+        // a public client.
+        client_secret: entry.text(CLIENT_SECRET).filter(|secret| !secret.is_empty()),
+        scope: entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        pkce: pkce(entry)?,
+        parameters: custom_parameters(entry)?,
+    }))
+}
+
+/// The `Redirect URL`, which must be one HttpDesk can listen on (ADR-0013):
+/// `http://localhost:port/…` or `http://127.0.0.1:port/…`.
+fn redirect(entry: &Entry) -> Result<Redirect, AuthError> {
+    let written = entry.required(REDIRECT_URL)?.trim().to_string();
+    let refused = || AuthError::RedirectNotLoopback { name: entry.name.to_string(), url: written.clone() };
+    let url = url::Url::parse(&written).map_err(|_| refused())?;
+    let host = url.host_str().filter(|host| matches!(*host, "localhost" | "127.0.0.1")).ok_or_else(refused)?;
+    // The port has to be written: the listener binds exactly the one registered with
+    // the identity provider. (`:80` is written too, though the parser drops it as the default.)
+    let port = url.port().or_else(|| written.contains(&format!("//{host}:80")).then_some(80));
+    match port {
+        Some(port) if url.scheme() == "http" && url.username().is_empty() && url.password().is_none() => {
+            Ok(Redirect { host: host.to_string(), port, path: url.path().to_string(), url: written })
+        }
+        _ => Err(refused()),
+    }
+}
+
+/// `PKCE`: on with SHA-256 and a generated verifier when the key is absent or `true`
+/// (a deliberate departure from JetBrains, where it is off unless set); off only for
+/// `false`; the object form chooses the method and may give the verifier.
+fn pkce(entry: &Entry) -> Result<Option<Pkce>, AuthError> {
+    let settings = match entry.entry.get(PKCE) {
+        Some(Value::Bool(false)) => return Ok(None),
+        Some(Value::Object(settings)) => settings,
+        _ => return Ok(Some(Pkce { method: ChallengeMethod::S256, verifier: None })),
+    };
+    let method = match settings.get(CODE_CHALLENGE_METHOD).and_then(Value::as_str).map(|m| entry.variables.resolve(m)) {
+        None => ChallengeMethod::S256,
+        Some(m) if m.eq_ignore_ascii_case(METHOD_SHA_256) || m.eq_ignore_ascii_case(METHOD_S256) => {
+            ChallengeMethod::S256
+        }
+        Some(m) if m.eq_ignore_ascii_case(METHOD_PLAIN) => ChallengeMethod::Plain,
+        Some(value) => {
+            let allowed = format!("\"{METHOD_SHA_256}\", \"{METHOD_S256}\" or \"{METHOD_PLAIN}\"");
+            return Err(entry.unsupported_value(&format!("{PKCE}.{CODE_CHALLENGE_METHOD}"), value, allowed));
+        }
+    };
+    let verifier = settings.get(CODE_VERIFIER).and_then(Value::as_str).map(|v| entry.variables.resolve(v));
+    Ok(Some(Pkce { method, verifier: verifier.filter(|v| !v.is_empty()) }))
+}
+
+/// `Custom Request Parameters`: each name with a string, an array (the parameter then
+/// goes once per element) or an object with `Value` and `Use`. A parameter with no
+/// `Use` goes to both requests. A value that is none of these is left out.
+fn custom_parameters(entry: &Entry) -> Result<Vec<CustomParameter>, AuthError> {
+    let Some(written) = entry.entry.get(CUSTOM_REQUEST_PARAMETERS).and_then(Value::as_object) else {
+        return Ok(Vec::new());
+    };
+    let mut parameters = Vec::new();
+    for (name, value) in written {
+        let (value, to) = match value {
+            Value::Object(restricted) => {
+                let to = match restricted.get(USE).and_then(Value::as_str).map(|u| entry.variables.resolve(u)) {
+                    None => Use::Everywhere,
+                    Some(u) if u.eq_ignore_ascii_case(USE_EVERYWHERE) => Use::Everywhere,
+                    Some(u) if u.eq_ignore_ascii_case(USE_IN_AUTH_REQUEST) => Use::InAuthRequest,
+                    Some(u) if u.eq_ignore_ascii_case(USE_IN_TOKEN_REQUEST) => Use::InTokenRequest,
+                    Some(value) => {
+                        let allowed =
+                            format!("\"{USE_EVERYWHERE}\", \"{USE_IN_AUTH_REQUEST}\" or \"{USE_IN_TOKEN_REQUEST}\"");
+                        let key = format!("{CUSTOM_REQUEST_PARAMETERS}.{name}.{USE}");
+                        return Err(entry.unsupported_value(&key, value, allowed));
+                    }
+                };
+                (restricted.get(VALUE).unwrap_or(&Value::Null), to)
+            }
+            other => (other, Use::Everywhere),
+        };
+        let values: Vec<&Value> = match value {
+            Value::Array(values) => values.iter().collect(),
+            one => vec![one],
+        };
+        for value in values.into_iter().filter_map(Value::as_str) {
+            let value = entry.variables.resolve(value);
+            parameters.push(CustomParameter { name: name.clone(), value, to });
+        }
+    }
+    Ok(parameters)
 }
 
 /// One Auth configuration, resolved and checked: everything acquisition needs. Two are
@@ -187,6 +318,88 @@ pub struct Configuration {
 pub enum Grant {
     /// The client credentials grant (RFC 6749 §4.4): the client's own ID and secret.
     ClientCredentials { token_url: String, client_id: String, client_secret: String, scope: Option<String> },
+    /// The authorization code grant (RFC 6749 §4.1): the user signs in (ADR-0013).
+    AuthorizationCode(AuthorizationCode),
+}
+
+/// The resolved values of an authorization-code configuration.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AuthorizationCode {
+    /// Where the browser is sent for the user to sign in.
+    pub auth_url: String,
+    /// Where the code the redirect brings is exchanged for the token.
+    pub token_url: String,
+    pub redirect: Redirect,
+    pub client_id: String,
+    /// `None`: a public client, which authenticates with its ID alone (and PKCE).
+    pub client_secret: Option<String>,
+    pub scope: Option<String>,
+    /// `None`: PKCE is turned off (`"PKCE": false`).
+    pub pkce: Option<Pkce>,
+    /// The `Custom Request Parameters`, in file order.
+    pub parameters: Vec<CustomParameter>,
+}
+
+/// A `Redirect URL` HttpDesk can receive the redirect on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redirect {
+    /// As written: the `redirect_uri` the identity provider is given, which it
+    /// compares with the registered one character by character.
+    pub url: String,
+    /// `localhost` or `127.0.0.1`.
+    pub host: String,
+    /// The port the listener binds. No other is tried.
+    pub port: u16,
+    /// The only path a callback is accepted on.
+    pub path: String,
+}
+
+/// How a sign-in proves, at the token request, that it started the authorization
+/// request (RFC 7636).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Pkce {
+    pub method: ChallengeMethod,
+    /// The configuration's `Code Verifier`; `None`: one is generated for each sign-in.
+    pub verifier: Option<String>,
+}
+
+/// How the code challenge is made from the code verifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChallengeMethod {
+    /// The SHA-256 hash of the verifier: `S256` on the wire.
+    S256,
+    /// The verifier itself.
+    Plain,
+}
+
+/// One of the `Custom Request Parameters`, with the requests it goes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomParameter {
+    pub name: String,
+    pub value: String,
+    pub to: Use,
+}
+
+/// Which requests to the identity provider a custom parameter goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    Everywhere,
+    /// The authorization request only: the URL the browser opens.
+    InAuthRequest,
+    /// The token request only.
+    InTokenRequest,
+}
+
+impl Use {
+    /// Whether a parameter with this `Use` goes in the authorization request.
+    pub fn in_auth_request(self) -> bool {
+        self != Use::InTokenRequest
+    }
+
+    /// Whether a parameter with this `Use` goes in the token request.
+    pub fn in_token_request(self) -> bool {
+        self != Use::InAuthRequest
+    }
 }
 
 /// By hand, so a client secret is never printed.

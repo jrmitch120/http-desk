@@ -17,6 +17,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use super::config::{Configuration, ConfigurationKey};
+use super::sign_in::SignIns;
 use crate::exec::SentRequest;
 
 /// How long before a token's stated expiry it stops being used, so one about to expire
@@ -26,7 +27,7 @@ pub const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 /// The Acquired tokens of a Session, and the latest token request of each Auth
 /// configuration (see the module docs).
 #[derive(Default)]
-pub struct AcquiredTokens(Mutex<HashMap<ConfigurationKey, Entry>>);
+pub struct AcquiredTokens(Mutex<HashMap<ConfigurationKey, Entry>>, SignIns);
 
 /// What the Session keeps for one Auth configuration.
 #[derive(Default)]
@@ -132,6 +133,13 @@ impl AcquiredTokens {
     /// Discards every Acquired token and every token request kept.
     pub fn clear(&self) {
         self.lock().clear();
+        self.1.clear();
+    }
+
+    /// The sign-ins in progress for the Session's Auth configurations: what lets
+    /// sends that need the same one wait on a single sign-in (ADR-0013).
+    pub(crate) fn sign_ins(&self) -> &SignIns {
+        &self.1
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<ConfigurationKey, Entry>> {

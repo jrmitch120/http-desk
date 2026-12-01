@@ -53,6 +53,42 @@ describe("a send blocked by an Auth configuration", () => {
     expect(sendErrorFix(auth(details))).toBeNull();
   });
 
+  it.each([
+    [{ name: "api", reason: "unsupportedValue", key: "PKCE.Code Challenge Method", value: "MD5" }, "Auth configuration not supported"],
+    [{ name: "api", reason: "redirectNotLoopback", url: "https://app.example.com/callback" }, "Redirect URL not supported"],
+  ] satisfies [AuthErrorDetails, string][])("a sign-in configuration problem (%o) is headed %s", (details, heading) => {
+    expect(describeSendError(auth(details))).toEqual({ heading, hint: "Nothing was sent." });
+    expect(sendErrorFix(auth(details))).toBeNull();
+  });
+
+  it("says a Run doesn't wait for a sign-in, and that one sign-in is enough", () => {
+    expect(describeSendError(auth({ name: "api", reason: "signInNeeded" }))).toEqual({
+      heading: "Sign-in needed",
+      hint: "Nothing was sent for this request. The Acquired token is kept for the Session, so one sign-in is enough for the Run.",
+    });
+  });
+
+  it("names a redirect port that is in use as that, and any other failure to listen as unavailable", () => {
+    const hint = "Nothing was sent, and the browser wasn't opened. HttpDesk listens on the port only while a sign-in for Auth configuration `api` is in progress.";
+    expect(describeSendError(auth({ name: "api", reason: "portUnavailable", port: 8765, inUse: true }))).toEqual({ heading: "Redirect port in use", hint });
+    expect(describeSendError(auth({ name: "api", reason: "portUnavailable", port: 80, inUse: false }))).toEqual({ heading: "Redirect port unavailable", hint });
+  });
+
+  it("explains a sign-in that timed out, was refused, or whose browser didn't open", () => {
+    expect(describeSendError(auth({ name: "api", reason: "signInTimedOut", host: "idp.example.com" }))).toEqual({
+      heading: "Sign-in timed out",
+      hint: "Nothing was sent to the API. The browser tab that was opened no longer leads anywhere: send again for a new one.",
+    });
+    expect(describeSendError(auth({ name: "api", reason: "signInRefused", error: "access_denied", description: null }))).toEqual({
+      heading: "The identity provider refused the sign-in",
+      hint: "Nothing was sent to the API. Check the Client ID, Scope and Redirect URL of Auth configuration `api` against what is registered with the identity provider.",
+    });
+    expect(describeSendError(auth({ name: "api", reason: "browserNotOpened" }))).toEqual({
+      heading: "Could not open the browser",
+      hint: "Nothing was sent. Check the Auth URL of Auth configuration `api`.",
+    });
+  });
+
   it("still explains a reason this build doesn't know", () => {
     const e = auth({ name: "api", reason: "somethingNew" } as unknown as AuthErrorDetails);
     expect(describeSendError(e)).toEqual({ heading: "Could not get a token", hint: "Nothing was sent." });

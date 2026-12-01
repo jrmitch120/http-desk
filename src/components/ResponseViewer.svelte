@@ -188,7 +188,12 @@
         {/if}
       {:else if run?.loading}
         <span class="loading">
-          <span class="spinner"></span>Sending… {formatDuration(now - run.startedAt)}
+          {#if run.signInHost}
+            <!-- The send is held up by the user, not the network: say where (ADR-0013). Cancel ends it. -->
+            <span class="spinner"></span><span role="status">Waiting for sign-in at <span class="mono">{run.signInHost}</span> in your browser…</span> {formatDuration(now - run.startedAt)}
+          {:else}
+            <span class="spinner"></span>Sending… {formatDuration(now - run.startedAt)}
+          {/if}
           {#if run.received !== undefined}<span class="received">{formatBytes(run.received)} received</span>{/if}
         </span>
         <span class="spacer"></span>

@@ -101,6 +101,8 @@ export interface RunState {
   cancelled?: boolean;
   /** Body bytes received on the wire so far, while loading (`send-progress` events). */
   received?: number;
+  /** The identity provider's host, while the send waits for the user to sign in there (`sign-in-waiting` events). */
+  signInHost?: string;
   /** For a History entry's response: how much of its body History kept. */
   bodyKept?: HistoryBodyKept;
   /** A response restored from History (not sent in this Session): when its entry was sent. */
@@ -396,6 +398,9 @@ class AppStore {
     await listen<{ message: string }>("workspace-watch-error", (e) => this.onWatchError(e.payload.message));
     await listen<{ runId: string; received: number }>("send-progress", (e) =>
       this.onSendProgress(e.payload.runId, e.payload.received),
+    );
+    await listen<{ runId: string; host: string | null }>("sign-in-waiting", (e) =>
+      this.onSignInWaiting(e.payload.runId, e.payload.host),
     );
     await listen<RunProgress>("run-progress", (e) => this.onRunProgress(e.payload));
     // The window's close button, and on macOS ⌘Q / Dock Quit (the shell always
@@ -1892,6 +1897,14 @@ class AppStore {
   onSendProgress(runId: string, received: number) {
     const run = Object.values(this.runs).find((r) => r.runId === runId);
     if (run?.loading) run.received = received;
+  }
+
+  /** Records that a send that is still loading waits for the user to sign in at
+   *  `host` in their browser (#273), or with `null` that it no longer does; a late
+   *  event for a finished or replaced run is ignored. */
+  onSignInWaiting(runId: string, host: string | null) {
+    const run = Object.values(this.runs).find((r) => r.runId === runId);
+    if (run?.loading) run.signInHost = host ?? undefined;
   }
 
   /** Lets the shell drop a response no tab shows any more (closed, replaced or
