@@ -244,8 +244,7 @@ pub fn held_tokens(
             Ok(configuration) => {
                 let held = session.acquired_tokens().valid(&configuration);
                 let (token, id_token) = read(&configuration, held);
-                tokens.set(&name, token);
-                tokens.set_id_token(&name, id_token);
+                tokens.set_tokens(&name, token, id_token);
                 if let Some(notice) = unsupported_keys_notice(&configuration) {
                     tokens.notice(&name, notice);
                 }
@@ -320,8 +319,7 @@ pub async fn tokens_for_send(
             // The tokens this send got are the ones it uses, however soon they expire.
             let acquired = acquirer.acquire(&configuration, Acquire::OrRefresh).await?;
             let (token, id_token) = read(&configuration, Some(acquired));
-            tokens.set(&reference.name, token);
-            tokens.set_id_token(&reference.name, id_token);
+            tokens.set_tokens(&reference.name, token, id_token);
         }
     }
     Ok(tokens)
