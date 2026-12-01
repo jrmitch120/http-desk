@@ -265,8 +265,9 @@ export interface Environment {
   source?: EnvSource;
   /**
    * Its Auth configurations: `Security.Auth` of the public file that supplies it, as
-   * written and in file order (core `env::Environment::auth_configurations`). Ignored
-   * on save, which keeps what the file has.
+   * written and in file order (core `env::Environment::auth_configurations`). Saved as
+   * that file's `Security.Auth`: a set that leaves one out deletes it, so whatever
+   * saves a set passes on the ones it loaded.
    */
   authConfigurations?: AuthConfigurationEntry[];
 }

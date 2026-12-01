@@ -263,6 +263,27 @@ let envSet = {
   // `?privateFileIgnored=false` simulates a private env file git doesn't ignore.
   privateFileIgnored: new URLSearchParams(location.search).get("privateFileIgnored") !== "false",
 };
+// `?handWrittenAuth=1`: `local` also has Auth configurations as someone might write them by
+// hand: `legacy`, with a literal client secret in the shared file and keys HttpDesk doesn't
+// act on, and `password`, with a grant the Environments modal's form doesn't edit.
+if (new URLSearchParams(location.search).get("handWrittenAuth") === "1") {
+  (envSet.environments[0] as Environment).authConfigurations!.push(
+    {
+      name: "legacy",
+      value: {
+        Type: "OAuth2",
+        "Grant Type": "client credentials",
+        "Token URL": "https://id.example.com/token",
+        "Client ID": "legacy-client",
+        "Client Secret": "hand-written-secret",
+        "Client Credentials": "in body",
+        "Custom Request Parameters": { audience: "https://api.example.com", resource: { Value: "pets", Use: "In Token Request" } },
+        "Custom Request Headers": { "X-Tenant": "acme" },
+      },
+    },
+    { name: "password", value: { Type: "OAuth2", "Grant Type": "Password", "Token URL": "https://id.example.com/token", Username: "{{user}}" } },
+  );
+}
 // `?folderEnvs=1`: api/ has env files of its own (ADR-0004). Its public file defines `local`
 // with its own baseUrl (the root's private `local` token still applies: private files are
 // looked up separately) and `qa`, which no other folder defines.
@@ -308,7 +329,7 @@ function loadFor(chain: string[], label = (d: string) => d): MockSet & { sharedS
       if (i >= 0) vars[i] = { ...v };
       else vars.push({ ...v });
     }
-    return { vars, source: { public: pub === undefined ? null : label(pub), private: priv === undefined ? null : label(priv) } };
+    return { vars, pub, source: { public: pub === undefined ? null : label(pub), private: priv === undefined ? null : label(priv) } };
   };
   const names = [...new Set([...chain].reverse().flatMap((d) => pairOf(d)?.environments.map((e) => e.name) ?? []))];
   const shared = pick((s) => s.shared, false);
@@ -317,8 +338,11 @@ function loadFor(chain: string[], label = (d: string) => d): MockSet & { sharedS
     ...(shared ? { sharedSource: shared.source } : {}),
     environments: names.flatMap((name) => {
       const e = pick((s) => s.environments.find((e) => e.name === name)?.variables, true);
-      return e ? [{ name, variables: e.vars, source: e.source }] : [];
-    }),
+      if (!e) return [];
+      // Like the core: Auth configurations come with the environment from the public file that supplies it.
+      const configurations = e.pub === undefined ? undefined : (pairOf(e.pub)!.environments as Environment[]).find((x) => x.name === name)?.authConfigurations;
+      return [{ name, variables: e.vars, source: e.source, ...(configurations?.length ? { authConfigurations: structuredClone(configurations) } : {}) }];
+    }) as MockSet["environments"],
     privateFileIgnored: pairOf(chain[0])?.privateFileIgnored ?? envSet.privateFileIgnored,
   };
 }
@@ -482,13 +506,17 @@ type EnvMap = Record<string, Record<string, unknown>>;
  * What saving writes to http-client.env.json (`shared`) and
  * http-client.private.env.json (`private`), like `env::save` in the Rust core:
  * a Secret's value goes only to the private file; a Secret already listed in
- * the shared file keeps an empty placeholder there.
+ * the shared file keeps an empty placeholder there. An environment's Auth
+ * configurations are its `Security.Auth` in the shared file, each entry whole.
  */
 function splitEnvFiles(set: typeof envSet, old: { shared: EnvMap }): { shared: EnvMap; private: EnvMap } {
   const shared: EnvMap = {};
   const priv: EnvMap = {};
-  const named: [string, MockEnvVar[]][] = [["$shared", set.shared], ...set.environments.map((e): [string, MockEnvVar[]] => [e.name, e.variables])];
-  for (const [env, vars] of named) {
+  const named: [string, MockEnvVar[], Environment["authConfigurations"]?][] = [
+    ["$shared", set.shared],
+    ...(set.environments as Environment[]).map((e): [string, MockEnvVar[], Environment["authConfigurations"]] => [e.name, e.variables, e.authConfigurations]),
+  ];
+  for (const [env, vars, configurations] of named) {
     const pub: Record<string, unknown> = {};
     const sec: Record<string, unknown> = {};
     for (const v of vars.filter((v) => v.name)) {
@@ -497,6 +525,7 @@ function splitEnvFiles(set: typeof envSet, old: { shared: EnvMap }): { shared: E
         if (old.shared[env] && v.name in old.shared[env]) pub[v.name] = "";
       } else pub[v.name] = v.value;
     }
+    if (configurations?.length) pub.Security = { Auth: Object.fromEntries(configurations.map((c) => [c.name, structuredClone(c.value)])) };
     if (env !== "$shared" || Object.keys(pub).length || old.shared[env]) shared[env] = pub;
     if (Object.keys(sec).length) priv[env] = sec;
   }
@@ -1912,13 +1941,8 @@ mockIPC(
         const set = clone(args.set) as MockSet & { sharedSource?: unknown; environments: { source?: unknown }[] };
         delete set.sharedSource;
         for (const e of set.environments) delete e.source;
-        // Like the core, saving keeps the Auth configurations the files have, by environment name.
-        const kept = (args.dir ? folderPairs[args.dir] : envSet)?.environments ?? [];
-        for (const e of set.environments as Environment[]) {
-          const configurations = (kept as Environment[]).find((k) => k.name === e.name)?.authConfigurations;
-          if (configurations) e.authConfigurations = configurations;
-          else delete e.authConfigurations;
-        }
+        // Like the core, an environment's Auth configurations are the set's: one it doesn't carry is gone.
+        for (const e of set.environments as Environment[]) if (!e.authConfigurations?.length) delete e.authConfigurations;
         if (args.dir) {
           if (!findNode(tree, `${ROOT}/${args.dir}`)) throw `${args.dir} is not a folder of the workspace`;
           folderPairs[args.dir] = set;

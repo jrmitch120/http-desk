@@ -1,9 +1,12 @@
 <script lang="ts">
   // Graphical editor for http-client.env.json / http-client.private.env.json: one
-  // folder's own pair at a time (ADR-0004), picked with the Folder selector.
+  // folder's own pair at a time (ADR-0004), picked with the Folder selector. In the List
+  // view an environment shows its variables or its Auth configurations
+  // (AuthConfigurations.svelte): both are part of the set this modal edits and saves.
   import { api, errorMessage } from "../lib/api";
   import { app, CANCEL, type WantedDefinition } from "../lib/store.svelte";
-  import type { EnvironmentSet, EnvironmentSettings, EnvVar } from "../lib/types";
+  import type { AuthConfigurationEntry, EnvironmentSet, EnvironmentSettings, EnvVar } from "../lib/types";
+  import AuthConfigurations from "./AuthConfigurations.svelte";
   import { ENV_COLORS, envColor, envColorShade } from "../lib/envColors";
   import Badge from "./Badge.svelte";
   import Banner from "./Banner.svelte";
@@ -36,9 +39,10 @@
   function clean(s: EnvironmentSet): EnvironmentSet {
     const vars = (list: EnvVar[]) =>
       list.filter((v) => v.name.trim() !== "").map((v) => ({ name: v.name.trim(), value: v.value, secret: v.secret, jsonType: v.jsonType }));
+    // An environment's Auth configurations are saved as the set has them, so they are always sent.
     return {
       shared: vars(s.shared),
-      environments: s.environments.map((e) => ({ name: e.name, variables: vars(e.variables) })),
+      environments: s.environments.map((e) => ({ name: e.name, variables: vars(e.variables), authConfigurations: e.authConfigurations ?? [] })),
       privateFileIgnored: s.privateFileIgnored,
     };
   }
@@ -77,6 +81,13 @@
     if (selectedEnv) selectedEnv.variables = list;
     else set.shared = list;
   }
+  /** What the List view shows of the selected environment. The shared variables have no Auth configurations. */
+  let pane = $state<"variables" | "auth">("variables");
+  const showing = $derived(selectedEnv ? pane : "variables");
+  const paneOptions = $derived([
+    { value: "variables", label: "Variables", count: vars.filter((v) => v.name.trim()).length },
+    { value: "auth", label: "Auth configurations", count: selectedEnv?.authConfigurations?.length ?? 0 },
+  ] as const);
   /** Below the root, what this folder's requests get from its own files as saved and from farther
    *  folders' files (ADR-0004): values here can refer to those, and their Edit opens the supplying folder. */
   const inherited = $derived(folder === "" ? null : environmentsFor(app.envSet, app.envFolders, folder));
@@ -167,7 +178,11 @@
     if (!env) return;
     let copy = `${name} copy`;
     for (let n = 2; nameTaken(copy); n++) copy = `${name} copy ${n}`;
-    set.environments.splice(set.environments.indexOf(env) + 1, 0, { name: copy, variables: structuredClone($state.snapshot(env.variables) as EnvVar[]) });
+    set.environments.splice(set.environments.indexOf(env) + 1, 0, {
+      name: copy,
+      variables: structuredClone($state.snapshot(env.variables) as EnvVar[]),
+      authConfigurations: structuredClone($state.snapshot(env.authConfigurations ?? []) as AuthConfigurationEntry[]),
+    });
     // A copy of production is production too, until the user says otherwise.
     if (meta[name]) meta[copy] = { ...meta[name] };
     selected = copy;
@@ -514,10 +529,12 @@
               <button class="icon-btn" aria-label="Duplicate" use:tooltip onclick={() => duplicateEnv(selected)}><Icon name="copy" size={14} /></button>
               <button class="icon-btn danger-hover" aria-label="Delete" use:tooltip onclick={() => deleteEnv(selected)}><Icon name="trash" size={14} /></button>
             {/if}
-            <div class="filter">
-              <Icon name="search" size={13} />
-              <input {...textFieldAttrs} class="input" placeholder="Filter variables" bind:value={filter} />
-            </div>
+            {#if showing === "variables"}
+              <div class="filter">
+                <Icon name="search" size={13} />
+                <input {...textFieldAttrs} class="input" placeholder="Filter variables" bind:value={filter} />
+              </div>
+            {/if}
           </div>
 
           {#if selectedEnv}
@@ -541,11 +558,19 @@
               />
               <span class="hint muted">Kept in HttpDesk's settings, not in the env files</span>
             </div>
+            <div class="panes">
+              <SegmentedControl options={paneOptions} value={showing} onchange={(v) => (pane = v)} label="Show" />
+            </div>
           {/if}
 
           {@render secretsWarning()}
 
-          <div class="vars">
+          {#if selectedEnv && showing === "auth"}
+            {#key selectedEnv}
+              <AuthConfigurations bind:environment={() => selectedEnv, () => {}} bind:set {variables} {filePrefix} />
+            {/key}
+          {/if}
+          <div class="vars" hidden={showing !== "variables"}>
             <KeyValueGrid
               bind:this={grid}
               bind:items={() => vars, setVars}
@@ -678,6 +703,14 @@
   }
   .env-options .hint {
     margin-left: auto;
+  }
+  .panes {
+    display: flex;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .vars[hidden] {
+    display: none;
   }
   .count {
     font-size: 11px;

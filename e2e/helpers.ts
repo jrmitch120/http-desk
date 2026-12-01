@@ -138,7 +138,7 @@ export interface MockState {
   runExports: { format: "junit" | "json"; path: string; requests: RunRequestReport[] }[];
   /** The response ids `response_shape` was asked for, in order. */
   shapeRequests: string[];
-  /** The two env files as last written. */
+  /** The two env files as last written; an environment's Auth configurations are its `Security.Auth` in `shared`. */
   envFiles: { shared: EnvFile; private: EnvFile };
   /** Each folder's own environments below the root, as last saved, by folder ("api"). */
   folderPairs: Record<string, { shared: unknown[]; environments: { name: string; variables: { name: string; value: string; secret: boolean }[] }[] }>;
