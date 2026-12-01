@@ -38,7 +38,7 @@ export const KEYS = {
 
 /** The `Type` of every configuration the form edits. */
 export const TYPE_OAUTH2 = "OAuth2";
-/** The `Type` JetBrains documents for a fixed token in place of an identity provider: shown, never edited. */
+/** The `Type` JetBrains documents for a fixed token in place of an identity provider: used by requests, shown here, never edited. */
 export const TYPE_MOCK = "Mock";
 
 interface FieldBase {
@@ -172,15 +172,20 @@ export function grantOf(value: AuthConfigurationValue): Grant | null {
   return GRANTS.find((g) => same(value[KEYS.grantType], g.value)) ?? null;
 }
 
+/** Whether requests can use `value` although the form doesn't edit it: a `Mock`, which the core reads (#268). */
+export function usableAsWritten(value: AuthConfigurationValue): boolean {
+  return same(textOf(value, KEYS.type), TYPE_MOCK);
+}
+
 /**
- * Why the form shows `value` read-only, or null when it edits it: a `Type` or `Grant
- * Type` HttpDesk doesn't act on. Such a configuration is kept as written.
+ * Why the form shows `value` read-only, or null when it edits it: a `Mock`, or a `Type`
+ * or `Grant Type` HttpDesk doesn't act on. Such a configuration is kept as written.
  */
 export function unsupportedReason(value: AuthConfigurationValue): string | null {
   if (grantOf(value)) return null;
   const type = textOf(value, KEYS.type).trim();
-  if (same(type, TYPE_MOCK)) return "It has Type Mock: a fixed token in place of an identity provider, which HttpDesk doesn't support.";
-  if (!same(type, TYPE_OAUTH2)) return type ? `It has Type ${type}, which HttpDesk doesn't support: it reads OAuth2 configurations.` : "It has no Type: HttpDesk reads OAuth2 configurations.";
+  if (same(type, TYPE_MOCK)) return "It has Type Mock: requests get the Token written in it, in place of one from an identity provider.";
+  if (!same(type, TYPE_OAUTH2)) return type ? `It has Type ${type}, which HttpDesk doesn't support: it reads OAuth2 and Mock configurations.` : "It has no Type: HttpDesk reads OAuth2 and Mock configurations.";
   const grant = textOf(value, KEYS.grantType).trim();
   const supported = GRANTS.map((g) => g.label.toLowerCase()).join(" and ");
   return grant ? `It has Grant Type ${grant}, which HttpDesk doesn't support: it acquires tokens with ${supported}.` : `It has no Grant Type: HttpDesk acquires tokens with ${supported}.`;
@@ -307,10 +312,27 @@ export function redirectProblem(url: string): string | null {
   if (parsed.username || parsed.password) return `A Redirect URL can't carry a user name or password: ${example}.`;
   if (parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1")
     return `${parsed.hostname || "This"} is not a loopback address. HttpDesk listens on this computer: use http://localhost or http://127.0.0.1.`;
-  // The port as written, in the host's part alone: the parser drops `:80`, http's default.
-  const authority = written.slice(written.indexOf("//") + 2).split(/[/?#]/)[0];
-  if (!/:\d+$/.test(authority)) return `Add the port to listen on, as registered with the identity provider: ${example}.`;
+  // The port has to be written, and the parser drops `:80`, http's default: that one is read from the text.
+  const port = parsed.port !== "" ? Number(parsed.port) : writtenPort(written);
+  if (port === 0) return `Port 0 can't be listened on. Use the port registered with the identity provider: ${example}.`;
+  if (port === null) return `Add the port to listen on, as registered with the identity provider: ${example}.`;
   return null;
+}
+
+/**
+ * The port written in the host's part of `url` (between `://` and the path, query or
+ * fragment), as the core reads it (`written_port` in auth/config.rs); null when none is
+ * written there, wherever else the text has one.
+ */
+function writtenPort(url: string): number | null {
+  const start = url.indexOf("://");
+  if (start < 0) return null;
+  // A backslash ends the host's part of an http URL too, as the parser reads it.
+  const authority = url.slice(start + 3).split(/[/?#\\]/)[0];
+  const colon = authority.lastIndexOf(":");
+  if (colon < 0 || authority.slice(0, colon).includes("@")) return null;
+  const port = authority.slice(colon + 1);
+  return /^[0-9]+$/.test(port) && Number(port) <= 65535 ? Number(port) : null;
 }
 
 /**

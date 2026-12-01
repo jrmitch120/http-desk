@@ -404,6 +404,9 @@ async fn a_redirect_url_with_no_port_of_its_own_is_refused_wherever_else_it_ment
         "http://127.0.0.1?to=http://127.0.0.1:80",
         "http://localhost:0/callback",
         "http://user@localhost:80/callback",
+        // User information is refused whatever the port.
+        "http://user@localhost:8765/callback",
+        "http://localhost\\//localhost:80",
     ];
     for url in not_listenable {
         let configuration = with_key(authorization_code("http://idp.invalid", 1), "Redirect URL", json!(url));

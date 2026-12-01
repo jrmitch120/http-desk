@@ -1,8 +1,8 @@
 // The Environments modal's Auth configuration form edits both grants (#275): a grant
 // picker shows the fields of the chosen grant, so a browser sign-in can be set up
 // without writing JSON. The form flags a missing or non-loopback `Redirect URL` before
-// anything is sent, and shows a configuration HttpDesk doesn't support (another grant,
-// `"Type": "Mock"`) read-only with the reason. With `?signIn=<ms>` the mock's user
+// anything is sent, and shows a configuration it doesn't edit (a grant HttpDesk doesn't
+// support, or a `"Type": "Mock"`) read-only with the reason. With `?signIn=<ms>` the mock's user
 // finishes a sign-in after that long; `?handWrittenAuth=1` adds `password` (an
 // unsupported grant) and `fixed` (a `Mock`) to `local`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -217,7 +217,10 @@ test("a configuration with an unsupported grant, and a Mock one, are shown read-
   const before = await savedAuth(page);
 
   await names(page).filter({ hasText: "fixed" }).click();
-  await expect(form(page, "fixed")).toContainText("It has Type Mock: a fixed token in place of an identity provider, which HttpDesk doesn't support.");
+  await expect(form(page, "fixed")).toContainText("It has Type Mock: requests get the Token written in it, in place of one from an identity provider.");
+  // Requests do use a Mock (#268): only a configuration HttpDesk can't read says they can't.
+  await expect(form(page, "fixed")).toContainText("This Auth configuration can't be edited here. It has Type Mock");
+  await expect(form(page, "fixed")).not.toContainText("requests can't use it");
   await expect(form(page, "fixed")).toContainText("It is kept as written: edit it in http-client.env.json.");
   // Shown as written, nothing to edit; a token written out in the shared file isn't spelled out.
   const written = form(page, "fixed").getByLabel("As written");
@@ -228,6 +231,7 @@ test("a configuration with an unsupported grant, and a Mock one, are shown read-
   await expect(form(page, "fixed").getByRole("switch")).toHaveCount(0);
 
   await names(page).filter({ hasText: "password" }).click();
+  await expect(form(page, "password")).toContainText("This Auth configuration can't be edited here, and requests can't use it.");
   await expect(form(page, "password")).toContainText("It has Grant Type Password, which HttpDesk doesn't support: it acquires tokens with client credentials and authorization code.");
   await expect(form(page, "password").getByLabel("As written").locator("dt")).toHaveText(["Type", "Grant Type", "Token URL", "Username"]);
   await expect(form(page, "password").getByRole("textbox")).toHaveCount(0);

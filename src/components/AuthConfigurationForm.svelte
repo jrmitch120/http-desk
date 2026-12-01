@@ -3,8 +3,9 @@
   // picker and the fields of the chosen grant (`GRANTS` in src/lib/authConfiguration.ts),
   // one branch per field kind. A field says under itself what is wrong with its value
   // before anything is sent (`fieldProblem`), in the place of its help line. A
-  // configuration HttpDesk doesn't support (another grant, `"Type": "Mock"`) is shown
-  // read-only with the reason, and kept as written.
+  // configuration the form doesn't edit (a grant HttpDesk doesn't support, or a
+  // `"Type": "Mock"`, which requests do use) is shown read-only with the reason, and
+  // kept as written.
   // It edits the modal's copy of the entry in place, so the modal's Save, dirty state
   // and Cancel treat it like a variable edit; keys it has no field for stay as written.
   //
@@ -41,6 +42,7 @@
     toggleOf,
     unknownKeys,
     unsupportedReason,
+    usableAsWritten,
     writeSecret,
     type ChoiceField,
     type ParameterRow,
@@ -112,7 +114,7 @@
 <div class="form" role="group" aria-label="Auth configuration {configuration.name}">
   {#if !grant}
     <Banner severity="info" inline>
-      This Auth configuration can't be edited here, and requests can't use it. {unsupportedReason(value)} It is kept as written: edit it in
+      This Auth configuration can't be edited here{usableAsWritten(value) ? "" : ", and requests can't use it"}. {unsupportedReason(value)} It is kept as written: edit it in
       <span class="mono">{filePrefix}http-client.env.json</span>.
     </Banner>
     <dl class="as-written" aria-label="As written">

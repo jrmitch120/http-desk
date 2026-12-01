@@ -146,9 +146,9 @@ has *Auth URL*, *Redirect URL*, *PKCE* (on unless you turn it off, which writes
 `"PKCE": false`) and *Use ID Token*, and the *Client Secret* may stay empty for
 a public client. The form says so at once when the *Redirect URL* is missing or
 isn't one HttpDesk can listen on: it must be `http://localhost` or
-`http://127.0.0.1` with a port. A configuration HttpDesk doesn't support
-(another grant, or `"Type": "Mock"`) is shown read-only with the reason and
-saved as it was.
+`http://127.0.0.1` with a port. A configuration the form doesn't edit (a grant
+HttpDesk doesn't support, or a `"Type": "Mock"`, which requests use as
+written) is shown read-only with the reason and saved as it was.
 
 A request then uses the configuration by name, anywhere a variable works:
 

@@ -26,6 +26,7 @@ import {
   toggleOf,
   unknownKeys,
   unsupportedReason,
+  usableAsWritten,
   writeSecret,
   type ChoiceField,
   type AuthConfigurationValue,
@@ -427,7 +428,39 @@ describe("what the form flags before a send", () => {
     // A port somewhere else in the URL is not the one to listen on.
     expect(redirectProblem("http://localhost/callback?next=http://localhost:80")).toContain("Add the port");
     expect(redirectProblem("http://user:pw@localhost:8765/")).toContain("user name or password");
+    expect(redirectProblem("http://user@localhost:8765/callback")).toContain("user name or password");
+    expect(redirectProblem("http://localhost:0/callback")).toContain("Port 0");
     expect(redirectProblem("localhost")).toContain("isn't a URL");
+  });
+
+  // The same URLs as `a_redirect_url_is_one_httpdesk_can_listen_on_or_refused` in the
+  // core's auth/config.rs: the form flags exactly what a send would refuse.
+  it("agrees with the core about every Redirect URL", () => {
+    const listenable = ["http://localhost:8765/callback", "http://127.0.0.1:12345", "http://localhost:80/", "http://127.0.0.1:80", " http://LOCALHOST:8765/a?b=c ", "http://localhost:65535"];
+    const refused = [
+      "http://localhost/callback",
+      "http://localhost:/callback",
+      "http://localhost:0/callback",
+      "http://localhost:65536/callback",
+      "http://localhost/callback?next=//localhost:80/",
+      "http://localhost/callback#//localhost:80",
+      "http://localhost/a//localhost:80/b",
+      "http://127.0.0.1?to=http://127.0.0.1:80",
+      "http://localhost\\:80",
+      "http://localhost\\//localhost:80",
+      "http://user@localhost:80/callback",
+      "http://user@localhost:8765/callback",
+      "http://:pw@localhost:8765/callback",
+      "http://@localhost:80/callback",
+      "https://localhost:8765/callback",
+      "http://app.example.com:8765/callback",
+      "http://[::1]:8765/callback",
+      "http://0.0.0.0:8765/callback",
+      "localhost:8765",
+      "",
+    ];
+    for (const url of listenable) expect(redirectProblem(url), url).toBeNull();
+    for (const url of refused) expect(redirectProblem(url), url).not.toBeNull();
   });
 
   it("judges a Redirect URL by what its variables resolve to, and not at all when they can't be resolved", () => {
@@ -440,8 +473,12 @@ describe("what the form flags before a send", () => {
 
 describe("a configuration the form doesn't edit", () => {
   it("says why: a Mock type, another type, or a grant HttpDesk doesn't support", () => {
-    expect(unsupportedReason({ Type: "Mock", Token: "t" })).toBe("It has Type Mock: a fixed token in place of an identity provider, which HttpDesk doesn't support.");
-    expect(unsupportedReason({ Type: "SAML" })).toBe("It has Type SAML, which HttpDesk doesn't support: it reads OAuth2 configurations.");
+    expect(unsupportedReason({ Type: "Mock", Token: "t" })).toBe("It has Type Mock: requests get the Token written in it, in place of one from an identity provider.");
+    expect(unsupportedReason({ Type: "SAML" })).toBe("It has Type SAML, which HttpDesk doesn't support: it reads OAuth2 and Mock configurations.");
+    // The core reads a Mock (#268), so requests can use one; nothing else the form doesn't edit.
+    expect(usableAsWritten({ Type: "mock", Token: "t" })).toBe(true);
+    expect(usableAsWritten({ Type: "SAML" })).toBe(false);
+    expect(usableAsWritten({ Type: "OAuth2", "Grant Type": "Password" })).toBe(false);
     expect(unsupportedReason({ Type: "OAuth2", "Grant Type": "Password" })).toBe(
       "It has Grant Type Password, which HttpDesk doesn't support: it acquires tokens with client credentials and authorization code.",
     );

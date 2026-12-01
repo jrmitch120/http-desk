@@ -1453,8 +1453,13 @@ Decisions made during implementation, beyond the plan above:
   nothing moves: a `required` key left empty, and a `loopback` field (`Redirect URL`)
   whose value, with the environment's variables filled in, `redirectProblem` refuses by
   the core's rule (`redirect` in `auth/config.rs`: `http`, `localhost` or `127.0.0.1`,
-  the port written). The flags don't block a save. A `Type` or `Grant Type` HttpDesk
-  doesn't support (`"Type": "Mock"` included) is shown read-only with
+  no user information, the port written and not 0; both sides have a test over the same
+  list of URLs). Only the authorization-code fields are flagged as `required`: the
+  client-credentials fields are not flagged at all (a send still refuses a missing
+  `Token URL`, and a missing `Client ID` or `Client Secret` unless `"Client
+  Credentials"` is `"none"`). The flags don't block a save. A `Type` or `Grant Type`
+  HttpDesk doesn't support, and a `"Type": "Mock"` (which requests do use, #268:
+  `usableAsWritten`), is shown read-only with
   `unsupportedReason` and its keys as written (`readOnlyRows`, a literal credential
   masked), and is kept as written. The Matrix view shows variables only. In the page, `src/lib/authReference.ts`
   recognises the reference, and a send of a request that uses one bumps

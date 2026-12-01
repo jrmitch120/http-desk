@@ -628,4 +628,67 @@ mod tests {
         assert_eq!(written_port("http://localhost:99999/callback"), None);
         assert_eq!(written_port("localhost:80"), None);
     }
+
+    /// Configuration `api`, of the authorization code grant, with `url` as its `Redirect URL`.
+    fn with_redirect(url: &str) -> Result<Configuration, AuthError> {
+        let auth = serde_json::json!({ "api": {
+            "Type": "OAuth2",
+            "Grant Type": "Authorization Code",
+            "Auth URL": "https://id.example.com/authorize",
+            "Token URL": "https://id.example.com/token",
+            "Client ID": "desk",
+            "Redirect URL": url,
+        } });
+        let configurations = AuthConfigurations { raw: auth.as_object().unwrap().clone(), ..Default::default() };
+        configurations.resolve("api", &HashMap::new())
+    }
+
+    /// The same URLs as "agrees with the core about every Redirect URL" in
+    /// `src/lib/authConfiguration.test.ts`: the form flags exactly what is refused here.
+    #[test]
+    fn a_redirect_url_is_one_httpdesk_can_listen_on_or_refused() {
+        let listenable = [
+            ("http://localhost:8765/callback", "localhost", 8765),
+            ("http://127.0.0.1:12345", "127.0.0.1", 12345),
+            ("http://localhost:80/", "localhost", 80),
+            ("http://127.0.0.1:80", "127.0.0.1", 80),
+            (" http://LOCALHOST:8765/a?b=c ", "localhost", 8765),
+            ("http://localhost:65535", "localhost", 65535),
+        ];
+        for (url, host, port) in listenable {
+            let Ok(Configuration { grant: Grant::AuthorizationCode(grant), .. }) = with_redirect(url) else {
+                panic!("{url} was refused");
+            };
+            assert_eq!((grant.redirect.host.as_str(), grant.redirect.port), (host, port), "{url}");
+            assert_eq!(grant.redirect.url, url.trim());
+        }
+        let refused = [
+            "http://localhost/callback",
+            "http://localhost:/callback",
+            "http://localhost:0/callback",
+            "http://localhost:65536/callback",
+            "http://localhost/callback?next=//localhost:80/",
+            "http://localhost/callback#//localhost:80",
+            "http://localhost/a//localhost:80/b",
+            "http://127.0.0.1?to=http://127.0.0.1:80",
+            "http://localhost\\:80",
+            "http://localhost\\//localhost:80",
+            "http://user@localhost:80/callback",
+            "http://user@localhost:8765/callback",
+            "http://:pw@localhost:8765/callback",
+            "http://@localhost:80/callback",
+            "https://localhost:8765/callback",
+            "http://app.example.com:8765/callback",
+            "http://[::1]:8765/callback",
+            "http://0.0.0.0:8765/callback",
+            "localhost:8765",
+        ];
+        for url in refused {
+            let expected = AuthError::RedirectNotLoopback { name: "api".to_string(), url: url.to_string() };
+            assert_eq!(with_redirect(url).err(), Some(expected), "{url}");
+        }
+        // No `Redirect URL` at all is a missing key, as the form's "is required".
+        let missing = AuthError::MissingKey { name: "api".to_string(), key: REDIRECT_URL.to_string() };
+        assert_eq!(with_redirect("").err(), Some(missing));
+    }
 }
