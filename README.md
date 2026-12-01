@@ -174,15 +174,15 @@ understand `{{$auth.token(…)}}`.
 ### When a configuration can't be used
 
 Nothing is sent, to the identity provider or to your API, when a request's
-`{{$auth.…}}` reference can't be satisfied. The send's error says exactly why,
-and the request's check strip and the Problems panel say so before you send:
+`{{$auth.…}}` reference can't be satisfied. The send's error says exactly why:
 
 - **No such configuration, or no environment.** A reference naming no Auth
   configuration of the selected environment is reported as that (*no Auth
   configuration `api` in environment `dev`*), with a button that opens the
   Environments window on that environment. It is not an undefined variable.
   With no environment selected the request is blocked too: configurations
-  belong to one.
+  belong to one. The request's check strip and the Problems panel say both
+  before you send.
 - **A grant or type HttpDesk doesn't support.** `Grant Type` must be
   `Client Credentials` or `Authorization Code`; `Implicit`, `Password` and
   `Device Authorization` are refused, naming the grant. `Type` must be `OAuth2`

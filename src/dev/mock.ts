@@ -11,8 +11,8 @@ import { displayName, hasScripts, promptMasked, requestPrompts, segments } from 
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
 import { authReference } from "../lib/authReference";
-import { acquiredToken, acquireForSend, acquireToken, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, tokenRequests, tokenStatus } from "./mockAuth";
-import { environmentMissing, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
+import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, tokenRequests, tokenStatus } from "./mockAuth";
+import { environmentMissing, unreadSharedAuth, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
 import { bmpImage, largeHttpFile, largeJson, toBase64 } from "./perfFixtures";
 import type { BodyFetchView } from "../lib/api";
 import { currentOS, forceOS } from "../lib/platform";
@@ -286,6 +286,9 @@ if (new URLSearchParams(location.search).get("handWrittenAuth") === "1") {
     { name: "password", value: { Type: "OAuth2", "Grant Type": "Password", "Token URL": "https://id.example.com/token", Username: "{{user}}" } },
   );
 }
+// `?unreadAuth=1`: the root's `$shared` has a `Security.Auth` of its own, which isn't read:
+// loading the environments says so, as the core does (`EnvironmentSet.authNotices`).
+const unreadAuth = new URLSearchParams(location.search).get("unreadAuth") === "1";
 // `?folderEnvs=1`: api/ has env files of its own (ADR-0004). Its public file defines `local`
 // with its own baseUrl (the root's private `local` token still applies: private files are
 // looked up separately) and `qa`, which no other folder defines.
@@ -341,6 +344,7 @@ function loadFor(chain: string[], label = (d: string) => d): MockSet & { sharedS
   return {
     shared: shared?.vars ?? [],
     ...(shared ? { sharedSource: shared.source } : {}),
+    ...(unreadAuth ? { authNotices: [unreadSharedAuth("everywhere")] } : {}),
     environments: names.flatMap((name) => {
       const e = pick((s) => s.environments.find((e) => e.name === name)?.variables, true);
       if (!e) return [];
@@ -1709,6 +1713,9 @@ async function mockSend(args: any) {
       throw { kind: "preRequestScript", message, details: { line: null } };
     }
   }
+  // Like the core: a reference to an Auth configuration there isn't blocks the send, with its own reason.
+  const authProblem = authProblemForSend(args.request, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null);
+  if (authProblem) throw authProblem;
   // Like the core: a token that needs the user to sign in is waited for before anything goes out.
   const signedIn = await signInForSend(args.runId, args.request, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, () => cancelledRuns.has(args.runId));
   if (!signedIn) {
@@ -1953,8 +1960,9 @@ mockIPC(
         return clone(folderEnvironments());
       case "save_environments": {
         // Sources are what loading reports; saving ignores them.
-        const set = clone(args.set) as MockSet & { sharedSource?: unknown; environments: { source?: unknown }[] };
+        const set = clone(args.set) as MockSet & { sharedSource?: unknown; authNotices?: unknown; environments: { source?: unknown }[] };
         delete set.sharedSource;
+        delete set.authNotices;
         for (const e of set.environments) delete e.source;
         // Like the core, an environment's Auth configurations are the set's: one it doesn't carry is gone.
         for (const e of set.environments as Environment[]) if (!e.authConfigurations?.length) delete e.authConfigurations;

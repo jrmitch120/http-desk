@@ -10,7 +10,7 @@ import { matchSuggestions } from "./suggest";
 import type { EnvironmentSet, Request, Variable } from "./types";
 
 /** Which token of the Auth configuration a reference reads (the core's `vars::AuthMember`). */
-export type AuthMember = "token";
+export type AuthMember = "token" | "idToken";
 
 /** A reference to Auth configuration `name` (the core's `vars::AuthReference`). */
 export interface AuthReference {
@@ -19,20 +19,21 @@ export interface AuthReference {
 }
 
 // As the core splits a call: the name is everything before `(`, so no space goes there.
-const CALL = /^\$auth\.token\(([^)]*)\)?\s*$/;
+const CALL = /^\$auth\.(token|idToken)\(([^)]*)\)?\s*$/;
 
-/** The Auth configuration `reference` (the trimmed text between `{{` and `}}`) refers to, if it is such a reference. */
+/** The Auth configuration `reference` (the trimmed text between `{{` and `}}`) refers to, and which of its tokens, if it is such a reference. */
 export function authReference(reference: string): AuthReference | null {
-  const args = CALL.exec(reference)?.[1];
-  if (args === undefined) return null;
-  const name = args.split(",")[0].trim().replace(/^["']+|["']+$/g, "");
-  return name ? { name, member: "token" } : null;
+  const call = CALL.exec(reference);
+  if (!call) return null;
+  const name = call[2].split(",")[0].trim().replace(/^["']+|["']+$/g, "");
+  return name ? { name, member: call[1] as AuthMember } : null;
 }
 
-/** The reference `text` consists of, when it is exactly one and nothing else: a Bearer token that is an Auth configuration's. */
+/** The reference `text` consists of, when it is exactly one `$auth.token` and nothing else: a Bearer token that is an Auth configuration's. */
 export function wholeAuthReference(text: string): AuthReference | null {
   const parts = segments(text.trim());
-  return parts.length === 1 && parts[0].ref !== undefined ? authReference(parts[0].ref) : null;
+  const reference = parts.length === 1 && parts[0].ref !== undefined ? authReference(parts[0].ref) : null;
+  return reference?.member === "token" ? reference : null;
 }
 
 /** A reference to Auth configuration `name`, as written in a request. */

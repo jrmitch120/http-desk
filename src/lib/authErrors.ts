@@ -47,6 +47,10 @@ export type AuthErrorDetails = { name: string } & (
   | { reason: "signInTimedOut"; host: string }
   /** The identity provider redirected back with `error` (and what it said about it) instead of a code. */
   | { reason: "signInRefused"; error: string; description: string | null }
+  /** Its `key` uses `variable`, a dynamic variable that reads from this computer: none is resolved inside a configuration. */
+  | { reason: "readsOutside"; key: string; variable: string }
+  /** The request reads its ID token, and it has none. */
+  | { reason: "noIdToken" }
 );
 
 /** Every reason the core gives. */
@@ -71,6 +75,8 @@ const HEADINGS: Record<AuthErrorReason, string> = {
   browserNotOpened: "Could not open the browser",
   signInTimedOut: "Sign-in timed out",
   signInRefused: "The identity provider refused the sign-in",
+  readsOutside: "Auth configuration not supported",
+  noIdToken: "No ID token",
 };
 
 /** The error panel's heading for an Auth configuration problem. */
@@ -92,6 +98,8 @@ export function authErrorHint(details: AuthErrorDetails): string | null {
     case "notAcquired":
     case "unsupportedValue":
     case "redirectNotLoopback":
+    case "readsOutside":
+    case "noIdToken":
       return "Nothing was sent.";
     case "automaticAcquisitionOff":
       return `Nothing was sent. A send doesn't acquire a token for ${configuration}: use Acquire or refresh on the request's Authorization tab, or remove "Acquire Automatically": false from the configuration.`;
@@ -121,6 +129,9 @@ export function authErrorFix(details: AuthErrorDetails): SendErrorFix | null {
   switch (details.reason) {
     case "noEnvironment":
       return { label: "Choose environment", run: (actions) => actions.chooseEnvironment() };
+    // Where the configuration is, or is missing: its environment's Auth configurations.
+    case "noConfiguration":
+      return { label: "Open Environments", run: (actions, tabId) => actions.openAuthConfigurationsFor(tabId, details.environment) };
     default:
       return null;
   }

@@ -326,6 +326,11 @@ export interface EnvironmentSet {
   privateFileIgnored: boolean | null;
   /** The folders supplying the shared variables (see `Environment.source`). */
   sharedSource?: EnvSource | null;
+  /**
+   * What the core says about each `Security.Auth` it found where Auth configurations
+   * aren't read (`$shared`, the private file): it has no effect there. Only when loaded.
+   */
+  authNotices?: string[];
 }
 
 /**

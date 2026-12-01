@@ -9,12 +9,27 @@ describe("authReference (what is between the braces)", () => {
     expect(authReference(reference)).toEqual(api);
   });
 
-  it.each(["$auth.token", "$auth.token()", `$auth.token("")`, `$auth.tokens("api")`, `$auth.token ("api")`, `$auth.idToken("api")`, "auth.token(api)", "token", "$uuid"])(
+  it.each(["$auth.token", "$auth.token()", `$auth.token("")`, `$auth.tokens("api")`, `$auth.token ("api")`, `$auth.accessToken("api")`, "auth.token(api)", "token", "$uuid"])(
     "%s is no reference to an Auth configuration",
     (reference) => {
       expect(authReference(reference)).toBeNull();
     },
   );
+});
+
+describe("a reference to an Auth configuration's ID token", () => {
+  it("is read like one to its token, and says which it reads", () => {
+    expect(authReference(`$auth.idToken("api")`)).toEqual({ name: "api", member: "idToken" });
+    expect(authReference(`$auth.idToken('api')`)).toEqual({ name: "api", member: "idToken" });
+    expect(authReferencesIn(`{{$auth.idToken("api")}} {{$auth.token("api")}} {{$auth.idToken(api)}}`)).toEqual([
+      { name: "api", member: "idToken" },
+      { name: "api", member: "token" },
+    ]);
+  });
+
+  it("is not what the Auth editor shows as a Bearer token using a configuration", () => {
+    expect(wholeAuthReference(`{{$auth.idToken("api")}}`)).toBeNull();
+  });
 });
 
 describe("wholeAuthReference (a Bearer token that is an Auth configuration's)", () => {

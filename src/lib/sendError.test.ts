@@ -136,7 +136,7 @@ describe("toSendError", () => {
 });
 
 describe("sendErrorFix", () => {
-  const actions = () => ({ openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn() });
+  const actions = () => ({ openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn(), openAuthConfigurationsFor: vi.fn() });
 
   it("opens the TLS settings for a TLS error", () => {
     const a = actions();

@@ -55,3 +55,19 @@ describe("underlines in the request's source", () => {
     expect(underlinesAt(state, at + 12).map((u) => u.message)).toEqual(["unparseable-request-line here"]);
   });
 });
+
+describe("a reference to an Auth configuration there isn't", () => {
+  const source = ["GET https://x.test/", 'Authorization: Bearer {{$auth.token("nope")}}', "X-Id: {{ $auth.idToken('nope') }}", 'X-Ok: {{$auth.token("api")}}', '# X-Off: {{$auth.token("nope")}}', ""].join("\n");
+  const missing = (env: string | null): Check => ({ kind: "authConfiguration", name: "nope", env, sections: ["headers"], fixes: [] });
+
+  it("is underlined as an error wherever a sent line writes it, saying which configuration and environment", () => {
+    expect(marked(source, [missing("dev")])).toEqual([
+      ['{{$auth.token("nope")}}', "error", "No Auth configuration `nope` in environment `dev`"],
+      ["{{ $auth.idToken('nope') }}", "error", "No Auth configuration `nope` in environment `dev`"],
+    ]);
+  });
+
+  it("says that no environment is selected when none is", () => {
+    expect(marked(source, [missing(null)])[0]).toEqual(['{{$auth.token("nope")}}', "error", "Auth configuration `nope` needs an environment, and none is selected"]);
+  });
+});

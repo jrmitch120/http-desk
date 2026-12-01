@@ -2,6 +2,7 @@
 // the Undefined variables a send would leave as written, where each is used, and
 // the quick fixes for it. Computed synchronously from the frontend resolver
 // (`makeVarProvider`), which gives the core's answers, so they follow every edit.
+import { authReferencesIn } from "./authReference";
 import type { LineMark } from "./codemirror/lineMarks";
 import type { VarProvider } from "./codemirror/setup";
 import { writeFolder } from "./envFolders";
@@ -35,6 +36,13 @@ export type Check =
    */
   | { kind: "problem"; problem: Problem }
   | { kind: "undefined"; name: string; sections: Section[]; fixes: QuickFix[] }
+  /**
+   * A `{{$auth.…}}` reference names Auth configuration `name`, which the selected
+   * environment `env` doesn't have for the request's folder (`env` null: no environment
+   * is selected, and Auth configurations belong to one). Not an Undefined variable
+   * (GLOSSARY); unlike one, it blocks the send.
+   */
+  | { kind: "authConfiguration"; name: string; env: string | null; sections: Section[]; fixes: QuickFix[] }
   /** The selected environment `env` isn't defined for the request's folder `dir`, so it's sent with none (ADR-0004). */
   | { kind: "envMissing"; env: string; dir: string; fixes: QuickFix[] }
   /**
@@ -202,7 +210,11 @@ export function requestChecks(req: Request, variables: VarProvider, { set = null
   const missing = !!envName && !set?.environments.some((e) => e.name === envName);
   if (missing) checks.push({ kind: "envMissing", env: envName, dir, fixes: [{ kind: "chooseEnvironment" }] });
   const env = missing ? null : envName;
-  for (const check of referenceChecks(req, variables, file)) checks.push(check.kind === "undefined" ? { ...check, fixes: quickFixes(check.name, set, env) } : check);
+  for (const check of referenceChecks(req, variables, file)) {
+    if (check.kind === "undefined") checks.push({ ...check, fixes: quickFixes(check.name, set, env) });
+    else if (check.kind === "authConfiguration") checks.push({ ...check, fixes: authConfigurationFixes(check.env, set) });
+    else checks.push(check);
+  }
   checks.push(...portabilityChecks(req, portability.marks, portability.settings ?? PORTABILITY_OFF));
   return checks;
 }
@@ -221,7 +233,52 @@ export function referenceChecks(req: Request, variables: VarProvider, file: Requ
   const others = !name ? 0 : typeof file === "function" ? file(name) : file.filter((r) => r !== req && getDirective(r, "name")?.trim() === name).length;
   if (name && others) checks.push({ kind: "duplicateName", name, others });
   for (const u of undefinedVariables(req, variables)) checks.push({ kind: "undefined", ...u, fixes: [] });
+  for (const m of missingAuthConfigurations(req, variables)) checks.push({ kind: "authConfiguration", ...m, fixes: [] });
   return checks;
+}
+
+/**
+ * The Auth configurations a send of `req` would ask for and not find, each once, in the
+ * order first referenced, with the sections referencing them: with an environment
+ * selected, the names it has no configuration for (for the request's folder,
+ * `variables.auth`); with none selected, every one. A reference in a variable's value
+ * counts where that variable is used, as the core finds it (`exec::auth_references`).
+ * None where nothing is known of the configurations in scope.
+ */
+export function missingAuthConfigurations(req: Request, variables: VarProvider): { name: string; env: string | null; sections: Section[] }[] {
+  const auth = variables.auth;
+  if (!auth) return [];
+  const found = new Map<string, Section[]>();
+  for (const [section, texts] of sentTexts(req)) {
+    for (const text of texts) {
+      // Cheap for the many texts with no reference at all (a 1,000-request file is mostly so).
+      if (!text.includes("{{")) continue;
+      for (const { name } of authReferencesIn(variables.resolve(text).value)) {
+        if (auth.envName !== null && auth.names.includes(name)) continue;
+        const sections = found.get(name) ?? [];
+        if (!sections.includes(section)) sections.push(section);
+        found.set(name, sections);
+      }
+    }
+  }
+  return [...found].map(([name, sections]) => ({ name, env: auth.envName, sections }));
+}
+
+/** What a missing Auth configuration's check says, in the strip, an underline and the Problems panel. */
+export function authConfigurationMessage(name: string, env: string | null): string {
+  return env === null ? `Auth configuration \`${name}\` needs an environment, and none is selected` : `No Auth configuration \`${name}\` in environment \`${env}\``;
+}
+
+/**
+ * The fixes for a reference to an Auth configuration that environment `env` lacks:
+ * open the Environments modal on that environment, where its configurations are (in
+ * the folder whose file supplies it to the request, if `set` has it); with no
+ * environment selected, choose one.
+ */
+export function authConfigurationFixes(env: string | null, set: EnvironmentSet | null): QuickFix[] {
+  if (env === null) return [{ kind: "chooseEnvironment" }];
+  const dir = set?.environments.find((e) => e.name === env)?.source?.public;
+  return [{ kind: "openAuthConfigurations", env, ...(dir != null ? { dir } : {}) }];
 }
 
 /** What every request of a file can see, besides what the file itself declares (`fileScope`). */
@@ -230,6 +287,8 @@ export interface OutsideScope {
   env: Scope["env"];
   envName: string | null;
   globals: Record<string, string>;
+  /** The Auth configurations of that environment (`authConfigurationNames`); without them no `{{$auth.…}}` reference is flagged. */
+  authConfigurations?: string[];
 }
 
 /** What request `req` of `file` sees, as its tab's provider does (`makeVarProvider`): Prompt variables count as defined. */
@@ -363,14 +422,17 @@ export function requestVariableReads(req: Request): string[] {
 /**
  * A one-click fix: for an Undefined variable, add an empty one to the selected
  * environment, add an empty File variable, or select an environment that defines it;
- * for an environment the folder doesn't define, open the picker to choose another.
+ * for an environment the folder doesn't define, open the picker to choose another; for
+ * an Auth configuration the environment lacks, open its Auth configurations.
  */
 export type QuickFix =
   /** `dir`: the folder whose env files get it (`writeFolder`); without it, the one the Environments modal opens on. */
   | { kind: "addToEnvironment"; env: string; dir?: string }
   | { kind: "addFileVariable" }
   | { kind: "selectEnvironment"; env: string }
-  | { kind: "chooseEnvironment" };
+  | { kind: "chooseEnvironment" }
+  /** Opens the Environments modal on environment `env`'s Auth configurations, in folder `dir` (as `addToEnvironment`'s). */
+  | { kind: "openAuthConfigurations"; env: string; dir?: string };
 
 /**
  * The fixes for Undefined variable `name` with environment `envName` selected (or
