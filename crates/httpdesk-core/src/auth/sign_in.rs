@@ -15,7 +15,12 @@
 //! - PKCE is used unless the configuration turns it off (RFC 7636);
 //! - sends that need the same Auth configuration while a sign-in for it is in progress
 //!   wait on that one ([`SignIns`]): one browser tab, one token request;
-//! - a send that may not open a browser (a Run) never starts or joins one.
+//! - a send that may not open a browser (a Run) never starts or joins one;
+//! - a refresh token held for the configuration is tried first (#274), in one refresh
+//!   that the sends needing it share too. The user signs in only if there is none or
+//!   it got no token, and always for "Force acquire";
+//! - a sign-in that began before the Session was cleared leaves no token in it: the
+//!   send waiting on it fails saying so.
 //!
 //! The acquirer calls [`acquire`]; nothing else here is used from outside.
 
@@ -31,8 +36,9 @@ use sha2::Digest;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::acquire::{Acquirer, OpenUrl, SignInObserver};
+use super::acquire::{Acquire, Acquirer, OpenUrl, SignInObserver};
 use super::config::{AuthorizationCode, ChallengeMethod, Configuration, ConfigurationKey, Grant, Redirect};
+use super::tokens::Acquired;
 use super::AuthError;
 
 /// How long a sign-in waits for the user before it gives up, unless the host says otherwise.
@@ -46,70 +52,108 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// GET with a short query.
 const MAX_REQUEST: usize = 16 * 1024;
 
-/// A sign-in in progress, as each send waiting on it holds it: its outcome is the
-/// access token, or why there is none.
-type InProgress = Shared<SignInFuture>;
-
 /// A whole sign-in: listening, the browser, the callback, and the code exchanged for
-/// the token, which is then held in the Session.
-type SignInFuture = BoxFuture<'static, Result<String, AuthError>>;
+/// the tokens, which are then held in the Session. Its outcome is what a request reads
+/// of them, or why there are none.
+type SignInFuture = BoxFuture<'static, Result<Acquired, AuthError>>;
 
-/// A sign-in as the Session knows it: the configuration it was begun with, and a
-/// handle that doesn't keep it going.
-type Begun = (Configuration, WeakShared<SignInFuture>);
+/// A whole refresh: the token request and holding its answer in the Session. `None`
+/// when it got no token.
+type RefreshFuture = BoxFuture<'static, Option<Acquired>>;
 
-/// The sign-ins in progress in a Session, by Auth configuration. Held weakly: a
-/// sign-in belongs to the sends waiting on it, and ends when the last of them does.
+/// What is in progress for one Auth configuration, as the Session knows it: the
+/// configuration it was begun with, and a handle that doesn't keep it going.
+type Begun<F> = (Configuration, WeakShared<F>);
+
+/// One kind of thing in progress in a Session, by Auth configuration. Held weakly: each
+/// belongs to the sends waiting on it, and ends when the last of them does.
+type InProgress<F> = Mutex<HashMap<ConfigurationKey, Begun<F>>>;
+
+/// The sign-ins and the refreshes in progress in a Session. Sends that need the same
+/// Auth configuration share one of each: a second tab would find the redirect port
+/// taken, and a second refresh would spend a refresh token the first had just rotated.
 #[derive(Default)]
-pub struct SignIns(Mutex<HashMap<ConfigurationKey, Begun>>);
+pub struct SignIns {
+    sign_ins: InProgress<SignInFuture>,
+    refreshes: InProgress<RefreshFuture>,
+}
+
+/// What is in progress for `configuration` among `begun`, or what `start` makes if
+/// there is nothing (or only something begun with other resolved values, or ended).
+fn join_or_start<F>(begun: &InProgress<F>, configuration: &Configuration, start: impl FnOnce() -> F) -> Shared<F>
+where
+    F: std::future::Future,
+    F::Output: Clone,
+{
+    let mut begun = begun.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((begun_with, shared)) = begun.get(&configuration.key) {
+        match shared.upgrade() {
+            Some(shared) if begun_with == configuration && shared.peek().is_none() => return shared,
+            _ => {}
+        }
+    }
+    let shared = start().shared();
+    if let Some(weak) = shared.downgrade() {
+        begun.insert(configuration.key.clone(), (configuration.clone(), weak));
+    }
+    shared
+}
 
 impl SignIns {
-    /// The sign-in in progress for `configuration`, or the one `start` makes if there
-    /// is none (or only one begun with other resolved values, or one that has ended).
-    fn join_or_start(&self, configuration: &Configuration, start: impl FnOnce() -> SignInFuture) -> InProgress {
-        let mut sign_ins = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((begun_with, sign_in)) = sign_ins.get(&configuration.key) {
-            match sign_in.upgrade() {
-                Some(sign_in) if begun_with == configuration && sign_in.peek().is_none() => return sign_in,
-                _ => {}
-            }
-        }
-        let sign_in = start().shared();
-        if let Some(weak) = sign_in.downgrade() {
-            sign_ins.insert(configuration.key.clone(), (configuration.clone(), weak));
-        }
-        sign_in
-    }
-
-    /// Forgets every sign-in in progress: a later send starts its own. The sends
-    /// already waiting keep theirs.
+    /// Forgets everything in progress: a later send starts its own. The sends already
+    /// waiting keep theirs.
     pub(crate) fn clear(&self) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.sign_ins.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.refreshes.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 }
 
-/// The access token of authorization-code `configuration`, by signing the user in: the
-/// sign-in already in progress for it in the Session, or a new one. A send that may not
-/// open a browser is refused instead.
+/// The tokens of authorization-code `configuration`, none of its being valid: by its
+/// refresh token, if one is held and `how` isn't [`Acquire::Force`], and otherwise (or
+/// if the refresh gets none) by signing the user in: the sign-in already in progress
+/// for it in the Session, or a new one. A send that may not open a browser refreshes
+/// like any other, and is refused instead of signing in.
 pub(super) async fn acquire(
     acquirer: &Acquirer<'_>,
     configuration: &Configuration,
     grant: &AuthorizationCode,
-) -> Result<String, AuthError> {
+    how: Acquire,
+) -> Result<Acquired, AuthError> {
     let name = &configuration.key.name;
     let host = &acquirer.ctx.auth;
+    let tokens = acquirer.ctx.session.acquired_tokens();
+    // What is in progress outlives the send that started it if others join: it owns what it uses.
+    let owned = || (acquirer.ctx.clone(), acquirer.ssl.clone(), configuration.clone(), tokens.now());
+    if let (Acquire::OrRefresh, Some(refresh_token)) = (how, tokens.refresh_token(configuration)) {
+        let refresh = join_or_start(&tokens.sign_ins().refreshes, configuration, || {
+            let (ctx, ssl, configuration, since) = owned();
+            async move {
+                let Grant::AuthorizationCode(grant) = &configuration.grant else { return None };
+                Acquirer::new(&ctx, &ssl).refresh(&configuration, grant, &refresh_token, since).await
+            }
+            .boxed()
+        });
+        if let Some(acquired) = refresh.await {
+            return Ok(acquired);
+        }
+    }
     let Some(open_url) = host.open_url.clone() else {
         return Err(AuthError::SignInNeeded { name: name.clone() });
     };
-    let sign_in = acquirer.ctx.session.acquired_tokens().sign_ins().join_or_start(configuration, || {
-        // The sign-in outlives the send that started it if others join: it owns what it uses.
-        let (ctx, ssl, configuration) = (acquirer.ctx.clone(), acquirer.ssl.clone(), configuration.clone());
+    let sign_in = join_or_start(&tokens.sign_ins().sign_ins, configuration, || {
+        let (ctx, ssl, configuration, since) = owned();
         let timeout = host.sign_in_timeout;
         async move {
+            let name = &configuration.key.name;
             let Grant::AuthorizationCode(grant) = &configuration.grant else { unreachable!("checked by the caller") };
             let acquirer = Acquirer::new(&ctx, &ssl);
-            let (code, verifier) = sign_in(&configuration.key.name, grant, &open_url, timeout).await?;
-            acquirer.exchange_code(&configuration, grant, &code, verifier.as_deref()).await
+            let (code, verifier) = sign_in(name, grant, &open_url, timeout).await?;
+            // The user finished signing in to a Session they have since cleared:
+            // nothing more is asked of the identity provider for it.
+            if ctx.session.acquired_tokens().cleared_since(since) {
+                return Err(AuthError::SessionCleared { name: name.clone() });
+            }
+            acquirer.exchange_code(&configuration, grant, &code, verifier.as_deref(), since).await
         }
         .boxed()
     });

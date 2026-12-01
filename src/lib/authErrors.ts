@@ -51,6 +51,8 @@ export type AuthErrorDetails = { name: string } & (
   | { reason: "readsOutside"; key: string; variable: string }
   /** The request reads its ID token, and it has none. */
   | { reason: "noIdToken" }
+  /** The Session was cleared while its token was being acquired (a sign-in, typically): the token wasn't kept. */
+  | { reason: "sessionCleared" }
 );
 
 /** Every reason the core gives. */
@@ -77,6 +79,7 @@ const HEADINGS: Record<AuthErrorReason, string> = {
   signInRefused: "The identity provider refused the sign-in",
   readsOutside: "Auth configuration not supported",
   noIdToken: "No ID token",
+  sessionCleared: "Session cleared while acquiring the token",
 };
 
 /** The error panel's heading for an Auth configuration problem. */
@@ -101,6 +104,8 @@ export function authErrorHint(details: AuthErrorDetails): string | null {
     case "readsOutside":
     case "noIdToken":
       return "Nothing was sent.";
+    case "sessionCleared":
+      return "Nothing was sent to the API. A token acquired for a Session that has since been cleared is discarded.";
     case "automaticAcquisitionOff":
       return `Nothing was sent. A send doesn't acquire a token for ${configuration}: use Acquire or refresh on the request's Authorization tab, or remove "Acquire Automatically": false from the configuration.`;
     case "signInNeeded":

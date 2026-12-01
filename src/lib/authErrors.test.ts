@@ -107,6 +107,14 @@ describe("a send blocked by an Auth configuration", () => {
     });
   });
 
+  it("says that a token acquired for a Session cleared meanwhile was discarded", () => {
+    expect(describeSendError(auth({ name: "api", reason: "sessionCleared" }))).toEqual({
+      heading: "Session cleared while acquiring the token",
+      hint: "Nothing was sent to the API. A token acquired for a Session that has since been cleared is discarded.",
+    });
+    expect(sendErrorFix(auth({ name: "api", reason: "sessionCleared" }))).toBeNull();
+  });
+
   it("still explains a reason this build doesn't know", () => {
     const e = auth({ name: "api", reason: "somethingNew" } as unknown as AuthErrorDetails);
     expect(describeSendError(e)).toEqual({ heading: "Could not get a token", hint: "Nothing was sent." });

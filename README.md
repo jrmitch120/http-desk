@@ -244,9 +244,28 @@ held, HttpDesk opens the `Auth URL` in your own browser, where your password
 manager, passkeys and existing sign-in are. The send shows *Waiting for sign-in
 at idp.example.com* until you have signed in, and can be cancelled. HttpDesk
 then exchanges the code at the `Token URL` and sends your request. The token is
-kept for the session; when it expires, the next send signs you in again. If you
-don't finish within five minutes the send fails. Other sends that need the same
-configuration meanwhile wait on the same sign-in, so only one tab opens.
+kept for the session. If you don't finish within five minutes the send fails.
+Other sends that need the same configuration meanwhile wait on the same
+sign-in, so only one tab opens.
+
+**You sign in once.** When the identity provider gives a refresh token with the
+access token (many do only when the `Scope` includes `offline_access`), the
+next send after the access token expires gets a new one with it, with no
+browser. A new refresh token in the answer replaces the one held. If there is
+no refresh token, or the identity provider no longer takes it, the send signs
+you in again. *Force acquire* uses neither the held token nor the refresh
+token: it always signs you in, which is how you sign in as someone else.
+
+**ID tokens.** `{{$auth.idToken("user")}}` gives the ID token that came with
+the access token (an OpenID Connect provider gives one when the `Scope`
+includes `openid`), and `"Use ID Token": true` in the configuration makes
+`{{$auth.token("user")}}` give it too. If the request asks for an ID token and
+the identity provider gave none, the send is blocked and says so.
+
+Access, refresh and ID tokens are kept only in the session, never on disk, and
+are masked in History and in a Run's export like a secret. *Clear session*
+discards them; a sign-in still open in the browser at that moment leaves no
+token behind, and the send that was waiting on it fails saying so.
 
 **The `Redirect URL` must be `http://localhost:port/…` or
 `http://127.0.0.1:port/…`**, with the port written, and registered with the
@@ -266,13 +285,16 @@ port is tried, because the identity provider accepts only the registered one.
 - **No `Client Secret` means a public client:** the client ID goes in the body
   of the token request and no `Authorization` header is sent, whatever
   `Client Credentials` says. With a secret, the token request authenticates as
-  `Client Credentials` says: HTTP Basic unless it is set.
+  `Client Credentials` says: HTTP Basic unless it is set. A refresh
+  authenticates the same way.
 - **`Custom Request Parameters`** such as `audience` or `resource` are sent
   with both the authorization request and the token request, unless their
-  `Use` chooses one (see the key table below).
+  `Use` chooses one (see the key table below). A refresh is a token request:
+  it carries the parameters whose `Use` is `Everywhere` or `In Token Request`.
 - **A Run never opens the browser.** A request in a Run that would need a
   sign-in fails as a blocked send; sign in first by sending one request that
-  uses the configuration, and the Run then uses that token.
+  uses the configuration, and the Run then uses that token, refreshing it if
+  it expires and a refresh token is held.
 
 ### The keys of an Auth configuration
 

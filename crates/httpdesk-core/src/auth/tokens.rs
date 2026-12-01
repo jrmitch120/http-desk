@@ -2,12 +2,13 @@
 //! the token HttpDesk obtained for it and its latest token request.
 //!
 //! A Session section like the others (see [`crate::session`]): in memory only, behind
-//! its own lock, emptied by Clear session. Nothing here is ever written to disk, and
-//! nothing here prints a token: `Debug` is written by hand.
+//! its own lock, emptied by Clear session. That covers the access token, the ID token
+//! and the refresh token alike. Nothing here is ever written to disk, and nothing here
+//! prints a token: `Debug` is written by hand.
 //!
 //! A token is valid for the configuration it was acquired with, until it expires: once
 //! the configuration's resolved values differ (an edited key, a changed variable), the
-//! token held under its key is no longer used (ADR-0014).
+//! token held under its key is no longer used, and neither is its refresh token (ADR-0014).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -27,22 +28,44 @@ pub const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 /// The Acquired tokens of a Session, and the latest token request of each Auth
 /// configuration (see the module docs).
 #[derive(Default)]
-pub struct AcquiredTokens(Mutex<HashMap<ConfigurationKey, Entry>>, SignIns);
+pub struct AcquiredTokens {
+    held: Mutex<Held>,
+    in_progress: SignIns,
+}
+
+/// What the lock guards.
+#[derive(Default)]
+struct Held {
+    entries: HashMap<ConfigurationKey, Entry>,
+    /// How many times the Session has been cleared (see [`Since`]).
+    cleared: u64,
+}
+
+/// A moment in a Session's life, taken when an acquisition begins
+/// ([`AcquiredTokens::now`]). What the acquisition obtains is kept only if the Session
+/// hasn't been cleared since: a sign-in the user finishes after Clear session must not
+/// put a token back into the Session they emptied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Since(u64);
 
 /// What the Session keeps for one Auth configuration.
 #[derive(Default)]
 struct Entry {
-    token: Option<Held>,
+    token: Option<HeldToken>,
     last_request: Option<TokenRequestRecord>,
 }
 
-/// An Acquired token as held.
-struct Held {
+/// An Acquired token as held: the access token, with the ID token and the refresh
+/// token that came with it.
+struct HeldToken {
     /// The configuration it was acquired with.
     configuration: Configuration,
     access_token: String,
     /// The ID token that came with it, when one did.
     id_token: Option<String>,
+    /// What a new access token can be had with once this one has expired, without the
+    /// user signing in again (RFC 6749 §6), when the identity provider gave one.
+    refresh_token: Option<String>,
     /// When it stops being used: its expiry less [`EXPIRY_MARGIN`]. `None` when the
     /// identity provider gave no `expires_in`: it then lasts for the Session.
     usable_until: Option<Instant>,
@@ -50,9 +73,39 @@ struct Held {
     expires_at: Option<DateTime<Utc>>,
 }
 
-impl Held {
+impl HeldToken {
     fn usable(&self) -> bool {
         self.usable_until.is_none_or(|until| Instant::now() < until)
+    }
+
+    /// What a request reads of it.
+    fn acquired(&self) -> Acquired {
+        Acquired { access_token: self.access_token.clone(), id_token: self.id_token.clone() }
+    }
+}
+
+/// What an identity provider gave in answer to one token request (RFC 6749 §5.1).
+pub(crate) struct Granted {
+    pub access_token: String,
+    /// The OpenID Connect ID token, when the answer has one.
+    pub id_token: Option<String>,
+    pub refresh_token: Option<String>,
+    /// How long the access token lasts, when the identity provider says.
+    pub expires_in: Option<Duration>,
+}
+
+/// What a request can read of an Acquired token: the access token, and the ID token if
+/// one came with it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Acquired {
+    pub access_token: String,
+    pub id_token: Option<String>,
+}
+
+/// By hand, so a token is never printed.
+impl std::fmt::Debug for Acquired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Acquired").field("id_token", &self.id_token.is_some()).finish_non_exhaustive()
     }
 }
 
@@ -84,66 +137,133 @@ pub struct TokenRequestRecord {
 }
 
 impl AcquiredTokens {
-    /// The access token held for `configuration`, if it's still usable: acquired with
-    /// these very values, and not expired.
-    pub(crate) fn valid(&self, configuration: &Configuration) -> Option<String> {
-        let entries = self.lock();
-        let held = entries.get(&configuration.key)?.token.as_ref()?;
-        (held.configuration == *configuration && held.usable()).then(|| held.access_token.clone())
+    /// The Acquired token held for `configuration`, if it's still usable: acquired
+    /// with these very values, and not expired.
+    pub(crate) fn valid(&self, configuration: &Configuration) -> Option<Acquired> {
+        let held = self.lock();
+        let token = held.entries.get(&configuration.key)?.token.as_ref()?;
+        (token.configuration == *configuration && token.usable()).then(|| token.acquired())
     }
 
-    /// Holds `access_token` as `configuration`'s Acquired token, replacing any held.
-    /// `expires_in` is what the identity provider said, counted from now.
-    pub(crate) fn hold(&self, configuration: &Configuration, access_token: String, expires_in: Option<Duration>) {
+    /// The refresh token held for `configuration`, if one came with its Acquired token
+    /// and the configuration still says what it said then: a refresh token belongs to
+    /// the identity provider it was acquired from, and goes to no other `Token URL`.
+    pub(crate) fn refresh_token(&self, configuration: &Configuration) -> Option<String> {
+        let held = self.lock();
+        let token = held.entries.get(&configuration.key)?.token.as_ref()?;
+        (token.configuration == *configuration).then(|| token.refresh_token.clone())?
+    }
+
+    /// Forgets refresh token `spent` of `configuration`, which got no token, so that
+    /// no later send tries it again.
+    pub(crate) fn forget_refresh_token(&self, configuration: &Configuration, spent: &str) {
+        let mut held = self.lock();
+        if let Some(token) = held.entries.get_mut(&configuration.key).and_then(|e| e.token.as_mut()) {
+            if token.refresh_token.as_deref() == Some(spent) {
+                token.refresh_token = None;
+            }
+        }
+    }
+
+    /// The Session as it is now, for an acquisition that begins (see [`Since`]).
+    pub(crate) fn now(&self) -> Since {
+        Since(self.lock().cleared)
+    }
+
+    /// Whether the Session has been cleared since `since`.
+    pub(crate) fn cleared_since(&self, since: Since) -> bool {
+        self.now() != since
+    }
+
+    /// Holds what the identity provider `granted` as `configuration`'s Acquired token,
+    /// replacing any held, and gives what a request reads of it. Its `expires_in`
+    /// counts from now. `None`, and nothing is held, if the Session was cleared since
+    /// `since`, when the acquisition began.
+    pub(crate) fn hold(&self, configuration: &Configuration, granted: Granted, since: Since) -> Option<Acquired> {
+        self.hold_with(configuration, granted, since, false)
+    }
+
+    /// [`Self::hold`] for the answer to a refresh (RFC 6749 §6): the refresh token
+    /// held stays unless the identity provider gave a new one in its place, and so
+    /// does the ID token (OpenID Connect Core §12.2: a refresh needn't repeat it).
+    pub(crate) fn hold_refreshed(
+        &self,
+        configuration: &Configuration,
+        granted: Granted,
+        since: Since,
+    ) -> Option<Acquired> {
+        self.hold_with(configuration, granted, since, true)
+    }
+
+    fn hold_with(
+        &self,
+        configuration: &Configuration,
+        granted: Granted,
+        since: Since,
+        refreshed: bool,
+    ) -> Option<Acquired> {
+        let Granted { access_token, mut id_token, mut refresh_token, expires_in } = granted;
+        let mut held = self.lock();
+        if Since(held.cleared) != since {
+            return None;
+        }
+        let entry = held.entries.entry(configuration.key.clone()).or_default();
+        let before = entry.token.take().filter(|before| refreshed && before.configuration == *configuration);
+        if let Some(before) = before {
+            id_token = id_token.or(before.id_token);
+            refresh_token = refresh_token.or(before.refresh_token);
+        }
         // An `expires_in` too far off to count (the identity provider chose the number)
         // is no expiry at all: the token then lasts for the Session.
-        let held = Held {
+        let token = HeldToken {
             configuration: configuration.clone(),
             access_token,
-            id_token: None,
+            id_token,
+            refresh_token,
             usable_until: expires_in.and_then(|d| Instant::now().checked_add(d.saturating_sub(EXPIRY_MARGIN))),
             expires_at: expires_in
                 .and_then(|d| chrono::Duration::from_std(d).ok())
                 .and_then(|d| Utc::now().checked_add_signed(d)),
         };
-        self.lock().entry(configuration.key.clone()).or_default().token = Some(held);
-    }
-
-    /// The ID token held for `configuration`, if one came with its Acquired token and
-    /// that is still usable (see [`Self::valid`]).
-    pub(crate) fn valid_id_token(&self, configuration: &Configuration) -> Option<String> {
-        let entries = self.lock();
-        let held = entries.get(&configuration.key)?.token.as_ref()?;
-        (held.configuration == *configuration && held.usable()).then(|| held.id_token.clone())?
+        let acquired = token.acquired();
+        entry.token = Some(token);
+        Some(acquired)
     }
 
     /// Holds the tokens a `Mock` configuration stands in with as its Acquired token,
     /// replacing any held: like one an identity provider gave, they are then masked
     /// wherever a request has them, and gone when the Session is cleared. They last
     /// while the configuration says the same.
-    pub(crate) fn hold_mock(&self, configuration: &Configuration, token: String, id_token: Option<String>) {
-        let held = Held {
+    pub(crate) fn hold_mock(&self, configuration: &Configuration, token: String, id_token: Option<String>) -> Acquired {
+        let token = HeldToken {
             configuration: configuration.clone(),
             access_token: token,
             id_token,
+            refresh_token: None,
             usable_until: None,
             expires_at: None,
         };
-        self.lock().entry(configuration.key.clone()).or_default().token = Some(held);
+        let acquired = token.acquired();
+        self.lock().entries.entry(configuration.key.clone()).or_default().token = Some(token);
+        acquired
     }
 
-    /// Keeps `record` as the latest token request of the configuration under `key`.
-    pub(crate) fn record_request(&self, key: &ConfigurationKey, record: TokenRequestRecord) {
-        self.lock().entry(key.clone()).or_default().last_request = Some(record);
+    /// Keeps `record` as the latest token request of the configuration under `key`,
+    /// unless the Session was cleared since `since`, when its acquisition began.
+    pub(crate) fn record_request(&self, key: &ConfigurationKey, record: TokenRequestRecord, since: Since) {
+        let mut held = self.lock();
+        if Since(held.cleared) == since {
+            held.entries.entry(key.clone()).or_default().last_request = Some(record);
+        }
     }
 
     /// Whether a token is held under `key`, and until when.
     pub fn status(&self, key: &ConfigurationKey) -> TokenStatus {
-        let entries = self.lock();
-        match entries.get(key).and_then(|e| e.token.as_ref()).filter(|held| held.usable()) {
-            Some(held) => TokenStatus {
+        let held = self.lock();
+        match held.entries.get(key).and_then(|e| e.token.as_ref()).filter(|token| token.usable()) {
+            Some(token) => TokenStatus {
                 held: true,
-                expires_at: held.expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                expires_at: token.expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
             },
             None => TokenStatus { held: false, expires_at: None },
         }
@@ -151,37 +271,46 @@ impl AcquiredTokens {
 
     /// The latest token request of the configuration under `key`, masked.
     pub fn last_request(&self, key: &ConfigurationKey) -> Option<TokenRequestRecord> {
-        self.lock().get(key)?.last_request.clone()
+        self.lock().entries.get(key)?.last_request.clone()
     }
 
-    /// Every token value held, ID tokens and expired ones included: what History and a
-    /// Run's export mask wherever it appears in a request.
+    /// Every token value held: access tokens, ID tokens and refresh tokens, expired
+    /// ones included. What History and a Run's export mask wherever it appears in a
+    /// request.
     pub fn values(&self) -> Vec<String> {
-        let entries = self.lock();
-        let held = entries.values().filter_map(|e| e.token.as_ref());
-        held.flat_map(|held| std::iter::once(held.access_token.clone()).chain(held.id_token.clone())).collect()
+        let held = self.lock();
+        let tokens = held.entries.values().filter_map(|e| e.token.as_ref());
+        tokens
+            .flat_map(|t| [Some(t.access_token.clone()), t.id_token.clone(), t.refresh_token.clone()])
+            .flatten()
+            .collect()
     }
 
-    /// Discards every Acquired token and every token request kept.
+    /// Discards every Acquired token and every token request kept. An acquisition
+    /// still in progress keeps nothing of what it obtains (see [`Since`]).
     pub fn clear(&self) {
-        self.lock().clear();
-        self.1.clear();
+        {
+            let mut held = self.lock();
+            held.entries.clear();
+            held.cleared += 1;
+        }
+        self.in_progress.clear();
     }
 
-    /// The sign-ins in progress for the Session's Auth configurations: what lets
-    /// sends that need the same one wait on a single sign-in (ADR-0013).
+    /// The sign-ins and refreshes in progress for the Session's Auth configurations:
+    /// what lets sends that need the same one wait on a single one (ADR-0013).
     pub(crate) fn sign_ins(&self) -> &SignIns {
-        &self.1
+        &self.in_progress
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<ConfigurationKey, Entry>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// By hand, so a token is never printed: only how many configurations have an entry.
 impl std::fmt::Debug for AcquiredTokens {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("AcquiredTokens").field(&self.lock().len()).finish()
+        f.debug_tuple("AcquiredTokens").field(&self.lock().entries.len()).finish()
     }
 }
