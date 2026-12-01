@@ -121,6 +121,64 @@ fn the_environments_modal_saves_the_auth_configurations_of_the_set_it_sends() {
     assert_eq!(read(&root.join("http-client.private.env.json")), json!({ "dev": { "clientSecret": "s3cr3t" } }));
 }
 
+/// #272 made a saved set's Auth configurations authoritative. The OpenAPI import saves the
+/// root's set after merging its variables in, so it must carry them: both an environment
+/// it adds variables to and one it doesn't touch keep their `Security.Auth` as written.
+#[test]
+fn an_openapi_import_keeps_the_auth_configurations_of_the_env_file_it_merges_into() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+    let spec = root.join("spec.yaml");
+    std::fs::write(
+        &spec,
+        "openapi: 3.0.3\ninfo: {title: Mini, version: '1'}\nservers: [{url: 'https://api.mini.dev'}]\npaths:\n  /ping:\n    get:\n      operationId: ping\n      responses: {'200': {description: ok}}\n",
+    )
+    .unwrap();
+    let source = spec.to_string_lossy().to_string();
+    h.ok("openapi_load", json!({ "source": source }));
+    let generate = |dry_run: bool| {
+        h.ok(
+            "openapi_generate",
+            json!({ "source": source, "options": { "operationIds": [], "grouping": "single", "baseUrlVariable": "baseUrl", "singleFileName": "api" },
+                    "outputDir": root, "overwrite": true, "dryRun": dry_run }),
+        )
+    };
+    // The environments the import writes to, so the file can have them already.
+    let imported: Vec<String> = serde_json::from_value(generate(true)["environments"].clone()).unwrap();
+    assert!(!imported.is_empty());
+
+    let api = json!({ "Type": "OAuth2", "Grant Type": "Client Credentials", "Token URL": "https://id.example/token", "Client ID": "c", "X-Unknown": [1] });
+    let security = json!({ "Auth": { "api": api, "note": "not a configuration" }, "Other": true });
+    let mut file = serde_json::Map::new();
+    file.insert("untouched".into(), json!({ "host": "h", "Security": security }));
+    for name in &imported {
+        file.insert(name.clone(), json!({ "mine": "kept", "Security": security }));
+    }
+    let env_file = root.join("http-client.env.json");
+    std::fs::write(&env_file, Value::Object(file).to_string()).unwrap();
+    let private_file = root.join("http-client.private.env.json");
+    std::fs::write(
+        &private_file,
+        json!({ "untouched": { "secret": "s", "Security": { "Auth": { "p": {} } } } }).to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(generate(false)["written"], true);
+
+    let read =
+        |path: &std::path::Path| -> Value { serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap() };
+    let saved = read(&env_file);
+    assert_eq!(saved["untouched"], json!({ "host": "h", "Security": security }));
+    for name in &imported {
+        assert_eq!(saved[name]["Security"], security, "{name}");
+        assert_eq!(saved[name]["mine"], "kept");
+        assert_eq!(saved[name]["baseUrl"], "https://api.mini.dev", "the import did write to {name}");
+    }
+    assert_eq!(read(&private_file)["untouched"]["Security"], json!({ "Auth": { "p": {} } }));
+}
+
 /// #88: the Environments modal loads and saves one folder's own pair (`dir`, relative to
 /// the root). Saving a nested folder leaves the root's files untouched, keeps Secrets in
 /// that folder's private file (git-ignored there), and isn't reported back as an

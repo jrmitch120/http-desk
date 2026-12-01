@@ -204,13 +204,16 @@ impl AuthConfigurations {
         }
         // A Secret whose value went into one of the configuration's values. (One that
         // merely equals part of a value is masked too: too much, never too little.)
+        // Without the white space around it, which a `Token URL` or `Scope` that is
+        // the Secret loses before it is sent: the value is then found either way.
         let resolved = entry.resolved.take();
         let mut secret_values: Vec<String> = self
             .secret_names
             .iter()
             .filter_map(|secret| variables.get(secret))
-            .filter(|value| !value.is_empty() && resolved.iter().any(|text| text.contains(value.as_str())))
-            .cloned()
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty() && resolved.iter().any(|text| text.contains(value)))
+            .map(str::to_string)
             .collect();
         secret_values.sort();
         secret_values.dedup();
@@ -218,8 +221,7 @@ impl AuthConfigurations {
             key: self.key(name),
             grant,
             secret_values,
-            // Off only for `false`, as JetBrains writes it: anything else is the default.
-            acquire_automatically: entry.entry.get(ACQUIRE_AUTOMATICALLY) != Some(&Value::Bool(false)),
+            acquire_automatically: acquire_automatically(entry.entry),
             use_id_token: entry.entry.get(USE_ID_TOKEN) == Some(&Value::Bool(true)),
             unsupported_keys: entry
                 .entry
@@ -228,6 +230,17 @@ impl AuthConfigurations {
                 .cloned()
                 .collect(),
         })
+    }
+}
+
+/// `Acquire Automatically`: off for `false`, as JetBrains writes it, and for the text
+/// `"false"` in any case, which the Environments modal's form shows as off too
+/// (`toggleOf` in `src/lib/authConfiguration.ts`). Anything else is the default, on.
+fn acquire_automatically(entry: &Map<String, Value>) -> bool {
+    match entry.get(ACQUIRE_AUTOMATICALLY) {
+        Some(Value::Bool(on)) => *on,
+        Some(Value::String(text)) => !text.trim().eq_ignore_ascii_case("false"),
+        _ => true,
     }
 }
 
@@ -327,7 +340,8 @@ fn client_credentials(entry: &Entry) -> Result<Grant, AuthError> {
 /// `Client Credentials`: where the token request carries the client's ID and secret.
 /// HTTP Basic when the key is absent, as in JetBrains.
 fn placement(entry: &Entry) -> Result<Placement, AuthError> {
-    match entry.text(CLIENT_CREDENTIALS) {
+    // Trimmed, as the Environments modal's form reads it (`choiceOf`).
+    match entry.text(CLIENT_CREDENTIALS).map(|p| p.trim().to_string()) {
         None => Ok(Placement::Basic),
         Some(p) if p.eq_ignore_ascii_case(CREDENTIALS_BASIC) => Ok(Placement::Basic),
         Some(p) if p.eq_ignore_ascii_case(CREDENTIALS_IN_BODY) => Ok(Placement::InBody),

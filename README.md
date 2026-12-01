@@ -291,7 +291,7 @@ environment.
 | `Client Credentials` | both grants | `basic` | Where the token request carries the client ID and secret: `basic` (an HTTP Basic `Authorization` header), `in body` (the `client_id` and `client_secret` form fields) or `none` (not sent) |
 | `Scope` | both grants | none sent | The scopes to ask for, separated by spaces |
 | `Custom Request Parameters` | both grants | none | Extra parameters by name. A value is a string, an array (the parameter is sent once per element), or `{ "Value": …, "Use": … }` where `Use` is `Everywhere` (the default), `In Auth Request` or `In Token Request`. The client credentials grant has only a token request, so `In Auth Request` parameters aren't sent with it |
-| `Acquire Automatically` | both grants | `true` | With `false`, a send never acquires a token: with no valid one held it is blocked, saying so, until you acquire one yourself |
+| `Acquire Automatically` | both grants | `true` | With `false` (or the text `"false"`), a send never acquires a token: with no valid one held it is blocked, saying so, until you acquire one yourself |
 | `Auth URL` | authorization code | required | The page the browser opens to sign in |
 | `Redirect URL` | authorization code | required | Where the identity provider sends the browser back: `http://localhost:port/…` or `http://127.0.0.1:port/…` |
 | `PKCE` | authorization code | on, SHA-256, generated verifier | `false` turns it off; `{ "Code Challenge Method": "SHA-256" or "plain", "Code Verifier": "…" }` chooses |
