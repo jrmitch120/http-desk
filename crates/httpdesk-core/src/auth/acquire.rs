@@ -85,6 +85,11 @@ impl<'a> Acquirer<'a> {
     /// in (see [`sign_in`]), which this waits for.
     pub async fn acquire(&self, configuration: &Configuration, how: Acquire) -> Result<String, AuthError> {
         let tokens = self.session.acquired_tokens();
+        // Nothing to ask anyone for: the configuration's own tokens, as it has them now.
+        if let Grant::Mock { token, id_token } = &configuration.grant {
+            tokens.hold_mock(configuration, token.clone(), id_token.clone());
+            return Ok(token.clone());
+        }
         if let (Acquire::OrRefresh, Some(token)) = (how, tokens.valid(configuration)) {
             return Ok(token);
         }
@@ -95,6 +100,7 @@ impl<'a> Acquirer<'a> {
                 MaskedValues::new(vec![client_secret.clone()]),
             ),
             Grant::AuthorizationCode(grant) => return sign_in::acquire(self, configuration, grant).await,
+            Grant::Mock { token, .. } => return Ok(token.clone()),
         };
         let (answer, record) = self.token_request(name, request, &secrets).await;
         tokens.record_request(&configuration.key, record);
