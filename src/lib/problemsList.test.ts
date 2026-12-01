@@ -118,6 +118,17 @@ describe("the Problems panel's Undefined variables and shared names", () => {
     expect(entries(outside({ apiKey: "k" }, { token: "t" })).map(([line]) => line)).toEqual([4, 8]);
   });
 
+  it("lists a reference to an Auth configuration the environment lacks, where the request writes it or uses the variable that holds it", () => {
+    const text = '@tok = {{$auth.token("nope")}}\n\n### Direct\nGET https://example.com/\nAuthorization: Bearer {{$auth.token("gone")}}\n\n### Through\nGET https://example.com/\nAuthorization: Bearer {{tok}}\n';
+    const refs: FileProblems = { ...REFS, file: invokeCore<HttpFile>("parse_file", { text }) };
+    const listed = problemFiles([refs], both(), () => ({ ...outside(), authConfigurations: ["api"] }));
+    expect(listed[0].entries.map((e) => [e.line, e.column, e.tone, e.message])).toEqual([
+      [5, 23, "error", "No Auth configuration `gone` in environment `dev`"],
+      [9, 23, "error", "No Auth configuration `nope` in environment `dev`, which {{tok}} refers to"],
+    ]);
+    expect(problemCount(listed)).toBe(2);
+  });
+
   it("lists nothing for a file whose references are all defined", () => {
     const fine: FileProblems = { ...REFS, file: invokeCore<HttpFile>("parse_file", { text: "@host = x\n### A\nGET {{host}}\n" }) };
     expect(problemFiles([fine], both(), () => outside())).toEqual([]);

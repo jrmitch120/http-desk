@@ -14,7 +14,7 @@
 //!   callback accepted;
 //! - PKCE is used unless the configuration turns it off (RFC 7636);
 //! - sends that need the same Auth configuration while a sign-in for it is in progress
-//!   wait on that one ([`SignIns`]): one browser tab, one token request;
+//!   wait on that one ([`Acquisitions`]): one browser tab, one token request;
 //! - a send that may not open a browser (a Run) never starts or joins one;
 //! - a refresh token held for the configuration is tried first (#274), in one refresh
 //!   that the sends needing it share too. The user signs in only if there is none or
@@ -37,9 +37,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::acquire::{Acquire, Acquirer, OpenUrl, SignInObserver};
-use super::config::{AuthorizationCode, ChallengeMethod, Configuration, ConfigurationKey, Grant, Redirect};
+use super::config::{AuthorizationCode, ChallengeMethod, Configuration, ConfigurationKey, Redirect};
 use super::tokens::Acquired;
-use super::AuthError;
+use super::{AuthError, AuthProblem};
 
 /// How long a sign-in waits for the user before it gives up, unless the host says otherwise.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -69,11 +69,12 @@ type Begun<F> = (Configuration, WeakShared<F>);
 /// belongs to the sends waiting on it, and ends when the last of them does.
 type InProgress<F> = Mutex<HashMap<ConfigurationKey, Begun<F>>>;
 
-/// The sign-ins and the refreshes in progress in a Session. Sends that need the same
-/// Auth configuration share one of each: a second tab would find the redirect port
-/// taken, and a second refresh would spend a refresh token the first had just rotated.
+/// The acquisitions that sends share while they are in progress in a Session: the
+/// sign-ins and the refreshes. Sends that need the same Auth configuration share one
+/// of each: a second tab would find the redirect port taken, and a second refresh
+/// would spend a refresh token the first had just rotated.
 #[derive(Default)]
-pub struct SignIns {
+pub struct Acquisitions {
     sign_ins: InProgress<SignInFuture>,
     refreshes: InProgress<RefreshFuture>,
 }
@@ -99,7 +100,7 @@ where
     shared
 }
 
-impl SignIns {
+impl Acquisitions {
     /// Forgets everything in progress: a later send starts its own. The sends already
     /// waiting keep theirs.
     pub(crate) fn clear(&self) {
@@ -123,37 +124,33 @@ pub(super) async fn acquire(
     let host = &acquirer.ctx.auth;
     let tokens = acquirer.ctx.session.acquired_tokens();
     // What is in progress outlives the send that started it if others join: it owns what it uses.
-    let owned = || (acquirer.ctx.clone(), acquirer.ssl.clone(), configuration.clone(), tokens.now());
+    let owned = || (acquirer.ctx.clone(), acquirer.ssl.clone(), configuration.clone(), grant.clone(), tokens.now());
     if let (Acquire::OrRefresh, Some(refresh_token)) = (how, tokens.refresh_token(configuration)) {
-        let refresh = join_or_start(&tokens.sign_ins().refreshes, configuration, || {
-            let (ctx, ssl, configuration, since) = owned();
-            async move {
-                let Grant::AuthorizationCode(grant) = &configuration.grant else { return None };
-                Acquirer::new(&ctx, &ssl).refresh(&configuration, grant, &refresh_token, since).await
-            }
-            .boxed()
+        let refresh = join_or_start(&tokens.in_progress().refreshes, configuration, || {
+            let (ctx, ssl, configuration, grant, since) = owned();
+            async move { Acquirer::new(&ctx, &ssl).refresh(&configuration, &grant, &refresh_token, since).await }
+                .boxed()
         });
         if let Some(acquired) = refresh.await {
             return Ok(acquired);
         }
     }
     let Some(open_url) = host.open_url.clone() else {
-        return Err(AuthError::SignInNeeded { name: name.clone() });
+        return Err(AuthProblem::SignInNeeded.of(name));
     };
-    let sign_in = join_or_start(&tokens.sign_ins().sign_ins, configuration, || {
-        let (ctx, ssl, configuration, since) = owned();
+    let sign_in = join_or_start(&tokens.in_progress().sign_ins, configuration, || {
+        let (ctx, ssl, configuration, grant, since) = owned();
         let timeout = host.sign_in_timeout;
         async move {
             let name = &configuration.key.name;
-            let Grant::AuthorizationCode(grant) = &configuration.grant else { unreachable!("checked by the caller") };
             let acquirer = Acquirer::new(&ctx, &ssl);
-            let (code, verifier) = sign_in(name, grant, &open_url, timeout).await?;
+            let (code, verifier) = sign_in(name, &grant, &open_url, timeout).await?;
             // The user finished signing in to a Session they have since cleared:
             // nothing more is asked of the identity provider for it.
             if ctx.session.acquired_tokens().cleared_since(since) {
-                return Err(AuthError::SessionCleared { name: name.clone() });
+                return Err(AuthProblem::SessionCleared.of(name));
             }
-            acquirer.exchange_code(&configuration, grant, &code, verifier.as_deref(), since).await
+            acquirer.exchange_code(&configuration, &grant, &code, verifier.as_deref(), since).await
         }
         .boxed()
     });
@@ -209,13 +206,13 @@ async fn sign_in(
     let state = random_text();
     let verifier = grant.pkce.as_ref().map(|pkce| pkce.verifier.clone().unwrap_or_else(random_text));
     let url = authorization_url(grant, &state, verifier.as_deref())
-        .map_err(|message| AuthError::BrowserNotOpened { name: name.to_string(), message })?;
-    open_url(&url).map_err(|message| AuthError::BrowserNotOpened { name: name.to_string(), message })?;
+        .map_err(|message| AuthProblem::BrowserNotOpened { message }.of(name))?;
+    open_url(&url).map_err(|message| AuthProblem::BrowserNotOpened { message }.of(name))?;
     let code = match tokio::time::timeout(timeout, listener.callback(name, &state)).await {
         Ok(callback) => callback?,
         Err(_) => {
             let host = provider_host(&grant.auth_url);
-            return Err(AuthError::SignInTimedOut { name: name.to_string(), host, waited: timeout });
+            return Err(AuthProblem::SignInTimedOut { host, waited: timeout }.of(name));
         }
     };
     Ok((code, verifier))
@@ -248,9 +245,9 @@ fn authorization_url(grant: &AuthorizationCode, state: &str, verifier: Option<&s
     {
         let mut query = url.query_pairs_mut();
         query.append_pair("response_type", "code");
-        query.append_pair("client_id", &grant.client_id);
+        query.append_pair("client_id", &grant.token.client_id);
         query.append_pair("redirect_uri", &grant.redirect.url);
-        if let Some(scope) = &grant.scope {
+        if let Some(scope) = &grant.token.scope {
             query.append_pair("scope", scope);
         }
         query.append_pair("state", state);
@@ -259,7 +256,7 @@ fn authorization_url(grant: &AuthorizationCode, state: &str, verifier: Option<&s
             query.append_pair("code_challenge", &challenge);
             query.append_pair("code_challenge_method", method);
         }
-        for parameter in grant.parameters.iter().filter(|p| p.to.in_auth_request()) {
+        for parameter in grant.token.parameters.iter().filter(|p| p.to.in_auth_request()) {
             query.append_pair(&parameter.name, &parameter.value);
         }
     }
@@ -279,15 +276,10 @@ impl Listener {
     /// Listens on the loopback address at `redirect`'s port, and no other.
     async fn bind(name: &str, redirect: &Redirect) -> Result<Listener, AuthError> {
         let port = redirect.port;
-        let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| AuthError::PortUnavailable {
-            name: name.to_string(),
-            port,
-            in_use: e.kind() == std::io::ErrorKind::AddrInUse,
-            message: if e.kind() == std::io::ErrorKind::AddrInUse {
-                "the port is already in use".to_string()
-            } else {
-                e.to_string()
-            },
+        let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| {
+            let in_use = e.kind() == std::io::ErrorKind::AddrInUse;
+            let message = if in_use { "the port is already in use".to_string() } else { e.to_string() };
+            AuthProblem::PortUnavailable { port, in_use, message }.of(name)
         })?;
         let mut sockets = vec![v4];
         if redirect.host == "localhost" {
@@ -371,14 +363,14 @@ fn read_callback(target: &str, path: &str, name: &str, state: &str) -> (Page, Op
             "The identity provider answered: {error}{}. Return to HttpDesk to see what to do.",
             description.as_deref().map(|d| format!(" ({d})")).unwrap_or_default()
         );
-        let refused = AuthError::SignInRefused { name: name.to_string(), error, description };
+        let refused = AuthProblem::SignInRefused { error, description }.of(name);
         return (Page::new(200, "Sign-in failed", &text), Some(Err(refused)));
     }
     match parameters.remove("code").filter(|code| !code.is_empty()) {
         Some(code) => (Page::new(200, "Signed in", "You can close this tab and return to HttpDesk."), Some(Ok(code))),
         None => {
             let error = "the redirect carried no authorization code".to_string();
-            let refused = AuthError::SignInRefused { name: name.to_string(), error, description: None };
+            let refused = AuthProblem::SignInRefused { error, description: None }.of(name);
             let text = "The redirect carried no authorization code. Return to HttpDesk to see what to do.";
             (Page::new(400, "Sign-in failed", text), Some(Err(refused)))
         }

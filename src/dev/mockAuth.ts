@@ -12,7 +12,7 @@
 import { emit } from "@tauri-apps/api/event";
 import { requestAuthReferences } from "../lib/authReference";
 import { MASK } from "../lib/vars";
-import { noAuthConfiguration, noAuthEnvironment } from "./coreMessages";
+import { automaticAcquisitionOff, noAuthConfiguration, noAuthEnvironment } from "./coreMessages";
 import type { AuthConfigurationEntry, EnvironmentSet, Request, SendError, TokenRequestRecord, TokenStatus, Variable } from "../lib/types";
 
 /** How long a made-up token lasts. */
@@ -45,6 +45,15 @@ export function clearAcquiredTokens(): void {
 /** The entry of configuration `name` in `environment` of `set`, if it has one. */
 function configuration(set: EnvironmentSet, environment: string, name: string): Record<string, unknown> | undefined {
   return set.environments.find((e) => e.name === environment)?.authConfigurations?.find((c) => c.name === name)?.value;
+}
+
+/**
+ * The references `sent` makes, as the core finds them: in the request, its variables,
+ * `fileVariables`, and the values of the variables `environment` of `set` gives it.
+ */
+function references(sent: Request, fileVariables: Variable[], set: EnvironmentSet, environment: string | null) {
+  const own = set.environments.find((e) => e.name === environment)?.variables ?? [];
+  return requestAuthReferences(sent, [...fileVariables, ...set.shared, ...own]);
 }
 
 /** The token request the core would send for `entry`, masked as it keeps it. */
@@ -92,31 +101,38 @@ function request(environment: string, name: string, entry: Record<string, unknow
 
 /**
  * Like the core's send: a token is acquired for each Auth configuration `request` refers
- * to that `environment` of `set` (the request's folder's) has and that holds none yet.
- * Returns the names it acquired one for.
+ * to that `environment` of `set` (the request's folder's) has and that holds none yet,
+ * before anything goes to the API. With `refusal` the identity provider refuses the
+ * token request, which is then the send's error (thrown). Returns the names it acquired
+ * one for.
  */
-export function acquireForSend(sent: Request, fileVariables: Variable[], set: EnvironmentSet, environment: string | null): string[] {
+export function acquireForSend(sent: Request, fileVariables: Variable[], set: EnvironmentSet, environment: string | null, refusal: SendError | null = null): string[] {
   const newly: string[] = [];
-  for (const { name } of requestAuthReferences(sent, fileVariables)) {
+  for (const { name } of references(sent, fileVariables, set, environment)) {
     const entry = environment === null ? undefined : configuration(set, environment, name);
     if (environment === null || !entry || valid(tokenKey(environment, name))) continue;
-    request(environment, name, entry, null);
+    request(environment, name, entry, refusal);
     newly.push(name);
   }
   return newly;
 }
 
 /**
- * Like the core's send (`AuthError::NoEnvironment`, `NoConfiguration`): the send error for
- * the first Auth configuration `sent` refers to that `environment` of `set` (the
- * request's folder's) doesn't have, or for the first it refers to at all with no
- * environment selected. Null when every reference names one. Nothing is sent then.
+ * Like the core's send (`AuthProblem::NoEnvironment`, `NoConfiguration`,
+ * `AutomaticAcquisitionOff`): the send error for the first Auth configuration `sent`
+ * refers to that `environment` of `set` (the request's folder's) doesn't have, or has
+ * with `"Acquire Automatically": false` and no valid token, or for the first it refers
+ * to at all with no environment selected. Null when every reference can be satisfied.
+ * Nothing is sent then.
  */
 export function authProblemForSend(sent: Request, fileVariables: Variable[], set: EnvironmentSet, environment: string | null): SendError | null {
-  for (const { name } of requestAuthReferences(sent, fileVariables)) {
+  for (const { name } of references(sent, fileVariables, set, environment)) {
     if (environment === null) return { kind: "auth", message: noAuthEnvironment(name), details: { name, reason: "noEnvironment" } };
     if (!configuration(set, environment, name)) {
       return { kind: "auth", message: noAuthConfiguration(name, environment), details: { name, reason: "noConfiguration", environment } };
+    }
+    if (configuration(set, environment, name)?.["Acquire Automatically"] === false && !valid(tokenKey(environment, name))) {
+      return { kind: "auth", message: automaticAcquisitionOff(name), details: { name, reason: "automaticAcquisitionOff" } };
     }
   }
   return null;
@@ -132,13 +148,18 @@ export function acquireToken(set: EnvironmentSet, environment: string | null, na
   // The Auth editor turns its actions off without a configuration, so the mock doesn't word the core's errors for it.
   if (environment === null || !entry) throw `The mock has no Auth configuration ${name} in environment ${environment}`;
   if (force || !valid(tokenKey(environment, name))) request(environment, name, entry, refusal);
-  return tokenStatus(environment, name);
+  return tokenStatus(set, environment, name);
 }
 
-/** Like the core's `auth::actions::token_status`: whether a token is held for the configuration, and until when. */
-export function tokenStatus(environment: string | null, name: string): TokenStatus {
+/**
+ * Like the core's `auth::actions::token_status`: whether a token is held for the
+ * configuration, and until when, and whether a send acquires one (`set` has its entry).
+ * The mock has no refresh tokens, so an expired one is never `refreshable`.
+ */
+export function tokenStatus(set: EnvironmentSet, environment: string | null, name: string): TokenStatus {
   const held = environment === null ? undefined : valid(tokenKey(environment, name));
-  return held ? { held: true, expiresAt: new Date(held.expiresAt).toISOString() } : { held: false, expiresAt: null };
+  const acquiredBySend = environment === null || configuration(set, environment, name)?.["Acquire Automatically"] !== false;
+  return { held: !!held, expiresAt: held ? new Date(held.expiresAt).toISOString() : null, refreshable: false, acquiredBySend };
 }
 
 /** Like the core's `auth::actions::last_token_request`: the configuration's latest token request, or null. */
@@ -190,7 +211,7 @@ export async function signInForSend(
   cancelled: () => boolean,
 ): Promise<boolean> {
   const configurations = set.environments.find((e) => e.name === environment)?.authConfigurations ?? [];
-  for (const { name } of requestAuthReferences(request, fileVariables)) {
+  for (const { name } of references(request, fileVariables, set, environment)) {
     const value = configurations.find((c) => c.name === name)?.value;
     if (environment === null || !value || !signsIn(value) || valid(tokenKey(environment, name))) continue;
     if (!(await userSignsIn(runId, value, cancelled))) return false;

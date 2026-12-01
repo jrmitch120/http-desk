@@ -3,7 +3,8 @@
 // send acquires its token, which the resolved preview then shows masked, and a token
 // request the identity provider refuses is the send's error. The mocked workspace's
 // `local` environment has Auth configuration `api`; the mock makes its tokens up
-// (`mock-token-1`, …), and fails every send with `?sendError=auth`.
+// (`mock-token-1`, …), and fails every send with `?sendError=auth`. `?authInVariable=1`
+// gives `local` a variable `apiToken` whose value is the reference to `api`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openApp, openRequest, sentRequests } from "./helpers";
 
@@ -87,4 +88,19 @@ test("a token request the identity provider refuses is the send's error, with th
   await expect(panel).toContainText('"error":"invalid_client"');
   await expect(panel).toContainText("Nothing was sent to the API. Check the Client ID, Client Secret and Scope of Auth configuration `api`.");
   await expect(panel.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+test("a token a send acquired for a reference that an environment variable's value holds shows in the resolved preview at once", async ({ page }) => {
+  const cell = await firstHeaderValue(page, "?authInVariable=1");
+  await retype(page, cell, "{{apiToken}}");
+  await page.keyboard.press("Tab");
+  await page.getByRole("button", { name: "Resolved", exact: true }).click();
+  await expect(headerLines(page).nth(1)).toHaveText('Accept: {{$auth.token("api")}}');
+
+  await page.keyboard.press("Meta+Enter");
+
+  // The request never writes `$auth.token` itself, and still the Session changed for it.
+  await expect(headerLines(page).nth(1)).toHaveText("Accept: ••••••••");
+  await preview(page).getByRole("button", { name: "Reveal Secrets" }).click();
+  await expect(headerLines(page).nth(1)).toHaveText("Accept: mock-token-1");
 });

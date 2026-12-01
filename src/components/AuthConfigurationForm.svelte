@@ -140,6 +140,7 @@
         </div>
       {:else if field.kind === "secret"}
         {@const state = secretState(value, field.key)}
+        {@const problem = fieldProblem(value, field, resolved)}
         <div class="field">
           <span>{field.label}</span>
           <div class="with-btn">
@@ -148,15 +149,16 @@
               <Icon name={revealed ? "eye-off" : "eye"} size={14} />
             </button>
           </div>
+          <!-- One line of text in a room that is always there (three lines, the longest note), so the warning, the flag and the hints replace one another without moving a field. -->
           {#if state.kind === "literal"}
-            <Banner severity="warning" inline class="secret-warning">
+            <small class="problem three-lines" role="status">
               The {field.label} is written in <span class="mono">{filePrefix}http-client.env.json</span>, the shared file, where it can be committed.
-              {#snippet actions()}
-                <button class="btn small" onclick={() => writeSecret(environment, shared, configuration, state.value, field.key)}>Move to private file</button>
-              {/snippet}
-            </Banner>
+              <button class="link" onclick={() => writeSecret(environment, shared, configuration, state.value, field.key)}>Move to private file</button>
+            </small>
+          {:else if problem}
+            <small class="problem three-lines" role="status">{problem}</small>
           {:else if state.kind === "reference"}
-            <small class="muted">
+            <small class="muted three-lines">
               {#if ownVariable(state.variable)}
                 Kept as Secret <code>{state.variable}</code> in <span class="mono">{filePrefix}http-client.private.env.json</span>; the shared file has only
                 <code>{`{{${state.variable}}}`}</code>.
@@ -166,9 +168,9 @@
               {/if}
             </small>
           {:else if state.kind === "expression"}
-            <small class="muted">The shared file has <code>{state.text}</code> here. A value typed above replaces it with a Secret.</small>
+            <small class="muted three-lines">The shared file has <code>{state.text}</code> here. A value typed above replaces it with a Secret.</small>
           {:else}
-            <small class="muted">{#if field.optional}Optional: leave it empty for a public client.{/if} Saved as a Secret in <span class="mono">{filePrefix}http-client.private.env.json</span>; the shared file gets only a reference to it.</small>
+            <small class="muted three-lines">{#if field.optional}Optional: leave it empty for a public client.{/if} Saved as a Secret in <span class="mono">{filePrefix}http-client.private.env.json</span>; the shared file gets only a reference to it.</small>
           {/if}
         </div>
       {:else if field.kind === "choice"}
@@ -178,13 +180,19 @@
           {#if field.help}<small class="muted">{field.help}</small>{/if}
         </div>
       {:else if field.kind === "toggle"}
+        {@const problem = fieldProblem(value, field, resolved)}
+        {@const ownSettings = typeof value[field.key] === "object" && value[field.key] !== null}
         <div class="field row">
           <Toggle checked={toggleOf(value, field)} onchange={(on) => setToggle(value, field, on)} label={field.label} title={field.help} />
-          {#if field.help}<small class="muted">{field.help}</small>{/if}
+          <!-- What the file wrote its own way is said in the help line's room, which is always two lines: using the switch moves nothing. -->
+          {#if problem}
+            <small class="problem two-lines" role="status">{problem}</small>
+          {:else if ownSettings}
+            <small class="muted two-lines">The file gives <code>{field.key}</code> settings of its own, kept as written while it stays on.</small>
+          {:else}
+            <small class="muted two-lines">{field.help ?? ""}</small>
+          {/if}
         </div>
-        {#if typeof value[field.key] === "object" && value[field.key] !== null}
-          <small class="muted">The file gives <code>{field.key}</code> settings of its own, kept as written while it stays on.</small>
-        {/if}
       {:else if field.kind === "parameters"}
         <div class="field">
           <span>{field.label}</span>
@@ -266,6 +274,21 @@
   .two-lines {
     min-height: 3em;
   }
+  .three-lines {
+    min-height: 4.5em;
+  }
+  .field.row small {
+    flex: 1;
+    min-width: 0;
+  }
+  small .link {
+    font-size: inherit;
+  }
+  /* Monospace text inside a note keeps to the note's own lines (its font's metrics would otherwise make a line taller). */
+  small code,
+  small .mono {
+    line-height: 1;
+  }
   .as-written {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
@@ -280,8 +303,5 @@
     margin: 0;
     overflow-wrap: anywhere;
     user-select: text;
-  }
-  .field :global(.secret-warning) {
-    align-items: center;
   }
 </style>

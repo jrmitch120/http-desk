@@ -3,7 +3,9 @@
 // which problem it is in `details.reason` (`AuthError::reason` in
 // crates/httpdesk-core/src/auth.rs) and owns the message; the heading, the hint and
 // the fix-it button are chosen here, by reason. A new reason is one member of
-// `AuthErrorDetails` and one entry in each of the three functions below.
+// `AuthErrorDetails` and one entry in `HEADINGS` and in `hintFor`, which don't compile
+// without it; `authErrorFix` names only the reasons that have a button. A reason this
+// build doesn't know (a newer core) is explained in general terms (`known`).
 
 import type { SendErrorFix } from "./sendError";
 
@@ -82,14 +84,23 @@ const HEADINGS: Record<AuthErrorReason, string> = {
   sessionCleared: "Session cleared while acquiring the token",
 };
 
+/** Whether `details` has a reason this build knows: the core may be newer than the page. */
+const known = (details: AuthErrorDetails): boolean => Object.hasOwn(HEADINGS, details.reason);
+
 /** The error panel's heading for an Auth configuration problem. */
 export function authErrorHeading(details: AuthErrorDetails): string {
+  if (!known(details)) return "Could not get a token";
   if (details.reason === "portUnavailable" && details.inUse) return "Redirect port in use";
-  return HEADINGS[details.reason] ?? "Could not get a token";
+  return HEADINGS[details.reason];
 }
 
 /** The hint under the core's message: every one of these stopped the send before anything went to the API. */
 export function authErrorHint(details: AuthErrorDetails): string | null {
+  return known(details) ? hintFor(details) : "Nothing was sent.";
+}
+
+/** The hint for each reason. No `default`: a new reason doesn't compile until it has one. */
+function hintFor(details: AuthErrorDetails): string {
   const configuration = `Auth configuration \`${details.name}\``;
   switch (details.reason) {
     case "noEnvironment":
@@ -107,7 +118,7 @@ export function authErrorHint(details: AuthErrorDetails): string | null {
     case "sessionCleared":
       return "Nothing was sent to the API. A token acquired for a Session that has since been cleared is discarded.";
     case "automaticAcquisitionOff":
-      return `Nothing was sent. A send doesn't acquire a token for ${configuration}: use Acquire or refresh on the request's Authorization tab, or remove "Acquire Automatically": false from the configuration.`;
+      return `Nothing was sent. A send doesn't acquire a token for ${configuration}, which has "Acquire Automatically": false. Acquire one, then send again.`;
     case "signInNeeded":
       return "Nothing was sent for this request. The Acquired token is kept for the Session, so one sign-in is enough for the Run.";
     case "portUnavailable":
@@ -124,8 +135,6 @@ export function authErrorHint(details: AuthErrorDetails): string | null {
       return `Nothing was sent to the API. Check the Token URL of ${configuration}, and that the identity provider is reachable.`;
     case "invalidResponse":
       return `Nothing was sent to the API. Check that the Token URL of ${configuration} is the identity provider's token endpoint.`;
-    default:
-      return "Nothing was sent.";
   }
 }
 
@@ -137,6 +146,9 @@ export function authErrorFix(details: AuthErrorDetails): SendErrorFix | null {
     // Where the configuration is, or is missing: its environment's Auth configurations.
     case "noConfiguration":
       return { label: "Open Environments", run: (actions, tabId) => actions.openAuthConfigurationsFor(tabId, details.environment) };
+    // What a send won't do for this configuration: the Auth editor's "Acquire or refresh", from here.
+    case "automaticAcquisitionOff":
+      return { label: "Acquire token", run: (actions, tabId) => void actions.acquireTokenFor(tabId, details.name) };
     default:
       return null;
   }

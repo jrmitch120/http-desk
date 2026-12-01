@@ -280,7 +280,7 @@ fn unread_auth_notice(name: &str, environment: &Map<String, Value>, dir: &str, p
     Some(if private {
         format!(
             "{it} {names} of environment \"{name}\" in {file} {has} no effect: HttpDesk reads Auth configurations only \
-             from {ENV_FILE}. Move the Security.Auth there, and keep only its secrets in the private file, as variables."
+             from {ENV_FILE}. Move the Security.Auth there, and keep only its Secrets in the private file, as variables."
         )
     } else {
         format!(
@@ -499,14 +499,20 @@ pub fn save_folder(
     Ok(report)
 }
 
+/// `set`'s environment `name`, added at the end, empty, if it has none by that name.
+fn environment_mut<'a>(set: &'a mut EnvironmentSet, name: &str) -> &'a mut Environment {
+    let at = set.environments.iter().position(|e| e.name == name).unwrap_or_else(|| {
+        set.environments.push(Environment { name: name.to_string(), ..Default::default() });
+        set.environments.len() - 1
+    });
+    &mut set.environments[at]
+}
+
 /// Adds variables that don't exist yet to `set`'s `env_name` (creating it if needed).
 /// Existing values are never overwritten. Merge everything first and save once with
 /// [`save_folder`], so each env file is written once.
 pub fn merge_variables(set: &mut EnvironmentSet, env_name: &str, vars: &[(String, String)], secret: bool) {
-    if !set.environments.iter().any(|e| e.name == env_name) {
-        set.environments.push(Environment { name: env_name.to_string(), ..Default::default() });
-    }
-    let env = set.environments.iter_mut().find(|e| e.name == env_name).unwrap();
+    let env = environment_mut(set, env_name);
     for (k, v) in vars {
         if !env.variables.iter().any(|e| &e.name == k) {
             env.variables.push(EnvVar { name: k.clone(), value: v.clone(), secret, ..Default::default() });
@@ -521,10 +527,7 @@ pub fn merge_auth_configurations(set: &mut EnvironmentSet, env_name: &str, confi
     if configurations.is_empty() {
         return;
     }
-    if !set.environments.iter().any(|e| e.name == env_name) {
-        set.environments.push(Environment { name: env_name.to_string(), ..Default::default() });
-    }
-    let env = set.environments.iter_mut().find(|e| e.name == env_name).unwrap();
+    let env = environment_mut(set, env_name);
     for configuration in configurations {
         if !env.auth_configurations.iter().any(|c| c.name == configuration.name) {
             env.auth_configurations.push(configuration.clone());
@@ -1137,7 +1140,7 @@ mod tests {
             in_api.auth_notices[1],
             "Auth configurations `mine`, `other` of environment \"dev\" in api/http-client.private.env.json have no \
              effect: HttpDesk reads Auth configurations only from http-client.env.json. Move the Security.Auth there, \
-             and keep only its secrets in the private file, as variables."
+             and keep only its Secrets in the private file, as variables."
         );
         assert_eq!(auth_names(&in_api, "dev"), ["api"], "the public file's are read as ever");
 

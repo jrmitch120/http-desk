@@ -265,6 +265,15 @@ let envSet = {
   // `?privateFileIgnored=false` simulates a private env file git doesn't ignore.
   privateFileIgnored: new URLSearchParams(location.search).get("privateFileIgnored") !== "false",
 };
+// `?acquireAutomatically=false`: `api` has `"Acquire Automatically": false`, so a send
+// doesn't acquire its token. `?authInVariable=1`: `local` has a variable `apiToken` whose
+// value is the reference to `api`, for a request that reaches it through `{{apiToken}}`.
+if (new URLSearchParams(location.search).get("acquireAutomatically") === "false") {
+  ((envSet.environments[0] as Environment).authConfigurations![0].value as Record<string, unknown>)["Acquire Automatically"] = false;
+}
+if (new URLSearchParams(location.search).get("authInVariable") === "1") {
+  envSet.environments[0].variables.push({ name: "apiToken", value: '{{$auth.token("api")}}', secret: false });
+}
 // `?handWrittenAuth=1`: `local` also has Auth configurations as someone might write them by
 // hand: `legacy`, with a literal client secret in the shared file and keys HttpDesk doesn't
 // act on, and two the Environments modal's form shows read-only: `password`, with a grant
@@ -287,6 +296,23 @@ if (new URLSearchParams(location.search).get("handWrittenAuth") === "1") {
     { name: "password", value: { Type: "OAuth2", "Grant Type": "Password", "Token URL": "https://id.example.com/token", Username: "{{user}}" } },
     { name: "fixed", value: { Type: "Mock", Token: "fixed-token-value", "ID Token": "{{idToken}}" } },
   );
+}
+// `?oddSwitches=1`: `local` also has `odd`, whose switches the file writes in ways the
+// form's switches don't: `PKCE` as an object of settings, and `Acquire Automatically` as text.
+if (new URLSearchParams(location.search).get("oddSwitches") === "1") {
+  (envSet.environments[0] as Environment).authConfigurations!.push({
+    name: "odd",
+    value: {
+      Type: "OAuth2",
+      "Grant Type": "Authorization Code",
+      "Auth URL": "https://idp.example.com/authorize",
+      "Token URL": "https://idp.example.com/token",
+      "Redirect URL": "http://localhost:8765/callback",
+      "Client ID": "demo-client",
+      PKCE: { "Code Challenge Method": "plain" },
+      "Acquire Automatically": "false",
+    },
+  });
 }
 // `?unreadAuth=1`: the root's `$shared` has a `Security.Auth` of its own, which isn't read:
 // loading the environments says so, as the core does (`EnvironmentSet.authNotices`).
@@ -405,6 +431,9 @@ function previewRequest({ request: r, filePath, fileVariables, environment, requ
         const res = vars.resolve(whole);
         res.undefined.forEach((n) => undefinedNames.add(n));
         circular.push(...res.circular);
+        // Like the core: a reference that a variable's value holds reads the Acquired token too.
+        const throughVariable = segments(res.value).map((s) => [s.text, s.ref === undefined ? undefined : acquiredToken(environment, authReference(s.ref)?.name ?? "")] as const);
+        if (throughVariable.some(([, token]) => token !== undefined)) return throughVariable.map(([text, token]) => (token === undefined ? text : `${SECRET_OPEN}${token}${SECRET_CLOSE}`)).join("");
         return res.secret ? `${SECRET_OPEN}${res.value}${SECRET_CLOSE}` : res.value;
       })
       .join("");
@@ -1287,6 +1316,8 @@ function unsentRequests(r: Request, filePath: string | null, requestNames: strin
 // `?sendError=<kind>`: every send fails with that kind of classified error (see `SendError`),
 // except that `unresolvedVariable` fails only while no environment is selected.
 const sendErrorKind = new URLSearchParams(location.search).get("sendError");
+// `?tokenRequest=<ms>`: how long the mock's identity provider takes to answer an Acquire action before any sign-in.
+const tokenRequestMs = Number(new URLSearchParams(location.search).get("tokenRequest")) || 0;
 /** A transport error's message as the core writes it: reqwest's error chain ending in `cause`. */
 const connectErrorChain = (cause: string) => `error sending request for url (http://api.exmaple.com/pets): client error (Connect): ${cause}`;
 /** The fixture for each kind: the rest of the `SendError` of that kind. */
@@ -1738,11 +1769,12 @@ async function mockSend(args: any) {
   } else {
     await delay(450);
   }
+  const r = args.request;
+  // Like the core: the send acquires a token for each Auth configuration it refers to, before
+  // anything goes to the API. With `?sendError=auth` the identity provider refuses, and that is the send's error.
+  acquireForSend(r, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, sendError?.kind === "auth" ? sendError : null);
   // An environment defines the missing variable, so picking one fixes it.
   if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw clone(sendError);
-  const r = args.request;
-  // Like the core: the send acquires a token for each Auth configuration it refers to.
-  acquireForSend(r, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null);
   if (runScripts) setGlobals(r.responseHandler);
   const named = r.directives.find((d: { name: string }) => d.name === "name")?.value.trim();
   // Like the core: a named request's exchange becomes its latest (its response side once known).
@@ -1918,7 +1950,7 @@ mockIPC(
       }
       case "open_terminal_link":
         // Like the shell (src-tauri/src/opening.rs): a web address and nothing else.
-        if (!/^https?:\/\/[\p{L}\p{N}[]\S*$/iu.test(args.url)) throw "Only http and https links can be opened from a Terminal";
+        if (!/^https?:\/\/[\p{L}\p{N}[]\S*$/iu.test(args.url)) throw "Only http and https links can be opened";
         if (browserFails) throw "No application knows how to open the URL";
         openedUrls.push(args.url);
         return null;
@@ -2075,16 +2107,19 @@ mockIPC(
       case "clear_cookies":
         sessionJar.clear();
         return null;
-      // The Auth editor's commands (src-tauri/src/auth.rs). With `?sendError=auth` the identity provider refuses.
+      // The Auth editor's commands (src-tauri/src/auth.rs). With `?sendError=auth` the identity provider refuses;
+      // with `?tokenRequest=<ms>` it takes that long over what needs no sign-in (as a refresh would), unless cancelled.
       case "acquire_auth_token":
-        if (!(await signInForAction(args.runId, envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, () => cancelledRuns.has(args.runId))))
+        for (let waited = 0; waited < tokenRequestMs && !cancelledRuns.has(args.runId); waited += 25) await delay(25);
+        // Like the shell: cancelling aborts the action wherever it is, a token request under way included.
+        if (cancelledRuns.has(args.runId) || !(await signInForAction(args.runId, envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, () => cancelledRuns.has(args.runId))))
         {
           cancelledRuns.delete(args.runId);
           throw { kind: "other", message: "Token request cancelled", details: null };
         }
         return acquireToken(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, sendError?.kind === "auth" ? sendError : null);
       case "auth_token_status":
-        return tokenStatus(args.environment ?? null, args.name);
+        return tokenStatus(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name);
       case "last_token_request":
         return clone(lastTokenRequest(args.environment ?? null, args.name));
       case "session_globals":

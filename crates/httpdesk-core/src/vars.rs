@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Duration, Local, Utc};
 
-use crate::auth::AuthError;
+use crate::auth::{AuthError, AuthProblem};
 use crate::exchange::{self, NamedExchanges, UnmatchedPath};
 use crate::model::{Prompt, Variable};
 
@@ -124,6 +124,25 @@ impl AuthMember {
         let member = if self == AuthMember::Token { AUTH_TOKEN } else { AUTH_ID_TOKEN };
         format!("${member}(\"{name}\")")
     }
+
+    /// The whole reference to this token of configuration `name`, braces included: what
+    /// writes one into a request (the OpenAPI import) spells it here, as it is read.
+    pub fn reference(self, name: &str) -> String {
+        format!("{{{{{}}}}}", self.written(name))
+    }
+}
+
+/// The characters an Auth configuration's name can't contain: with one of them
+/// `{{$auth.token("name")}}` wouldn't read back as a reference to it ([`Resolver`]
+/// takes the first argument and strips its quotes). `NOT_IN_A_CONFIGURATION_NAME` in
+/// `src/lib/authReference.ts`, which a test there keeps equal to this.
+pub const NOT_IN_A_CONFIGURATION_NAME: [char; 7] = ['"', '\'', ',', '(', ')', '{', '}'];
+
+/// Whether `{{$auth.token("name")}}` reads back as a reference to `name`: the rule the
+/// Environments modal applies to a configuration's name (`nameError` in
+/// `src/lib/authConfiguration.ts`).
+pub fn names_a_configuration(name: &str) -> bool {
+    !name.is_empty() && name.trim() == name && !name.contains(NOT_IN_A_CONFIGURATION_NAME)
 }
 
 /// A `{{$auth.…("name")}}` reference a request makes: which Auth configuration, and
@@ -165,61 +184,106 @@ impl std::fmt::Debug for AuthToken {
 pub struct AuthTokens {
     /// The selected environment, which the configurations belong to.
     environment: Option<String>,
-    tokens: HashMap<String, AuthToken>,
-    /// What `$auth.idToken` reads, for the configurations that have an ID token to read.
-    id_tokens: HashMap<String, AuthToken>,
-    /// For each configuration with some, what a request that uses it is told besides
-    /// (keys HttpDesk doesn't act on): see [`Resolver::auth_notices`].
-    notices: HashMap<String, Vec<String>>,
+    /// What a reference to each configuration in scope reads, by configuration name.
+    configurations: HashMap<String, Readable>,
+}
+
+/// What references to one Auth configuration read.
+#[derive(Debug, Clone)]
+struct Readable {
+    /// What `$auth.token` reads.
+    token: AuthToken,
+    /// What `$auth.idToken` reads, when the configuration has an ID token to read (or
+    /// a reason of its own for having none).
+    id_token: Option<AuthToken>,
+    /// What a request that uses the configuration is told besides (keys HttpDesk
+    /// doesn't act on): see [`Resolver::auth_notices`].
+    notices: Vec<String>,
 }
 
 impl AuthTokens {
     /// The tokens of `environment`'s Auth configurations, by configuration name.
     pub fn in_environment(environment: &str, tokens: impl IntoIterator<Item = (String, AuthToken)>) -> Self {
-        AuthTokens {
-            environment: Some(environment.to_string()),
-            tokens: tokens.into_iter().collect(),
-            ..Default::default()
+        let mut all = AuthTokens { environment: Some(environment.to_string()), ..Default::default() };
+        for (name, token) in tokens {
+            all.set(&name, token);
+        }
+        all
+    }
+
+    /// Makes `token` what `$auth.token` reads for configuration `name`. What was said
+    /// of its ID token, and what its requests are told, stands.
+    pub fn set(&mut self, name: &str, token: AuthToken) {
+        match self.configurations.get_mut(name) {
+            Some(readable) => readable.token = token,
+            None => {
+                let readable = Readable { token, id_token: None, notices: Vec::new() };
+                self.configurations.insert(name.to_string(), readable);
+            }
         }
     }
 
-    /// Makes `token` what a reference to configuration `name` reads.
-    pub fn set(&mut self, name: &str, token: AuthToken) {
-        self.tokens.insert(name.to_string(), token);
+    /// Makes `token` what `$auth.token` reads for configuration `name`, and `id_token`
+    /// what `$auth.idToken` does: the two of one Acquired token.
+    pub fn set_tokens(&mut self, name: &str, token: AuthToken, id_token: AuthToken) {
+        self.set(name, token);
+        if let Some(readable) = self.configurations.get_mut(name) {
+            readable.id_token = Some(id_token);
+        }
     }
 
-    /// Makes `token` what `$auth.idToken` reads for configuration `name`.
-    pub fn set_id_token(&mut self, name: &str, token: AuthToken) {
-        self.id_tokens.insert(name.to_string(), token);
-    }
-
-    /// Has a request that uses configuration `name` told `notice` as well, as a warning.
+    /// Has a request that uses configuration `name` (one given its tokens already)
+    /// told `notice` as well, as a warning.
     pub fn notice(&mut self, name: &str, notice: String) {
-        self.notices.entry(name.to_string()).or_default().push(notice);
+        if let Some(readable) = self.configurations.get_mut(name) {
+            readable.notices.push(notice);
+        }
+    }
+
+    /// What a request that uses configuration `name` is told besides its tokens.
+    fn notices(&self, name: &str) -> &[String] {
+        self.configurations.get(name).map(|readable| readable.notices.as_slice()).unwrap_or_default()
     }
 
     /// What a reference to `member` of configuration `name` reads. A name the
     /// environment has no configuration for is a problem of its own, not an Undefined
     /// variable (GLOSSARY).
     fn get(&self, name: &str, member: AuthMember) -> AuthToken {
-        let token = match (member, self.tokens.get(name), self.id_tokens.get(name)) {
-            (AuthMember::Token, token, _) => token,
-            (AuthMember::IdToken, _, Some(id_token)) => Some(id_token),
-            // The configuration's own problem is its ID token's too.
-            (AuthMember::IdToken, Some(AuthToken::Problem(e)), None) => return AuthToken::Problem(e.clone()),
-            (AuthMember::IdToken, Some(_), None) => {
-                return AuthToken::Problem(AuthError::NoIdToken { name: name.to_string() });
-            }
-            (AuthMember::IdToken, None, None) => None,
+        let Some(readable) = self.configurations.get(name) else {
+            return AuthToken::Problem(match &self.environment {
+                Some(environment) => AuthProblem::NoConfiguration { environment: environment.clone() }.of(name),
+                None => AuthProblem::NoEnvironment.of(name),
+            });
         };
-        match (&self.environment, token) {
-            (_, Some(token)) => token.clone(),
-            (Some(environment), None) => AuthToken::Problem(AuthError::NoConfiguration {
-                name: name.to_string(),
-                environment: environment.clone(),
-            }),
-            (None, None) => AuthToken::Problem(AuthError::NoEnvironment { name: name.to_string() }),
+        match (member, &readable.token, &readable.id_token) {
+            (AuthMember::Token, token, _) => token.clone(),
+            (AuthMember::IdToken, _, Some(id_token)) => id_token.clone(),
+            // The configuration's own problem is its ID token's too.
+            (AuthMember::IdToken, AuthToken::Problem(e), None) => AuthToken::Problem(e.clone()),
+            (AuthMember::IdToken, _, None) => AuthToken::Problem(AuthProblem::NoIdToken.of(name)),
         }
+    }
+}
+
+/// What a Resolver reads `{{$auth.…}}` references from, and what reading them found.
+#[derive(Debug, Clone, Default)]
+struct AuthReads {
+    /// What the references read (see [`Resolver::with_auth_tokens`]).
+    tokens: AuthTokens,
+    /// The references met, each once, in the order found.
+    references: std::cell::RefCell<Vec<AuthReference>>,
+    /// Why references met can't be satisfied, each once, in the order found.
+    problems: std::cell::RefCell<Vec<AuthError>>,
+    /// What the request is told about the configurations its references met.
+    notices: std::cell::RefCell<Vec<String>>,
+}
+
+/// Adds `item` to `list` unless it is there already: what a Resolver reports, it
+/// reports once, however often the text repeats it.
+fn note_once<T: PartialEq>(list: &std::cell::RefCell<Vec<T>>, item: T) {
+    let mut list = list.borrow_mut();
+    if !list.contains(&item) {
+        list.push(item);
     }
 }
 
@@ -282,11 +346,8 @@ pub struct Resolver {
     exchanges: NamedExchanges,
     unsent: std::cell::RefCell<BTreeSet<String>>,
     unmatched: std::cell::RefCell<Vec<UnmatchedPath>>,
-    /// What `{{$auth.…}}` references read (see [`Resolver::with_auth_tokens`]).
-    auth: AuthTokens,
-    auth_references: std::cell::RefCell<Vec<AuthReference>>,
-    auth_problems: std::cell::RefCell<Vec<AuthError>>,
-    auth_notices: std::cell::RefCell<Vec<String>>,
+    /// What `{{$auth.…}}` references read, and what reading them found.
+    auth: AuthReads,
     /// Set by [`Resolver::without_reading`]: the reading dynamic variables met, as written.
     refused: Option<std::cell::RefCell<Vec<String>>>,
 }
@@ -367,7 +428,7 @@ impl Resolver {
     /// configuration that merely holds none yet is shown as written and is no problem:
     /// the send acquires it.
     pub fn with_auth_tokens(mut self, tokens: AuthTokens) -> Self {
-        self.auth = tokens;
+        self.auth.tokens = tokens;
         self
     }
 
@@ -392,7 +453,7 @@ impl Resolver {
     /// without generating a dynamic variable or reporting anything on this one.
     pub(crate) fn auth_probe(&self) -> Resolver {
         let mut probe = self.clone().previewing();
-        probe.auth_references = Default::default();
+        probe.auth.references = Default::default();
         probe
     }
 
@@ -514,19 +575,19 @@ impl Resolver {
     /// The `{{$auth.…}}` references met so far, in the order found: the Auth
     /// configurations a send has to hold a token for.
     pub fn auth_references(&self) -> Vec<AuthReference> {
-        self.auth_references.borrow().clone()
+        self.auth.references.borrow().clone()
     }
 
     /// Why `{{$auth.…}}` references met so far can't be satisfied (no such Auth
     /// configuration, no environment, no Acquired token), in the order found.
     pub fn auth_problems(&self) -> Vec<AuthError> {
-        self.auth_problems.borrow().clone()
+        self.auth.problems.borrow().clone()
     }
 
     /// What the request is told about the Auth configurations its references met so
     /// far, besides their tokens (see [`AuthTokens::notice`]), in the order found.
     pub fn auth_notices(&self) -> Vec<String> {
-        self.auth_notices.borrow().clone()
+        self.auth.notices.borrow().clone()
     }
 
     /// Dynamic variables that failed (bad or out-of-range arguments), as messages.
@@ -635,10 +696,7 @@ impl Resolver {
     fn dynamic_error(&self, dynamic: &str, e: &str, whole: &str, out: &mut String) {
         let (name, _) = split_call(dynamic);
         let e = format!("{{{{${dynamic}}}}}: ${name} {e}");
-        let mut errors = self.errors.borrow_mut();
-        if !errors.contains(&e) {
-            errors.push(e);
-        }
+        note_once(&self.errors, e);
         out.push_str(whole);
     }
 
@@ -652,31 +710,15 @@ impl Resolver {
         let Some(name) = name else {
             return Err(format!("needs the name of an Auth configuration, as in {}", member.written("name")));
         };
-        let reference = AuthReference { name: name.to_string(), member };
-        {
-            let mut references = self.auth_references.borrow_mut();
-            if !references.contains(&reference) {
-                references.push(reference);
-            }
-        }
+        note_once(&self.auth.references, AuthReference { name: name.to_string(), member });
         let previewing = self.placeholders.is_some();
         // Shown as written in the preview; in a send it is left so and blocks it.
         let as_written = || self.placeholder(whole).unwrap_or_else(|| whole.to_string());
-        let problem = |e: AuthError| {
-            let mut problems = self.auth_problems.borrow_mut();
-            if !problems.contains(&e) {
-                problems.push(e);
-            }
-        };
-        if let Some(notices) = self.auth.notices.get(name) {
-            let mut told = self.auth_notices.borrow_mut();
-            for notice in notices {
-                if !told.contains(notice) {
-                    told.push(notice.clone());
-                }
-            }
+        let problem = |e: AuthError| note_once(&self.auth.problems, e);
+        for notice in self.auth.tokens.notices(name) {
+            note_once(&self.auth.notices, notice.clone());
         }
-        Ok(match self.auth.get(name, member) {
+        Ok(match self.auth.tokens.get(name, member) {
             // Masked wherever a Secret is: marked here, or with the variable whose value holds it.
             AuthToken::Held(token) if previewing && top => {
                 let (open, close) = SECRET_MARKS;
@@ -688,7 +730,7 @@ impl Resolver {
             }
             AuthToken::NotHeld => {
                 if !previewing {
-                    problem(AuthError::NotAcquired { name: name.to_string() });
+                    problem(AuthProblem::NotAcquired.of(name));
                 }
                 as_written()
             }
@@ -1145,8 +1187,8 @@ mod tests {
         std::env::set_var("HTTPDESK_LISTED_VAR", "yes");
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".env"), "HTTPDESK_LISTED_VAR=yes\n").unwrap();
-        let mut held = AuthTokens::in_environment("dev", [("api".to_string(), AuthToken::Held("tok".into()))]);
-        held.set_id_token("api", AuthToken::Held("id-tok".into()));
+        let mut held = AuthTokens::in_environment("dev", []);
+        held.set_tokens("api", AuthToken::Held("tok".into()), AuthToken::Held("id-tok".into()));
         let r = Resolver::for_request(&HashMap::new(), &[], &[], Some(dir.path())).with_auth_tokens(held);
         for name in DYNAMIC_VARIABLES {
             let reference = match *name {
@@ -1181,7 +1223,7 @@ mod tests {
 
     #[test]
     fn an_auth_reference_with_no_token_is_left_as_written_and_is_a_problem_not_an_undefined_variable() {
-        let unsupported = AuthError::UnsupportedGrant { name: "old".into(), value: "Implicit".into() };
+        let unsupported = AuthProblem::UnsupportedGrant { value: "Implicit".into() }.of("old");
         let r = resolver(&[]).with_auth_tokens(auth_tokens(&[
             ("api", AuthToken::NotHeld),
             ("old", AuthToken::Problem(unsupported.clone())),
@@ -1191,8 +1233,8 @@ mod tests {
         assert_eq!(
             r.auth_problems(),
             [
-                AuthError::NotAcquired { name: "api".into() },
-                AuthError::NoConfiguration { name: "nope".into(), environment: "dev".into() },
+                AuthProblem::NotAcquired.of("api"),
+                AuthProblem::NoConfiguration { environment: "dev".into() }.of("nope"),
                 unsupported,
             ]
         );
@@ -1200,7 +1242,7 @@ mod tests {
 
         let none_selected = resolver(&[]);
         none_selected.resolve("{{$auth.token(\"api\")}}");
-        assert_eq!(none_selected.auth_problems(), [AuthError::NoEnvironment { name: "api".into() }]);
+        assert_eq!(none_selected.auth_problems(), [AuthProblem::NoEnvironment.of("api")]);
     }
 
     #[test]

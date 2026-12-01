@@ -36,7 +36,7 @@ describe("a send blocked by an Auth configuration", () => {
     expect(describeSendError(e)).toEqual({ heading: "No environment for the Auth configuration", hint: "Nothing was sent." });
     const fix = sendErrorFix(e)!;
     expect(fix.label).toBe("Choose environment");
-    const actions = { openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn(), openAuthConfigurationsFor: vi.fn() };
+    const actions = { openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn(), openAuthConfigurationsFor: vi.fn(), acquireTokenFor: vi.fn() };
     fix.run(actions, "tab-1");
     expect(actions.chooseEnvironment).toHaveBeenCalledOnce();
   });
@@ -46,7 +46,7 @@ describe("a send blocked by an Auth configuration", () => {
     expect(describeSendError(e)).toEqual({ heading: "Auth configuration not found", hint: "Nothing was sent." });
     const fix = sendErrorFix(e)!;
     expect(fix.label).toBe("Open Environments");
-    const actions = { openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn(), openAuthConfigurationsFor: vi.fn() };
+    const actions = { openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn(), openAuthConfigurationsFor: vi.fn(), acquireTokenFor: vi.fn() };
     fix.run(actions, "tab-1");
     expect(actions.openAuthConfigurationsFor).toHaveBeenCalledExactlyOnceWith("tab-1", "dev");
   });
@@ -72,11 +72,17 @@ describe("a send blocked by an Auth configuration", () => {
     expect(sendErrorFix(auth(details))).toBeNull();
   });
 
-  it("says a send doesn't acquire for a configuration with Acquire Automatically off, and where to acquire", () => {
-    expect(describeSendError(auth({ name: "api", reason: "automaticAcquisitionOff" }))).toEqual({
+  it("offers to acquire the token a send doesn't acquire for a configuration with Acquire Automatically off", () => {
+    const e = auth({ name: "api", reason: "automaticAcquisitionOff" });
+    expect(describeSendError(e)).toEqual({
       heading: "No token acquired",
-      hint: "Nothing was sent. A send doesn't acquire a token for Auth configuration `api`: use Acquire or refresh on the request's Authorization tab, or remove \"Acquire Automatically\": false from the configuration.",
+      hint: "Nothing was sent. A send doesn't acquire a token for Auth configuration `api`, which has \"Acquire Automatically\": false. Acquire one, then send again.",
     });
+    const fix = sendErrorFix(e)!;
+    expect(fix.label).toBe("Acquire token");
+    const actions = { openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn(), openAuthConfigurationsFor: vi.fn(), acquireTokenFor: vi.fn() };
+    fix.run(actions, "tab-1");
+    expect(actions.acquireTokenFor).toHaveBeenCalledExactlyOnceWith("tab-1", "api");
   });
 
   it("says a Run doesn't wait for a sign-in, and that one sign-in is enough", () => {

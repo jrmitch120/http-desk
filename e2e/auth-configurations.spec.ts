@@ -5,12 +5,13 @@
 // `local` environment has configuration `api`, whose secret is its Secret `token`;
 // `?handWrittenAuth=1` adds `legacy` (a literal secret, keys the form has no field for)
 // and `password` and `fixed` (a grant and a type the form doesn't edit: see
-// auth-authorization-code-form.spec.ts).
+// auth-authorization-code-form.spec.ts); `?oddSwitches=1` adds `odd`, with `PKCE` written
+// as an object and `Acquire Automatically` as text.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, LOCAL_SECURITY, mockState, openApp, openRequest, sentRequests } from "./helpers";
 
 const modal = (page: Page) => page.getByRole("dialog", { name: "Environments" });
-const names = (page: Page) => modal(page).getByRole("group", { name: "Auth configurations" }).getByRole("button");
+const names = (page: Page) => modal(page).getByRole("list", { name: "Auth configurations" }).getByRole("listitem");
 const form = (page: Page, name: string) => modal(page).getByRole("group", { name: `Auth configuration ${name}`, exact: true });
 const field = (page: Page, name: string, label: string) => form(page, name).getByRole("textbox", { name: label, exact: true });
 const save = (page: Page) => modal(page).getByRole("button", { name: "Save", exact: true });
@@ -307,4 +308,111 @@ test("duplicating or renaming an environment takes its Auth configurations along
   expect(await savedAuth(page, "qa")).toEqual({ api: API });
   expect(await savedAuth(page, "dev")).toEqual({ api: API });
   expect((await mockState(page, "envFiles")).shared.local).toBeUndefined();
+});
+
+test("a client-credentials configuration flags the keys it can't do without: Token URL, Client ID, and Client Secret unless client credentials aren't sent", async ({ page }) => {
+  await authConfigurations(page, "staging");
+  await modal(page).getByRole("button", { name: "New Auth configuration" }).click();
+  await answer(page, "New Auth configuration", "orders");
+  const flags = form(page, "orders").getByRole("status");
+  await expect(flags).toHaveText(["Token URL is required.", "Client ID is required.", "Client Secret is required."]);
+
+  await retype(page, field(page, "orders", "Token URL"), "https://id.example.com/token");
+  await retype(page, field(page, "orders", "Client ID"), "desk");
+  await expect(flags).toHaveText(["Client Secret is required."]);
+
+  // "Not at all" sends neither the ID nor the secret, so the secret can be left out.
+  const placement = form(page, "orders").getByRole("combobox", { name: "Send client credentials" });
+  await placement.click();
+  await page.getByRole("option", { name: "Not at all", exact: true }).click();
+  await expect(flags).toHaveCount(0);
+  await placement.click();
+  await page.getByRole("option", { name: "In the request body", exact: true }).click();
+  await expect(flags).toHaveText(["Client Secret is required."]);
+
+  await retype(page, field(page, "orders", "Client Secret"), "s3cr3t");
+  await expect(flags).toHaveCount(0);
+  // The flags never stopped a save: the file can be finished later.
+  await expect(save(page)).toBeEnabled();
+});
+
+/** Where every field label, switch and box of `name`'s form after the label `from` is, down from the form's top (the form scrolls): what must not move. */
+async function boxesBelow(page: Page, name: string, from: string) {
+  const boxes = await form(page, name).evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    return [...el.querySelectorAll(".field > span, [role=switch], [role=textbox], [role=combobox]")].map((part) => {
+      const box = part.getBoundingClientRect();
+      return [part.textContent?.trim().slice(0, 30) ?? "", Math.round(box.top - top), Math.round(box.height)] as const;
+    });
+  });
+  const start = boxes.findIndex(([text]) => text === from);
+  expect(start, `no "${from}" in the form`).toBeGreaterThanOrEqual(0);
+  // Not the field's own box, whose text is what changes.
+  return boxes.slice(start + 2).map(([, top, height]) => [top, height]);
+}
+
+test("what the form says under the Client Secret comes and goes without moving the fields under it", async ({ page }) => {
+  await authConfigurations(page, "local", "?handWrittenAuth=1");
+  await names(page).nth(1).click();
+  // A literal secret: the warning with its Move to private file button.
+  const before = await boxesBelow(page, "legacy", "Client Secret");
+  await form(page, "legacy").getByRole("button", { name: "Move to private file" }).click();
+  await expect(form(page, "legacy")).toContainText("Kept as Secret clientSecret");
+  expect(await boxesBelow(page, "legacy", "Client Secret")).toEqual(before);
+
+  // Emptied: the required flag; typed again: where the Secret is kept.
+  await retype(page, field(page, "legacy", "Client Secret"), "");
+  await expect(form(page, "legacy").getByRole("status").filter({ hasText: "Client Secret is required." })).toBeVisible();
+  expect(await boxesBelow(page, "legacy", "Client Secret")).toEqual(before);
+  await retype(page, field(page, "legacy", "Client Secret"), "another");
+  await expect(form(page, "legacy").getByRole("status")).toHaveCount(0);
+  expect(await boxesBelow(page, "legacy", "Client Secret")).toEqual(before);
+
+  // A new configuration starts with nothing under the field but its hint, in the same room.
+  await modal(page).getByRole("button", { name: "New Auth configuration" }).click();
+  await answer(page, "New Auth configuration", "orders");
+  const empty = await boxesBelow(page, "orders", "Client Secret");
+  await retype(page, field(page, "orders", "Client Secret"), "s3cr3t");
+  await expect(form(page, "orders")).toContainText("Kept as Secret");
+  expect(await boxesBelow(page, "orders", "Client Secret")).toEqual(empty);
+});
+
+test("what the form says beside a switch the file wrote its own way goes when the switch is used, without moving anything", async ({ page }) => {
+  await authConfigurations(page, "local", "?oddSwitches=1");
+  await names(page).filter({ hasText: "odd" }).click();
+  const odd = form(page, "odd");
+  await expect(odd).toContainText("The file gives PKCE settings of its own, kept as written while it stays on.");
+  await expect(odd.getByRole("status")).toHaveText(['The file has "false" here, which is neither true nor false. Switch it to write one.']);
+  const before = await boxesBelow(page, "odd", "Client ID");
+
+  await odd.getByRole("switch", { name: "PKCE" }).click();
+  await expect(odd).not.toContainText("settings of its own");
+  expect(await boxesBelow(page, "odd", "Client ID")).toEqual(before);
+
+  await odd.getByRole("switch", { name: "Acquire automatically" }).click();
+  await expect(odd.getByRole("status")).toHaveCount(0);
+  expect(await boxesBelow(page, "odd", "Client ID")).toEqual(before);
+  await save(page).click();
+  await expect(modal(page)).toBeHidden();
+  expect((await savedAuth(page, "local"))!.odd).toMatchObject({ PKCE: false, "Acquire Automatically": false });
+});
+
+test("the list of Auth configurations is one Tab stop: the arrow keys move along it and Enter shows a configuration", async ({ page }) => {
+  await authConfigurations(page, "local", "?handWrittenAuth=1");
+  await names(page).first().click();
+  await expect(names(page).first()).toBeFocused();
+  await expect(names(page).first()).toHaveAttribute("aria-current", "true");
+
+  await page.keyboard.press("ArrowDown");
+  await expect(names(page).nth(1)).toBeFocused();
+  // Moving shows nothing new until the row is activated.
+  await expect(form(page, "api")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(form(page, "legacy")).toBeVisible();
+  await expect(names(page).nth(1)).toHaveAttribute("aria-current", "true");
+
+  await page.keyboard.press("End");
+  await expect(names(page).nth(3)).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(names(page).first()).toBeFocused();
 });

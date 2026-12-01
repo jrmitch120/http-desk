@@ -2,7 +2,7 @@
 // the Undefined variables a send would leave as written, where each is used, and
 // the quick fixes for it. Computed synchronously from the frontend resolver
 // (`makeVarProvider`), which gives the core's answers, so they follow every edit.
-import { authReferencesIn } from "./authReference";
+import { authReference, authReferencesIn } from "./authReference";
 import type { LineMark } from "./codemirror/lineMarks";
 import type { VarProvider } from "./codemirror/setup";
 import { writeFolder } from "./envFolders";
@@ -40,9 +40,11 @@ export type Check =
    * A `{{$auth.…}}` reference names Auth configuration `name`, which the selected
    * environment `env` doesn't have for the request's folder (`env` null: no environment
    * is selected, and Auth configurations belong to one). Not an Undefined variable
-   * (GLOSSARY); unlike one, it blocks the send.
+   * (GLOSSARY); unlike one, it blocks the send. `through` names the variables whose
+   * values hold the reference, where the request reaches it by using them
+   * (`{{tok}}` for `@tok = {{$auth.token("name")}}`) and not only by writing it.
    */
-  | { kind: "authConfiguration"; name: string; env: string | null; sections: Section[]; fixes: QuickFix[] }
+  | { kind: "authConfiguration"; name: string; env: string | null; sections: Section[]; through?: string[]; fixes: QuickFix[] }
   /** The selected environment `env` isn't defined for the request's folder `dir`, so it's sent with none (ADR-0004). */
   | { kind: "envMissing"; env: string; dir: string; fixes: QuickFix[] }
   /**
@@ -242,31 +244,47 @@ export function referenceChecks(req: Request, variables: VarProvider, file: Requ
  * order first referenced, with the sections referencing them: with an environment
  * selected, the names it has no configuration for (for the request's folder,
  * `variables.auth`); with none selected, every one. A reference in a variable's value
- * counts where that variable is used, as the core finds it (`exec::auth_references`).
- * None where nothing is known of the configurations in scope.
+ * counts where that variable is used, as the core finds it (`exec::auth_references`):
+ * `through` then names the variables the request uses to reach it, in the order first
+ * used (absent when it only writes the reference itself). None where nothing is known
+ * of the configurations in scope.
  */
-export function missingAuthConfigurations(req: Request, variables: VarProvider): { name: string; env: string | null; sections: Section[] }[] {
+export function missingAuthConfigurations(req: Request, variables: VarProvider): { name: string; env: string | null; sections: Section[]; through?: string[] }[] {
   const auth = variables.auth;
   if (!auth) return [];
-  const found = new Map<string, Section[]>();
+  const missing = (name: string) => auth.envName === null || !auth.names.includes(name);
+  const found = new Map<string, { sections: Section[]; through: string[] }>();
   for (const [section, texts] of sentTexts(req)) {
     for (const text of texts) {
       // Cheap for the many texts with no reference at all (a 1,000-request file is mostly so).
       if (!text.includes("{{")) continue;
-      for (const { name } of authReferencesIn(variables.resolve(text).value)) {
-        if (auth.envName !== null && auth.names.includes(name)) continue;
-        const sections = found.get(name) ?? [];
-        if (!sections.includes(section)) sections.push(section);
-        found.set(name, sections);
+      const names = authReferencesIn(variables.resolve(text).value).map((r) => r.name).filter(missing);
+      for (const name of names) {
+        const at = found.get(name) ?? { sections: [], through: [] };
+        if (!at.sections.includes(section)) at.sections.push(section);
+        found.set(name, at);
+      }
+      // Only for a text with something to report: which of its references are variables holding one.
+      if (!names.length) continue;
+      for (const { ref, text: written } of segments(text)) {
+        if (ref === undefined || authReference(ref)) continue;
+        for (const { name } of authReferencesIn(variables.resolve(written).value)) {
+          const through = found.get(name)?.through;
+          if (through && !through.includes(ref)) through.push(ref);
+        }
       }
     }
   }
-  return [...found].map(([name, sections]) => ({ name, env: auth.envName, sections }));
+  return [...found].map(([name, { sections, through }]) => ({ name, env: auth.envName, sections, ...(through.length ? { through } : {}) }));
 }
 
-/** What a missing Auth configuration's check says, in the strip, an underline and the Problems panel. */
-export function authConfigurationMessage(name: string, env: string | null): string {
-  return env === null ? `Auth configuration \`${name}\` needs an environment, and none is selected` : `No Auth configuration \`${name}\` in environment \`${env}\``;
+/**
+ * What a missing Auth configuration's check says, in the strip, an underline and the
+ * Problems panel; with `through`, where the request uses that variable to reach the reference.
+ */
+export function authConfigurationMessage(name: string, env: string | null, through?: string): string {
+  const message = env === null ? `Auth configuration \`${name}\` needs an environment, and none is selected` : `No Auth configuration \`${name}\` in environment \`${env}\``;
+  return through === undefined ? message : `${message}, which {{${through}}} refers to`;
 }
 
 /**

@@ -70,4 +70,10 @@ describe("a reference to an Auth configuration there isn't", () => {
   it("says that no environment is selected when none is", () => {
     expect(marked(source, [missing(null)])[0]).toEqual(['{{$auth.token("nope")}}', "error", "Auth configuration `nope` needs an environment, and none is selected"]);
   });
+
+  it("is underlined where a sent line uses the variable whose value holds it, naming the variable", () => {
+    const through = ["GET https://x.test/{{ok}}", "Authorization: Bearer {{ tok }}", "# X-Off: {{tok}}", ""].join("\n");
+    const check: Check = { kind: "authConfiguration", name: "nope", env: "dev", sections: ["headers"], through: ["tok"], fixes: [] };
+    expect(marked(through, [check])).toEqual([["{{ tok }}", "error", "No Auth configuration `nope` in environment `dev`, which {{tok}} refers to"]]);
+  });
 });

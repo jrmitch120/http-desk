@@ -9,7 +9,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, LOCAL_SECURITY, mockState, openApp, openRequest } from "./helpers";
 
 const modal = (page: Page) => page.getByRole("dialog", { name: "Environments" });
-const names = (page: Page) => modal(page).getByRole("group", { name: "Auth configurations" }).getByRole("button");
+const names = (page: Page) => modal(page).getByRole("list", { name: "Auth configurations" }).getByRole("listitem");
 const form = (page: Page, name: string) => modal(page).getByRole("group", { name: `Auth configuration ${name}`, exact: true });
 const field = (page: Page, name: string, label: string) => form(page, name).getByRole("textbox", { name: label, exact: true });
 const toggle = (page: Page, name: string, label: string) => form(page, name).getByRole("switch", { name: label, exact: true });

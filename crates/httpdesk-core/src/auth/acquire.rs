@@ -17,10 +17,10 @@ use std::time::Duration;
 use base64::Engine;
 use serde_json::Value;
 
-use super::config::{AuthorizationCode, Configuration, CustomParameter, Grant, Placement};
+use super::config::{AuthorizationCode, Configuration, Grant, Placement, TokenEndpoint};
 use super::sign_in;
 use super::tokens::{Acquired, Granted, Since, TokenRequestRecord};
-use super::AuthError;
+use super::{AuthError, AuthProblem};
 use crate::env::SslConfig;
 use crate::exec::{self, ClientPool, ExecSettings, PreparedRequest, SentRequest};
 use crate::send::SendContext;
@@ -87,39 +87,43 @@ impl<'a> Acquirer<'a> {
     /// (see [`sign_in`]), which this waits for.
     pub async fn acquire(&self, configuration: &Configuration, how: Acquire) -> Result<Acquired, AuthError> {
         let tokens = self.session.acquired_tokens();
-        // Nothing to ask anyone for: the configuration's own tokens, as it has them now.
-        if let Grant::Mock { token, id_token } = &configuration.grant {
-            return Ok(tokens.hold_mock(configuration, token.clone(), id_token.clone()));
+        // The token held, when `how` lets it serve.
+        let held = || match how {
+            Acquire::OrRefresh => tokens.valid(configuration),
+            Acquire::Force => None,
+        };
+        match &configuration.grant {
+            // Nothing to ask anyone for: the configuration's own tokens, as it has them now.
+            Grant::Mock { token, id_token } => Ok(tokens.hold_mock(configuration, token.clone(), id_token.clone())),
+            Grant::ClientCredentials(endpoint) => match held() {
+                Some(acquired) => Ok(acquired),
+                None => self.client_credentials(configuration, endpoint).await,
+            },
+            Grant::AuthorizationCode(grant) => match held() {
+                Some(acquired) => Ok(acquired),
+                None => sign_in::acquire(self, configuration, grant, how).await,
+            },
         }
-        if let (Acquire::OrRefresh, Some(acquired)) = (how, tokens.valid(configuration)) {
-            return Ok(acquired);
-        }
+    }
+
+    /// A new token for `configuration` by the client credentials grant (RFC 6749
+    /// §4.4), asked of `endpoint` and left in the Session as its Acquired token.
+    async fn client_credentials(
+        &self,
+        configuration: &Configuration,
+        endpoint: &TokenEndpoint,
+    ) -> Result<Acquired, AuthError> {
+        let tokens = self.session.acquired_tokens();
         let name = &configuration.key.name;
         let since = tokens.now();
-        let (request, secrets) = match &configuration.grant {
-            Grant::ClientCredentials { token_url, client_id, client_secret, credentials, scope, parameters } => {
-                let mut form = url::form_urlencoded::Serializer::new(String::new());
-                form.append_pair("grant_type", "client_credentials");
-                if let Some(scope) = scope {
-                    form.append_pair("scope", scope);
-                }
-                let client = Client { id: client_id, secret: Some(client_secret), placement: *credentials };
-                (
-                    self.grant_request(token_url, form, client, parameters),
-                    secrets(configuration, [client_secret.as_str()]),
-                )
-            }
-            Grant::AuthorizationCode(grant) => return sign_in::acquire(self, configuration, grant, how).await,
-            Grant::Mock { token, id_token } => {
-                return Ok(Acquired { access_token: token.clone(), id_token: id_token.clone() })
-            }
-        };
+        let request = self.client_credentials_request(endpoint);
+        let secrets = secrets(configuration, endpoint.client_secret.as_deref());
         let (answer, record) = self.token_request(name, request, &secrets).await;
         tokens.record_request(&configuration.key, record, since);
         // The client's own credentials get a new token whenever one is needed: a
         // refresh token has no use here, and none is kept (RFC 6749 §4.4.3).
         let granted = Granted { refresh_token: None, ..answer? };
-        tokens.hold(configuration, granted, since).ok_or_else(|| AuthError::SessionCleared { name: name.clone() })
+        tokens.hold(configuration, granted, since).ok_or_else(|| AuthProblem::SessionCleared.of(name))
     }
 
     /// A new access token for `configuration` by `refresh_token`, the one held for it
@@ -137,7 +141,7 @@ impl<'a> Acquirer<'a> {
     ) -> Option<Acquired> {
         let request = self.refresh_request(grant, refresh_token);
         let secrets =
-            secrets(configuration, [grant.client_secret.as_deref(), Some(refresh_token)].into_iter().flatten());
+            secrets(configuration, [grant.token.client_secret.as_deref(), Some(refresh_token)].into_iter().flatten());
         let tokens = self.session.acquired_tokens();
         let (answer, record) = self.token_request(&configuration.key.name, request, &secrets).await;
         tokens.record_request(&configuration.key, record, since);
@@ -165,11 +169,21 @@ impl<'a> Acquirer<'a> {
         let request = self.code_request(grant, code, verifier);
         // The code and the verifier are spent by this request, but they are credentials until then.
         let secrets =
-            secrets(configuration, [grant.client_secret.as_deref(), Some(code), verifier].into_iter().flatten());
+            secrets(configuration, [grant.token.client_secret.as_deref(), Some(code), verifier].into_iter().flatten());
         let tokens = self.session.acquired_tokens();
         let (answer, record) = self.token_request(name, request, &secrets).await;
         tokens.record_request(&configuration.key, record, since);
-        tokens.hold(configuration, answer?, since).ok_or_else(|| AuthError::SessionCleared { name: name.clone() })
+        tokens.hold(configuration, answer?, since).ok_or_else(|| AuthProblem::SessionCleared.of(name))
+    }
+
+    /// The token request of the client credentials grant (RFC 6749 §4.4.2).
+    fn client_credentials_request(&self, endpoint: &TokenEndpoint) -> PreparedRequest {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("grant_type", "client_credentials");
+        if let Some(scope) = &endpoint.scope {
+            form.append_pair("scope", scope);
+        }
+        self.grant_request(endpoint, form, Client::authenticating(endpoint))
     }
 
     /// The token request of a refresh (RFC 6749 §6). It names no `scope`: the identity
@@ -178,9 +192,7 @@ impl<'a> Acquirer<'a> {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
         form.append_pair("grant_type", "refresh_token");
         form.append_pair("refresh_token", refresh_token);
-        let client =
-            Client { id: &grant.client_id, secret: grant.client_secret.as_deref(), placement: grant.credentials };
-        self.grant_request(&grant.token_url, form, client, &grant.parameters)
+        self.grant_request(&grant.token, form, Client::of_sign_in(&grant.token))
     }
 
     /// The token request of the authorization code grant (RFC 6749 §4.1.3).
@@ -192,23 +204,20 @@ impl<'a> Acquirer<'a> {
         if let Some(verifier) = verifier {
             form.append_pair("code_verifier", verifier);
         }
-        let client =
-            Client { id: &grant.client_id, secret: grant.client_secret.as_deref(), placement: grant.credentials };
-        self.grant_request(&grant.token_url, form, client, &grant.parameters)
+        self.grant_request(&grant.token, form, Client::of_sign_in(&grant.token))
     }
 
-    /// The token request of either grant: `form` holds the grant's own fields, to which
-    /// this adds what the two share. `client` goes where `Client Credentials` says:
-    /// an HTTP Basic header, the body, or nowhere. A client with no secret is a public
-    /// client, which has nothing to place: its ID goes in the body and no
-    /// `Authorization` header is sent. Then come the `Custom Request Parameters`
-    /// meant for the token request.
+    /// The token request of either grant, to `endpoint`: `form` holds the grant's own
+    /// fields, to which this adds what the two share. `client` goes where `Client
+    /// Credentials` says: an HTTP Basic header, the body, or nowhere. A client with no
+    /// secret is a public client, which has nothing to place: its ID goes in the body
+    /// and no `Authorization` header is sent. Then come the `Custom Request
+    /// Parameters` meant for the token request.
     fn grant_request(
         &self,
-        token_url: &str,
+        endpoint: &TokenEndpoint,
         mut form: url::form_urlencoded::Serializer<'_, String>,
         client: Client,
-        parameters: &[CustomParameter],
     ) -> PreparedRequest {
         let mut headers = Vec::new();
         match (client.secret, client.placement) {
@@ -227,10 +236,10 @@ impl<'a> Acquirer<'a> {
             }
             (Some(_), Placement::None) => {}
         }
-        for parameter in parameters.iter().filter(|p| p.to.in_token_request()) {
+        for parameter in endpoint.parameters.iter().filter(|p| p.to.in_token_request()) {
             form.append_pair(&parameter.name, &parameter.value);
         }
-        self.form_post(token_url, headers, form.finish())
+        self.form_post(&endpoint.token_url, headers, form.finish())
     }
 
     /// A form POST to the identity provider at `url`, with `headers` first. Redirects
@@ -283,7 +292,7 @@ impl<'a> Acquirer<'a> {
                     None => message,
                 };
                 let message = secrets.mask(&message);
-                let error = AuthError::TokenRequest { name: name.to_string(), url, message: message.clone() };
+                let error = AuthProblem::TokenRequest { url, message: message.clone() }.of(name);
                 return (Err(error), TokenRequestRecord { status: None, request: shown, error: Some(message) });
             }
         };
@@ -291,14 +300,14 @@ impl<'a> Acquirer<'a> {
         let content_type = outcome.response.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-type"));
         let body = exec::text_lossy(&outcome.body, content_type.map(|(_, v)| v.as_str()));
         let answer = if (200..300).contains(&status) {
-            Granted::read(&body).map_err(|reason| AuthError::InvalidResponse { name: name.to_string(), reason })
+            Granted::read(&body).map_err(|reason| AuthProblem::InvalidResponse { reason }.of(name))
         } else {
-            Err(AuthError::Provider { name: name.to_string(), status, body: secrets.mask(&body) })
+            Err(AuthProblem::Provider { status, body: secrets.mask(&body) }.of(name))
         };
         // A successful answer is the token: it isn't kept with the request.
         let error = match &answer {
             Ok(_) => None,
-            Err(AuthError::InvalidResponse { reason, .. }) => Some(reason.clone()),
+            Err(AuthError { problem: AuthProblem::InvalidResponse { reason }, .. }) => Some(reason.clone()),
             Err(_) => Some(secrets.mask(&body)),
         };
         (answer, TokenRequestRecord { status: Some(status), request: shown, error })
@@ -311,6 +320,21 @@ struct Client<'a> {
     /// `None`: a public client.
     secret: Option<&'a str>,
     placement: Placement,
+}
+
+impl<'a> Client<'a> {
+    /// The client of the client credentials grant, which always authenticates: a
+    /// secret that isn't written (only with `Placement::None`) is an empty one, never
+    /// a public client's.
+    fn authenticating(endpoint: &'a TokenEndpoint) -> Self {
+        let secret = endpoint.client_secret.as_deref().unwrap_or_default();
+        Client { id: &endpoint.client_id, secret: Some(secret), placement: endpoint.credentials }
+    }
+
+    /// The client of the authorization code grant: a public one when it has no secret.
+    fn of_sign_in(endpoint: &'a TokenEndpoint) -> Self {
+        Client { id: &endpoint.client_id, secret: endpoint.client_secret.as_deref(), placement: endpoint.credentials }
+    }
 }
 
 /// What is masked wherever a token request of `configuration` is shown: the values

@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use super::config::{Configuration, ConfigurationKey};
-use super::sign_in::SignIns;
+use super::sign_in::Acquisitions;
 use crate::exec::SentRequest;
 
 /// How long before a token's stated expiry it stops being used, so one about to expire
@@ -30,7 +30,7 @@ pub const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub struct AcquiredTokens {
     held: Mutex<Held>,
-    in_progress: SignIns,
+    in_progress: Acquisitions,
 }
 
 /// What the lock guards.
@@ -94,6 +94,18 @@ pub(crate) struct Granted {
     pub expires_in: Option<Duration>,
 }
 
+/// Which token request an identity provider's answer is to: what decides whether the
+/// tokens already held survive it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// To a grant's own request (client credentials, a code exchange): it replaces
+    /// everything held.
+    New,
+    /// To a refresh (RFC 6749 §6): the refresh token and the ID token held stay unless
+    /// the answer brings new ones.
+    Refresh,
+}
+
 /// What a request can read of an Acquired token: the access token, and the ID token if
 /// one came with it.
 #[derive(Clone, PartialEq, Eq)]
@@ -119,6 +131,21 @@ pub struct TokenStatus {
     /// When the held token expires (RFC 3339, UTC); `None` with none held, or one
     /// that lasts for the Session.
     pub expires_at: Option<String>,
+    /// Whether the token has expired while the refresh token that came with it is
+    /// still held: the next acquisition gets a new one without the user signing in.
+    /// Never with `held`.
+    pub refreshable: bool,
+    /// Whether a send acquires the token when no valid one is held: the
+    /// configuration's `Acquire Automatically`. When not, only the Acquire actions do.
+    pub acquired_by_send: bool,
+}
+
+impl TokenStatus {
+    /// No token is held, and nothing says a send wouldn't acquire one: also the
+    /// status of a configuration that isn't there or can't be used.
+    pub fn none() -> TokenStatus {
+        TokenStatus { held: false, expires_at: None, refreshable: false, acquired_by_send: true }
+    }
 }
 
 /// The latest token request of an Auth configuration, for the user to inspect when the
@@ -180,7 +207,7 @@ impl AcquiredTokens {
     /// counts from now. `None`, and nothing is held, if the Session was cleared since
     /// `since`, when the acquisition began.
     pub(crate) fn hold(&self, configuration: &Configuration, granted: Granted, since: Since) -> Option<Acquired> {
-        self.hold_with(configuration, granted, since, false)
+        self.hold_as(Answer::New, configuration, granted, since)
     }
 
     /// [`Self::hold`] for the answer to a refresh (RFC 6749 §6): the refresh token
@@ -192,15 +219,17 @@ impl AcquiredTokens {
         granted: Granted,
         since: Since,
     ) -> Option<Acquired> {
-        self.hold_with(configuration, granted, since, true)
+        self.hold_as(Answer::Refresh, configuration, granted, since)
     }
 
-    fn hold_with(
+    /// Holds `granted`, the identity provider's answer of kind `answer`, as
+    /// `configuration`'s Acquired token (see [`Self::hold`] and [`Self::hold_refreshed`]).
+    fn hold_as(
         &self,
+        answer: Answer,
         configuration: &Configuration,
         granted: Granted,
         since: Since,
-        refreshed: bool,
     ) -> Option<Acquired> {
         let Granted { access_token, mut id_token, mut refresh_token, expires_in } = granted;
         let mut held = self.lock();
@@ -208,7 +237,8 @@ impl AcquiredTokens {
             return None;
         }
         let entry = held.entries.entry(configuration.key.clone()).or_default();
-        let before = entry.token.take().filter(|before| refreshed && before.configuration == *configuration);
+        let before =
+            entry.token.take().filter(|before| answer == Answer::Refresh && before.configuration == *configuration);
         if let Some(before) = before {
             id_token = id_token.or(before.id_token);
             refresh_token = refresh_token.or(before.refresh_token);
@@ -257,16 +287,30 @@ impl AcquiredTokens {
         }
     }
 
-    /// Whether a token is held under `key`, and until when.
-    pub fn status(&self, key: &ConfigurationKey) -> TokenStatus {
+    /// What the Auth editor is told of `configuration`'s token: whether one acquired
+    /// with these very values is held and until when, or has expired with its
+    /// refresh token still held, and whether a send acquires one.
+    pub fn status_of(&self, configuration: &Configuration) -> TokenStatus {
+        let none = TokenStatus { acquired_by_send: configuration.acquire_automatically, ..TokenStatus::none() };
         let held = self.lock();
-        match held.entries.get(key).and_then(|e| e.token.as_ref()).filter(|token| token.usable()) {
-            Some(token) => TokenStatus {
+        let token = held.entries.get(&configuration.key).and_then(|e| e.token.as_ref());
+        match token.filter(|token| token.configuration == *configuration) {
+            Some(token) if token.usable() => TokenStatus {
                 held: true,
                 expires_at: token.expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                ..none
             },
-            None => TokenStatus { held: false, expires_at: None },
+            Some(token) => TokenStatus { refreshable: token.refresh_token.is_some(), ..none },
+            None => none,
         }
+    }
+
+    /// The status of the token held under `key`, for the configuration it was acquired
+    /// with (see [`Self::status_of`]).
+    pub fn status(&self, key: &ConfigurationKey) -> TokenStatus {
+        let configuration =
+            self.lock().entries.get(key).and_then(|e| e.token.as_ref()).map(|t| t.configuration.clone());
+        configuration.map(|configuration| self.status_of(&configuration)).unwrap_or_else(TokenStatus::none)
     }
 
     /// The latest token request of the configuration under `key`, masked.
@@ -299,7 +343,7 @@ impl AcquiredTokens {
 
     /// The sign-ins and refreshes in progress for the Session's Auth configurations:
     /// what lets sends that need the same one wait on a single one (ADR-0013).
-    pub(crate) fn sign_ins(&self) -> &SignIns {
+    pub(crate) fn in_progress(&self) -> &Acquisitions {
         &self.in_progress
     }
 

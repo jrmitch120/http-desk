@@ -36,6 +36,13 @@ export function wholeAuthReference(text: string): AuthReference | null {
   return reference?.member === "token" ? reference : null;
 }
 
+/**
+ * The characters a configuration's name can't contain: with one of them
+ * `{{$auth.token("name")}}` wouldn't read back as a reference to it (the name is the
+ * first argument, its quotes stripped). The core's `vars::NOT_IN_A_CONFIGURATION_NAME`.
+ */
+export const NOT_IN_A_CONFIGURATION_NAME = ['"', "'", ",", "(", ")", "{", "}"];
+
 /** A reference to Auth configuration `name`, as written in a request. */
 export function authReferenceText(name: string): string {
   return `{{$auth.token("${name}")}}`;
@@ -52,18 +59,20 @@ export function authReferencesIn(text: string): AuthReference[] {
 }
 
 /**
- * The references `request` makes when it's sent: in its URL, params, headers, auth and
- * body, and in the values of the variables it can use (its own and `fileVariables`).
- * Disabled parts aren't sent, so they don't count.
+ * The references `request` may make when it's sent: in its URL, params, headers, auth
+ * and body, and in the values of the variables it can use: its own and `others` (its
+ * file's, and its environment's for whoever knows them). Disabled parts aren't sent, so
+ * they don't count. A variable's value counts whether or not the request uses it:
+ * enough to know that a send may have acquired a token.
  */
-export function requestAuthReferences(request: Request, fileVariables: Variable[] = []): AuthReference[] {
+export function requestAuthReferences(request: Request, others: Variable[] = []): AuthReference[] {
   const { auth, body } = request;
   const texts = [
     request.url,
     ...[...request.query.items, ...request.headers.items].filter((item) => item.enabled).flatMap((item) => [item.name, item.value]),
     ...(auth.enabled ? [auth.username, auth.password, auth.token, auth.keyValue] : []),
     ...(body.enabled ? [body.text] : []),
-    ...[...fileVariables, ...request.variables].map((v) => v.value),
+    ...[...others, ...request.variables].map((v) => v.value),
   ];
   return authReferencesIn(texts.join("\n"));
 }

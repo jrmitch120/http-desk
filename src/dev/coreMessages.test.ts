@@ -7,6 +7,7 @@ import exec from "../../crates/httpdesk-core/src/exec.rs?raw";
 import script from "../../crates/httpdesk-core/src/script.rs?raw";
 import send from "../../crates/httpdesk-core/src/send.rs?raw";
 import {
+  automaticAcquisitionOff,
   environmentMissing,
   noAuthConfiguration,
   noAuthEnvironment,
@@ -42,6 +43,7 @@ describe("the mock's copies of the core's messages", () => {
     expectWrittenBy(script, scriptFileMissing(HOLE).replace(`${HOLE} `, HOLE.repeat(2)));
     expectWrittenBy(auth, noAuthEnvironment(HOLE));
     expectWrittenBy(auth, noAuthConfiguration(HOLE, HOLE));
+    expectWrittenBy(auth, automaticAcquisitionOff(HOLE));
     // The core words one configuration or several, names the file, and wraps the message over source lines.
     for (const part of unreadSharedAuth(HOLE).split(/`\u0001` of \$shared in http-client\.env\.json has|HttpDesk reads Auth configurations only from a named |environment\. /)) {
       expectWrittenBy(env.replace(/ \\\n\s*/g, " "), part);

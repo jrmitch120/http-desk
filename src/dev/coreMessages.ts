@@ -27,13 +27,17 @@ export const scriptFileMissing = (reference: string) => `Script file ${reference
 export const environmentMissing = (environment: string, folder: string) =>
   `Environment "${environment}" isn't defined for ${folder}, so it's sent with no environment`;
 
-/** `AuthError::NoEnvironment` (auth.rs): a reference to Auth configuration `name` with no environment selected. */
+/** `AuthProblem::NoEnvironment` (auth.rs): a reference to Auth configuration `name` with no environment selected. */
 export const noAuthEnvironment = (name: string) =>
   `This request uses Auth configuration \`${name}\`, and no environment is selected. Choose the environment that defines it.`;
 
-/** `AuthError::NoConfiguration` (auth.rs): `environment` has no Auth configuration `name` for the request's folder. */
+/** `AuthProblem::NoConfiguration` (auth.rs): `environment` has no Auth configuration `name` for the request's folder. */
 export const noAuthConfiguration = (name: string, environment: string) =>
   `There is no Auth configuration \`${name}\` in environment \`${environment}\`. Add it under that environment's Security.Auth in http-client.env.json.`;
+
+/** `AuthProblem::AutomaticAcquisitionOff` (auth.rs): a send that may not acquire the token of Auth configuration `name`, and has none. */
+export const automaticAcquisitionOff = (name: string) =>
+  `Auth configuration \`${name}\` has "Acquire Automatically": false, and there is no valid Acquired token for it. Acquire one, then send again.`;
 
 /** What loading the environments says of a `Security.Auth` in `$shared` (env.rs `unread_auth_notice`), naming its one configuration `name`. */
 export const unreadSharedAuth = (name: string) =>

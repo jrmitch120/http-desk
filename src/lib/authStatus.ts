@@ -4,6 +4,7 @@
 // the last token request as text. Pure: the component reads the status from the shell
 // (`authTokens.svelte.ts`).
 
+import { timeOrDate } from "./http";
 import type { SentRequest, TokenStatus } from "./types";
 import { MASK } from "./vars";
 
@@ -11,15 +12,28 @@ import { MASK } from "./vars";
  * How long before its expiry the core stops using an Acquired token (`EXPIRY_MARGIN` in
  * crates/httpdesk-core/src/auth/tokens.rs): from then on its status says none is held.
  */
-const EXPIRY_MARGIN_MS = 30_000;
+export const EXPIRY_MARGIN_MS = 30_000;
 
-/** The status line for `status`, read at `now`: whether a token is held and when it expires. */
+/** What a send does about a token it doesn't acquire: the configuration has `"Acquire Automatically": false`, so only the Acquire actions get one. */
+const NOT_BY_SEND = '("Acquire Automatically": false)';
+
+/**
+ * The status line for `status`, read at `now`: whether a token is held and when it
+ * expires; if not, whether it expired with its refresh token still held, and what the
+ * next send does about it (nothing, for a configuration that doesn't acquire automatically).
+ */
 export function tokenStatusText(status: TokenStatus, now: Date = new Date()): string {
-  if (!status.held) return "No Acquired token. Sending the request acquires one.";
+  if (!status.held) {
+    if (!status.acquiredBySend) {
+      return status.refreshable
+        ? `The Acquired token has expired. A send doesn't refresh it ${NOT_BY_SEND}: use Acquire or refresh.`
+        : `No Acquired token. A send doesn't acquire one ${NOT_BY_SEND}: use Acquire or refresh.`;
+    }
+    return status.refreshable ? "The Acquired token has expired. Sending the request refreshes it, without a new sign-in." : "No Acquired token. Sending the request acquires one.";
+  }
   if (status.expiresAt === null) return "Acquired token held for this Session. The identity provider gave it no expiry.";
-  const at = new Date(status.expiresAt);
   // Like History's times: the time alone today, with its date on another day.
-  return `Acquired token held. It expires at ${at.toDateString() === now.toDateString() ? at.toLocaleTimeString() : at.toLocaleString()}.`;
+  return `Acquired token held. It expires at ${timeOrDate(status.expiresAt, now)}.`;
 }
 
 /**
@@ -35,15 +49,19 @@ export function configurationProblem(name: string, envName: string | null, names
 /**
  * What the hover card of a `{{$auth.…}}` reference to configuration `name` says it
  * reads (`varCard`): why it has no configuration (`configurationProblem`), else the
- * Acquired token masked when `status` says one is held, and that sending acquires one
- * when not. Never the token itself, which doesn't reach the page.
+ * Acquired token masked when `status` says one is held, and what sending does about it
+ * when not (acquires one, refreshes it, or nothing). Never the token itself, which
+ * doesn't reach the page.
  */
 export function authTokenCard(name: string, envName: string | null, names: readonly string[], status: TokenStatus | null, now: Date = new Date()): { text: string; bad: boolean } {
   const problem = configurationProblem(name, envName, names);
   if (problem) return { text: problem, bad: true };
-  if (!status?.held) return { text: `No Acquired token for \`${name}\` yet: sending the request acquires one`, bad: false };
-  const at = status.expiresAt === null ? null : new Date(status.expiresAt);
-  const until = at === null ? "for this Session" : `until ${at.toDateString() === now.toDateString() ? at.toLocaleTimeString() : at.toLocaleString()}`;
+  if (!status?.held) {
+    const none = status?.refreshable ? `The Acquired token of \`${name}\` has expired` : `No Acquired token for \`${name}\``;
+    if (status && !status.acquiredBySend) return { text: `${none}: a send doesn't acquire one ${NOT_BY_SEND}. Use Acquire or refresh on the Authorization tab`, bad: false };
+    return { text: status?.refreshable ? `${none}: sending the request refreshes it` : `${none} yet: sending the request acquires one`, bad: false };
+  }
+  const until = status.expiresAt === null ? "for this Session" : `until ${timeOrDate(status.expiresAt, now)}`;
   return { text: `${MASK} Acquired token of \`${name}\`, held ${until}`, bad: false };
 }
 

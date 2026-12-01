@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { authConfigurationNames, authNameCompletion, authReference,authReferenceText, authReferencesIn, requestAuthReferences, wholeAuthReference } from "./authReference";
+import vars from "../../crates/httpdesk-core/src/vars.rs?raw";
+import { authConfigurationNames, authNameCompletion, authReference,authReferenceText, authReferencesIn, NOT_IN_A_CONFIGURATION_NAME, requestAuthReferences, wholeAuthReference } from "./authReference";
 import { newRequest } from "./http";
 
 const api = { name: "api", member: "token" };
@@ -123,5 +124,14 @@ describe("authConfigurationNames (the configurations in scope for a request)", (
     expect(authConfigurationNames(set, "prod")).toEqual([]);
     expect(authConfigurationNames(set, null)).toEqual([]);
     expect(authConfigurationNames(null, "dev")).toEqual([]);
+  });
+});
+
+describe("the characters a configuration's name can't contain", () => {
+  it("are the core's, which the OpenAPI import names its configurations by", () => {
+    const written = /pub const NOT_IN_A_CONFIGURATION_NAME: \[char; \d+\] = \[(.*)\];/.exec(vars);
+    expect(written, "the core no longer writes NOT_IN_A_CONFIGURATION_NAME that way").not.toBeNull();
+    const chars = [...written![1].matchAll(/'(\\?.)'/g)].map((m) => m[1].replace(/^\\/, ""));
+    expect(chars).toEqual(NOT_IN_A_CONFIGURATION_NAME);
   });
 });

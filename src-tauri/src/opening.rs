@@ -61,7 +61,7 @@ impl Browser {
     /// app-scheme URL to whichever app claims it.
     pub fn open<R: Runtime>(&self, app: &AppHandle<R>, url: &str) -> Result<(), String> {
         if !is_web_url(url) {
-            return Err("Only http and https links can be opened from a Terminal".into());
+            return Err("Only http and https links can be opened".into());
         }
         if let Some(f) = self.0.read().unwrap().clone() {
             return f(url);

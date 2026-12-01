@@ -368,7 +368,8 @@ pub fn basic(r: &Received) -> Option<(String, String)> {
 /// the workspace root of `ctx` names it: a new token is asked for whatever is held.
 pub async fn acquire_now(ctx: &SendContext, name: &str) -> Result<httpdesk_core::auth::TokenStatus, ExecError> {
     use httpdesk_core::auth::{actions, Acquire};
-    actions::acquire(ctx, ctx.root.as_deref().unwrap(), name, Acquire::Force).await
+    let of = actions::ConfigurationRef::in_send(ctx, ctx.root.as_deref().unwrap(), name);
+    actions::acquire(ctx, of, Acquire::Force).await
 }
 
 /// The value of field `name` in `r`'s form body; the last, when it is repeated.

@@ -65,7 +65,7 @@ fn a_link_of_any_other_kind_is_refused_and_nothing_is_opened() {
         "https://example.com/\nfile:///etc/passwd",
     ] {
         let error = h.call("open_terminal_link", json!({ "url": url })).unwrap_err();
-        assert_eq!(error, json!("Only http and https links can be opened from a Terminal"), "{url:?}");
+        assert_eq!(error, json!("Only http and https links can be opened"), "{url:?}");
     }
 
     assert!(opened.lock().unwrap().is_empty(), "{:?}", opened.lock().unwrap());

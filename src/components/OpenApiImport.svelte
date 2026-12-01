@@ -307,7 +307,7 @@
             <Toggle
               checked={authConfigurations}
               onchange={(v) => (authConfigurations = v)}
-              label="Generate OAuth configuration"
+              label="Generate Auth configurations"
               title={'Write an Auth configuration for each oauth2 scheme to http-client.env.json, and have its requests use {{$auth.token("scheme")}}'}
             />
             <small class="muted">

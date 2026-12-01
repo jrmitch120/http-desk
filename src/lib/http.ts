@@ -139,6 +139,12 @@ export function segments(text: string): Segment[] {
   return out;
 }
 
+/** A moment (RFC 3339) as lists show it: the time of day when it is today (at `now`), else the date and time. */
+export function timeOrDate(time: string, now = new Date()): string {
+  const at = new Date(time);
+  return at.toDateString() === now.toDateString() ? at.toLocaleTimeString() : at.toLocaleString();
+}
+
 function percentEncode(c: string): string {
   return [...new TextEncoder().encode(c)].map((b) => "%" + b.toString(16).toUpperCase().padStart(2, "0")).join("");
 }

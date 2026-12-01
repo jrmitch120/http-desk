@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use super::AuthError;
+use super::{AuthError, AuthProblem};
 use crate::env;
 use crate::vars::Resolver;
 
@@ -183,7 +183,7 @@ impl AuthConfigurations {
     /// environment's, Secrets included) and checked; `Err` says what is wrong with it.
     pub fn resolve(&self, name: &str, variables: &HashMap<String, String>) -> Result<Configuration, AuthError> {
         let Some(entry) = self.raw.get(name).and_then(Value::as_object) else {
-            return Err(AuthError::NoConfiguration { name: name.to_string(), environment: self.environment.clone() });
+            return Err(AuthProblem::NoConfiguration { environment: self.environment.clone() }.of(name));
         };
         let resolver = Resolver::new(variables.clone()).without_reading();
         let (resolved, refused_in) = (RefCell::new(Vec::new()), RefCell::new(None));
@@ -191,16 +191,14 @@ impl AuthConfigurations {
         let grant = entry.grant();
         // First, whatever else is wrong: nothing of this computer's goes into a configuration.
         if let Some((key, variable)) = entry.refused_in.take() {
-            return Err(AuthError::ReadsOutside { name: name.to_string(), key, variable });
+            return Err(AuthProblem::ReadsOutside { key, variable }.of(name));
         }
         let grant = grant?;
+        let acquire_automatically = acquire_automatically(&entry)?;
         let undefined = entry.variables.undefined();
         if !undefined.is_empty() {
-            return Err(AuthError::UndefinedVariables {
-                name: name.to_string(),
-                environment: self.environment.clone(),
-                variables: undefined,
-            });
+            let environment = self.environment.clone();
+            return Err(AuthProblem::UndefinedVariables { environment, variables: undefined }.of(name));
         }
         // A Secret whose value went into one of the configuration's values. (One that
         // merely equals part of a value is masked too: too much, never too little.)
@@ -221,7 +219,7 @@ impl AuthConfigurations {
             key: self.key(name),
             grant,
             secret_values,
-            acquire_automatically: acquire_automatically(entry.entry),
+            acquire_automatically,
             use_id_token: entry.entry.get(USE_ID_TOKEN) == Some(&Value::Bool(true)),
             unsupported_keys: entry
                 .entry
@@ -233,14 +231,18 @@ impl AuthConfigurations {
     }
 }
 
-/// `Acquire Automatically`: off for `false`, as JetBrains writes it, and for the text
-/// `"false"` in any case, which the Environments modal's form shows as off too
-/// (`toggleOf` in `src/lib/authConfiguration.ts`). Anything else is the default, on.
-fn acquire_automatically(entry: &Map<String, Value>) -> bool {
-    match entry.get(ACQUIRE_AUTOMATICALLY) {
-        Some(Value::Bool(on)) => *on,
-        Some(Value::String(text)) => !text.trim().eq_ignore_ascii_case("false"),
-        _ => true,
+/// `Acquire Automatically`: a boolean, on when the key is absent (the JetBrains default).
+/// Anything else in its place (the text `"false"`, a number) is reported, never read as
+/// either: a send that acquired a token the file meant to withhold, or withheld one it
+/// meant to acquire, would be a guess.
+fn acquire_automatically(entry: &Entry) -> Result<bool, AuthError> {
+    match entry.entry.get(ACQUIRE_AUTOMATICALLY) {
+        None => Ok(true),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(other) => {
+            let written = other.as_str().map(str::to_string).unwrap_or_else(|| other.to_string());
+            Err(entry.unsupported_value(ACQUIRE_AUTOMATICALLY, written, "true or false".to_string()))
+        }
     }
 }
 
@@ -266,7 +268,7 @@ impl Entry<'_> {
             return mock(self);
         }
         if !kind.eq_ignore_ascii_case(TYPE_OAUTH2) {
-            return Err(AuthError::UnsupportedType { name: self.name.to_string(), value: kind });
+            return Err(AuthProblem::UnsupportedType { value: kind }.of(self.name));
         }
         let grant = self.required(GRANT_TYPE)?;
         if grant.eq_ignore_ascii_case(GRANT_CLIENT_CREDENTIALS) {
@@ -274,7 +276,7 @@ impl Entry<'_> {
         } else if grant.eq_ignore_ascii_case(GRANT_AUTHORIZATION_CODE) {
             authorization_code(self)
         } else {
-            Err(AuthError::UnsupportedGrant { name: self.name.to_string(), value: grant })
+            Err(AuthProblem::UnsupportedGrant { value: grant }.of(self.name))
         }
     }
 
@@ -300,13 +302,13 @@ impl Entry<'_> {
     fn required(&self, key: &str) -> Result<String, AuthError> {
         self.text(key)
             .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| AuthError::MissingKey { name: self.name.to_string(), key: key.to_string() })
+            .ok_or_else(|| AuthProblem::MissingKey { key: key.to_string() }.of(self.name))
     }
 
     /// `key` (a path of keys, for a nested one) holds `value`, which isn't one of the
     /// values it can have: `allowed` lists those, as a phrase.
     fn unsupported_value(&self, key: &str, value: String, allowed: String) -> AuthError {
-        AuthError::UnsupportedValue { name: self.name.to_string(), key: key.to_string(), value, allowed }
+        AuthProblem::UnsupportedValue { key: key.to_string(), value, allowed }.of(self.name)
     }
 }
 
@@ -319,22 +321,23 @@ fn mock(entry: &Entry) -> Result<Grant, AuthError> {
 
 /// The keys of the client credentials grant, with the defaults: where to ask, the
 /// client's ID and secret and where they go, the scope if one is set, and the custom
-/// parameters. The ID and secret are needed unless `Client Credentials` leaves them out.
+/// parameters. The `Token URL` and the `Client ID` are always needed; the secret is
+/// too, unless `Client Credentials` is `none`: nothing would send it.
 fn client_credentials(entry: &Entry) -> Result<Grant, AuthError> {
     let token_url = entry.required(TOKEN_URL)?.trim().to_string();
+    let client_id = entry.required(CLIENT_ID)?;
     let credentials = placement(entry)?;
-    let (client_id, client_secret) = match credentials {
-        Placement::None => (entry.text(CLIENT_ID).unwrap_or_default(), entry.text(CLIENT_SECRET).unwrap_or_default()),
-        Placement::Basic | Placement::InBody => (entry.required(CLIENT_ID)?, entry.required(CLIENT_SECRET)?),
+    let client_secret = match credentials {
+        Placement::None => entry.text(CLIENT_SECRET).filter(|secret| !secret.is_empty()),
+        Placement::Basic | Placement::InBody => Some(entry.required(CLIENT_SECRET)?),
     };
-    Ok(Grant::ClientCredentials {
-        token_url,
-        client_id,
-        client_secret,
-        credentials,
-        scope: entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        parameters: custom_parameters(entry)?,
-    })
+    let (scope, parameters) = (scope(entry), custom_parameters(entry)?);
+    Ok(Grant::ClientCredentials(TokenEndpoint { token_url, client_id, client_secret, credentials, scope, parameters }))
+}
+
+/// `Scope`, trimmed; `None` when it is absent or empty: none is then asked for.
+fn scope(entry: &Entry) -> Option<String> {
+    entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// `Client Credentials`: where the token request carries the client's ID and secret.
@@ -356,26 +359,27 @@ fn placement(entry: &Entry) -> Result<Placement, AuthError> {
 /// The keys of the authorization code grant (RFC 6749 §4.1), with HttpDesk's defaults:
 /// PKCE unless it's turned off, and a public client when there is no client secret.
 fn authorization_code(entry: &Entry) -> Result<Grant, AuthError> {
-    Ok(Grant::AuthorizationCode(AuthorizationCode {
-        auth_url: entry.required(AUTH_URL)?.trim().to_string(),
-        token_url: entry.required(TOKEN_URL)?.trim().to_string(),
-        redirect: redirect(entry)?,
-        client_id: entry.required(CLIENT_ID)?,
-        // Required only for client credentials (the research note): without one this is
-        // a public client.
-        client_secret: entry.text(CLIENT_SECRET).filter(|secret| !secret.is_empty()),
-        credentials: placement(entry)?,
-        scope: entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        pkce: pkce(entry)?,
-        parameters: custom_parameters(entry)?,
-    }))
+    // Read in the order the form shows them: the first key missing is the one reported.
+    let auth_url = entry.required(AUTH_URL)?.trim().to_string();
+    let token_url = entry.required(TOKEN_URL)?.trim().to_string();
+    let redirect = redirect(entry)?;
+    let client_id = entry.required(CLIENT_ID)?;
+    // Required only for client credentials (the research note): without one this is
+    // a public client.
+    let client_secret = entry.text(CLIENT_SECRET).filter(|secret| !secret.is_empty());
+    let credentials = placement(entry)?;
+    let scope = scope(entry);
+    let pkce = pkce(entry)?;
+    let parameters = custom_parameters(entry)?;
+    let token = TokenEndpoint { token_url, client_id, client_secret, credentials, scope, parameters };
+    Ok(Grant::AuthorizationCode(AuthorizationCode { auth_url, redirect, pkce, token }))
 }
 
 /// The `Redirect URL`, which must be one HttpDesk can listen on (ADR-0013):
 /// `http://localhost:port/…` or `http://127.0.0.1:port/…`.
 fn redirect(entry: &Entry) -> Result<Redirect, AuthError> {
     let written = entry.required(REDIRECT_URL)?.trim().to_string();
-    let refused = || AuthError::RedirectNotLoopback { name: entry.name.to_string(), url: written.clone() };
+    let refused = || AuthProblem::RedirectNotLoopback { url: written.clone() }.of(entry.name);
     let url = url::Url::parse(&written).map_err(|_| refused())?;
     let host = url.host_str().filter(|host| matches!(*host, "localhost" | "127.0.0.1")).ok_or_else(refused)?;
     // The port has to be written: the listener binds exactly the one registered with
@@ -492,16 +496,7 @@ pub struct Configuration {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Grant {
     /// The client credentials grant (RFC 6749 §4.4): the client's own ID and secret.
-    ClientCredentials {
-        token_url: String,
-        /// Empty when `credentials` leaves the client's ID and secret out and none is written.
-        client_id: String,
-        client_secret: String,
-        credentials: Placement,
-        scope: Option<String>,
-        /// The `Custom Request Parameters`, in file order.
-        parameters: Vec<CustomParameter>,
-    },
+    ClientCredentials(TokenEndpoint),
     /// The authorization code grant (RFC 6749 §4.1): the user signs in (ADR-0013).
     AuthorizationCode(AuthorizationCode),
     /// `"Type": "Mock"`: no grant at all. The configuration's own `Token` and `ID
@@ -509,25 +504,35 @@ pub enum Grant {
     Mock { token: String, id_token: Option<String> },
 }
 
-/// The resolved values of an authorization-code configuration.
+/// What the token request of either grant is made from: where the token is asked for,
+/// which client asks and how it says so, and what else goes with the request.
 #[derive(Clone, PartialEq, Eq)]
-pub struct AuthorizationCode {
-    /// Where the browser is sent for the user to sign in.
-    pub auth_url: String,
-    /// Where the code the redirect brings is exchanged for the token.
+pub struct TokenEndpoint {
+    /// Where the token is asked for (and, for authorization code, the code exchanged).
     pub token_url: String,
-    pub redirect: Redirect,
     pub client_id: String,
-    /// `None`: a public client, which authenticates with its ID alone (and PKCE).
+    /// `None`: none is written. For authorization code that is a public client, which
+    /// authenticates with its ID alone (and PKCE); client credentials has none only
+    /// when `credentials` leaves the client's ID and secret out.
     pub client_secret: Option<String>,
     /// Where a client with a secret puts its ID and secret in the token request. A
     /// public client's ID goes in the body whatever this says.
     pub credentials: Placement,
     pub scope: Option<String>,
-    /// `None`: PKCE is turned off (`"PKCE": false`).
-    pub pkce: Option<Pkce>,
     /// The `Custom Request Parameters`, in file order.
     pub parameters: Vec<CustomParameter>,
+}
+
+/// The resolved values of an authorization-code configuration.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AuthorizationCode {
+    /// Where the browser is sent for the user to sign in.
+    pub auth_url: String,
+    pub redirect: Redirect,
+    /// `None`: PKCE is turned off (`"PKCE": false`).
+    pub pkce: Option<Pkce>,
+    /// Where the code the redirect brings is exchanged for the token, and by which client.
+    pub token: TokenEndpoint,
 }
 
 /// Where a token request carries the client's ID and secret: `Client Credentials`.
@@ -684,11 +689,11 @@ mod tests {
             "localhost:8765",
         ];
         for url in refused {
-            let expected = AuthError::RedirectNotLoopback { name: "api".to_string(), url: url.to_string() };
+            let expected = AuthProblem::RedirectNotLoopback { url: url.to_string() }.of("api");
             assert_eq!(with_redirect(url).err(), Some(expected), "{url}");
         }
         // No `Redirect URL` at all is a missing key, as the form's "is required".
-        let missing = AuthError::MissingKey { name: "api".to_string(), key: REDIRECT_URL.to_string() };
+        let missing = AuthProblem::MissingKey { key: REDIRECT_URL.to_string() }.of("api");
         assert_eq!(with_redirect("").err(), Some(missing));
     }
 }

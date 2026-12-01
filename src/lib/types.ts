@@ -285,6 +285,10 @@ export interface TokenStatus {
   held: boolean;
   /** When the held token expires (RFC 3339, UTC); null with none held, or one that lasts for the Session. */
   expiresAt: string | null;
+  /** Whether the token has expired while its refresh token is still held: the next acquisition needs no sign-in. Never with `held`. */
+  refreshable: boolean;
+  /** Whether a send acquires the token when no valid one is held (the configuration's `Acquire Automatically`); when not, only the Acquire actions do. */
+  acquiredBySend: boolean;
 }
 
 /**

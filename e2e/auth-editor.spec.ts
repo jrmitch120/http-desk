@@ -9,7 +9,9 @@
 // The mocked workspace's `local` environment has Auth configuration `api`; `staging`
 // has none. The mock makes its tokens up (they last an hour), lists the token requests
 // its identity provider got in `__mock.tokenRequests`, and refuses them all with
-// `?sendError=auth`. `?signIn=<ms|never>` adds `user`, which takes a sign-in (#273).
+// `?sendError=auth`. `?signIn=<ms|never>` adds `user`, which takes a sign-in (#273);
+// `?tokenRequest=<ms>` makes an Acquire action take that long before any sign-in;
+// `?acquireAutomatically=false` gives `api` `"Acquire Automatically": false`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, fileText, mockState, openApp, openRequest, sentRequests, writeFileText } from "./helpers";
 
@@ -252,4 +254,95 @@ test("leaving the Auth editor while an Acquire action waits on a sign-in cancels
   await expect(status(page)).toHaveText(/^No Acquired token/);
   await expect(force(page)).toBeEnabled();
   expect(await tokenRequests(page)).toEqual([]);
+});
+
+test("leaving the Auth editor while an Acquire action asks the identity provider, with no sign-in to wait on, lets it finish", async ({ page }) => {
+  // Nothing waits on the user, so there is nothing whose Cancel went away with the editor.
+  await authorizationUsingApi(page, "?tokenRequest=600");
+
+  await acquire(page).click();
+  await expect(status(page)).toHaveText("Acquiring a token…");
+  await page.locator(".subtab", { hasText: "Headers" }).click();
+  await expect(token(page)).toHaveCount(0);
+
+  await expect.poll(() => tokenRequests(page)).toEqual([{ name: "api", environment: "local", ok: true }]);
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+  await expect(status(page)).toHaveText(/^Acquired token held\. It expires at /);
+  await expect(acquire(page)).toBeEnabled();
+});
+
+test("an Acquire action that comes to need a sign-in after the Auth editor was left is cancelled then", async ({ page }) => {
+  // What was left to finish (a refresh, say) turns into a wait on the user that nothing shows or can cancel.
+  await authorization(page, "?signIn=600&tokenRequest=400");
+  await pick(page, configuration(page), "user");
+
+  await force(page).click();
+  await expect(status(page)).toHaveText("Acquiring a token…");
+  await page.locator(".subtab", { hasText: "Headers" }).click();
+  await page.waitForTimeout(1400);
+
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+  await expect(force(page)).toBeEnabled();
+  expect(await tokenRequests(page)).toEqual([]);
+});
+
+test("a send whose token request the identity provider refuses shows as the Auth editor's last token request", async ({ page }) => {
+  await authorizationUsingApi(page, "?sendError=auth");
+  await token(page).getByRole("button", { name: "Last token request" }).click();
+  await expect(lastRequest(page)).toHaveText("No token request for this Auth configuration in this Session.");
+
+  await page.keyboard.press("Meta+Enter");
+
+  await expect(page.getByRole("alert").filter({ hasText: "The identity provider refused the token request" })).toBeVisible();
+  // The failed send changed the Session too: the editor reads it again.
+  await expect(lastRequest(page)).toContainText("Status 401");
+  await expect(lastRequest(page).locator("pre").nth(1)).toHaveText('{"error":"invalid_client","error_description":"Unknown client"}');
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+});
+
+test("a token acquired by a send that then fails to reach the API is shown as held", async ({ page }) => {
+  await authorizationUsingApi(page, "?sendError=refused");
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+
+  await page.keyboard.press("Meta+Enter");
+
+  await expect(page.getByRole("alert").filter({ hasText: "Connection refused" })).toBeVisible();
+  expect(await tokenRequests(page)).toEqual([{ name: "api", environment: "local", ok: true }]);
+  await expect(status(page)).toHaveText(/^Acquired token held\. It expires at /);
+});
+
+test("with Acquire Automatically off, the status says a send acquires none, the blocked send offers to acquire, and the next send goes out", async ({ page }) => {
+  await authorizationUsingApi(page, "?acquireAutomatically=false");
+  await expect(status(page)).toHaveText('No Acquired token. A send doesn\'t acquire one ("Acquire Automatically": false): use Acquire or refresh.');
+
+  await page.keyboard.press("Meta+Enter");
+
+  const panel = page.getByRole("alert").filter({ hasText: "No token acquired" });
+  await expect(panel).toContainText('Auth configuration `api` has "Acquire Automatically": false, and there is no valid Acquired token for it.');
+  await expect(panel).toContainText("Nothing was sent.");
+  expect(await tokenRequests(page)).toEqual([]);
+  expect(await mockState(page, "history")).toEqual([]);
+
+  await panel.getByRole("button", { name: "Acquire token" }).click();
+
+  // The token is held, the blocked send's error is gone, and the action itself sent nothing to the API.
+  await expect(status(page)).toHaveText(/^Acquired token held\. It expires at /);
+  await expect(panel).toHaveCount(0);
+  expect(await tokenRequests(page)).toEqual([{ name: "api", environment: "local", ok: true }]);
+  expect(await mockState(page, "history")).toEqual([]);
+
+  await page.keyboard.press("Meta+Enter");
+  await expect.poll(() => mockState(page, "history").then((h) => h.length)).toBe(1);
+  expect(await tokenRequests(page)).toHaveLength(1);
+});
+
+test("an Acquire token the identity provider refuses is explained in the blocked send's place", async ({ page }) => {
+  await authorizationUsingApi(page, "?acquireAutomatically=false&sendError=auth");
+  await page.keyboard.press("Meta+Enter");
+  await page.getByRole("alert").filter({ hasText: "No token acquired" }).getByRole("button", { name: "Acquire token" }).click();
+
+  const refused = page.getByRole("alert").filter({ hasText: "The identity provider refused the token request" });
+  await expect(refused).toContainText("Auth configuration `api` (401)");
+  await expect(page.getByRole("alert").filter({ hasText: "No token acquired" })).toHaveCount(0);
 });
