@@ -28,10 +28,11 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 serde_json_path = "0.7.2"
 serde_yaml_ng = "0.10.0"
+sha2 = "0.10.9"
 sxd-document = "0.3.2"
 sxd-xpath = "0.4.2"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt", "time", "fs", "macros", "sync", "net"] }
+tokio = { version = "1.54.1", features = ["rt", "time", "fs", "macros", "sync", "net", "io-util"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
 tower-layer = "0.3.3"
 tower-service = "0.3.3"

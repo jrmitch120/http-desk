@@ -152,6 +152,66 @@ environment to the request. Each environment, and each folder's file, has its
 own token. This is a JetBrains convention: VS Code REST Client doesn't
 understand `{{$auth.token(…)}}`.
 
+### Signing in (authorization code)
+
+For an API that needs a user, use the authorization code grant:
+
+```json
+{
+  "dev": {
+    "Security": {
+      "Auth": {
+        "user": {
+          "Type": "OAuth2",
+          "Grant Type": "Authorization Code",
+          "Auth URL": "https://idp.example.com/oauth/authorize",
+          "Token URL": "https://idp.example.com/oauth/token",
+          "Redirect URL": "http://localhost:8765/callback",
+          "Client ID": "my-client",
+          "Scope": "openid profile"
+        }
+      }
+    }
+  }
+}
+```
+
+When you send a request that uses `{{$auth.token("user")}}` and no token is
+held, HttpDesk opens the `Auth URL` in your own browser, where your password
+manager, passkeys and existing sign-in are. The send shows *Waiting for sign-in
+at idp.example.com* until you have signed in, and can be cancelled. HttpDesk
+then exchanges the code at the `Token URL` and sends your request. The token is
+kept for the session; when it expires, the next send signs you in again. If you
+don't finish within five minutes the send fails. Other sends that need the same
+configuration meanwhile wait on the same sign-in, so only one tab opens.
+
+**The `Redirect URL` must be `http://localhost:port/…` or
+`http://127.0.0.1:port/…`**, with the port written, and registered with the
+identity provider exactly as written. HttpDesk listens on that port of your
+computer, only while a sign-in is in progress, to receive the redirect. Rider
+shows the sign-in in a browser of its own and accepts any redirect URL, so a
+configuration with another kind of URL works there and is refused here, with
+the reason. If the port is already in use the sign-in fails saying so; no other
+port is tried, because the identity provider accepts only the registered one.
+
+- **PKCE is on unless you turn it off.** With no `PKCE` key, or `"PKCE": true`,
+  the sign-in uses SHA-256 with a generated verifier. Only `"PKCE": false`
+  signs in without it. (In Rider PKCE is off unless the key is set.) The object
+  form `"PKCE": { "Code Challenge Method": "SHA-256", "Code Verifier": "…" }`
+  is honoured: the method is `SHA-256` (also written `S256`) or `plain`, in any
+  case, SHA-256 when left out, and the verifier is generated when left out.
+- **No `Client Secret` means a public client:** the client ID goes in the body
+  of the token request and no `Authorization` header is sent. With a secret,
+  the token request authenticates with HTTP Basic.
+- **`Custom Request Parameters`** such as `audience` or `resource` are sent
+  with both the authorization request and the token request. A value can be a
+  string, an array (sent once per element), or
+  `{ "Value": "…", "Use": "In Auth Request" }` to choose: `Everywhere`,
+  `In Auth Request` or `In Token Request`.
+- **A Run never opens the browser.** A request in a Run that would need a
+  sign-in fails as a blocked send; sign in first by sending one request that
+  uses the configuration, and the Run then uses that token.
+
 ## Dynamic variables
 
 Values HttpDesk makes up when you send, such as `{{$uuid}}` or

@@ -4,7 +4,8 @@
 //!
 //! And links in Terminal output (#257, ADR-0012): the shell opens an `http` or
 //! `https` URL in the browser itself, so the webview's own permission to open
-//! URLs stays the project's GitHub pages (`capabilities/default.json`).
+//! URLs stays the project's GitHub pages (`capabilities/default.json`). The
+//! identity provider's page of an OAuth sign-in (#273, ADR-0013) opens the same way.
 
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -55,8 +56,9 @@ impl Browser {
     }
 
     /// Opens `url` in the default browser, if it is a web address ([`is_web_url`]).
-    /// Anything else is refused: Terminal output is whatever a program printed, and
-    /// the OS would hand a `file:` or app-scheme URL to whichever app claims it.
+    /// Anything else is refused: Terminal output is whatever a program printed (and an
+    /// `Auth URL` whatever a shared file says), and the OS would hand a `file:` or
+    /// app-scheme URL to whichever app claims it.
     pub fn open<R: Runtime>(&self, app: &AppHandle<R>, url: &str) -> Result<(), String> {
         if !is_web_url(url) {
             return Err("Only http and https links can be opened from a Terminal".into());
