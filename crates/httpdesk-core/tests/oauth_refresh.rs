@@ -260,8 +260,9 @@ async fn an_id_token_the_identity_provider_did_not_return_is_reported_and_blocks
 /// What the Auth editor is told of `api`'s token (`auth::actions::token_status`), as
 /// JSON: `TokenStatus` in `src/lib/types.ts`.
 fn status(s: &SignedIn) -> Value {
-    let status =
-        httpdesk_core::auth::actions::token_status(Some(s.ws.root()), s.ws.root(), Some("dev"), "api", &s.session);
+    use httpdesk_core::auth::actions::{token_status, ConfigurationRef};
+    let of = ConfigurationRef { root: Some(s.ws.root()), dir: s.ws.root(), environment: Some("dev"), name: "api" };
+    let status = token_status(of, &s.session);
     serde_json::to_value(status).unwrap()
 }
 

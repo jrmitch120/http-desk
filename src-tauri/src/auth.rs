@@ -9,9 +9,10 @@
 
 use std::path::{Path, PathBuf};
 
-use httpdesk_core::auth::actions;
+use httpdesk_core::auth::actions::{self, ConfigurationRef};
 use httpdesk_core::auth::{Acquire, TokenRequestRecord, TokenStatus};
 use httpdesk_core::exec::ExecError;
+use httpdesk_core::session::Session;
 use tauri::{AppHandle, State};
 
 use crate::{off_main, send_context, signing_in, AppState, CmdResult};
@@ -47,7 +48,10 @@ pub async fn acquire_auth_token<R: tauri::Runtime>(
     let ctx = send_context(&state, environment, true, signing_in(&app, &run_id));
     let dir = folder(ctx.root.as_deref(), file_path.as_deref());
     let how = if force { Acquire::Force } else { Acquire::OrRefresh };
-    let task = tokio::spawn(async move { actions::acquire(&ctx, &dir, &name, how).await });
+    let task = tokio::spawn(async move {
+        let of = ConfigurationRef::in_send(&ctx, &dir, &name);
+        actions::acquire(&ctx, of, how).await
+    });
     state.running.lock().unwrap().insert(run_id.clone(), task.abort_handle());
     let result = task.await;
     state.running.lock().unwrap().remove(&run_id);
@@ -58,9 +62,28 @@ pub async fn acquire_auth_token<R: tauri::Runtime>(
     }
 }
 
+/// What `read` finds in the Session about Auth configuration `name` of the request in
+/// `file_path`, with `environment` selected. Off the main thread, since finding the
+/// configuration reads the environment files.
+async fn read<R: tauri::Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    file_path: Option<PathBuf>,
+    environment: Option<String>,
+    name: String,
+    read: impl FnOnce(ConfigurationRef, &Session) -> T + Send + 'static,
+) -> CmdResult<T> {
+    off_main(app, move |state| {
+        let root = state.root.lock().unwrap().clone();
+        let dir = folder(root.as_deref(), file_path.as_deref());
+        let of =
+            ConfigurationRef { root: root.as_deref(), dir: &dir, environment: environment.as_deref(), name: &name };
+        Ok(read(of, &state.session()))
+    })
+    .await
+}
+
 /// Whether the Session holds an Acquired token the next send of the request in
-/// `file_path` would use for Auth configuration `name`, and when it expires. Off the
-/// main thread, since it reads the environment files.
+/// `file_path` would use for Auth configuration `name`, and when it expires.
 #[tauri::command]
 pub async fn auth_token_status<R: tauri::Runtime>(
     app: AppHandle<R>,
@@ -68,12 +91,7 @@ pub async fn auth_token_status<R: tauri::Runtime>(
     environment: Option<String>,
     name: String,
 ) -> CmdResult<TokenStatus> {
-    off_main(app, move |state| {
-        let root = state.root.lock().unwrap().clone();
-        let dir = folder(root.as_deref(), file_path.as_deref());
-        Ok(actions::token_status(root.as_deref(), &dir, environment.as_deref(), &name, &state.session()))
-    })
-    .await
+    read(app, file_path, environment, name, actions::token_status).await
 }
 
 /// The latest token request the Session keeps for Auth configuration `name` of the
@@ -86,10 +104,5 @@ pub async fn last_token_request<R: tauri::Runtime>(
     environment: Option<String>,
     name: String,
 ) -> CmdResult<Option<TokenRequestRecord>> {
-    off_main(app, move |state| {
-        let root = state.root.lock().unwrap().clone();
-        let dir = folder(root.as_deref(), file_path.as_deref());
-        Ok(actions::last_token_request(root.as_deref(), &dir, environment.as_deref(), &name, &state.session()))
-    })
-    .await
+    read(app, file_path, environment, name, actions::last_token_request).await
 }
