@@ -39,149 +39,198 @@ use crate::session::Session;
 use crate::vars::{AuthReference, AuthToken, AuthTokens};
 
 /// Why a request's `{{$auth.…}}` reference can't be satisfied, or its token couldn't
-/// be acquired. Each blocks the send (`ExecError::Auth`): nothing goes out without the
-/// token. `name` is always the Auth configuration's name, as the request wrote it.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AuthError {
+/// be acquired: the Auth configuration it is about and what is wrong. It blocks the
+/// send (`ExecError::Auth`): nothing goes out without the token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthError {
+    /// The Auth configuration's name, as the request wrote it.
+    pub name: String,
+    pub problem: AuthProblem,
+}
+
+/// What can be wrong with a reference to an Auth configuration, or with acquiring its
+/// token. Each is said of one configuration ([`AuthProblem::of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthProblem {
     /// A reference was used with no environment selected: Auth configurations belong to one.
-    #[error("This request uses Auth configuration `{name}`, and no environment is selected. Choose the environment that defines it.")]
-    NoEnvironment { name: String },
+    NoEnvironment,
     /// The selected environment, as the request's folder gets it, has no such configuration.
-    #[error("There is no Auth configuration `{name}` in environment `{environment}`. Add it under that environment's Security.Auth in http-client.env.json.")]
-    NoConfiguration { name: String, environment: String },
+    NoConfiguration { environment: String },
     /// Its `Type` isn't one HttpDesk acquires a token for.
-    #[error("Auth configuration `{name}` has \"Type\": \"{value}\", which HttpDesk doesn't support. Use \"OAuth2\" or \"Mock\".")]
-    UnsupportedType { name: String, value: String },
+    UnsupportedType { value: String },
     /// Its `Grant Type` isn't one HttpDesk acquires a token for.
-    #[error("Auth configuration `{name}` has \"Grant Type\": \"{value}\", which HttpDesk doesn't support. Use \"Client Credentials\" or \"Authorization Code\".")]
-    UnsupportedGrant { name: String, value: String },
+    UnsupportedGrant { value: String },
     /// A key it can't do without (its `Type`, its `Grant Type`, or one its grant or a
     /// `Mock` needs) is missing or empty.
-    #[error("Auth configuration `{name}` has no \"{key}\", which it needs. Add it to the configuration.")]
-    MissingKey { name: String, key: String },
+    MissingKey { key: String },
     /// Its values use variables the environment doesn't define (a client secret that
     /// isn't in the private environment file, typically). Nothing is sent to the
     /// identity provider with a `{{name}}` left in it.
-    #[error("Auth configuration `{name}` uses undefined variables: {}. Define them in environment `{environment}` (a client secret belongs in http-client.private.env.json).", variables.join(", "))]
-    UndefinedVariables { name: String, environment: String, variables: Vec<String> },
+    UndefinedVariables { environment: String, variables: Vec<String> },
     /// The request was resolved without an Acquired token for the reference: nothing
     /// acquired one before it.
-    #[error("There is no Acquired token for Auth configuration `{name}`. Send the request to acquire one.")]
-    NotAcquired { name: String },
+    NotAcquired,
     /// Its `Acquire Automatically` is `false` and no valid Acquired token is held: a
     /// send doesn't acquire one for it. The explicit Acquire actions do.
-    #[error("Auth configuration `{name}` has \"Acquire Automatically\": false, and there is no valid Acquired token for it. Acquire one, then send again.")]
-    AutomaticAcquisitionOff { name: String },
+    AutomaticAcquisitionOff,
     /// The identity provider refused the token request. `body` is what it answered.
-    #[error("The identity provider refused the token request for Auth configuration `{name}` ({status}):\n{body}")]
-    Provider { name: String, status: u16, body: String },
+    Provider { status: u16, body: String },
     /// The token request got no answer: the network, TLS or the `Token URL` failed.
-    #[error("The token request for Auth configuration `{name}` to {url} failed: {message}")]
-    TokenRequest { name: String, url: String, message: String },
+    TokenRequest { url: String, message: String },
     /// The identity provider answered with success but no usable token.
-    #[error(
-        "The identity provider's answer to the token request for Auth configuration `{name}` has no token: {reason}"
-    )]
-    InvalidResponse { name: String, reason: String },
+    InvalidResponse { reason: String },
     /// A key holds a value that isn't one of those it can have. `key` is the path to
     /// it inside the configuration, and `allowed` lists the values, as a phrase.
-    #[error("Auth configuration `{name}` has \"{key}\": \"{value}\", which HttpDesk doesn't support. Use {allowed}.")]
-    UnsupportedValue { name: String, key: String, value: String, allowed: String },
+    UnsupportedValue { key: String, value: String, allowed: String },
     /// Its `Redirect URL` isn't one HttpDesk can listen on (ADR-0013).
-    #[error("Auth configuration `{name}` has \"Redirect URL\": \"{url}\", which HttpDesk can't receive the sign-in on. Rider shows the sign-in in a browser of its own and intercepts the redirect, so any URL works there. HttpDesk signs you in in your own browser and listens for the redirect on this computer, so the URL must be http://localhost:port/… or http://127.0.0.1:port/…. Register one with the identity provider and use it here.")]
-    RedirectNotLoopback { name: String, url: String },
+    RedirectNotLoopback { url: String },
     /// The token needs the user to sign in, and this send may not open a browser: it
     /// is part of a Run, which never waits for the user.
-    #[error("Auth configuration `{name}` needs you to sign in, which a Run doesn't wait for. Sign in first by sending a request that uses it, then start the Run again.")]
-    SignInNeeded { name: String },
+    SignInNeeded,
     /// The port of its `Redirect URL` couldn't be listened on (`in_use`: because
     /// something else is). No other port is tried: the identity provider accepts only
     /// the registered one.
-    #[error("The sign-in for Auth configuration `{name}` couldn't listen on port {port} of this computer, the one in its \"Redirect URL\": {message}. Close what is using the port, or register another Redirect URL with the identity provider.")]
-    PortUnavailable { name: String, port: u16, in_use: bool, message: String },
+    PortUnavailable { port: u16, in_use: bool, message: String },
     /// The browser couldn't be opened on the identity provider's page.
-    #[error("The browser couldn't be opened to sign in for Auth configuration `{name}`: {message}")]
-    BrowserNotOpened { name: String, message: String },
+    BrowserNotOpened { message: String },
     /// Nobody finished signing in before the sign-in gave up waiting.
-    #[error("The sign-in for Auth configuration `{name}` at {host} wasn't finished within {}, so HttpDesk stopped waiting. Send the request again to sign in.", sign_in::duration_text(*waited))]
-    SignInTimedOut { name: String, host: String, waited: std::time::Duration },
+    SignInTimedOut { host: String, waited: std::time::Duration },
     /// The identity provider redirected back with an error instead of a code
     /// (RFC 6749 §4.1.2.1). `error` is its code and `description` what it said, if anything.
-    #[error("The identity provider refused the sign-in for Auth configuration `{name}`: {error}{}", description.as_deref().map(|d| format!("\n{d}")).unwrap_or_default())]
-    SignInRefused { name: String, error: String, description: Option<String> },
+    SignInRefused { error: String, description: Option<String> },
     /// Its `key` (a path of keys, for a nested one) uses `variable`, a dynamic variable
     /// that reads a value from this computer, directly or through a variable of the
     /// environment. Nothing of the kind is resolved inside an Auth configuration, so
     /// that an environment file can't have such a value sent to its `Token URL`.
-    #[error("Auth configuration `{name}` uses {variable} in \"{key}\". HttpDesk doesn't resolve a variable that reads from this computer ($processEnv, $env., $dotenv) inside an Auth configuration: an environment file could otherwise send a value of yours to the identity provider it names. Put the value in the environment instead (a Secret belongs in http-client.private.env.json).")]
-    ReadsOutside { name: String, key: String, variable: String },
+    ReadsOutside { key: String, variable: String },
     /// The request reads its ID token (`$auth.idToken`, or `$auth.token` with `"Use ID
     /// Token": true`) and there is none: a `Mock` without an `ID Token`, or a token
     /// that came without one.
-    #[error(
-        "There is no ID token for Auth configuration `{name}`. An identity provider gives one with the token when the configuration's \"Scope\" includes openid; a \"Mock\" configuration gives one in its \"ID Token\"."
-    )]
-    NoIdToken { name: String },
+    NoIdToken,
     /// The Session was cleared while the token was being acquired (during a sign-in,
     /// typically): what the identity provider gave is not kept, and the send is not
     /// made with a token the Session doesn't hold.
-    #[error("The Session was cleared while a token for Auth configuration `{name}` was being acquired, so the token wasn't kept. Send the request again to acquire one.")]
-    SessionCleared { name: String },
+    SessionCleared,
 }
+
+impl AuthProblem {
+    /// This problem, of Auth configuration `name`.
+    pub fn of(self, name: &str) -> AuthError {
+        AuthError { name: name.to_string(), problem: self }
+    }
+
+    /// The user-facing message, for configuration `name`: full sentences that say what to do.
+    fn message(&self, name: &str) -> String {
+        match self {
+            AuthProblem::NoEnvironment => format!(
+                "This request uses Auth configuration `{name}`, and no environment is selected. Choose the environment that defines it."
+            ),
+            AuthProblem::NoConfiguration { environment } => format!(
+                "There is no Auth configuration `{name}` in environment `{environment}`. Add it under that environment's Security.Auth in http-client.env.json."
+            ),
+            AuthProblem::UnsupportedType { value } => format!(
+                "Auth configuration `{name}` has \"Type\": \"{value}\", which HttpDesk doesn't support. Use \"OAuth2\" or \"Mock\"."
+            ),
+            AuthProblem::UnsupportedGrant { value } => format!(
+                "Auth configuration `{name}` has \"Grant Type\": \"{value}\", which HttpDesk doesn't support. Use \"Client Credentials\" or \"Authorization Code\"."
+            ),
+            AuthProblem::MissingKey { key } => format!(
+                "Auth configuration `{name}` has no \"{key}\", which it needs. Add it to the configuration."
+            ),
+            AuthProblem::UndefinedVariables { environment, variables } => format!(
+                "Auth configuration `{name}` uses undefined variables: {}. Define them in environment `{environment}` (a client secret belongs in http-client.private.env.json).",
+                variables.join(", ")
+            ),
+            AuthProblem::NotAcquired => format!(
+                "There is no Acquired token for Auth configuration `{name}`. Send the request to acquire one."
+            ),
+            AuthProblem::AutomaticAcquisitionOff => format!(
+                "Auth configuration `{name}` has \"Acquire Automatically\": false, and there is no valid Acquired token for it. Acquire one, then send again."
+            ),
+            AuthProblem::Provider { status, body } => format!(
+                "The identity provider refused the token request for Auth configuration `{name}` ({status}):\n{body}"
+            ),
+            AuthProblem::TokenRequest { url, message } => format!(
+                "The token request for Auth configuration `{name}` to {url} failed: {message}"
+            ),
+            AuthProblem::InvalidResponse { reason } => format!(
+                "The identity provider's answer to the token request for Auth configuration `{name}` has no token: {reason}"
+            ),
+            AuthProblem::UnsupportedValue { key, value, allowed } => format!(
+                "Auth configuration `{name}` has \"{key}\": \"{value}\", which HttpDesk doesn't support. Use {allowed}."
+            ),
+            AuthProblem::RedirectNotLoopback { url } => format!(
+                "Auth configuration `{name}` has \"Redirect URL\": \"{url}\", which HttpDesk can't receive the sign-in on. Rider shows the sign-in in a browser of its own and intercepts the redirect, so any URL works there. HttpDesk signs you in in your own browser and listens for the redirect on this computer, so the URL must be http://localhost:port/… or http://127.0.0.1:port/…. Register one with the identity provider and use it here."
+            ),
+            AuthProblem::SignInNeeded => format!(
+                "Auth configuration `{name}` needs you to sign in, which a Run doesn't wait for. Sign in first by sending a request that uses it, then start the Run again."
+            ),
+            AuthProblem::PortUnavailable { port, message, .. } => format!(
+                "The sign-in for Auth configuration `{name}` couldn't listen on port {port} of this computer, the one in its \"Redirect URL\": {message}. Close what is using the port, or register another Redirect URL with the identity provider."
+            ),
+            AuthProblem::BrowserNotOpened { message } => format!(
+                "The browser couldn't be opened to sign in for Auth configuration `{name}`: {message}"
+            ),
+            AuthProblem::SignInTimedOut { host, waited } => format!(
+                "The sign-in for Auth configuration `{name}` at {host} wasn't finished within {}, so HttpDesk stopped waiting. Send the request again to sign in.",
+                sign_in::duration_text(*waited)
+            ),
+            AuthProblem::SignInRefused { error, description } => format!(
+                "The identity provider refused the sign-in for Auth configuration `{name}`: {error}{}",
+                description.as_deref().map(|d| format!("\n{d}")).unwrap_or_default()
+            ),
+            AuthProblem::ReadsOutside { key, variable } => format!(
+                "Auth configuration `{name}` uses {variable} in \"{key}\". HttpDesk doesn't resolve a variable that reads from this computer ($processEnv, $env., $dotenv) inside an Auth configuration: an environment file could otherwise send a value of yours to the identity provider it names. Put the value in the environment instead (a Secret belongs in http-client.private.env.json)."
+            ),
+            AuthProblem::NoIdToken => format!(
+                "There is no ID token for Auth configuration `{name}`. An identity provider gives one with the token when the configuration's \"Scope\" includes openid; a \"Mock\" configuration gives one in its \"ID Token\"."
+            ),
+            AuthProblem::SessionCleared => format!(
+                "The Session was cleared while a token for Auth configuration `{name}` was being acquired, so the token wasn't kept. Send the request again to acquire one."
+            ),
+        }
+    }
+}
+
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.problem.message(&self.name))
+    }
+}
+
+impl std::error::Error for AuthError {}
 
 impl AuthError {
     /// The Auth configuration it is about, as the request wrote its name.
     pub fn name(&self) -> &str {
-        match self {
-            AuthError::NoEnvironment { name }
-            | AuthError::NoConfiguration { name, .. }
-            | AuthError::UnsupportedType { name, .. }
-            | AuthError::UnsupportedGrant { name, .. }
-            | AuthError::MissingKey { name, .. }
-            | AuthError::UndefinedVariables { name, .. }
-            | AuthError::NotAcquired { name }
-            | AuthError::AutomaticAcquisitionOff { name }
-            | AuthError::Provider { name, .. }
-            | AuthError::TokenRequest { name, .. }
-            | AuthError::InvalidResponse { name, .. }
-            | AuthError::UnsupportedValue { name, .. }
-            | AuthError::RedirectNotLoopback { name, .. }
-            | AuthError::SignInNeeded { name }
-            | AuthError::PortUnavailable { name, .. }
-            | AuthError::BrowserNotOpened { name, .. }
-            | AuthError::SignInTimedOut { name, .. }
-            | AuthError::SignInRefused { name, .. }
-            | AuthError::ReadsOutside { name, .. }
-            | AuthError::NoIdToken { name }
-            | AuthError::SessionCleared { name } => name,
-        }
+        &self.name
     }
 
     /// Which problem it is, as the UI knows it: `AuthErrorDetails["reason"]` in
     /// `src/lib/authErrors.ts`, which picks the heading, hint and fix-it button by it.
     pub fn reason(&self) -> &'static str {
-        match self {
-            AuthError::NoEnvironment { .. } => "noEnvironment",
-            AuthError::NoConfiguration { .. } => "noConfiguration",
-            AuthError::UnsupportedType { .. } => "unsupportedType",
-            AuthError::UnsupportedGrant { .. } => "unsupportedGrant",
-            AuthError::MissingKey { .. } => "missingKey",
-            AuthError::UndefinedVariables { .. } => "undefinedVariables",
-            AuthError::NotAcquired { .. } => "notAcquired",
-            AuthError::AutomaticAcquisitionOff { .. } => "automaticAcquisitionOff",
-            AuthError::Provider { .. } => "provider",
-            AuthError::TokenRequest { .. } => "tokenRequest",
-            AuthError::InvalidResponse { .. } => "invalidResponse",
-            AuthError::UnsupportedValue { .. } => "unsupportedValue",
-            AuthError::RedirectNotLoopback { .. } => "redirectNotLoopback",
-            AuthError::SignInNeeded { .. } => "signInNeeded",
-            AuthError::PortUnavailable { .. } => "portUnavailable",
-            AuthError::BrowserNotOpened { .. } => "browserNotOpened",
-            AuthError::SignInTimedOut { .. } => "signInTimedOut",
-            AuthError::SignInRefused { .. } => "signInRefused",
-            AuthError::ReadsOutside { .. } => "readsOutside",
-            AuthError::NoIdToken { .. } => "noIdToken",
-            AuthError::SessionCleared { .. } => "sessionCleared",
+        match &self.problem {
+            AuthProblem::NoEnvironment => "noEnvironment",
+            AuthProblem::NoConfiguration { .. } => "noConfiguration",
+            AuthProblem::UnsupportedType { .. } => "unsupportedType",
+            AuthProblem::UnsupportedGrant { .. } => "unsupportedGrant",
+            AuthProblem::MissingKey { .. } => "missingKey",
+            AuthProblem::UndefinedVariables { .. } => "undefinedVariables",
+            AuthProblem::NotAcquired => "notAcquired",
+            AuthProblem::AutomaticAcquisitionOff => "automaticAcquisitionOff",
+            AuthProblem::Provider { .. } => "provider",
+            AuthProblem::TokenRequest { .. } => "tokenRequest",
+            AuthProblem::InvalidResponse { .. } => "invalidResponse",
+            AuthProblem::UnsupportedValue { .. } => "unsupportedValue",
+            AuthProblem::RedirectNotLoopback { .. } => "redirectNotLoopback",
+            AuthProblem::SignInNeeded => "signInNeeded",
+            AuthProblem::PortUnavailable { .. } => "portUnavailable",
+            AuthProblem::BrowserNotOpened { .. } => "browserNotOpened",
+            AuthProblem::SignInTimedOut { .. } => "signInTimedOut",
+            AuthProblem::SignInRefused { .. } => "signInRefused",
+            AuthProblem::ReadsOutside { .. } => "readsOutside",
+            AuthProblem::NoIdToken => "noIdToken",
+            AuthProblem::SessionCleared => "sessionCleared",
         }
     }
 
@@ -190,33 +239,33 @@ impl AuthError {
     pub fn details(&self) -> serde_json::Value {
         use serde_json::json;
         let mut details = json!({ "name": self.name(), "reason": self.reason() });
-        let more = match self {
-            AuthError::NoConfiguration { environment, .. } => json!({ "environment": environment }),
-            AuthError::UnsupportedType { value, .. } | AuthError::UnsupportedGrant { value, .. } => {
+        let more = match &self.problem {
+            AuthProblem::NoConfiguration { environment, .. } => json!({ "environment": environment }),
+            AuthProblem::UnsupportedType { value, .. } | AuthProblem::UnsupportedGrant { value, .. } => {
                 json!({ "value": value })
             }
-            AuthError::MissingKey { key, .. } => json!({ "key": key }),
-            AuthError::UndefinedVariables { environment, variables, .. } => {
+            AuthProblem::MissingKey { key, .. } => json!({ "key": key }),
+            AuthProblem::UndefinedVariables { environment, variables, .. } => {
                 json!({ "environment": environment, "variables": variables })
             }
-            AuthError::Provider { status, body, .. } => json!({ "status": status, "body": body }),
-            AuthError::TokenRequest { url, .. } => json!({ "url": url }),
-            AuthError::NoEnvironment { .. } | AuthError::NotAcquired { .. } | AuthError::InvalidResponse { .. } => {
+            AuthProblem::Provider { status, body, .. } => json!({ "status": status, "body": body }),
+            AuthProblem::TokenRequest { url, .. } => json!({ "url": url }),
+            AuthProblem::NoEnvironment | AuthProblem::NotAcquired | AuthProblem::InvalidResponse { .. } => {
                 json!({})
             }
-            AuthError::UnsupportedValue { key, value, .. } => json!({ "key": key, "value": value }),
-            AuthError::RedirectNotLoopback { url, .. } => json!({ "url": url }),
-            AuthError::PortUnavailable { port, in_use, .. } => json!({ "port": port, "inUse": in_use }),
-            AuthError::SignInTimedOut { host, .. } => json!({ "host": host }),
-            AuthError::SignInRefused { error, description, .. } => {
+            AuthProblem::UnsupportedValue { key, value, .. } => json!({ "key": key, "value": value }),
+            AuthProblem::RedirectNotLoopback { url, .. } => json!({ "url": url }),
+            AuthProblem::PortUnavailable { port, in_use, .. } => json!({ "port": port, "inUse": in_use }),
+            AuthProblem::SignInTimedOut { host, .. } => json!({ "host": host }),
+            AuthProblem::SignInRefused { error, description, .. } => {
                 json!({ "error": error, "description": description })
             }
-            AuthError::SignInNeeded { .. }
-            | AuthError::BrowserNotOpened { .. }
-            | AuthError::AutomaticAcquisitionOff { .. }
-            | AuthError::NoIdToken { .. }
-            | AuthError::SessionCleared { .. } => json!({}),
-            AuthError::ReadsOutside { key, variable, .. } => json!({ "key": key, "variable": variable }),
+            AuthProblem::SignInNeeded
+            | AuthProblem::BrowserNotOpened { .. }
+            | AuthProblem::AutomaticAcquisitionOff
+            | AuthProblem::NoIdToken
+            | AuthProblem::SessionCleared => json!({}),
+            AuthProblem::ReadsOutside { key, variable, .. } => json!({ "key": key, "variable": variable }),
         };
         if let (Some(details), serde_json::Value::Object(more)) = (details.as_object_mut(), more) {
             details.extend(more);
@@ -261,7 +310,7 @@ pub fn held_tokens(
 /// reads that.
 fn read(configuration: &Configuration, acquired: Option<Acquired>) -> (AuthToken, AuthToken) {
     let Some(Acquired { access_token, id_token }) = acquired else { return (AuthToken::NotHeld, AuthToken::NotHeld) };
-    let no_id_token = || AuthToken::Problem(AuthError::NoIdToken { name: configuration.key.name.clone() });
+    let no_id_token = || AuthToken::Problem(AuthProblem::NoIdToken.of(&configuration.key.name));
     let id_token = id_token.map(AuthToken::Held).unwrap_or_else(no_id_token);
     let token = if configuration.use_id_token { id_token.clone() } else { AuthToken::Held(access_token) };
     (token, id_token)
@@ -312,7 +361,7 @@ pub async fn tokens_for_send(
             if !configuration.acquire_automatically {
                 // What `held_tokens` found is all this send may use.
                 if ctx.session.acquired_tokens().valid(&configuration).is_none() {
-                    return Err(AuthError::AutomaticAcquisitionOff { name: reference.name.clone() }.into());
+                    return Err(AuthProblem::AutomaticAcquisitionOff.of(&reference.name).into());
                 }
                 continue;
             }

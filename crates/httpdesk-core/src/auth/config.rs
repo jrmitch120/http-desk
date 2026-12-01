@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use super::AuthError;
+use super::{AuthError, AuthProblem};
 use crate::env;
 use crate::vars::Resolver;
 
@@ -183,7 +183,7 @@ impl AuthConfigurations {
     /// environment's, Secrets included) and checked; `Err` says what is wrong with it.
     pub fn resolve(&self, name: &str, variables: &HashMap<String, String>) -> Result<Configuration, AuthError> {
         let Some(entry) = self.raw.get(name).and_then(Value::as_object) else {
-            return Err(AuthError::NoConfiguration { name: name.to_string(), environment: self.environment.clone() });
+            return Err(AuthProblem::NoConfiguration { environment: self.environment.clone() }.of(name));
         };
         let resolver = Resolver::new(variables.clone()).without_reading();
         let (resolved, refused_in) = (RefCell::new(Vec::new()), RefCell::new(None));
@@ -191,17 +191,14 @@ impl AuthConfigurations {
         let grant = entry.grant();
         // First, whatever else is wrong: nothing of this computer's goes into a configuration.
         if let Some((key, variable)) = entry.refused_in.take() {
-            return Err(AuthError::ReadsOutside { name: name.to_string(), key, variable });
+            return Err(AuthProblem::ReadsOutside { key, variable }.of(name));
         }
         let grant = grant?;
         let acquire_automatically = acquire_automatically(&entry)?;
         let undefined = entry.variables.undefined();
         if !undefined.is_empty() {
-            return Err(AuthError::UndefinedVariables {
-                name: name.to_string(),
-                environment: self.environment.clone(),
-                variables: undefined,
-            });
+            let environment = self.environment.clone();
+            return Err(AuthProblem::UndefinedVariables { environment, variables: undefined }.of(name));
         }
         // A Secret whose value went into one of the configuration's values. (One that
         // merely equals part of a value is masked too: too much, never too little.)
@@ -271,7 +268,7 @@ impl Entry<'_> {
             return mock(self);
         }
         if !kind.eq_ignore_ascii_case(TYPE_OAUTH2) {
-            return Err(AuthError::UnsupportedType { name: self.name.to_string(), value: kind });
+            return Err(AuthProblem::UnsupportedType { value: kind }.of(self.name));
         }
         let grant = self.required(GRANT_TYPE)?;
         if grant.eq_ignore_ascii_case(GRANT_CLIENT_CREDENTIALS) {
@@ -279,7 +276,7 @@ impl Entry<'_> {
         } else if grant.eq_ignore_ascii_case(GRANT_AUTHORIZATION_CODE) {
             authorization_code(self)
         } else {
-            Err(AuthError::UnsupportedGrant { name: self.name.to_string(), value: grant })
+            Err(AuthProblem::UnsupportedGrant { value: grant }.of(self.name))
         }
     }
 
@@ -305,13 +302,13 @@ impl Entry<'_> {
     fn required(&self, key: &str) -> Result<String, AuthError> {
         self.text(key)
             .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| AuthError::MissingKey { name: self.name.to_string(), key: key.to_string() })
+            .ok_or_else(|| AuthProblem::MissingKey { key: key.to_string() }.of(self.name))
     }
 
     /// `key` (a path of keys, for a nested one) holds `value`, which isn't one of the
     /// values it can have: `allowed` lists those, as a phrase.
     fn unsupported_value(&self, key: &str, value: String, allowed: String) -> AuthError {
-        AuthError::UnsupportedValue { name: self.name.to_string(), key: key.to_string(), value, allowed }
+        AuthProblem::UnsupportedValue { key: key.to_string(), value, allowed }.of(self.name)
     }
 }
 
@@ -382,7 +379,7 @@ fn authorization_code(entry: &Entry) -> Result<Grant, AuthError> {
 /// `http://localhost:port/…` or `http://127.0.0.1:port/…`.
 fn redirect(entry: &Entry) -> Result<Redirect, AuthError> {
     let written = entry.required(REDIRECT_URL)?.trim().to_string();
-    let refused = || AuthError::RedirectNotLoopback { name: entry.name.to_string(), url: written.clone() };
+    let refused = || AuthProblem::RedirectNotLoopback { url: written.clone() }.of(entry.name);
     let url = url::Url::parse(&written).map_err(|_| refused())?;
     let host = url.host_str().filter(|host| matches!(*host, "localhost" | "127.0.0.1")).ok_or_else(refused)?;
     // The port has to be written: the listener binds exactly the one registered with
@@ -692,11 +689,11 @@ mod tests {
             "localhost:8765",
         ];
         for url in refused {
-            let expected = AuthError::RedirectNotLoopback { name: "api".to_string(), url: url.to_string() };
+            let expected = AuthProblem::RedirectNotLoopback { url: url.to_string() }.of("api");
             assert_eq!(with_redirect(url).err(), Some(expected), "{url}");
         }
         // No `Redirect URL` at all is a missing key, as the form's "is required".
-        let missing = AuthError::MissingKey { name: "api".to_string(), key: REDIRECT_URL.to_string() };
+        let missing = AuthProblem::MissingKey { key: REDIRECT_URL.to_string() }.of("api");
         assert_eq!(with_redirect("").err(), Some(missing));
     }
 }

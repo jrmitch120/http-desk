@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::{configurations, Acquire, Acquirer, AuthError, TokenRequestRecord, TokenStatus};
+use super::{configurations, Acquire, Acquirer, AuthProblem, TokenRequestRecord, TokenStatus};
 use crate::env;
 use crate::exec::ExecError;
 use crate::send::SendContext;
@@ -54,7 +54,7 @@ impl<'a> ConfigurationRef<'a> {
 /// be used, or a failed acquisition, is the error a send would give.
 pub async fn acquire(ctx: &SendContext, of: ConfigurationRef<'_>, how: Acquire) -> Result<TokenStatus, ExecError> {
     let Some((root, environment)) = of.scope() else {
-        return Err(AuthError::NoEnvironment { name: of.name.to_string() }.into());
+        return Err(AuthProblem::NoEnvironment.of(of.name).into());
     };
     let variables = variables(root, of.dir, environment).map_err(|e| ExecError::Other(e.to_string()))?;
     let configuration = configurations(root, of.dir, environment).resolve(of.name, &variables)?;

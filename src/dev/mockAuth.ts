@@ -118,7 +118,7 @@ export function acquireForSend(sent: Request, fileVariables: Variable[], set: En
 }
 
 /**
- * Like the core's send (`AuthError::NoEnvironment`, `NoConfiguration`,
+ * Like the core's send (`AuthProblem::NoEnvironment`, `NoConfiguration`,
  * `AutomaticAcquisitionOff`): the send error for the first Auth configuration `sent`
  * refers to that `environment` of `set` (the request's folder's) doesn't have, or has
  * with `"Acquire Automatically": false` and no valid token, or for the first it refers

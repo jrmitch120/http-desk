@@ -788,7 +788,7 @@ fn the_cores_reader_accepts_each_generated_auth_configuration_once_the_client_is
         let mut variables = env::variables(&env::load(ws.root()).unwrap(), Some(environment));
         // As generated, the client is still to fill in: that is what the reader reports.
         let unfilled = configurations.resolve("machine", &variables).unwrap_err();
-        assert!(matches!(unfilled, auth::AuthError::MissingKey { .. }), "{unfilled}");
+        assert!(matches!(unfilled.problem, auth::AuthProblem::MissingKey { .. }), "{unfilled}");
         variables.insert("clientId".into(), "my-client".into());
 
         // Without a client secret, the authorization-code client is a public one.

@@ -39,7 +39,7 @@ use tokio::net::{TcpListener, TcpStream};
 use super::acquire::{Acquire, Acquirer, OpenUrl, SignInObserver};
 use super::config::{AuthorizationCode, ChallengeMethod, Configuration, ConfigurationKey, Redirect};
 use super::tokens::Acquired;
-use super::AuthError;
+use super::{AuthError, AuthProblem};
 
 /// How long a sign-in waits for the user before it gives up, unless the host says otherwise.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -136,7 +136,7 @@ pub(super) async fn acquire(
         }
     }
     let Some(open_url) = host.open_url.clone() else {
-        return Err(AuthError::SignInNeeded { name: name.clone() });
+        return Err(AuthProblem::SignInNeeded.of(name));
     };
     let sign_in = join_or_start(&tokens.in_progress().sign_ins, configuration, || {
         let (ctx, ssl, configuration, grant, since) = owned();
@@ -148,7 +148,7 @@ pub(super) async fn acquire(
             // The user finished signing in to a Session they have since cleared:
             // nothing more is asked of the identity provider for it.
             if ctx.session.acquired_tokens().cleared_since(since) {
-                return Err(AuthError::SessionCleared { name: name.clone() });
+                return Err(AuthProblem::SessionCleared.of(name));
             }
             acquirer.exchange_code(&configuration, &grant, &code, verifier.as_deref(), since).await
         }
@@ -206,13 +206,13 @@ async fn sign_in(
     let state = random_text();
     let verifier = grant.pkce.as_ref().map(|pkce| pkce.verifier.clone().unwrap_or_else(random_text));
     let url = authorization_url(grant, &state, verifier.as_deref())
-        .map_err(|message| AuthError::BrowserNotOpened { name: name.to_string(), message })?;
-    open_url(&url).map_err(|message| AuthError::BrowserNotOpened { name: name.to_string(), message })?;
+        .map_err(|message| AuthProblem::BrowserNotOpened { message }.of(name))?;
+    open_url(&url).map_err(|message| AuthProblem::BrowserNotOpened { message }.of(name))?;
     let code = match tokio::time::timeout(timeout, listener.callback(name, &state)).await {
         Ok(callback) => callback?,
         Err(_) => {
             let host = provider_host(&grant.auth_url);
-            return Err(AuthError::SignInTimedOut { name: name.to_string(), host, waited: timeout });
+            return Err(AuthProblem::SignInTimedOut { host, waited: timeout }.of(name));
         }
     };
     Ok((code, verifier))
@@ -276,15 +276,10 @@ impl Listener {
     /// Listens on the loopback address at `redirect`'s port, and no other.
     async fn bind(name: &str, redirect: &Redirect) -> Result<Listener, AuthError> {
         let port = redirect.port;
-        let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| AuthError::PortUnavailable {
-            name: name.to_string(),
-            port,
-            in_use: e.kind() == std::io::ErrorKind::AddrInUse,
-            message: if e.kind() == std::io::ErrorKind::AddrInUse {
-                "the port is already in use".to_string()
-            } else {
-                e.to_string()
-            },
+        let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| {
+            let in_use = e.kind() == std::io::ErrorKind::AddrInUse;
+            let message = if in_use { "the port is already in use".to_string() } else { e.to_string() };
+            AuthProblem::PortUnavailable { port, in_use, message }.of(name)
         })?;
         let mut sockets = vec![v4];
         if redirect.host == "localhost" {
@@ -368,14 +363,14 @@ fn read_callback(target: &str, path: &str, name: &str, state: &str) -> (Page, Op
             "The identity provider answered: {error}{}. Return to HttpDesk to see what to do.",
             description.as_deref().map(|d| format!(" ({d})")).unwrap_or_default()
         );
-        let refused = AuthError::SignInRefused { name: name.to_string(), error, description };
+        let refused = AuthProblem::SignInRefused { error, description }.of(name);
         return (Page::new(200, "Sign-in failed", &text), Some(Err(refused)));
     }
     match parameters.remove("code").filter(|code| !code.is_empty()) {
         Some(code) => (Page::new(200, "Signed in", "You can close this tab and return to HttpDesk."), Some(Ok(code))),
         None => {
             let error = "the redirect carried no authorization code".to_string();
-            let refused = AuthError::SignInRefused { name: name.to_string(), error, description: None };
+            let refused = AuthProblem::SignInRefused { error, description: None }.of(name);
             let text = "The redirect carried no authorization code. Return to HttpDesk to see what to do.";
             (Page::new(400, "Sign-in failed", text), Some(Err(refused)))
         }

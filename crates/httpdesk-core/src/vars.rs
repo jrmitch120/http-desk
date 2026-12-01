@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Duration, Local, Utc};
 
-use crate::auth::AuthError;
+use crate::auth::{AuthError, AuthProblem};
 use crate::exchange::{self, NamedExchanges, UnmatchedPath};
 use crate::model::{Prompt, Variable};
 
@@ -251,10 +251,8 @@ impl AuthTokens {
     fn get(&self, name: &str, member: AuthMember) -> AuthToken {
         let Some(readable) = self.configurations.get(name) else {
             return AuthToken::Problem(match &self.environment {
-                Some(environment) => {
-                    AuthError::NoConfiguration { name: name.to_string(), environment: environment.clone() }
-                }
-                None => AuthError::NoEnvironment { name: name.to_string() },
+                Some(environment) => AuthProblem::NoConfiguration { environment: environment.clone() }.of(name),
+                None => AuthProblem::NoEnvironment.of(name),
             });
         };
         match (member, &readable.token, &readable.id_token) {
@@ -262,7 +260,7 @@ impl AuthTokens {
             (AuthMember::IdToken, _, Some(id_token)) => id_token.clone(),
             // The configuration's own problem is its ID token's too.
             (AuthMember::IdToken, AuthToken::Problem(e), None) => AuthToken::Problem(e.clone()),
-            (AuthMember::IdToken, _, None) => AuthToken::Problem(AuthError::NoIdToken { name: name.to_string() }),
+            (AuthMember::IdToken, _, None) => AuthToken::Problem(AuthProblem::NoIdToken.of(name)),
         }
     }
 }
@@ -732,7 +730,7 @@ impl Resolver {
             }
             AuthToken::NotHeld => {
                 if !previewing {
-                    problem(AuthError::NotAcquired { name: name.to_string() });
+                    problem(AuthProblem::NotAcquired.of(name));
                 }
                 as_written()
             }
@@ -1225,7 +1223,7 @@ mod tests {
 
     #[test]
     fn an_auth_reference_with_no_token_is_left_as_written_and_is_a_problem_not_an_undefined_variable() {
-        let unsupported = AuthError::UnsupportedGrant { name: "old".into(), value: "Implicit".into() };
+        let unsupported = AuthProblem::UnsupportedGrant { value: "Implicit".into() }.of("old");
         let r = resolver(&[]).with_auth_tokens(auth_tokens(&[
             ("api", AuthToken::NotHeld),
             ("old", AuthToken::Problem(unsupported.clone())),
@@ -1235,8 +1233,8 @@ mod tests {
         assert_eq!(
             r.auth_problems(),
             [
-                AuthError::NotAcquired { name: "api".into() },
-                AuthError::NoConfiguration { name: "nope".into(), environment: "dev".into() },
+                AuthProblem::NotAcquired.of("api"),
+                AuthProblem::NoConfiguration { environment: "dev".into() }.of("nope"),
                 unsupported,
             ]
         );
@@ -1244,7 +1242,7 @@ mod tests {
 
         let none_selected = resolver(&[]);
         none_selected.resolve("{{$auth.token(\"api\")}}");
-        assert_eq!(none_selected.auth_problems(), [AuthError::NoEnvironment { name: "api".into() }]);
+        assert_eq!(none_selected.auth_problems(), [AuthProblem::NoEnvironment.of("api")]);
     }
 
     #[test]

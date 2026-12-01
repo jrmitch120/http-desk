@@ -20,7 +20,7 @@ use serde_json::Value;
 use super::config::{AuthorizationCode, Configuration, Grant, Placement, TokenEndpoint};
 use super::sign_in;
 use super::tokens::{Acquired, Granted, Since, TokenRequestRecord};
-use super::AuthError;
+use super::{AuthError, AuthProblem};
 use crate::env::SslConfig;
 use crate::exec::{self, ClientPool, ExecSettings, PreparedRequest, SentRequest};
 use crate::send::SendContext;
@@ -123,7 +123,7 @@ impl<'a> Acquirer<'a> {
         // The client's own credentials get a new token whenever one is needed: a
         // refresh token has no use here, and none is kept (RFC 6749 §4.4.3).
         let granted = Granted { refresh_token: None, ..answer? };
-        tokens.hold(configuration, granted, since).ok_or_else(|| AuthError::SessionCleared { name: name.clone() })
+        tokens.hold(configuration, granted, since).ok_or_else(|| AuthProblem::SessionCleared.of(name))
     }
 
     /// A new access token for `configuration` by `refresh_token`, the one held for it
@@ -173,7 +173,7 @@ impl<'a> Acquirer<'a> {
         let tokens = self.session.acquired_tokens();
         let (answer, record) = self.token_request(name, request, &secrets).await;
         tokens.record_request(&configuration.key, record, since);
-        tokens.hold(configuration, answer?, since).ok_or_else(|| AuthError::SessionCleared { name: name.clone() })
+        tokens.hold(configuration, answer?, since).ok_or_else(|| AuthProblem::SessionCleared.of(name))
     }
 
     /// The token request of the client credentials grant (RFC 6749 §4.4.2).
@@ -292,7 +292,7 @@ impl<'a> Acquirer<'a> {
                     None => message,
                 };
                 let message = secrets.mask(&message);
-                let error = AuthError::TokenRequest { name: name.to_string(), url, message: message.clone() };
+                let error = AuthProblem::TokenRequest { url, message: message.clone() }.of(name);
                 return (Err(error), TokenRequestRecord { status: None, request: shown, error: Some(message) });
             }
         };
@@ -300,14 +300,14 @@ impl<'a> Acquirer<'a> {
         let content_type = outcome.response.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-type"));
         let body = exec::text_lossy(&outcome.body, content_type.map(|(_, v)| v.as_str()));
         let answer = if (200..300).contains(&status) {
-            Granted::read(&body).map_err(|reason| AuthError::InvalidResponse { name: name.to_string(), reason })
+            Granted::read(&body).map_err(|reason| AuthProblem::InvalidResponse { reason }.of(name))
         } else {
-            Err(AuthError::Provider { name: name.to_string(), status, body: secrets.mask(&body) })
+            Err(AuthProblem::Provider { status, body: secrets.mask(&body) }.of(name))
         };
         // A successful answer is the token: it isn't kept with the request.
         let error = match &answer {
             Ok(_) => None,
-            Err(AuthError::InvalidResponse { reason, .. }) => Some(reason.clone()),
+            Err(AuthError { problem: AuthProblem::InvalidResponse { reason }, .. }) => Some(reason.clone()),
             Err(_) => Some(secrets.mask(&body)),
         };
         (answer, TokenRequestRecord { status: Some(status), request: shown, error })

@@ -1501,6 +1501,15 @@ Decisions made during implementation, beyond the plan above:
   reached), and whether the request writes the reference or a variable it can use
   holds it, its environment's included (`requestAuthReferences`); the mock's stand-in
   is `src/dev/mockAuth.ts`.
+  **Shapes (the review of #266).** An `AuthError` is the configuration's name and an
+  `AuthProblem` (what is wrong, with the message, `reason` and `details` by variant).
+  Both grants' token requests are made from a `TokenEndpoint` (`Grant::ClientCredentials`
+  holds one, `AuthorizationCode` one beside its sign-in keys). `AuthTokens` keeps what
+  each configuration's references read as one value. `auth::actions` and the shell's
+  commands name a configuration with a `ConfigurationRef`. The reference syntax
+  (`AuthMember::reference`), the characters a name can't contain
+  (`NOT_IN_A_CONFIGURATION_NAME`) and the expiry margin each have one spelling in the
+  core and one in the page, kept equal by a vitest that reads the Rust source.
   **Problems (#268).** What is wrong with a configuration is found when it is used
   (`AuthConfigurations::resolve`), never when the file is read, and each problem is an
   `AuthError` that blocks the send with nothing sent to anyone: a missing `Type`,
@@ -1568,7 +1577,7 @@ Decisions made during implementation, beyond the plan above:
   (the shell aborts the task, which drops the future). Sends that need the same
   configuration share one sign-in: the future (sign-in, code exchange and holding the
   token) is a `futures::Shared` that each waiting send holds, and the Session keeps
-  only a weak handle to it (`SignIns`, inside `AcquiredTokens`), so it goes on while
+  only a weak handle to it (`Acquisitions`, inside `AcquiredTokens`), so it goes on while
   any send waits and ends with the last. `Acquirer::exchange_code` makes the token
   request (HTTP Basic with a secret; `client_id` in the body and no `Authorization`
   without one), with the code, the verifier and the secret masked in the kept record.
@@ -1597,7 +1606,7 @@ Decisions made during implementation, beyond the plan above:
   it. `hold_refreshed` keeps the held refresh token and ID token unless the answer
   replaces them (rotation; RFC 6749 §6). A refresh that gets no token, for whatever
   reason, forgets that refresh token and falls through to the sign-in. Refreshes are
-  shared like sign-ins (`SignIns.refreshes`, a second weak `Shared` map), so sends
+  shared like sign-ins (`Acquisitions.refreshes`, a second weak `Shared` map), so sends
   that find the token expired together spend the refresh token once. A Run refreshes
   too (no browser is involved) and gets `signInNeeded` only when the refresh fails.
   `Acquire::Force` skips both the validity check and the refresh. A client-credentials
