@@ -2,7 +2,7 @@
 // as columns, edited in place. The mock has shared `version`, `local` with
 // `baseUrl` and a Secret `token`, and `staging` with only `baseUrl`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, mockState, openApp, showEnvironmentMatrix } from "./helpers";
+import { dialog, LOCAL_SECURITY, mockState, openApp, showEnvironmentMatrix } from "./helpers";
 
 /** Opens the Environments modal on the matrix (it opens on the list unless the matrix was picked). */
 async function open(page: Page): Promise<Locator> {
@@ -64,7 +64,7 @@ test("a cell is edited in place, its gap clears, and Save writes it to that envi
   await expect(page.getByText("Environments saved")).toBeVisible();
   const files = await envFiles(page);
   expect(files.shared.staging).toEqual({ baseUrl: "https://staging.example.com", token: "stg-{{version}}" });
-  expect(files.shared.local).toEqual({ baseUrl: "http://localhost:9000" });
+  expect(files.shared.local).toEqual({ baseUrl: "http://localhost:9000", ...LOCAL_SECURITY });
   expect(files.private.local).toEqual({ token: "dev-token-123" });
 });
 
@@ -89,7 +89,7 @@ test("each cell has its own Secret toggle, and Save moves the value between the 
   const files = await envFiles(page);
   expect(files.private.staging).toEqual({ baseUrl: "https://staging.example.com" });
   expect(files.shared.staging).toEqual({ baseUrl: "" }); // a Secret's placeholder, as before
-  expect(files.shared.local).toEqual({ baseUrl: "http://127.0.0.1:8765", token: "dev-token-123" });
+  expect(files.shared.local).toEqual({ baseUrl: "http://127.0.0.1:8765", token: "dev-token-123", ...LOCAL_SECURITY });
   expect(files.private.local).toBeUndefined();
 });
 
@@ -310,7 +310,7 @@ test("a cell's Unset button and context menu remove the variable from that colum
   await modal.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Environments saved")).toBeVisible();
   const files = await envFiles(page);
-  expect(files.shared).toEqual({ $shared: {}, local: {}, staging: {} });
+  expect(files.shared).toEqual({ $shared: {}, local: LOCAL_SECURITY, staging: {} });
   expect(files.private).toEqual({});
 });
 

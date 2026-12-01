@@ -6,7 +6,7 @@
 // `?handWrittenAuth=1` adds `legacy` (a literal secret, keys the form has no field for)
 // and `password` (a grant the form doesn't edit).
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, mockState, openApp, openRequest, sentRequests } from "./helpers";
+import { dialog, LOCAL_SECURITY, mockState, openApp, openRequest, sentRequests } from "./helpers";
 
 const modal = (page: Page) => page.getByRole("dialog", { name: "Environments" });
 const names = (page: Page) => modal(page).getByRole("group", { name: "Auth configurations" }).getByRole("button");
@@ -48,7 +48,7 @@ async function savedAuth(page: Page, environment: string): Promise<Record<string
   return (files.shared[environment]?.Security as { Auth?: Record<string, Record<string, unknown>> } | undefined)?.Auth;
 }
 
-const API = { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "http://127.0.0.1:8765/token", "Client ID": "demo-client", "Client Secret": "{{token}}", Scope: "pets:read" };
+const API = LOCAL_SECURITY.Security.Auth.api;
 
 test("each environment of the folder lists its own Auth configurations, and the selected one's keys fill the form", async ({ page }) => {
   await authConfigurations(page);

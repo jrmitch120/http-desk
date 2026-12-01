@@ -98,6 +98,18 @@ export function sentRequests(page: Page): Promise<{ method: string; url: string 
 export type SavedFile = { requests: { name: string; body: { text: string } }[] };
 type EnvFile = Record<string, Record<string, unknown>>;
 
+/**
+ * What the shared env file has for the mocked `local` environment besides its variables:
+ * its Auth configuration `api`. A save that edits variables writes it back as it was.
+ */
+export const LOCAL_SECURITY = {
+  Security: {
+    Auth: {
+      api: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "http://127.0.0.1:8765/token", "Client ID": "demo-client", "Client Secret": "{{token}}", Scope: "pets:read" },
+    },
+  },
+};
+
 /** What the mocked backend exposes to tests as `window.__mock` (see src/dev/mock.ts). */
 export interface MockState {
   sent: { method: string; url: string }[];

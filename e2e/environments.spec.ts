@@ -2,7 +2,7 @@
 // with a lock column that makes a variable a Secret. The mocked `local`
 // environment has a Secret (`token`).
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockState, openApp } from "./helpers";
+import { LOCAL_SECURITY, mockState, openApp } from "./helpers";
 
 const warning = /http-client\.private\.env\.json is not ignored by git/;
 
@@ -123,5 +123,5 @@ test("the lock column makes a variable a Secret, saved only to the private file"
   await expect(page.getByText("Environments saved")).toBeVisible();
   const files = await envFiles(page);
   expect(files.private.local).toEqual({ token: "dev-token-123", apiKey: "s3cret" });
-  expect(files.shared.local).toEqual({ baseUrl: "http://127.0.0.1:8765" });
+  expect(files.shared.local).toEqual({ baseUrl: "http://127.0.0.1:8765", ...LOCAL_SECURITY });
 });

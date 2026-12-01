@@ -5,7 +5,7 @@
 // `staging` (baseUrl); pets.http and jetbrains.http each use `{{token}}` in one
 // request's auth.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, mockState, openApp, openRequest, showEnvironmentMatrix, tab, urlBar } from "./helpers";
+import { dialog, LOCAL_SECURITY, mockState, openApp, openRequest, showEnvironmentMatrix, tab, urlBar } from "./helpers";
 
 const PETS = "/demo/api/pets.http";
 const JETBRAINS = "/demo/samples/jetbrains.http";
@@ -42,7 +42,7 @@ test("refuses a name that exists, and without Update references changes only the
   await expect(form).toHaveCount(0);
 
   const envFiles = await mockState(page, "envFiles");
-  expect(envFiles.shared.local).toEqual({ apiUrl: "http://127.0.0.1:8765" });
+  expect(envFiles.shared.local).toEqual({ apiUrl: "http://127.0.0.1:8765", ...LOCAL_SECURITY });
   expect(envFiles.shared.staging).toEqual({ apiUrl: "https://staging.example.com" });
   expect(await mockState(page, "files")).toEqual(filesBefore);
   // The Environments modal shows the new name, saved.
@@ -72,7 +72,7 @@ test("renaming across two files saves the one without unsaved edits and leaves t
   // The Secret is renamed and stays in the private file.
   const envFiles = await mockState(page, "envFiles");
   expect(envFiles.private.local).toEqual({ apiToken: "dev-token-123" });
-  expect(envFiles.shared.local).toEqual({ baseUrl: "http://127.0.0.1:8765" });
+  expect(envFiles.shared.local).toEqual({ baseUrl: "http://127.0.0.1:8765", ...LOCAL_SECURITY });
 
   // jetbrains.http wasn't open: saved, with only the request that used it changed.
   const after = (await mockState(page, "files")) as unknown as Record<string, { requests: Record<string, unknown>[] }>;
@@ -134,7 +134,7 @@ test("a List row's Rename everywhere… renames the variable in every environmen
   await expect(form).toHaveCount(0);
 
   const envFiles = await mockState(page, "envFiles");
-  expect(envFiles.shared.local).toEqual({ apiUrl: "http://127.0.0.1:8765" });
+  expect(envFiles.shared.local).toEqual({ apiUrl: "http://127.0.0.1:8765", ...LOCAL_SECURITY });
   expect(envFiles.shared.staging).toEqual({ apiUrl: "https://staging.example.com" });
   // The List shows the new name, saved.
   await expect(grid.locator(".kv-row:not(.ghost) input.c-name").first()).toHaveValue("apiUrl");
