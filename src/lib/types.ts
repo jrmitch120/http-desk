@@ -849,6 +849,8 @@ export interface GenerateOptions {
   baseUrlVariable: string;
   singleFileName: string | null;
   paramDescriptions: boolean;
+  /** Generate an Auth configuration for each `oauth2` scheme, used as `{{$auth.token("scheme")}}`. Off: output as before the choice existed. */
+  authConfigurations: boolean;
 }
 
 export interface GenerateReport {

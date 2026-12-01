@@ -1,0 +1,24 @@
+{
+  "about": "The Auth configurations the OpenAPI importer generates from oauth-3.0.yaml with \"Generate Auth configurations\" on, by name: the same in every generated environment. crates/httpdesk-core/tests/openapi.rs expects the importer to generate exactly these and the core's reader to accept them; src/lib/authConfiguration.test.ts expects the Environments modal's form to edit each one, with a field for every key.",
+  "configurations": {
+    "machine": {
+      "Type": "OAuth2",
+      "Grant Type": "Client Credentials",
+      "Token URL": "https://id.example.com/oauth/token",
+      "Client ID": "{{clientId}}",
+      "Client Secret": "{{clientSecret}}",
+      "Scope": "reports:read reports:write orders:read"
+    },
+    "user_login": {
+      "Type": "OAuth2",
+      "Grant Type": "Authorization Code",
+      "Auth URL": "https://id.example.com/oauth/authorize",
+      "Token URL": "https://id.example.com/oauth/token",
+      "Redirect URL": "http://localhost:8765/callback",
+      "Client ID": "{{clientId}}",
+      "Client Secret": "{{clientSecret}}",
+      "Scope": "profile orders:read",
+      "PKCE": true
+    }
+  }
+}

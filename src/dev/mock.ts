@@ -597,6 +597,8 @@ const sentPrompts: Record<string, string>[] = [];
 const sentSkipScripts: boolean[] = [];
 /** The options each `run_requests` got, in order. */
 const runOptions: Record<string, unknown>[] = [];
+/** The options each OpenAPI generation got, dry runs included, in order. */
+const openapiOptions: Record<string, unknown>[] = [];
 /** Like the Session's Global variables: what scripts stored with `client.global.set`, by name. Opening a workspace empties them. */
 let sessionGlobals = new Map<string, string>();
 /** Like the core's script engine, roughly: each `client.global.set("name", "value")` in
@@ -824,6 +826,7 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   sentSkipScripts,
   sentCookies,
   runOptions,
+  openapiOptions,
   get savedPaths() {
     return [...savedPaths];
   },
@@ -2301,7 +2304,12 @@ mockIPC(
         const files = [`${ROOT}/swagger-petstore/pet.http`];
         const conflicts = openapiConflicts ? files : [];
         const written = !args.dryRun && (args.overwrite || !conflicts.length);
-        return { files, conflicts, written, environments: ["production"], envDir: ROOT, gitignoreUpdated: false, warnings: [] };
+        openapiOptions.push(clone(args.options ?? {}));
+        // As the core warns for a generated authorization-code configuration (openapi/generate.rs).
+        const warnings = args.options?.authConfigurations
+          ? ['Auth configuration "petstore_auth" signs in through the redirect URL http://localhost:8765/callback: register it with the identity provider, or change it in the Environments modal']
+          : [];
+        return { files, conflicts, written, environments: ["production"], envDir: ROOT, gitignoreUpdated: false, warnings };
       }
       default:
         return null; // plugins (dialog, window title, opener), cancel, etc.

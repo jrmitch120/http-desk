@@ -1,0 +1,111 @@
+openapi: 3.0.3
+info:
+  title: Orders
+  version: 2.1.0
+servers:
+  - url: https://api.example.com
+    description: Production
+  - url: https://staging.example.com
+    description: Staging
+security:
+  - machine: [reports:read]
+paths:
+  /reports:
+    get:
+      summary: List reports
+      operationId: listReports
+      tags: [reports]
+      responses:
+        '200': { description: ok }
+    post:
+      summary: Create a report
+      operationId: createReport
+      tags: [reports]
+      security:
+        - machine: [reports:write, reports:read]
+      responses:
+        '201': { description: created }
+  /me:
+    get:
+      summary: Who am I
+      operationId: whoAmI
+      tags: [account]
+      security:
+        - user_login: [profile]
+      responses:
+        '200': { description: ok }
+  /orders:
+    get:
+      summary: List orders
+      operationId: listOrders
+      tags: [account]
+      security:
+        - user_login: [orders:read, profile]
+        - machine: [orders:read]
+      responses:
+        '200': { description: ok }
+  /archive:
+    get:
+      summary: Read the archive
+      operationId: readArchive
+      tags: [legacy]
+      security:
+        - old_app: [archive]
+      responses:
+        '200': { description: ok }
+  /sessions:
+    get:
+      summary: List sessions
+      operationId: listSessions
+      tags: [legacy]
+      security:
+        - sso: [openid]
+      responses:
+        '200': { description: ok }
+  /status:
+    get:
+      summary: Status
+      operationId: status
+      tags: [legacy]
+      security: []
+      responses:
+        '200': { description: ok }
+components:
+  securitySchemes:
+    machine:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://id.example.com/oauth/token
+          scopes:
+            reports:read: Read reports
+            reports:write: Write reports
+            orders:read: Read orders
+            admin: Never required by an operation
+    user_login:
+      type: oauth2
+      flows:
+        implicit:
+          authorizationUrl: https://id.example.com/oauth/implicit
+          scopes: { profile: Your profile }
+        clientCredentials:
+          tokenUrl: https://id.example.com/oauth/machine-token
+          scopes: { profile: Your profile }
+        authorizationCode:
+          authorizationUrl: https://id.example.com/oauth/authorize
+          tokenUrl: https://id.example.com/oauth/token
+          scopes:
+            profile: Your profile
+            orders:read: Read orders
+    old_app:
+      type: oauth2
+      flows:
+        implicit:
+          authorizationUrl: https://id.example.com/oauth/implicit
+          scopes: { archive: The archive }
+        password:
+          tokenUrl: https://id.example.com/oauth/token
+          scopes: { archive: The archive }
+    sso:
+      type: openIdConnect
+      openIdConnectUrl: https://id.example.com/.well-known/openid-configuration

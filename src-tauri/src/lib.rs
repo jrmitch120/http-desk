@@ -1607,8 +1607,7 @@ fn openapi_generate_blocking(state: &AppState, request: &GenerateRequest) -> Cmd
         // Merged first and saved once, so each env file is written (and recorded) once.
         let mut set = env::load(&env_dir).map_err(err)?;
         for e in &output.environments {
-            env::merge_variables(&mut set, &e.name, &e.variables, false);
-            env::merge_variables(&mut set, &e.name, &e.secrets, true);
+            e.merge_into(&mut set);
         }
         let saved = env::save_folder(&env_dir, &env_dir, &set, state.recording_env_writes()).map_err(err)?;
         report.gitignore_updated = saved.gitignore_updated;

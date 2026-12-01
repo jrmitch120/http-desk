@@ -1,4 +1,9 @@
 //! OpenAPI operations → `HttpFile`s.
+//!
+//! With [`GenerateOptions::auth_configurations`] on, each `oauth2` security scheme also
+//! becomes an Auth configuration (ADR-0014) in every generated environment, written with
+//! the key names and values the core's reader takes (`crate::auth::config`); see
+//! [`oauth_plans`]. With it off nothing here differs from before the choice existed.
 
 use serde_json::{Map, Value};
 
@@ -7,12 +12,27 @@ use super::{
     GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, Grouping, OpenApiDoc, OperationInfo,
     ServerInfo,
 };
+use crate::auth::config as auth;
+use crate::env::AuthConfigurationEntry;
 use crate::model::*;
 use crate::parser;
 
 pub const HTTP_METHODS: &[&str] = &["get", "put", "post", "delete", "options", "head", "patch", "trace"];
 const BOUNDARY: &str = "WebAppBoundary";
 const MAX_COMMENT_LINES: usize = 40;
+
+/// The variable every oauth2 / OpenID Connect request reads its token from unless an
+/// Auth configuration is generated for its scheme: a Secret the user fills in.
+const ACCESS_TOKEN: &str = "accessToken";
+/// The variables a generated Auth configuration reads its client from. The ID is an
+/// ordinary variable of the environment and the secret a Secret; both are generated
+/// empty, for the user to fill in.
+const CLIENT_ID: &str = "clientId";
+const CLIENT_SECRET: &str = "clientSecret";
+/// The `Redirect URL` a generated authorization-code configuration gets: a loopback
+/// address with a port, which is all HttpDesk can listen on (ADR-0013). The user
+/// registers it with the identity provider, or changes it to the one registered.
+const REDIRECT_URL: &str = "http://localhost:8765/callback";
 
 pub(crate) struct Op<'a> {
     pub info: OperationInfo,
@@ -95,7 +115,21 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
         }
     }
 
+    let oauth = if opts.auth_configurations { oauth_plans(doc, &ctx) } else { Vec::new() };
+    let configurations: Vec<AuthConfigurationEntry> = oauth
+        .iter()
+        .filter_map(|(name, plan)| match plan {
+            OAuthPlan::Configuration(value) => {
+                Some(AuthConfigurationEntry { name: name.clone(), value: value.clone() })
+            }
+            OAuthPlan::Fallback(_) => None,
+        })
+        .collect();
+
     let mut secrets: Vec<String> = Vec::new();
+    if !configurations.is_empty() {
+        push_secret(&mut secrets, CLIENT_SECRET);
+    }
     let mut files = Vec::new();
     let mut used_names: Vec<String> = Vec::new();
     for (key, list) in groups {
@@ -123,15 +157,28 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
             }
         }
         for op in list {
-            let req =
-                build_request(&ctx, op, base_var, opts.param_descriptions, &mut file.header.variables, &mut secrets);
+            let vars = &mut file.header.variables;
+            let req = build_request(&ctx, op, base_var, opts.param_descriptions, vars, &mut secrets, &oauth);
             file.requests.push(req);
         }
         files.push(GeneratedFile { relative_path: file_name, file });
     }
 
-    let environments = environments(&doc.servers(), base_var, &secrets);
-    let mut warnings = doc.warnings.clone();
+    let environments = environments(&doc.servers(), base_var, &secrets, &configurations);
+    // First, so the import's summary of its warnings can't cut it off: without the
+    // redirect URL registered, the first sign-in fails at the identity provider.
+    let mut warnings: Vec<String> = configurations
+        .iter()
+        .filter(|c| c.value.contains_key(auth::REDIRECT_URL))
+        .map(|c| {
+            format!(
+                "Auth configuration \"{}\" signs in through the redirect URL {REDIRECT_URL}: register it with the \
+                 identity provider, or change it in the Environments modal",
+                c.name
+            )
+        })
+        .collect();
+    warnings.extend(doc.warnings.iter().cloned());
     for w in ctx.warnings.into_inner() {
         if !warnings.contains(&w) {
             warnings.push(w);
@@ -140,13 +187,28 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
     GenerationOutput { files, environments, warnings }
 }
 
-fn environments(servers: &[ServerInfo], base_var: &str, secrets: &[String]) -> Vec<GeneratedEnvironment> {
+/// One environment per server (or `default`), each with its base URL, the Secrets and
+/// the Auth configurations, which read their client from variables of the environment.
+fn environments(
+    servers: &[ServerInfo],
+    base_var: &str,
+    secrets: &[String],
+    configurations: &[AuthConfigurationEntry],
+) -> Vec<GeneratedEnvironment> {
     let secrets: Vec<(String, String)> = secrets.iter().map(|s| (s.clone(), String::new())).collect();
+    let variables = |url: &str| {
+        let mut variables = vec![(base_var.to_string(), url.to_string())];
+        if !configurations.is_empty() && base_var != CLIENT_ID {
+            variables.push((CLIENT_ID.to_string(), String::new()));
+        }
+        variables
+    };
     if servers.is_empty() {
         return vec![GeneratedEnvironment {
             name: "default".into(),
-            variables: vec![(base_var.to_string(), "http://localhost".into())],
+            variables: variables("http://localhost"),
             secrets,
+            auth_configurations: configurations.to_vec(),
         }];
     }
     let mut used = Vec::new();
@@ -161,8 +223,9 @@ fn environments(servers: &[ServerInfo], base_var: &str, secrets: &[String]) -> V
             };
             GeneratedEnvironment {
                 name: unique_env(&stem, &mut used),
-                variables: vec![(base_var.to_string(), s.url.clone())],
+                variables: variables(&s.url),
                 secrets: secrets.clone(),
+                auth_configurations: configurations.to_vec(),
             }
         })
         .collect()
@@ -388,6 +451,7 @@ fn build_request<'a>(
     with_docs: bool,
     file_vars: &mut Vec<Variable>,
     secrets: &mut Vec<String>,
+    oauth: &[(String, OAuthPlan)],
 ) -> Request {
     let info = &op.info;
     let o = op.op;
@@ -492,7 +556,7 @@ fn build_request<'a>(
     req.headers.items.extend(param_headers);
 
     // ---- auth ----
-    apply_security(ctx, op, &mut req, &mut cookies, secrets);
+    apply_security(ctx, op, &mut req, &mut cookies, secrets, oauth);
 
     if !cookies.is_empty() {
         let enabled = cookies.iter().any(|(_, r)| *r);
@@ -769,12 +833,144 @@ fn push_secret(secrets: &mut Vec<String>, name: &str) {
     }
 }
 
+/// What becomes of one `oauth2` or `openIdConnect` security scheme when Auth
+/// configurations are generated.
+pub(crate) enum OAuthPlan {
+    /// An Auth configuration named after the scheme, with this entry; requests using
+    /// the scheme read its token.
+    Configuration(Map<String, Value>),
+    /// None can be generated: requests using the scheme keep `Bearer {{accessToken}}`,
+    /// and the import warns with this, which says why.
+    Fallback(String),
+}
+
+/// What becomes of each `oauth2` and `openIdConnect` scheme of the spec, in the spec's
+/// order, used by a generated request or not: the configurations describe the spec,
+/// so importing some operations now and others later generates the same ones.
+///
+/// - A scheme with an `authorizationCode` flow becomes an authorization-code
+///   configuration with PKCE; otherwise one with a `clientCredentials` flow becomes a
+///   client-credentials configuration. A flow missing a URL it needs doesn't count.
+/// - `Scope` is the scopes the spec's operations require of the scheme (in any of their
+///   alternative requirements), not all the flow declares.
+/// - The client is `{{clientId}}` and `{{clientSecret}}`: a client secret is never
+///   written to the shared file.
+/// - Implicit and password flows, and OpenID Connect discovery, are out of scope
+///   (#266): those schemes fall back.
+fn oauth_plans(doc: &OpenApiDoc, ctx: &Ctx<'_>) -> Vec<(String, OAuthPlan)> {
+    let schemes = ctx.root.pointer("/components/securitySchemes").and_then(Value::as_object);
+    let mut plans = Vec::new();
+    for (name, scheme) in schemes.into_iter().flatten() {
+        let scheme = ctx.deref(scheme);
+        let fallback = |why: String| {
+            OAuthPlan::Fallback(format!(
+                "Security scheme `{name}` {why}: its requests keep `Bearer {{{{{ACCESS_TOKEN}}}}}`"
+            ))
+        };
+        let plan = match scheme.get("type").and_then(Value::as_str) {
+            Some("openIdConnect") => fallback("uses OpenID Connect discovery, which HttpDesk does not read".into()),
+            Some("oauth2") if !fits_a_reference(name) => fallback(
+                "has a name an Auth configuration reference cannot hold (quotes, commas, brackets or braces)".into(),
+            ),
+            Some("oauth2") => match oauth_configuration(doc, ctx, name, scheme) {
+                Ok(configuration) => OAuthPlan::Configuration(configuration),
+                Err(why) => fallback(why),
+            },
+            _ => continue,
+        };
+        plans.push((name.clone(), plan));
+    }
+    plans
+}
+
+/// Whether `{{$auth.token("name")}}` reads back as a reference to `name`: the rule the
+/// Environments modal applies to a configuration's name (`nameError` in
+/// `src/lib/authConfiguration.ts`).
+fn fits_a_reference(name: &str) -> bool {
+    !name.is_empty() && name.trim() == name && !name.contains(['"', '\'', ',', '(', ')', '{', '}'])
+}
+
+/// The Auth configuration for `scheme`, an `oauth2` scheme named `name`; `Err` says why
+/// it has none, as the middle of a warning.
+fn oauth_configuration(
+    doc: &OpenApiDoc,
+    ctx: &Ctx<'_>,
+    name: &str,
+    scheme: &Value,
+) -> Result<Map<String, Value>, String> {
+    let flows = scheme.get("flows").map(|f| ctx.deref(f));
+    let flow = |kind: &str| flows.and_then(|f| f.get(kind)).map(|f| ctx.deref(f)).filter(|f| f.is_object());
+    // A flow's URL, absolute: `None` when the flow doesn't have it.
+    let url = |flow: &Value, key: &str| {
+        let written = flow.get(key).and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty());
+        written.map(|u| doc.resolve_url(u))
+    };
+    let text = |s: &str| Value::String(s.to_string());
+    let mut entry = Map::new();
+    entry.insert(auth::TYPE.into(), text(auth::TYPE_OAUTH2));
+    let code = flow("authorizationCode").and_then(|f| Some((url(f, "authorizationUrl")?, url(f, "tokenUrl")?)));
+    let token_url = flow("clientCredentials").and_then(|f| url(f, "tokenUrl"));
+    if let Some((auth_url, token_url)) = &code {
+        entry.insert(auth::GRANT_TYPE.into(), text(auth::GRANT_AUTHORIZATION_CODE));
+        entry.insert(auth::AUTH_URL.into(), text(auth_url));
+        entry.insert(auth::TOKEN_URL.into(), text(token_url));
+        entry.insert(auth::REDIRECT_URL.into(), text(REDIRECT_URL));
+    } else if let Some(token_url) = &token_url {
+        entry.insert(auth::GRANT_TYPE.into(), text(auth::GRANT_CLIENT_CREDENTIALS));
+        entry.insert(auth::TOKEN_URL.into(), text(token_url));
+    } else {
+        let others: Vec<&str> = ["implicit", "password"].into_iter().filter(|kind| flow(kind).is_some()).collect();
+        let usable_kinds = flow("authorizationCode").is_some() || flow("clientCredentials").is_some();
+        return Err(match others.as_slice() {
+            [_, ..] if !usable_kinds => {
+                let (list, noun) = (others.join(" and "), if others.len() == 1 { "flow" } else { "flows" });
+                let only = if others.len() == 1 { "only the" } else { "only" };
+                format!("has {only} {list} {noun}, which HttpDesk cannot acquire a token with")
+            }
+            _ => {
+                "has no authorizationCode flow with both its URLs and no clientCredentials flow with a token URL".into()
+            }
+        });
+    }
+    entry.insert(auth::CLIENT_ID.into(), text(&format!("{{{{{CLIENT_ID}}}}}")));
+    entry.insert(auth::CLIENT_SECRET.into(), text(&format!("{{{{{CLIENT_SECRET}}}}}")));
+    let scopes = required_scopes(ctx, name);
+    if !scopes.is_empty() {
+        entry.insert(auth::SCOPE.into(), text(&scopes.join(" ")));
+    }
+    if code.is_some() {
+        entry.insert(auth::PKCE.into(), Value::Bool(true));
+    }
+    Ok(entry)
+}
+
+/// The scopes the spec's operations require of security scheme `scheme`, in order of
+/// first appearance: every operation of the spec, each with its own `security` or else
+/// the spec's, and every alternative requirement that names the scheme.
+fn required_scopes(ctx: &Ctx<'_>, scheme: &str) -> Vec<String> {
+    let mut scopes: Vec<String> = Vec::new();
+    for op in collect_operations(ctx.root) {
+        let requirements = op.op.get("security").or_else(|| ctx.root.get("security")).and_then(Value::as_array);
+        for requirement in requirements.into_iter().flatten() {
+            let required = requirement.get(scheme).and_then(Value::as_array);
+            for scope in required.into_iter().flatten().filter_map(Value::as_str) {
+                let scope = scope.trim();
+                if !scope.is_empty() && !scopes.iter().any(|s| s == scope) {
+                    scopes.push(scope.to_string());
+                }
+            }
+        }
+    }
+    scopes
+}
+
 fn apply_security<'a>(
     ctx: &Ctx<'a>,
     op: &Op<'a>,
     req: &mut Request,
     cookies: &mut Vec<(String, bool)>,
     secrets: &mut Vec<String>,
+    oauth: &[(String, OAuthPlan)],
 ) {
     let requirements = op.op.get("security").or_else(|| ctx.root.get("security")).and_then(Value::as_array);
     let Some(requirement) = requirements.into_iter().flatten().filter_map(Value::as_object).find(|r| !r.is_empty())
@@ -813,9 +1009,18 @@ fn apply_security<'a>(
                 }
             },
             "oauth2" | "openIdConnect" => {
-                if auth_free {
-                    req.auth = Auth { kind: AuthKind::Bearer, token: "{{accessToken}}".into(), ..Default::default() };
-                    push_secret(secrets, "accessToken");
+                // `oauth` is empty unless Auth configurations are generated.
+                let plan = oauth.iter().find(|(name, _)| name == scheme_name).map(|(_, plan)| plan);
+                if let (true, Some(OAuthPlan::Configuration(_))) = (auth_free, plan) {
+                    let token = format!("{{{{$auth.token(\"{scheme_name}\")}}}}");
+                    req.auth = Auth { kind: AuthKind::Bearer, token, ..Default::default() };
+                } else if auth_free {
+                    if let Some(OAuthPlan::Fallback(why)) = plan {
+                        ctx.warn(why.clone());
+                    }
+                    let token = format!("{{{{{ACCESS_TOKEN}}}}}");
+                    req.auth = Auth { kind: AuthKind::Bearer, token, ..Default::default() };
+                    push_secret(secrets, ACCESS_TOKEN);
                 }
             }
             "apiKey" => {

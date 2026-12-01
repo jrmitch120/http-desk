@@ -353,6 +353,26 @@ provider refused it; in it, and in the error of a failed token request, the
 client's credentials and every value that came from a Secret (a client ID or a
 tenant in the `Token URL` as much as the client secret) are masked.
 
+### Auth configurations from an OpenAPI spec
+
+*Import OpenAPI* has a **Generate OAuth configuration** switch, off by default.
+Turn it on and each `oauth2` security scheme in the spec becomes an Auth
+configuration named after the scheme, in every environment the import
+generates, and the requests that use the scheme are written with
+`Authorization: Bearer {{$auth.token("scheme")}}`. A scheme with an
+`authorizationCode` flow becomes an authorization-code configuration with PKCE
+and `"Redirect URL": "http://localhost:8765/callback"`: register that URL with
+your identity provider, or change it to the one you registered. Otherwise a
+`clientCredentials` flow becomes a client-credentials configuration. The URLs
+come from the flow and `Scope` is what the spec's operations require. You fill
+in `clientId` (a variable of the environment) and `clientSecret` (a Secret).
+
+Schemes that only have `implicit` or `password` flows, and `openIdConnect`
+schemes, keep `Bearer {{accessToken}}`, a token you supply, and the import says
+so. Leave the switch off for files you also use in VS Code REST Client, which
+doesn't read `{{$auth.token(…)}}`: every `oauth2` scheme then uses
+`Bearer {{accessToken}}`, as before.
+
 ## Dynamic variables
 
 Values HttpDesk makes up when you send, such as `{{$uuid}}` or
