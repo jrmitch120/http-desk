@@ -12,15 +12,22 @@ export type Allowance = { measure: string; maxMs: number };
  * meanwhile, reporting the longest. Tasks are the browser's `longtask`
  * entries, which it records only for tasks over 50 ms, so any entry fails,
  * except one that `allow` covers: a task the app marked with that measure,
- * up to its `maxMs`. After the step it waits a few frames and a short quiet
+ * up to its `maxMs`. The measures are collected as the app makes them, since
+ * the app keeps only the last one of a name, so each task holding one is
+ * covered. After the step it waits a few frames and a short quiet
  * spell, so a task the step set off but didn't wait for is still counted.
  */
 export async function expectNoLongTasks(page: Page, step: () => Promise<void>, allow?: Allowance): Promise<void> {
   await page.evaluate((measure) => {
-    const w = window as unknown as { __longTasks: [number, number][]; __longTaskObserver?: PerformanceObserver };
+    const w = window as unknown as { __longTasks: [number, number][]; __measured: [number, number][]; __longTaskObserver?: PerformanceObserver; __measureObserver?: PerformanceObserver };
     w.__longTaskObserver?.disconnect();
+    w.__measureObserver?.disconnect();
     w.__longTasks = [];
-    if (measure) performance.clearMeasures(measure);
+    w.__measured = [];
+    w.__measureObserver = new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) if (e.name === measure) w.__measured.push([e.startTime, e.duration]);
+    });
+    if (measure) w.__measureObserver.observe({ type: "measure" });
     w.__longTaskObserver = new PerformanceObserver((list) => {
       for (const e of list.getEntries()) w.__longTasks.push([e.startTime, e.duration]);
     });
@@ -33,11 +40,12 @@ export async function expectNoLongTasks(page: Page, step: () => Promise<void>, a
     await frame();
     await new Promise((r) => setTimeout(r, 300));
     await frame();
-    const w = window as unknown as { __longTasks: [number, number][]; __longTaskObserver: PerformanceObserver };
+    const w = window as unknown as { __longTasks: [number, number][]; __measured: [number, number][]; __longTaskObserver: PerformanceObserver; __measureObserver: PerformanceObserver };
     for (const e of w.__longTaskObserver.takeRecords()) w.__longTasks.push([e.startTime, e.duration]);
     w.__longTaskObserver.disconnect();
-    const marked = measure ? performance.getEntriesByName(measure, "measure").map((e) => [e.startTime, e.duration]) : [];
-    return { tasks: w.__longTasks, marked };
+    for (const e of w.__measureObserver.takeRecords()) if (e.name === measure) w.__measured.push([e.startTime, e.duration]);
+    w.__measureObserver.disconnect();
+    return { tasks: w.__longTasks, marked: w.__measured };
   }, allow?.measure);
   // A long task holds the measure when the measure starts and ends within it.
   const holdsMeasure = ([start, duration]: [number, number]) =>
