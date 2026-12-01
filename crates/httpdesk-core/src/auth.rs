@@ -12,7 +12,9 @@
 //!   its configuration, the environment name and the configuration name
 //!   ([`ConfigurationKey`]), and is never written to disk ([`tokens`]);
 //! - a token request is not an Exchange: it never reaches History or a Request
-//!   variable. The latest one per configuration is kept in the Session, masked ([`acquire`]).
+//!   variable. The latest one per configuration is kept in the Session, masked ([`acquire`]);
+//! - the ID token and the refresh token that come with an access token are part of the
+//!   Acquired token: held, masked and cleared with it, and never written to disk.
 //!
 //! The send path makes one call, [`tokens_for_send`]; the Acquire actions and what the
 //! Auth editor shows are in [`actions`]; everything else is in the other submodules.
@@ -28,7 +30,7 @@ use std::path::Path;
 
 pub use acquire::{Acquire, Acquirer, AuthHost, OpenUrl, SignInObserver};
 pub use config::{configurations, AuthConfigurations, Configuration, ConfigurationKey, Grant};
-pub use tokens::{AcquiredTokens, TokenRequestRecord, TokenStatus};
+pub use tokens::{Acquired, AcquiredTokens, TokenRequestRecord, TokenStatus};
 
 use crate::env;
 use crate::exec::ExecError;
@@ -117,9 +119,14 @@ pub enum AuthError {
     /// Token": true`) and there is none: a `Mock` without an `ID Token`, or a token
     /// that came without one.
     #[error(
-        "There is no ID token for Auth configuration `{name}`. A \"Mock\" configuration gives one in its \"ID Token\"."
+        "There is no ID token for Auth configuration `{name}`. An identity provider gives one with the token when the configuration's \"Scope\" includes openid; a \"Mock\" configuration gives one in its \"ID Token\"."
     )]
     NoIdToken { name: String },
+    /// The Session was cleared while the token was being acquired (during a sign-in,
+    /// typically): what the identity provider gave is not kept, and the send is not
+    /// made with a token the Session doesn't hold.
+    #[error("The Session was cleared while a token for Auth configuration `{name}` was being acquired, so the token wasn't kept. Send the request again to acquire one.")]
+    SessionCleared { name: String },
 }
 
 impl AuthError {
@@ -145,7 +152,8 @@ impl AuthError {
             | AuthError::SignInTimedOut { name, .. }
             | AuthError::SignInRefused { name, .. }
             | AuthError::ReadsOutside { name, .. }
-            | AuthError::NoIdToken { name } => name,
+            | AuthError::NoIdToken { name }
+            | AuthError::SessionCleared { name } => name,
         }
     }
 
@@ -173,6 +181,7 @@ impl AuthError {
             AuthError::SignInRefused { .. } => "signInRefused",
             AuthError::ReadsOutside { .. } => "readsOutside",
             AuthError::NoIdToken { .. } => "noIdToken",
+            AuthError::SessionCleared { .. } => "sessionCleared",
         }
     }
 
@@ -205,7 +214,8 @@ impl AuthError {
             AuthError::SignInNeeded { .. }
             | AuthError::BrowserNotOpened { .. }
             | AuthError::AutomaticAcquisitionOff { .. }
-            | AuthError::NoIdToken { .. } => json!({}),
+            | AuthError::NoIdToken { .. }
+            | AuthError::SessionCleared { .. } => json!({}),
             AuthError::ReadsOutside { key, variable, .. } => json!({ "key": key, "variable": variable }),
         };
         if let (Some(details), serde_json::Value::Object(more)) = (details.as_object_mut(), more) {
@@ -232,7 +242,8 @@ pub fn held_tokens(
     for name in configurations.names() {
         match configurations.resolve(&name, variables) {
             Ok(configuration) => {
-                let (token, id_token) = read(&configuration, session);
+                let held = session.acquired_tokens().valid(&configuration);
+                let (token, id_token) = read(&configuration, held);
                 tokens.set(&name, token);
                 tokens.set_id_token(&name, id_token);
                 if let Some(notice) = unsupported_keys_notice(&configuration) {
@@ -245,13 +256,14 @@ pub fn held_tokens(
     tokens
 }
 
-/// What `$auth.token` and `$auth.idToken` read for `configuration` from the Session
-/// as it is: with `"Use ID Token": true` the former reads the ID token too.
-fn read(configuration: &Configuration, session: &Session) -> (AuthToken, AuthToken) {
-    let held = session.acquired_tokens();
-    let Some(access_token) = held.valid(configuration) else { return (AuthToken::NotHeld, AuthToken::NotHeld) };
+/// What `$auth.token` and `$auth.idToken` read for `configuration` of `acquired`, its
+/// Acquired token if it has a valid one: with `"Use ID Token": true` the former reads
+/// the ID token too. A token that came with no ID token is a problem for whichever
+/// reads that.
+fn read(configuration: &Configuration, acquired: Option<Acquired>) -> (AuthToken, AuthToken) {
+    let Some(Acquired { access_token, id_token }) = acquired else { return (AuthToken::NotHeld, AuthToken::NotHeld) };
     let no_id_token = || AuthToken::Problem(AuthError::NoIdToken { name: configuration.key.name.clone() });
-    let id_token = held.valid_id_token(configuration).map(AuthToken::Held).unwrap_or_else(no_id_token);
+    let id_token = id_token.map(AuthToken::Held).unwrap_or_else(no_id_token);
     let token = if configuration.use_id_token { id_token.clone() } else { AuthToken::Held(access_token) };
     (token, id_token)
 }
@@ -274,7 +286,8 @@ fn unsupported_keys_notice(configuration: &Configuration) -> Option<String> {
 }
 
 /// The send path's one call: acquires a token for each Auth configuration in
-/// `references` that has no valid one (ADR-0014), and returns what the request's
+/// `references` that has no valid one (ADR-0014; by its refresh token when one is held,
+/// so the user isn't asked to sign in again), and returns what the request's
 /// Resolver then reads. `references` are the ones the request makes
 /// ([`crate::exec::auth_references`]); `dir` is its folder and `variables` its
 /// environment's, Secrets included, which a configuration's `{{variables}}` resolve
@@ -304,13 +317,9 @@ pub async fn tokens_for_send(
                 }
                 continue;
             }
-            let access_token = acquirer.acquire(&configuration, Acquire::OrRefresh).await?;
-            let (token, id_token) = read(&configuration, &ctx.session);
-            // The token this send got is the one it uses, however soon it expires.
-            let token = match token {
-                AuthToken::NotHeld if !configuration.use_id_token => AuthToken::Held(access_token),
-                token => token,
-            };
+            // The tokens this send got are the ones it uses, however soon they expire.
+            let acquired = acquirer.acquire(&configuration, Acquire::OrRefresh).await?;
+            let (token, id_token) = read(&configuration, Some(acquired));
             tokens.set(&reference.name, token);
             tokens.set_id_token(&reference.name, id_token);
         }

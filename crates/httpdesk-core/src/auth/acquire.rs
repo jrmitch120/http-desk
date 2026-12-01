@@ -1,8 +1,8 @@
 //! The token acquirer: given a resolved Auth configuration and the Session, leave a
 //! valid Acquired token in the Session, or say why not (ADR-0014).
 //!
-//! It hides the validity check, the token request, the sign-in of the authorization
-//! code grant ([`super::sign_in`]) and storing the result. The token
+//! It hides the validity check, the token request, the refresh and the sign-in of the
+//! authorization code grant ([`super::sign_in`]) and storing the result. The token
 //! request goes out through the same clients as a send, with the send's TLS settings,
 //! proxy and `SSLConfiguration`, but it is not an Exchange: it never passes through
 //! History or the Session's exchanges, sends no cookies and keeps none. Only its latest
@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use super::config::{AuthorizationCode, Configuration, CustomParameter, Grant, Placement};
 use super::sign_in;
-use super::tokens::TokenRequestRecord;
+use super::tokens::{Acquired, Granted, Since, TokenRequestRecord};
 use super::AuthError;
 use crate::env::SslConfig;
 use crate::exec::{self, ClientPool, ExecSettings, PreparedRequest, SentRequest};
@@ -58,7 +58,8 @@ impl Default for AuthHost {
 pub enum Acquire {
     /// Use the Acquired token if it's still valid, else acquire one: what a send does.
     OrRefresh,
-    /// Acquire a new one whatever is held.
+    /// Acquire a new one whatever is held: neither the Acquired token nor its refresh
+    /// token is used, so the user signs in again.
     Force,
 }
 
@@ -79,21 +80,22 @@ impl<'a> Acquirer<'a> {
         Acquirer { session: &ctx.session, clients: &ctx.clients, settings: &ctx.settings, ssl, ctx }
     }
 
-    /// The access token of `configuration`, left in the Session as its Acquired token:
-    /// the one held, if `how` allows and it is still valid, else a new one from its
-    /// identity provider. For the authorization code grant that means the user signs
-    /// in (see [`sign_in`]), which this waits for.
-    pub async fn acquire(&self, configuration: &Configuration, how: Acquire) -> Result<String, AuthError> {
+    /// The tokens of `configuration`, left in the Session as its Acquired token: the
+    /// one held, if `how` allows and it is still valid, else a new one from its
+    /// identity provider. For the authorization code grant that is by the refresh
+    /// token, if one is held and `how` allows, and otherwise by the user signing in
+    /// (see [`sign_in`]), which this waits for.
+    pub async fn acquire(&self, configuration: &Configuration, how: Acquire) -> Result<Acquired, AuthError> {
         let tokens = self.session.acquired_tokens();
         // Nothing to ask anyone for: the configuration's own tokens, as it has them now.
         if let Grant::Mock { token, id_token } = &configuration.grant {
-            tokens.hold_mock(configuration, token.clone(), id_token.clone());
-            return Ok(token.clone());
+            return Ok(tokens.hold_mock(configuration, token.clone(), id_token.clone()));
         }
-        if let (Acquire::OrRefresh, Some(token)) = (how, tokens.valid(configuration)) {
-            return Ok(token);
+        if let (Acquire::OrRefresh, Some(acquired)) = (how, tokens.valid(configuration)) {
+            return Ok(acquired);
         }
         let name = &configuration.key.name;
+        let since = tokens.now();
         let (request, secrets) = match &configuration.grant {
             Grant::ClientCredentials { token_url, client_id, client_secret, credentials, scope, parameters } => {
                 let mut form = url::form_urlencoded::Serializer::new(String::new());
@@ -107,14 +109,45 @@ impl<'a> Acquirer<'a> {
                     secrets(configuration, [client_secret.as_str()]),
                 )
             }
-            Grant::AuthorizationCode(grant) => return sign_in::acquire(self, configuration, grant).await,
-            Grant::Mock { token, .. } => return Ok(token.clone()),
+            Grant::AuthorizationCode(grant) => return sign_in::acquire(self, configuration, grant, how).await,
+            Grant::Mock { token, id_token } => {
+                return Ok(Acquired { access_token: token.clone(), id_token: id_token.clone() })
+            }
         };
         let (answer, record) = self.token_request(name, request, &secrets).await;
-        tokens.record_request(&configuration.key, record);
-        let TokenResponse { access_token, expires_in } = answer?;
-        tokens.hold(configuration, access_token.clone(), expires_in);
-        Ok(access_token)
+        tokens.record_request(&configuration.key, record, since);
+        // The client's own credentials get a new token whenever one is needed: a
+        // refresh token has no use here, and none is kept (RFC 6749 §4.4.3).
+        let granted = Granted { refresh_token: None, ..answer? };
+        tokens.hold(configuration, granted, since).ok_or_else(|| AuthError::SessionCleared { name: name.clone() })
+    }
+
+    /// A new access token for `configuration` by `refresh_token`, the one held for it
+    /// (RFC 6749 §6), left in the Session as its Acquired token. A refresh is a token
+    /// request like the code exchange: the client says who it is the same way, and the
+    /// `Custom Request Parameters` meant for the token request go with it. `None`
+    /// when it got no token, whatever the reason: the refresh token is then forgotten,
+    /// and the caller signs the user in instead.
+    pub(super) async fn refresh(
+        &self,
+        configuration: &Configuration,
+        grant: &AuthorizationCode,
+        refresh_token: &str,
+        since: Since,
+    ) -> Option<Acquired> {
+        let request = self.refresh_request(grant, refresh_token);
+        let secrets =
+            secrets(configuration, [grant.client_secret.as_deref(), Some(refresh_token)].into_iter().flatten());
+        let tokens = self.session.acquired_tokens();
+        let (answer, record) = self.token_request(&configuration.key.name, request, &secrets).await;
+        tokens.record_request(&configuration.key, record, since);
+        match answer {
+            Ok(granted) => tokens.hold_refreshed(configuration, granted, since),
+            Err(_) => {
+                tokens.forget_refresh_token(configuration, refresh_token);
+                None
+            }
+        }
     }
 
     /// Exchanges authorization code `code` for `configuration`'s token at its
@@ -126,17 +159,28 @@ impl<'a> Acquirer<'a> {
         grant: &AuthorizationCode,
         code: &str,
         verifier: Option<&str>,
-    ) -> Result<String, AuthError> {
+        since: Since,
+    ) -> Result<Acquired, AuthError> {
+        let name = &configuration.key.name;
         let request = self.code_request(grant, code, verifier);
         // The code and the verifier are spent by this request, but they are credentials until then.
         let secrets =
             secrets(configuration, [grant.client_secret.as_deref(), Some(code), verifier].into_iter().flatten());
         let tokens = self.session.acquired_tokens();
-        let (answer, record) = self.token_request(&configuration.key.name, request, &secrets).await;
-        tokens.record_request(&configuration.key, record);
-        let TokenResponse { access_token, expires_in } = answer?;
-        tokens.hold(configuration, access_token.clone(), expires_in);
-        Ok(access_token)
+        let (answer, record) = self.token_request(name, request, &secrets).await;
+        tokens.record_request(&configuration.key, record, since);
+        tokens.hold(configuration, answer?, since).ok_or_else(|| AuthError::SessionCleared { name: name.clone() })
+    }
+
+    /// The token request of a refresh (RFC 6749 §6). It names no `scope`: the identity
+    /// provider then gives the scope the user consented to when signing in.
+    fn refresh_request(&self, grant: &AuthorizationCode, refresh_token: &str) -> PreparedRequest {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("grant_type", "refresh_token");
+        form.append_pair("refresh_token", refresh_token);
+        let client =
+            Client { id: &grant.client_id, secret: grant.client_secret.as_deref(), placement: grant.credentials };
+        self.grant_request(&grant.token_url, form, client, &grant.parameters)
     }
 
     /// The token request of the authorization code grant (RFC 6749 §4.1.3).
@@ -220,7 +264,7 @@ impl<'a> Acquirer<'a> {
         name: &str,
         request: PreparedRequest,
         secrets: &MaskedValues,
-    ) -> (Result<TokenResponse, AuthError>, TokenRequestRecord) {
+    ) -> (Result<Granted, AuthError>, TokenRequestRecord) {
         let url = secrets.mask(&request.url);
         // A network error names the URL as the client normalised it (a host in lower
         // case or punycode), where a value from a Secret is no longer found.
@@ -247,7 +291,7 @@ impl<'a> Acquirer<'a> {
         let content_type = outcome.response.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-type"));
         let body = exec::text_lossy(&outcome.body, content_type.map(|(_, v)| v.as_str()));
         let answer = if (200..300).contains(&status) {
-            TokenResponse::read(&body).map_err(|reason| AuthError::InvalidResponse { name: name.to_string(), reason })
+            Granted::read(&body).map_err(|reason| AuthError::InvalidResponse { name: name.to_string(), reason })
         } else {
             Err(AuthError::Provider { name: name.to_string(), status, body: secrets.mask(&body) })
         };
@@ -297,17 +341,12 @@ fn masked(mut request: SentRequest, secrets: &MaskedValues) -> SentRequest {
     request
 }
 
-/// What a token response gives (RFC 6749 §5.1).
-struct TokenResponse {
-    access_token: String,
-    /// How long the token lasts, when the identity provider says.
-    expires_in: Option<Duration>,
-}
-
-impl TokenResponse {
-    /// Reads a successful token response; `Err` says why it holds no token.
-    fn read(body: &str) -> Result<TokenResponse, String> {
+impl Granted {
+    /// Reads a successful token response (RFC 6749 §5.1, and OpenID Connect's
+    /// `id_token` beside it); `Err` says why it holds no token.
+    fn read(body: &str) -> Result<Granted, String> {
         let json: Value = serde_json::from_str(body).map_err(|_| "it isn't JSON.".to_string())?;
+        let text = |name: &str| json.get(name).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
         let access_token = json
             .get("access_token")
             .and_then(Value::as_str)
@@ -320,6 +359,11 @@ impl TokenResponse {
             Value::String(s) => s.trim().parse().ok(),
             _ => None,
         });
-        Ok(TokenResponse { access_token, expires_in: expires_in.map(Duration::from_secs) })
+        Ok(Granted {
+            access_token,
+            id_token: text("id_token"),
+            refresh_token: text("refresh_token"),
+            expires_in: expires_in.map(Duration::from_secs),
+        })
     }
 }

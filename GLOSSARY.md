@@ -56,6 +56,7 @@ _Avoid_: OAuth profile, auth provider, token config
 
 **Acquired token**:
 What HttpDesk obtained from an identity provider for one Auth configuration.
+It is the access token together with the ID token and the refresh token that came with it, when they did.
 It is held in the Session, never written to disk, and masked wherever a Secret is.
 _Avoid_: cached token, access token (for the concept), OAuth secret
 
