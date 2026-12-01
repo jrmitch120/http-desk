@@ -93,11 +93,15 @@ impl AcquiredTokens {
     /// Holds `access_token` as `configuration`'s Acquired token, replacing any held.
     /// `expires_in` is what the identity provider said, counted from now.
     pub(crate) fn hold(&self, configuration: &Configuration, access_token: String, expires_in: Option<Duration>) {
+        // An `expires_in` too far off to count (the identity provider chose the number)
+        // is no expiry at all: the token then lasts for the Session.
         let held = Held {
             configuration: configuration.clone(),
             access_token,
-            usable_until: expires_in.map(|d| Instant::now() + d.saturating_sub(EXPIRY_MARGIN)),
-            expires_at: expires_in.and_then(|d| chrono::Duration::from_std(d).ok()).map(|d| Utc::now() + d),
+            usable_until: expires_in.and_then(|d| Instant::now().checked_add(d.saturating_sub(EXPIRY_MARGIN))),
+            expires_at: expires_in
+                .and_then(|d| chrono::Duration::from_std(d).ok())
+                .and_then(|d| Utc::now().checked_add_signed(d)),
         };
         self.lock().entry(configuration.key.clone()).or_default().token = Some(held);
     }

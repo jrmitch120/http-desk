@@ -25,6 +25,8 @@ export type AuthErrorDetails = { name: string } & (
   | { reason: "undefinedVariables"; environment: string; variables: string[] }
   /** The request was resolved with no Acquired token for it. */
   | { reason: "notAcquired" }
+  /** Its `Acquire Automatically` is `false` and no valid Acquired token is held: only an Acquire action gets one. */
+  | { reason: "automaticAcquisitionOff" }
   /** The identity provider answered the token request with `status` and `body`. */
   | { reason: "provider"; status: number; body: string }
   /** The token request to `url` got no answer. */
@@ -58,6 +60,7 @@ const HEADINGS: Record<AuthErrorReason, string> = {
   missingKey: "Auth configuration incomplete",
   undefinedVariables: "Undefined variables in the Auth configuration",
   notAcquired: "No token acquired",
+  automaticAcquisitionOff: "No token acquired",
   provider: "The identity provider refused the token request",
   tokenRequest: "Token request failed",
   invalidResponse: "The identity provider gave no token",
@@ -90,6 +93,8 @@ export function authErrorHint(details: AuthErrorDetails): string | null {
     case "unsupportedValue":
     case "redirectNotLoopback":
       return "Nothing was sent.";
+    case "automaticAcquisitionOff":
+      return `Nothing was sent. A send doesn't acquire a token for ${configuration}: use Acquire or refresh on the request's Authorization tab, or remove "Acquire Automatically": false from the configuration.`;
     case "signInNeeded":
       return "Nothing was sent for this request. The Acquired token is kept for the Session, so one sign-in is enough for the Run.";
     case "portUnavailable":
