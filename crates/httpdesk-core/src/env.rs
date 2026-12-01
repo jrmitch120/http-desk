@@ -122,6 +122,11 @@ pub struct EnvironmentSet {
     /// The folders supplying `$shared`, when loaded (see [`EnvSource`]); `None` when no file defines it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shared_source: Option<EnvSource>,
+    /// What the user should know about each `Security.Auth` found where HttpDesk doesn't
+    /// read Auth configurations (`$shared`, or the private file), when loaded: it has
+    /// no effect there (see [`unread_auth_notice`]). Ignored on save.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub auth_notices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -232,6 +237,7 @@ pub fn load_for(root: &Path, dir: &Path) -> Result<EnvironmentSet, EnvError> {
                 (&mut env.variables, &mut env.source)
             };
             let source = source.get_or_insert_with(EnvSource::default);
+            set.auth_notices.extend(unread_auth_notice(env_name, obj, &relative_dir(root, dir), secret));
             let from = Some(relative_dir(root, dir));
             if secret {
                 source.private = from;
@@ -252,6 +258,36 @@ pub fn load_for(root: &Path, dir: &Path) -> Result<EnvironmentSet, EnvError> {
         }
     }
     Ok(set)
+}
+
+/// The notice for a `Security.Auth` that `environment` (or `$shared`), an object of the
+/// public or private (`private`) file of folder `dir`, has where it isn't read: Auth
+/// configurations are read only from a named environment of the public file (the
+/// research note: that is all JetBrains documents). It names the configurations and
+/// says where they belong; `None` when there are none there, or they are where they belong.
+fn unread_auth_notice(name: &str, environment: &Map<String, Value>, dir: &str, private: bool) -> Option<String> {
+    if !private && name != SHARED {
+        return None;
+    }
+    let names: Vec<String> = auth_configurations(environment).iter().map(|c| format!("`{}`", c.name)).collect();
+    if names.is_empty() {
+        return None;
+    }
+    let file = if private { PRIVATE_ENV_FILE } else { ENV_FILE };
+    let file = if dir.is_empty() { file.to_string() } else { format!("{dir}/{file}") };
+    let (it, has) = if names.len() == 1 { ("Auth configuration", "has") } else { ("Auth configurations", "have") };
+    let names = names.join(", ");
+    Some(if private {
+        format!(
+            "{it} {names} of environment \"{name}\" in {file} {has} no effect: HttpDesk reads Auth configurations only \
+             from {ENV_FILE}. Move the Security.Auth there, and keep only its secrets in the private file, as variables."
+        )
+    } else {
+        format!(
+            "{it} {names} of {SHARED} in {file} {has} no effect: HttpDesk reads Auth configurations only from a named \
+             environment. Move the Security.Auth into each environment that uses it."
+        )
+    })
 }
 
 /// The Auth configurations in an environment's object of the shareable file: each
@@ -1074,6 +1110,57 @@ mod tests {
 
         let set = load_for(root, root).unwrap();
         assert_eq!(auth_names(&set, "dev"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_security_auth_in_shared_or_in_the_private_file_produces_a_notice_saying_it_is_not_read() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let auth = |names: &[&str]| {
+            let entries: Map<String, Value> =
+                names.iter().map(|n| (n.to_string(), serde_json::json!({ "Type": "OAuth2" }))).collect();
+            serde_json::json!({ "Security": { "Auth": entries } })
+        };
+        write_env(root, "", ENV_FILE, serde_json::json!({ "$shared": auth(&["everywhere"]), "dev": auth(&["api"]) }));
+        write_env(root, "api", PRIVATE_ENV_FILE, serde_json::json!({ "dev": auth(&["mine", "other"]) }));
+
+        let at_root = load_for(root, root).unwrap();
+        assert_eq!(
+            at_root.auth_notices,
+            ["Auth configuration `everywhere` of $shared in http-client.env.json has no effect: HttpDesk reads Auth \
+              configurations only from a named environment. Move the Security.Auth into each environment that uses it."]
+        );
+        // Where the nearest files are the ones a request gets them from (ADR-0004).
+        let in_api = load_for(root, &root.join("api")).unwrap();
+        assert_eq!(in_api.auth_notices.len(), 2, "{:?}", in_api.auth_notices);
+        assert_eq!(
+            in_api.auth_notices[1],
+            "Auth configurations `mine`, `other` of environment \"dev\" in api/http-client.private.env.json have no \
+             effect: HttpDesk reads Auth configurations only from http-client.env.json. Move the Security.Auth there, \
+             and keep only its secrets in the private file, as variables."
+        );
+        assert_eq!(auth_names(&in_api, "dev"), ["api"], "the public file's are read as ever");
+
+        // Where they belong, or with none at all, there is nothing to say.
+        let fine = tempfile::tempdir().unwrap();
+        let empty = serde_json::json!({ "Security": { "Auth": {} } });
+        write_env(fine.path(), "", ENV_FILE, serde_json::json!({ "$shared": empty, "dev": auth(&["api"]) }));
+        assert_eq!(load(fine.path()).unwrap().auth_notices, Vec::<String>::new());
+    }
+
+    #[test]
+    fn saving_a_set_leaves_out_its_notices() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let auth = serde_json::json!({ "Security": { "Auth": { "api": { "Type": "OAuth2" } } }, "host": "h" });
+        write_env(root, "", ENV_FILE, serde_json::json!({ "$shared": auth }));
+
+        let set = load(root).unwrap();
+        assert_eq!(set.auth_notices.len(), 1);
+        save(root, &set).unwrap();
+
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(root.join(ENV_FILE)).unwrap()).unwrap();
+        assert_eq!(written, serde_json::json!({ "$shared": auth }), "the file is as it was");
     }
 
     #[test]

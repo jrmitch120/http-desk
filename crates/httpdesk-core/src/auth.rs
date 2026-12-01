@@ -48,13 +48,14 @@ pub enum AuthError {
     #[error("There is no Auth configuration `{name}` in environment `{environment}`. Add it under that environment's Security.Auth in http-client.env.json.")]
     NoConfiguration { name: String, environment: String },
     /// Its `Type` isn't one HttpDesk acquires a token for.
-    #[error("Auth configuration `{name}` has \"Type\": \"{value}\", which HttpDesk doesn't support. Use \"OAuth2\".")]
+    #[error("Auth configuration `{name}` has \"Type\": \"{value}\", which HttpDesk doesn't support. Use \"OAuth2\" or \"Mock\".")]
     UnsupportedType { name: String, value: String },
     /// Its `Grant Type` isn't one HttpDesk acquires a token for.
     #[error("Auth configuration `{name}` has \"Grant Type\": \"{value}\", which HttpDesk doesn't support. Use \"Client Credentials\" or \"Authorization Code\".")]
     UnsupportedGrant { name: String, value: String },
-    /// A key its grant needs is missing or empty.
-    #[error("Auth configuration `{name}` has no \"{key}\", which its grant needs. Add it to the configuration.")]
+    /// A key it can't do without (its `Type`, its `Grant Type`, or one its grant or a
+    /// `Mock` needs) is missing or empty.
+    #[error("Auth configuration `{name}` has no \"{key}\", which it needs. Add it to the configuration.")]
     MissingKey { name: String, key: String },
     /// Its values use variables the environment doesn't define (a client secret that
     /// isn't in the private environment file, typically). Nothing is sent to the
@@ -106,6 +107,19 @@ pub enum AuthError {
     /// (RFC 6749 §4.1.2.1). `error` is its code and `description` what it said, if anything.
     #[error("The identity provider refused the sign-in for Auth configuration `{name}`: {error}{}", description.as_deref().map(|d| format!("\n{d}")).unwrap_or_default())]
     SignInRefused { name: String, error: String, description: Option<String> },
+    /// Its `key` (a path of keys, for a nested one) uses `variable`, a dynamic variable
+    /// that reads a value from this computer, directly or through a variable of the
+    /// environment. Nothing of the kind is resolved inside an Auth configuration, so
+    /// that an environment file can't have such a value sent to its `Token URL`.
+    #[error("Auth configuration `{name}` uses {variable} in \"{key}\". HttpDesk doesn't resolve a variable that reads from this computer ($processEnv, $env., $dotenv) inside an Auth configuration: an environment file could otherwise send a value of yours to the identity provider it names. Put the value in the environment instead (a Secret belongs in http-client.private.env.json).")]
+    ReadsOutside { name: String, key: String, variable: String },
+    /// The request reads its ID token (`$auth.idToken`, or `$auth.token` with `"Use ID
+    /// Token": true`) and there is none: a `Mock` without an `ID Token`, or a token
+    /// that came without one.
+    #[error(
+        "There is no ID token for Auth configuration `{name}`. A \"Mock\" configuration gives one in its \"ID Token\"."
+    )]
+    NoIdToken { name: String },
 }
 
 impl AuthError {
@@ -129,7 +143,9 @@ impl AuthError {
             | AuthError::PortUnavailable { name, .. }
             | AuthError::BrowserNotOpened { name, .. }
             | AuthError::SignInTimedOut { name, .. }
-            | AuthError::SignInRefused { name, .. } => name,
+            | AuthError::SignInRefused { name, .. }
+            | AuthError::ReadsOutside { name, .. }
+            | AuthError::NoIdToken { name } => name,
         }
     }
 
@@ -155,6 +171,8 @@ impl AuthError {
             AuthError::BrowserNotOpened { .. } => "browserNotOpened",
             AuthError::SignInTimedOut { .. } => "signInTimedOut",
             AuthError::SignInRefused { .. } => "signInRefused",
+            AuthError::ReadsOutside { .. } => "readsOutside",
+            AuthError::NoIdToken { .. } => "noIdToken",
         }
     }
 
@@ -186,7 +204,9 @@ impl AuthError {
             }
             AuthError::SignInNeeded { .. }
             | AuthError::BrowserNotOpened { .. }
-            | AuthError::AutomaticAcquisitionOff { .. } => json!({}),
+            | AuthError::AutomaticAcquisitionOff { .. }
+            | AuthError::NoIdToken { .. } => json!({}),
+            AuthError::ReadsOutside { key, variable, .. } => json!({ "key": key, "variable": variable }),
         };
         if let (Some(details), serde_json::Value::Object(more)) = (details.as_object_mut(), more) {
             details.extend(more);
@@ -208,17 +228,49 @@ pub fn held_tokens(
 ) -> AuthTokens {
     let (Some(root), Some(environment)) = (root, environment) else { return AuthTokens::default() };
     let configurations = configurations(root, dir, environment);
-    let tokens = configurations.names().into_iter().map(|name| {
-        let token = match configurations.resolve(&name, variables) {
-            Ok(configuration) => match session.acquired_tokens().valid(&configuration) {
-                Some(token) => AuthToken::Held(token),
-                None => AuthToken::NotHeld,
-            },
-            Err(problem) => AuthToken::Problem(problem),
-        };
-        (name, token)
-    });
-    AuthTokens::in_environment(environment, tokens)
+    let mut tokens = AuthTokens::in_environment(environment, []);
+    for name in configurations.names() {
+        match configurations.resolve(&name, variables) {
+            Ok(configuration) => {
+                let (token, id_token) = read(&configuration, session);
+                tokens.set(&name, token);
+                tokens.set_id_token(&name, id_token);
+                if let Some(notice) = unsupported_keys_notice(&configuration) {
+                    tokens.notice(&name, notice);
+                }
+            }
+            Err(problem) => tokens.set(&name, AuthToken::Problem(problem)),
+        }
+    }
+    tokens
+}
+
+/// What `$auth.token` and `$auth.idToken` read for `configuration` from the Session
+/// as it is: with `"Use ID Token": true` the former reads the ID token too.
+fn read(configuration: &Configuration, session: &Session) -> (AuthToken, AuthToken) {
+    let held = session.acquired_tokens();
+    let Some(access_token) = held.valid(configuration) else { return (AuthToken::NotHeld, AuthToken::NotHeld) };
+    let no_id_token = || AuthToken::Problem(AuthError::NoIdToken { name: configuration.key.name.clone() });
+    let id_token = held.valid_id_token(configuration).map(AuthToken::Held).unwrap_or_else(no_id_token);
+    let token = if configuration.use_id_token { id_token.clone() } else { AuthToken::Held(access_token) };
+    (token, id_token)
+}
+
+/// What a request that uses `configuration` is told about the keys of it that HttpDesk
+/// doesn't act on, when it has some. They are no reason not to send: Rider acts on
+/// some of them, and they stay in the file.
+fn unsupported_keys_notice(configuration: &Configuration) -> Option<String> {
+    let keys = &configuration.unsupported_keys;
+    let quoted: Vec<String> = keys.iter().map(|key| format!("\"{key}\"")).collect();
+    (!keys.is_empty()).then(|| {
+        format!(
+            "Auth configuration `{}` has {} HttpDesk doesn't act on: {}. {} kept in the environment file and ignored.",
+            configuration.key.name,
+            if keys.len() == 1 { "a key" } else { "keys" },
+            quoted.join(", "),
+            if keys.len() == 1 { "It is" } else { "They are" },
+        )
+    })
 }
 
 /// The send path's one call: acquires a token for each Auth configuration in
@@ -252,9 +304,15 @@ pub async fn tokens_for_send(
                 }
                 continue;
             }
+            let access_token = acquirer.acquire(&configuration, Acquire::OrRefresh).await?;
+            let (token, id_token) = read(&configuration, &ctx.session);
             // The token this send got is the one it uses, however soon it expires.
-            let token = acquirer.acquire(&configuration, Acquire::OrRefresh).await?;
-            tokens.set(&reference.name, AuthToken::Held(token));
+            let token = match token {
+                AuthToken::NotHeld if !configuration.use_id_token => AuthToken::Held(access_token),
+                token => token,
+            };
+            tokens.set(&reference.name, token);
+            tokens.set_id_token(&reference.name, id_token);
         }
     }
     Ok(tokens)

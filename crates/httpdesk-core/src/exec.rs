@@ -650,6 +650,8 @@ fn warnings(req: &Request, resolver: &Resolver, headers: &[(String, String)]) ->
     for chain in resolver.circular() {
         warnings.push(format!("Circular variable reference: {}", chain.join(" → ")));
     }
+    // What the request is told about the Auth configurations it uses (keys not acted on).
+    warnings.extend(resolver.auth_notices());
     if req.body.enabled && req.body.mode == BodyMode::Multipart {
         let ct =
             headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str()).unwrap_or("");

@@ -5,6 +5,7 @@
 // (`authTokens.svelte.ts`).
 
 import type { SentRequest, TokenStatus } from "./types";
+import { MASK } from "./vars";
 
 /**
  * How long before its expiry the core stops using an Acquired token (`EXPIRY_MARGIN` in
@@ -29,6 +30,21 @@ export function tokenStatusText(status: TokenStatus, now: Date = new Date()): st
 export function configurationProblem(name: string, envName: string | null, names: readonly string[]): string | null {
   if (envName === null) return "No environment is selected. Auth configurations belong to one.";
   return names.includes(name) ? null : `Environment "${envName}" has no Auth configuration \`${name}\`.`;
+}
+
+/**
+ * What the hover card of a `{{$auth.…}}` reference to configuration `name` says it
+ * reads (`varCard`): why it has no configuration (`configurationProblem`), else the
+ * Acquired token masked when `status` says one is held, and that sending acquires one
+ * when not. Never the token itself, which doesn't reach the page.
+ */
+export function authTokenCard(name: string, envName: string | null, names: readonly string[], status: TokenStatus | null, now: Date = new Date()): { text: string; bad: boolean } {
+  const problem = configurationProblem(name, envName, names);
+  if (problem) return { text: problem, bad: true };
+  if (!status?.held) return { text: `No Acquired token for \`${name}\` yet: sending the request acquires one`, bad: false };
+  const at = status.expiresAt === null ? null : new Date(status.expiresAt);
+  const until = at === null ? "for this Session" : `until ${at.toDateString() === now.toDateString() ? at.toLocaleTimeString() : at.toLocaleString()}`;
+  return { text: `${MASK} Acquired token of \`${name}\`, held ${until}`, bad: false };
 }
 
 /**

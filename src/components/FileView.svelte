@@ -51,6 +51,7 @@
     env: envVariables(envSet, app.envName),
     envName: app.envName,
     globals: Object.fromEntries((globals.current ?? []).map((g) => [g.name, g.value])),
+    authConfigurations: authConfigurationNames(envSet, app.envName),
   });
   /**
    * The file's variables and request names, as JSON: what `variables` follows, so an

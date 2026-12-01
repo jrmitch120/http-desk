@@ -139,6 +139,17 @@ is saved as a Secret in the private file, and the shared file gets only the
 file is shown with a warning and a *Move to private file* button. Keys the form
 has no field for, and everything else in the file, are saved as they were.
 
+*Grant type* chooses between *Client credentials* and *Authorization code* (a
+sign-in in your browser), and the form shows the fields of the one chosen;
+switching keeps what the two share. For an authorization code configuration it
+has *Auth URL*, *Redirect URL*, *PKCE* (on unless you turn it off, which writes
+`"PKCE": false`) and *Use ID Token*, and the *Client Secret* may stay empty for
+a public client. The form says so at once when the *Redirect URL* is missing or
+isn't one HttpDesk can listen on: it must be `http://localhost` or
+`http://127.0.0.1` with a port. A configuration HttpDesk doesn't support
+(another grant, or `"Type": "Mock"`) is shown read-only with the reason and
+saved as it was.
+
 A request then uses the configuration by name, anywhere a variable works:
 
 ```http
@@ -170,6 +181,50 @@ A configuration belongs to a named environment of the shared file (not
 environment to the request. Each environment, and each folder's file, has its
 own token. This is a JetBrains convention: VS Code REST Client doesn't
 understand `{{$auth.token(…)}}`.
+
+### When a configuration can't be used
+
+Nothing is sent, to the identity provider or to your API, when a request's
+`{{$auth.…}}` reference can't be satisfied. The send's error says exactly why:
+
+- **No such configuration, or no environment.** A reference naming no Auth
+  configuration of the selected environment is reported as that (*no Auth
+  configuration `api` in environment `dev`*), with a button that opens the
+  Environments window on that environment. It is not an undefined variable.
+  With no environment selected the request is blocked too: configurations
+  belong to one. The request's check strip and the Problems panel say both
+  before you send.
+- **A grant or type HttpDesk doesn't support.** `Grant Type` must be
+  `Client Credentials` or `Authorization Code`; `Implicit`, `Password` and
+  `Device Authorization` are refused, naming the grant. `Type` must be `OAuth2`
+  or `Mock`. These values, and `Use`, are read in any case.
+- **A missing key.** `Client ID` and `Token URL` for both grants, `Client
+  Secret` for client credentials, `Auth URL` and `Redirect URL` for
+  authorization code. The error names the key.
+- **A variable that reads from your computer.** `{{$processEnv NAME}}`,
+  `{{$env.NAME}}` and `{{$dotenv NAME}}` are not resolved inside an Auth
+  configuration, directly or through an environment variable: the environment
+  file of a repository you cloned could otherwise send a value of yours to an
+  identity provider of its choosing. Environment variables, Secrets from your
+  private file and generated values (`{{$uuid}}`) resolve as usual.
+
+Keys HttpDesk doesn't act on (`Custom Request Headers`, the device and password
+keys, anything else) don't stop a send: the response's warnings name them, and
+they stay in the file when HttpDesk saves it. A `Security.Auth` under `$shared`
+or in the private file is not read; the Environments window says so.
+
+`"Type": "Mock"` needs no identity provider: the configuration's `Token` is
+what `{{$auth.token("name")}}` gives and its `ID Token`, if it has one, what
+`{{$auth.idToken("name")}}` gives (`"Use ID Token": true` makes `$auth.token`
+give the ID token). Both are masked like any acquired token.
+
+```json
+"api": { "Type": "Mock", "Token": "a-token-for-testing", "ID Token": "an-id-token" }
+```
+
+Looking never acquires: the resolved preview and the hover cards show a token
+masked when one is held and the reference as written when not, and neither
+makes a token request.
 
 ### Signing in (authorization code)
 
@@ -283,7 +338,7 @@ Values HttpDesk makes up when you send, such as `{{$uuid}}` or
 says what it gives. Both the VS Code REST Client spellings (arguments after a
 space) and the JetBrains ones (arguments in brackets) work. Every argument is
 optional except `NAME`, and the name of the Auth configuration in
-`$auth.token("name")` (see [OAuth 2.0](#oauth-20)).
+`$auth.token("name")` and `$auth.idToken("name")` (see [OAuth 2.0](#oauth-20)).
 
 <!-- dynamic-variables: generated from crates/httpdesk-core/dynamic-variables.json; src/lib/vars.test.ts checks it -->
 | Write | Gives |
@@ -306,6 +361,7 @@ optional except `NAME`, and the name of the Auth configuration in
 | `{{$dotenv NAME}}` | A value from the .env file beside the .http file |
 | `{{$env.NAME}}` | An environment variable, as `$processEnv` |
 | `{{$auth.token("name")}}` | The OAuth token of Auth configuration name, acquired when the request is sent |
+| `{{$auth.idToken("name")}}` | The ID token of Auth configuration name |
 <!-- /dynamic-variables -->
 
 ## Development

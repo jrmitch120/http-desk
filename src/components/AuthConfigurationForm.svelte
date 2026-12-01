@@ -1,6 +1,10 @@
 <script lang="ts">
-  // The form for one Auth configuration in the Environments modal (#272): the fields
-  // of its grant (`GRANTS` in src/lib/authConfiguration.ts), one branch per field kind.
+  // The form for one Auth configuration in the Environments modal (#272, #275): a grant
+  // picker and the fields of the chosen grant (`GRANTS` in src/lib/authConfiguration.ts),
+  // one branch per field kind. A field says under itself what is wrong with its value
+  // before anything is sent (`fieldProblem`), in the place of its help line. A
+  // configuration HttpDesk doesn't support (another grant, `"Type": "Mock"`) is shown
+  // read-only with the reason, and kept as written.
   // It edits the modal's copy of the entry in place, so the modal's Save, dirty state
   // and Cancel treat it like a variable edit; keys it has no field for stay as written.
   //
@@ -23,21 +27,26 @@
     GRANTS,
     KEYS,
     choiceOf,
+    fieldProblem,
     grantOf,
     parameterRows,
     parametersValue,
+    readOnlyRows,
     secretState,
     setChoice,
     setText,
     setToggle,
+    switchGrant,
     textOf,
     toggleOf,
     unknownKeys,
+    unsupportedReason,
     writeSecret,
     type ChoiceField,
     type ParameterRow,
     type SecretField,
   } from "../lib/authConfiguration";
+  import { MASK } from "../lib/vars";
   import type { AuthConfigurationEntry, EnvVar, Environment } from "../lib/types";
 
   interface Props {
@@ -59,9 +68,16 @@
   const unknown = $derived(grant ? unknownKeys(value, grant) : []);
   const grantOptions = GRANTS.map((g) => ({ value: g.value, label: g.label }));
 
-  /** Another grant keeps every key: the ones the new grant has no field for are listed as kept. */
+  /** Another grant keeps the values both have; the old grant's own keys come back with it (`switchGrant`). */
   function setGrant(next: string) {
-    value[KEYS.grantType] = next;
+    const to = GRANTS.find((g) => g.value === next);
+    if (to) switchGrant(value, to);
+  }
+
+  /** A value with its variables filled in, for judging it; null when one of them isn't known here. */
+  function resolved(text: string): string | null {
+    const resolution = variables.resolve(text);
+    return resolution.undefined.length || resolution.circular.length || resolution.asked.length ? null : resolution.value;
   }
 
   // ---- the secret
@@ -96,11 +112,15 @@
 <div class="form" role="group" aria-label="Auth configuration {configuration.name}">
   {#if !grant}
     <Banner severity="info" inline>
-      This form edits client-credentials configurations. This one has
-      <span class="mono">Type</span> <code>{textOf(value, KEYS.type) || "none"}</code> and <span class="mono">Grant Type</span>
-      <code>{textOf(value, KEYS.grantType) || "none"}</code>: it is kept as written. Edit it in
+      This Auth configuration can't be edited here, and requests can't use it. {unsupportedReason(value)} It is kept as written: edit it in
       <span class="mono">{filePrefix}http-client.env.json</span>.
     </Banner>
+    <dl class="as-written" aria-label="As written">
+      {#each readOnlyRows(value) as row (row.key)}
+        <dt class="mono">{row.key}</dt>
+        <dd class="mono">{row.masked ? MASK : row.text}</dd>
+      {/each}
+    </dl>
   {:else}
     <div class="field">
       <span>Grant type</span>
@@ -109,17 +129,19 @@
 
     {#each grant.fields as field (field.key)}
       {#if field.kind === "text"}
+        {@const problem = fieldProblem(value, field, resolved)}
         <div class="field">
           <span>{field.label}</span>
           <VarField class="input mono" value={textOf(value, field.key)} onchange={(v) => setText(value, field.key, v)} placeholder={field.placeholder} label={field.label} {variables} />
-          {#if field.help}<small class="muted">{field.help}</small>{/if}
+          <!-- In the help line's place, so flagging a field moves nothing. -->
+          {#if problem}<small class="problem" class:two-lines={field.loopback} role="status">{problem}</small>{:else if field.help}<small class="muted" class:two-lines={field.loopback}>{field.help}</small>{/if}
         </div>
       {:else if field.kind === "secret"}
         {@const state = secretState(value, field.key)}
         <div class="field">
           <span>{field.label}</span>
           <div class="with-btn">
-            <VarField class="input mono" value={secretText(field)} onchange={(v) => writeSecret(environment, shared, configuration, v, field.key)} placeholder="Secret value" label={field.label} masked={!revealed} />
+            <VarField class="input mono" value={secretText(field)} onchange={(v) => writeSecret(environment, shared, configuration, v, field.key, field.optional)} placeholder={field.optional ? "No secret: a public client" : "Secret value"} label={field.label} masked={!revealed} />
             <button class="icon-btn" aria-label={revealed ? `Hide ${field.label}` : `Show ${field.label}`} use:tooltip onclick={() => (revealed = !revealed)}>
               <Icon name={revealed ? "eye-off" : "eye"} size={14} />
             </button>
@@ -144,7 +166,7 @@
           {:else if state.kind === "expression"}
             <small class="muted">The shared file has <code>{state.text}</code> here. A value typed above replaces it with a Secret.</small>
           {:else}
-            <small class="muted">Saved as a Secret in <span class="mono">{filePrefix}http-client.private.env.json</span>; the shared file gets only a reference to it.</small>
+            <small class="muted">{#if field.optional}Optional: leave it empty for a public client.{/if} Saved as a Secret in <span class="mono">{filePrefix}http-client.private.env.json</span>; the shared file gets only a reference to it.</small>
           {/if}
         </div>
       {:else if field.kind === "choice"}
@@ -158,6 +180,9 @@
           <Toggle checked={toggleOf(value, field)} onchange={(on) => setToggle(value, field, on)} label={field.label} title={field.help} />
           {#if field.help}<small class="muted">{field.help}</small>{/if}
         </div>
+        {#if typeof value[field.key] === "object" && value[field.key] !== null}
+          <small class="muted">The file gives <code>{field.key}</code> settings of its own, kept as written while it stays on.</small>
+        {/if}
       {:else if field.kind === "parameters"}
         <div class="field">
           <span>{field.label}</span>
@@ -231,6 +256,28 @@
   code {
     font-family: var(--mono);
     font-size: 11.5px;
+  }
+  .problem {
+    color: var(--warning);
+  }
+  /* Room for the longest reason and for the help line alike, so one replacing the other moves nothing. */
+  .two-lines {
+    min-height: 3em;
+  }
+  .as-written {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 14px;
+    margin: 0;
+    font-size: 12px;
+  }
+  .as-written dt {
+    color: var(--muted);
+  }
+  .as-written dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
   .field :global(.secret-warning) {
     align-items: center;

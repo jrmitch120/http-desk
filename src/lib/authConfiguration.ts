@@ -6,7 +6,9 @@
 //
 // The form is driven by data: a `Grant` lists the fields its form shows, and each
 // `Field` kind has its reader and writer here. Another grant is another entry in
-// `GRANTS` with its own field list.
+// `GRANTS` with its own field list. What the form can tell is wrong before anything is
+// sent (a required key left empty, a `Redirect URL` HttpDesk can't listen on) is
+// `fieldProblem`; a configuration it doesn't edit at all says why in `unsupportedReason`.
 //
 // The helpers that write change the entry (or environment) they are given, in place:
 // those are the modal's edited copies, and a key keeps its place in the file that way.
@@ -21,17 +23,23 @@ export type AuthConfigurationValue = Record<string, unknown>;
 export const KEYS = {
   type: "Type",
   grantType: "Grant Type",
+  authUrl: "Auth URL",
   tokenUrl: "Token URL",
+  redirectUrl: "Redirect URL",
   clientId: "Client ID",
   clientSecret: "Client Secret",
   clientCredentials: "Client Credentials",
   scope: "Scope",
+  pkce: "PKCE",
+  useIdToken: "Use ID Token",
   acquireAutomatically: "Acquire Automatically",
   customRequestParameters: "Custom Request Parameters",
 } as const;
 
 /** The `Type` of every configuration the form edits. */
 export const TYPE_OAUTH2 = "OAuth2";
+/** The `Type` JetBrains documents for a fixed token in place of an identity provider: shown, never edited. */
+export const TYPE_MOCK = "Mock";
 
 interface FieldBase {
   /** The entry's key the field reads and writes. */
@@ -46,11 +54,17 @@ interface FieldBase {
 export interface TextField extends FieldBase {
   kind: "text";
   placeholder?: string;
+  /** The grant can't do without the key: an empty field is flagged (`fieldProblem`). */
+  required?: boolean;
+  /** The value must be an address HttpDesk can listen on for a sign-in (`redirectProblem`). */
+  loopback?: boolean;
 }
 
 /** A secret: the entry holds a `{{variable}}` reference and the environment the value, as a Secret (`writeSecret`). */
 export interface SecretField extends FieldBase {
   kind: "secret";
+  /** The grant works without it: emptying the field removes the key rather than keep an empty Secret. */
+  optional?: boolean;
 }
 
 /** One of a few documented values. */
@@ -84,33 +98,71 @@ export interface Grant {
   fields: Field[];
 }
 
+// The fields both grants have: the same key under both, so a switch of grant keeps the value.
+const TOKEN_URL: TextField = { kind: "text", key: KEYS.tokenUrl, label: "Token URL", placeholder: "https://id.example.com/oauth/token" };
+const CLIENT_ID: TextField = { kind: "text", key: KEYS.clientId, label: "Client ID", placeholder: "{{clientId}}" };
+const SCOPE: TextField = { kind: "text", key: KEYS.scope, label: "Scope", placeholder: "read write", help: "Optional. Separate scopes with spaces." };
+const PLACEMENT: ChoiceField = {
+  kind: "choice",
+  key: KEYS.clientCredentials,
+  label: "Send client credentials",
+  default: "basic",
+  options: [
+    { value: "basic", label: "As a Basic Authorization header" },
+    { value: "in body", label: "In the request body" },
+    { value: "none", label: "Not at all" },
+  ],
+};
+const AUTOMATIC: ToggleField = { kind: "toggle", key: KEYS.acquireAutomatically, label: "Acquire automatically", default: true, help: "A send acquires a token when it has no valid one." };
+
 /** The client credentials grant: the keys HttpDesk honours for it. */
 export const CLIENT_CREDENTIALS: Grant = {
   value: "Client Credentials",
   label: "Client credentials",
   fields: [
-    { kind: "text", key: KEYS.tokenUrl, label: "Token URL", placeholder: "https://id.example.com/oauth/token" },
-    { kind: "text", key: KEYS.clientId, label: "Client ID", placeholder: "{{clientId}}" },
+    TOKEN_URL,
+    CLIENT_ID,
     { kind: "secret", key: KEYS.clientSecret, label: "Client Secret" },
-    { kind: "text", key: KEYS.scope, label: "Scope", placeholder: "read write", help: "Optional. Separate scopes with spaces." },
-    {
-      kind: "choice",
-      key: KEYS.clientCredentials,
-      label: "Send client credentials",
-      default: "basic",
-      options: [
-        { value: "basic", label: "As a Basic Authorization header" },
-        { value: "in body", label: "In the request body" },
-        { value: "none", label: "Not at all" },
-      ],
-    },
-    { kind: "toggle", key: KEYS.acquireAutomatically, label: "Acquire automatically", default: true, help: "A send acquires a token when it has no valid one." },
+    SCOPE,
+    PLACEMENT,
+    AUTOMATIC,
     { kind: "parameters", key: KEYS.customRequestParameters, label: "Custom request parameters", help: "Sent with the token request, e.g. audience." },
   ],
 };
 
+/**
+ * The authorization code grant (#275): the user signs in in the browser, which comes
+ * back to `Redirect URL`, where HttpDesk listens (ADR-0013). PKCE is on unless the file
+ * says `false`, and the client secret is optional: without one this is a public client.
+ */
+export const AUTHORIZATION_CODE: Grant = {
+  value: "Authorization Code",
+  label: "Authorization code",
+  fields: [
+    { kind: "text", key: KEYS.authUrl, label: "Auth URL", placeholder: "https://id.example.com/oauth/authorize", required: true, help: "Where the browser goes for the sign-in." },
+    { ...TOKEN_URL, required: true, help: "Where the sign-in's code is exchanged for a token." },
+    {
+      kind: "text",
+      key: KEYS.redirectUrl,
+      label: "Redirect URL",
+      placeholder: "http://localhost:8765/callback",
+      required: true,
+      loopback: true,
+      help: "Where the browser comes back to. HttpDesk listens there: http://localhost or http://127.0.0.1, with a port.",
+    },
+    { ...CLIENT_ID, required: true, help: "The client registered with the identity provider." },
+    { kind: "secret", key: KEYS.clientSecret, label: "Client Secret", optional: true },
+    SCOPE,
+    { kind: "toggle", key: KEYS.pkce, label: "PKCE", default: true, help: "Proves the token request comes from the app that began the sign-in. Turn it off only for a provider that refuses it." },
+    { kind: "toggle", key: KEYS.useIdToken, label: "Use ID Token", default: false, help: "Requests get the ID token in place of the access token." },
+    PLACEMENT,
+    AUTOMATIC,
+    { kind: "parameters", key: KEYS.customRequestParameters, label: "Custom request parameters", help: "Sent with the sign-in and the token request, e.g. audience." },
+  ],
+};
+
 /** The grants the form edits. The first is what a new configuration gets. */
-export const GRANTS: Grant[] = [CLIENT_CREDENTIALS];
+export const GRANTS: Grant[] = [CLIENT_CREDENTIALS, AUTHORIZATION_CODE];
 
 const same = (a: unknown, b: string) => typeof a === "string" && a.trim().toLowerCase() === b.toLowerCase();
 
@@ -118,6 +170,69 @@ const same = (a: unknown, b: string) => typeof a === "string" && a.trim().toLowe
 export function grantOf(value: AuthConfigurationValue): Grant | null {
   if (!same(value[KEYS.type], TYPE_OAUTH2)) return null;
   return GRANTS.find((g) => same(value[KEYS.grantType], g.value)) ?? null;
+}
+
+/**
+ * Why the form shows `value` read-only, or null when it edits it: a `Type` or `Grant
+ * Type` HttpDesk doesn't act on. Such a configuration is kept as written.
+ */
+export function unsupportedReason(value: AuthConfigurationValue): string | null {
+  if (grantOf(value)) return null;
+  const type = textOf(value, KEYS.type).trim();
+  if (same(type, TYPE_MOCK)) return "It has Type Mock: a fixed token in place of an identity provider, which HttpDesk doesn't support.";
+  if (!same(type, TYPE_OAUTH2)) return type ? `It has Type ${type}, which HttpDesk doesn't support: it reads OAuth2 configurations.` : "It has no Type: HttpDesk reads OAuth2 configurations.";
+  const grant = textOf(value, KEYS.grantType).trim();
+  const supported = GRANTS.map((g) => g.label.toLowerCase()).join(" and ");
+  return grant ? `It has Grant Type ${grant}, which HttpDesk doesn't support: it acquires tokens with ${supported}.` : `It has no Grant Type: HttpDesk acquires tokens with ${supported}.`;
+}
+
+/** The keys whose literal value is a credential: `readOnlyRows` doesn't spell it out. */
+const CREDENTIAL_KEYS: string[] = [KEYS.clientSecret, "Password", "Token", "ID Token"];
+
+/** A key of a configuration shown read-only, with its value as the file has it. */
+export interface ReadOnlyRow {
+  key: string;
+  /** A string as it is, anything else as JSON. */
+  text: string;
+  /** A credential written out in the shared file: shown masked. A `{{variable}}` reference is not one. */
+  masked: boolean;
+}
+
+/** The keys of a configuration the form doesn't edit, in file order, for showing them. */
+export function readOnlyRows(value: AuthConfigurationValue): ReadOnlyRow[] {
+  return Object.entries(value).map(([key, v]) => ({
+    key,
+    text: typeof v === "string" ? v : JSON.stringify(v),
+    masked: CREDENTIAL_KEYS.includes(key) && secretState(value, key).kind === "literal",
+  }));
+}
+
+/** The keys `switchGrant` took out of an entry, by entry, for a switch back. */
+const setAside = new WeakMap<AuthConfigurationValue, AuthConfigurationValue>();
+
+/**
+ * The grant picker: `value` becomes a configuration of `next`. The keys only the grant
+ * it had has fields for leave the entry, so they aren't saved under a grant that never
+ * reads them, and are kept beside it: switching back puts them where they were. Keys
+ * both grants have, and keys the form has no field for, stay as they are.
+ */
+export function switchGrant(value: AuthConfigurationValue, next: Grant): void {
+  const previous = grantOf(value);
+  if (previous?.value === next.value) return;
+  const kept = setAside.get(value) ?? {};
+  const wanted = next.fields.map((f) => f.key);
+  for (const { key } of previous?.fields ?? []) {
+    if (wanted.includes(key) || !(key in value)) continue;
+    kept[key] = value[key];
+    delete value[key];
+  }
+  for (const key of wanted) {
+    if (!(key in kept)) continue;
+    if (!(key in value)) value[key] = kept[key];
+    delete kept[key];
+  }
+  setAside.set(value, kept);
+  value[KEYS.grantType] = next.value;
 }
 
 /** A new configuration's entry: OAuth2, with `grant`. */
@@ -172,6 +287,46 @@ export function setToggle(value: AuthConfigurationValue, field: ToggleField, on:
   value[field.key] = on;
 }
 
+// ------------------------------------------------------------------ what the form flags
+
+/**
+ * Why HttpDesk can't listen on `url` for a sign-in's redirect (the core's rule,
+ * `redirect` in auth/config.rs, ADR-0013), or null: it must be plain `http` on
+ * `localhost` or `127.0.0.1`, with the port written.
+ */
+export function redirectProblem(url: string): string | null {
+  const written = url.trim();
+  const example = "for example http://localhost:8765/callback";
+  let parsed: URL;
+  try {
+    parsed = new URL(written);
+  } catch {
+    return `This isn't a URL. HttpDesk listens for the sign-in on this computer: ${example}.`;
+  }
+  if (parsed.protocol !== "http:") return `HttpDesk listens for the sign-in over plain http, not ${parsed.protocol.slice(0, -1)}: ${example}.`;
+  if (parsed.username || parsed.password) return `A Redirect URL can't carry a user name or password: ${example}.`;
+  if (parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1")
+    return `${parsed.hostname || "This"} is not a loopback address. HttpDesk listens on this computer: use http://localhost or http://127.0.0.1.`;
+  // The port as written, in the host's part alone: the parser drops `:80`, http's default.
+  const authority = written.slice(written.indexOf("//") + 2).split(/[/?#]/)[0];
+  if (!/:\d+$/.test(authority)) return `Add the port to listen on, as registered with the identity provider: ${example}.`;
+  return null;
+}
+
+/**
+ * What is wrong with what `value` has for `field`, as the form can tell before a send,
+ * or null. `resolve` gives a text with its `{{variables}}` filled in, or null when it
+ * can't (one is undefined, or only known when sent): the text is then not judged.
+ */
+export function fieldProblem(value: AuthConfigurationValue, field: Field, resolve: (text: string) => string | null): string | null {
+  if (field.kind !== "text") return null;
+  const written = textOf(value, field.key);
+  if (written.trim() === "") return field.required ? `${field.label} is required.` : null;
+  if (!field.loopback) return null;
+  const resolved = resolve(written);
+  return resolved === null ? null : redirectProblem(resolved);
+}
+
 // ------------------------------------------------------------------ the client secret
 
 /** What the shared file has as a configuration's secret. */
@@ -193,6 +348,9 @@ export function secretState(value: AuthConfigurationValue, key: string = KEYS.cl
   const ref = parts.length === 1 ? parts[0].ref!.trim() : "";
   return ref && !ref.startsWith("$") ? { kind: "reference", variable: ref } : { kind: "expression", text };
 }
+
+/** The Secrets `writeSecret` made, so it can take back one nobody else had: see its `optional`. */
+const madeSecrets = new WeakSet<EnvVar>();
 
 /** The variables `configurations` keep their secrets in. */
 function secretVariables(configurations: AuthConfigurationEntry[], key: string): string[] {
@@ -226,11 +384,19 @@ function freeSecretVariable(environment: Environment, shared: EnvVar[], configur
  * other configuration uses. Whatever is typed is a value, `{{` included: nothing typed
  * here is ever written to the shared file. Emptying the field empties the Secret; with
  * no Secret to empty it removes the key.
+ *
+ * With `optional` (a grant that works without the secret, as a public client) emptying
+ * the field always removes the key, and with it the Secret if this is what made it and
+ * no other configuration of the environment uses it. A Secret that was there before is
+ * left as it is: requests may use it too.
  */
-export function writeSecret(environment: Environment, shared: EnvVar[], configuration: AuthConfigurationEntry, text: string, key: string = KEYS.clientSecret): void {
+export function writeSecret(environment: Environment, shared: EnvVar[], configuration: AuthConfigurationEntry, text: string, key: string = KEYS.clientSecret, optional = false): void {
   const state = secretState(configuration.value, key);
-  if (state.kind !== "reference" && text === "") {
+  if (text === "" && (optional || state.kind !== "reference")) {
     delete configuration.value[key];
+    if (state.kind !== "reference" || secretVariables(environment.authConfigurations ?? [], key).includes(state.variable)) return;
+    const made = environment.variables.findIndex((v) => v.name.trim() === state.variable && madeSecrets.has(v));
+    if (made >= 0) environment.variables.splice(made, 1);
     return;
   }
   const variable = state.kind === "reference" ? state.variable : freeSecretVariable(environment, shared, configuration, key);
@@ -240,7 +406,11 @@ export function writeSecret(environment: Environment, shared: EnvVar[], configur
     existing.secret = true;
     // Text now, whatever JSON type the file had.
     delete existing.jsonType;
-  } else environment.variables.push({ name: variable, value: text, secret: true });
+  } else {
+    environment.variables.push({ name: variable, value: text, secret: true });
+    // As the list now gives it back, which is what a later look finds.
+    madeSecrets.add(environment.variables[environment.variables.length - 1]);
+  }
   configuration.value[key] = `{{${variable}}}`;
 }
 

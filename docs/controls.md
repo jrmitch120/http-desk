@@ -827,6 +827,11 @@ buttons under the message, then its notes. The kinds (`Check` in `src/lib/checks
 a problem the core found reading its source (`problem`: the line and the parser's
 message, a missing `< file` among them), an Undefined variable ("`{{token}}` is
 undefined, used in Headers and Authorization", with its fixes; ARCHITECTURE §10), an
+Auth configuration a `{{$auth.…}}` reference names that the selected environment
+doesn't have (`authConfiguration`: "No Auth configuration `api` in environment
+**dev**, used in Authorization: the request can't be sent", with "Open Environments",
+which opens the Environments modal on that environment's Auth configurations; with no
+environment selected, "Choose environment"), an
 environment the request's folder doesn't define (`envMissing`), a `# @name` other
 requests in the file share (`duplicateName`), and the portability notes (`portability`:
 how many lines behave differently in VS Code or Rider, and a Request variable Rider
@@ -835,7 +840,8 @@ info-toned (`li.note`), or as warnings at the warning level (Settings → Portab
 
 - Props: `checks` (`Check[]` from `src/lib/checks.ts`; empty renders nothing) and
   `onfix(check, fix)`. It is a `region` named "Pre-send checks", with a list item per
-  entry. It never blocks sending.
+  entry. It never blocks sending itself: a missing Auth configuration is what the core
+  refuses to send, and the strip says so beforehand.
 - Warning-toned and boxed like an inline [Banner](#banner), but a list: a Banner is one
   message with one set of actions. More than three entries scroll inside it.
 - A new kind of check is a new `Check` variant, rendered in its own `{#if check.kind}`

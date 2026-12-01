@@ -36,13 +36,24 @@ describe("a send blocked by an Auth configuration", () => {
     expect(describeSendError(e)).toEqual({ heading: "No environment for the Auth configuration", hint: "Nothing was sent." });
     const fix = sendErrorFix(e)!;
     expect(fix.label).toBe("Choose environment");
-    const actions = { openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn() };
+    const actions = { openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn(), openAuthConfigurationsFor: vi.fn() };
     fix.run(actions, "tab-1");
     expect(actions.chooseEnvironment).toHaveBeenCalledOnce();
   });
 
+  it("offers to open the Environments modal on the environment that lacks the configuration", () => {
+    const e = auth({ name: "api", reason: "noConfiguration", environment: "dev" });
+    expect(describeSendError(e)).toEqual({ heading: "Auth configuration not found", hint: "Nothing was sent." });
+    const fix = sendErrorFix(e)!;
+    expect(fix.label).toBe("Open Environments");
+    const actions = { openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn(), openAuthConfigurationsFor: vi.fn() };
+    fix.run(actions, "tab-1");
+    expect(actions.openAuthConfigurationsFor).toHaveBeenCalledExactlyOnceWith("tab-1", "dev");
+  });
+
   it.each([
-    [{ name: "api", reason: "noConfiguration", environment: "dev" }, "Auth configuration not found"],
+    [{ name: "api", reason: "readsOutside", key: "Token URL", variable: "{{$processEnv HOME}}" }, "Auth configuration not supported"],
+    [{ name: "api", reason: "noIdToken" }, "No ID token"],
     [{ name: "api", reason: "unsupportedType", value: "Kerberos" }, "Auth configuration not supported"],
     [{ name: "api", reason: "unsupportedGrant", value: "Implicit" }, "Auth configuration not supported"],
     [{ name: "api", reason: "missingKey", key: "Token URL" }, "Auth configuration incomplete"],

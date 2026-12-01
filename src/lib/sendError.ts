@@ -110,7 +110,7 @@ export function describeSendError(err: SendError): { heading: string; hint: stri
 }
 
 /** The store actions a fix-it button can take. */
-export type FixActions = Pick<typeof app, "openSettings" | "showRequestSettings" | "chooseEnvironment" | "sendFirst">;
+export type FixActions = Pick<typeof app, "openSettings" | "showRequestSettings" | "chooseEnvironment" | "sendFirst" | "openAuthConfigurationsFor">;
 
 /** A fix-it button: its label, and what clicking it does for the editor tab `tabId`. */
 export interface SendErrorFix {

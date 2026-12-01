@@ -1,16 +1,21 @@
 // The dev mock's copies of the core's messages (coreMessages.ts) match the Rust that
 // writes them: every fixed part of each message is in that source.
 import { describe, expect, it } from "vitest";
+import auth from "../../crates/httpdesk-core/src/auth.rs?raw";
+import env from "../../crates/httpdesk-core/src/env.rs?raw";
 import exec from "../../crates/httpdesk-core/src/exec.rs?raw";
 import script from "../../crates/httpdesk-core/src/script.rs?raw";
 import send from "../../crates/httpdesk-core/src/send.rs?raw";
 import {
   environmentMissing,
+  noAuthConfiguration,
+  noAuthEnvironment,
   redirectNotRun,
   scriptFileMissing,
   scriptFileOutside,
   sentWithoutScripts,
   UNTRUSTED_MESSAGE,
+  unreadSharedAuth,
   unsentMessage,
 } from "./coreMessages";
 
@@ -35,5 +40,11 @@ describe("the mock's copies of the core's messages", () => {
     // The core writes "Script file {reference} {why}", with each reason on its own.
     expectWrittenBy(script, scriptFileOutside(HOLE).replace(`${HOLE} `, HOLE.repeat(2)));
     expectWrittenBy(script, scriptFileMissing(HOLE).replace(`${HOLE} `, HOLE.repeat(2)));
+    expectWrittenBy(auth, noAuthEnvironment(HOLE));
+    expectWrittenBy(auth, noAuthConfiguration(HOLE, HOLE));
+    // The core words one configuration or several, names the file, and wraps the message over source lines.
+    for (const part of unreadSharedAuth(HOLE).split(/`\u0001` of \$shared in http-client\.env\.json has|HttpDesk reads Auth configurations only from a named |environment\. /)) {
+      expectWrittenBy(env.replace(/ \\\n\s*/g, " "), part);
+    }
   });
 });
