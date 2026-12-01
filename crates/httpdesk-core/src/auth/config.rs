@@ -194,6 +194,7 @@ impl AuthConfigurations {
             return Err(AuthError::ReadsOutside { name: name.to_string(), key, variable });
         }
         let grant = grant?;
+        let acquire_automatically = acquire_automatically(&entry)?;
         let undefined = entry.variables.undefined();
         if !undefined.is_empty() {
             return Err(AuthError::UndefinedVariables {
@@ -221,7 +222,7 @@ impl AuthConfigurations {
             key: self.key(name),
             grant,
             secret_values,
-            acquire_automatically: acquire_automatically(entry.entry),
+            acquire_automatically,
             use_id_token: entry.entry.get(USE_ID_TOKEN) == Some(&Value::Bool(true)),
             unsupported_keys: entry
                 .entry
@@ -233,14 +234,18 @@ impl AuthConfigurations {
     }
 }
 
-/// `Acquire Automatically`: off for `false`, as JetBrains writes it, and for the text
-/// `"false"` in any case, which the Environments modal's form shows as off too
-/// (`toggleOf` in `src/lib/authConfiguration.ts`). Anything else is the default, on.
-fn acquire_automatically(entry: &Map<String, Value>) -> bool {
-    match entry.get(ACQUIRE_AUTOMATICALLY) {
-        Some(Value::Bool(on)) => *on,
-        Some(Value::String(text)) => !text.trim().eq_ignore_ascii_case("false"),
-        _ => true,
+/// `Acquire Automatically`: a boolean, on when the key is absent (the JetBrains default).
+/// Anything else in its place (the text `"false"`, a number) is reported, never read as
+/// either: a send that acquired a token the file meant to withhold, or withheld one it
+/// meant to acquire, would be a guess.
+fn acquire_automatically(entry: &Entry) -> Result<bool, AuthError> {
+    match entry.entry.get(ACQUIRE_AUTOMATICALLY) {
+        None => Ok(true),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(other) => {
+            let written = other.as_str().map(str::to_string).unwrap_or_else(|| other.to_string());
+            Err(entry.unsupported_value(ACQUIRE_AUTOMATICALLY, written, "true or false".to_string()))
+        }
     }
 }
 
@@ -319,13 +324,15 @@ fn mock(entry: &Entry) -> Result<Grant, AuthError> {
 
 /// The keys of the client credentials grant, with the defaults: where to ask, the
 /// client's ID and secret and where they go, the scope if one is set, and the custom
-/// parameters. The ID and secret are needed unless `Client Credentials` leaves them out.
+/// parameters. The `Token URL` and the `Client ID` are always needed; the secret is
+/// too, unless `Client Credentials` is `none`: nothing would send it.
 fn client_credentials(entry: &Entry) -> Result<Grant, AuthError> {
     let token_url = entry.required(TOKEN_URL)?.trim().to_string();
+    let client_id = entry.required(CLIENT_ID)?;
     let credentials = placement(entry)?;
-    let (client_id, client_secret) = match credentials {
-        Placement::None => (entry.text(CLIENT_ID).unwrap_or_default(), entry.text(CLIENT_SECRET).unwrap_or_default()),
-        Placement::Basic | Placement::InBody => (entry.required(CLIENT_ID)?, entry.required(CLIENT_SECRET)?),
+    let client_secret = match credentials {
+        Placement::None => entry.text(CLIENT_SECRET).unwrap_or_default(),
+        Placement::Basic | Placement::InBody => entry.required(CLIENT_SECRET)?,
     };
     Ok(Grant::ClientCredentials {
         token_url,
@@ -494,8 +501,8 @@ pub enum Grant {
     /// The client credentials grant (RFC 6749 §4.4): the client's own ID and secret.
     ClientCredentials {
         token_url: String,
-        /// Empty when `credentials` leaves the client's ID and secret out and none is written.
         client_id: String,
+        /// Empty when `credentials` leaves the client's ID and secret out and none is written.
         client_secret: String,
         credentials: Placement,
         scope: Option<String>,

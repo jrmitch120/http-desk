@@ -308,3 +308,29 @@ test("duplicating or renaming an environment takes its Auth configurations along
   expect(await savedAuth(page, "dev")).toEqual({ api: API });
   expect((await mockState(page, "envFiles")).shared.local).toBeUndefined();
 });
+
+test("a client-credentials configuration flags the keys it can't do without: Token URL, Client ID, and Client Secret unless client credentials aren't sent", async ({ page }) => {
+  await authConfigurations(page, "staging");
+  await modal(page).getByRole("button", { name: "New Auth configuration" }).click();
+  await answer(page, "New Auth configuration", "orders");
+  const flags = form(page, "orders").getByRole("status");
+  await expect(flags).toHaveText(["Token URL is required.", "Client ID is required.", "Client Secret is required."]);
+
+  await retype(page, field(page, "orders", "Token URL"), "https://id.example.com/token");
+  await retype(page, field(page, "orders", "Client ID"), "desk");
+  await expect(flags).toHaveText(["Client Secret is required."]);
+
+  // "Not at all" sends neither the ID nor the secret, so the secret can be left out.
+  const placement = form(page, "orders").getByRole("combobox", { name: "Send client credentials" });
+  await placement.click();
+  await page.getByRole("option", { name: "Not at all", exact: true }).click();
+  await expect(flags).toHaveCount(0);
+  await placement.click();
+  await page.getByRole("option", { name: "In the request body", exact: true }).click();
+  await expect(flags).toHaveText(["Client Secret is required."]);
+
+  await retype(page, field(page, "orders", "Client Secret"), "s3cr3t");
+  await expect(flags).toHaveCount(0);
+  // The flags never stopped a save: the file can be finished later.
+  await expect(save(page)).toBeEnabled();
+});

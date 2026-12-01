@@ -65,6 +65,11 @@ export interface SecretField extends FieldBase {
   kind: "secret";
   /** The grant works without it: emptying the field removes the key rather than keep an empty Secret. */
   optional?: boolean;
+  /**
+   * The grant can't do without it (an empty one is flagged, `fieldProblem`) unless the
+   * entry's `key` is `value`: the client credentials grant with client credentials not sent.
+   */
+  requiredUnless?: { key: string; value: string };
 }
 
 /** One of a few documented values. */
@@ -80,6 +85,8 @@ export interface ToggleField extends FieldBase {
   kind: "toggle";
   /** What an entry without the key means. */
   default: boolean;
+  /** The core refuses anything but a boolean here (a send is blocked), so the form flags it (`fieldProblem`). */
+  booleanOnly?: boolean;
 }
 
 /** Names and values sent with the configuration's requests (`parameterRows`). */
@@ -99,8 +106,10 @@ export interface Grant {
 }
 
 // The fields both grants have: the same key under both, so a switch of grant keeps the value.
-const TOKEN_URL: TextField = { kind: "text", key: KEYS.tokenUrl, label: "Token URL", placeholder: "https://id.example.com/oauth/token" };
-const CLIENT_ID: TextField = { kind: "text", key: KEYS.clientId, label: "Client ID", placeholder: "{{clientId}}" };
+// Neither grant can do without the first two (the core's rule, `client_credentials` and
+// `authorization_code` in auth/config.rs).
+const TOKEN_URL: TextField = { kind: "text", key: KEYS.tokenUrl, label: "Token URL", placeholder: "https://id.example.com/oauth/token", required: true, help: "Where the token is asked for." };
+const CLIENT_ID: TextField = { kind: "text", key: KEYS.clientId, label: "Client ID", placeholder: "{{clientId}}", required: true, help: "The client registered with the identity provider." };
 const SCOPE: TextField = { kind: "text", key: KEYS.scope, label: "Scope", placeholder: "read write", help: "Optional. Separate scopes with spaces." };
 const PLACEMENT: ChoiceField = {
   kind: "choice",
@@ -113,7 +122,7 @@ const PLACEMENT: ChoiceField = {
     { value: "none", label: "Not at all" },
   ],
 };
-const AUTOMATIC: ToggleField = { kind: "toggle", key: KEYS.acquireAutomatically, label: "Acquire automatically", default: true, help: "A send acquires a token when it has no valid one." };
+const AUTOMATIC: ToggleField = { kind: "toggle", key: KEYS.acquireAutomatically, label: "Acquire automatically", default: true, booleanOnly: true, help: "A send acquires a token when it has no valid one." };
 
 /** The client credentials grant: the keys HttpDesk honours for it. */
 export const CLIENT_CREDENTIALS: Grant = {
@@ -122,7 +131,8 @@ export const CLIENT_CREDENTIALS: Grant = {
   fields: [
     TOKEN_URL,
     CLIENT_ID,
-    { kind: "secret", key: KEYS.clientSecret, label: "Client Secret" },
+    // Needed unless nothing would send it.
+    { kind: "secret", key: KEYS.clientSecret, label: "Client Secret", requiredUnless: { key: KEYS.clientCredentials, value: "none" } },
     SCOPE,
     PLACEMENT,
     AUTOMATIC,
@@ -140,7 +150,7 @@ export const AUTHORIZATION_CODE: Grant = {
   label: "Authorization code",
   fields: [
     { kind: "text", key: KEYS.authUrl, label: "Auth URL", placeholder: "https://id.example.com/oauth/authorize", required: true, help: "Where the browser goes for the sign-in." },
-    { ...TOKEN_URL, required: true, help: "Where the sign-in's code is exchanged for a token." },
+    { ...TOKEN_URL, help: "Where the sign-in's code is exchanged for a token." },
     {
       kind: "text",
       key: KEYS.redirectUrl,
@@ -150,7 +160,7 @@ export const AUTHORIZATION_CODE: Grant = {
       loopback: true,
       help: "Where the browser comes back to. HttpDesk listens there: http://localhost or http://127.0.0.1, with a port.",
     },
-    { ...CLIENT_ID, required: true, help: "The client registered with the identity provider." },
+    CLIENT_ID,
     { kind: "secret", key: KEYS.clientSecret, label: "Client Secret", optional: true },
     SCOPE,
     { kind: "toggle", key: KEYS.pkce, label: "PKCE", default: true, help: "Proves the token request comes from the app that began the sign-in. Turn it off only for a provider that refuses it." },
@@ -277,13 +287,13 @@ export function setChoice(value: AuthConfigurationValue, field: ChoiceField, cho
   value[field.key] = choice;
 }
 
-/** What `field` shows for `value`: the file's boolean (or `"true"`/`"false"` text), the default otherwise. */
+/**
+ * What `field` shows for `value`: the file's boolean, the default otherwise. Text such
+ * as `"false"` is no boolean, here as in the core, which never reads it as one.
+ */
 export function toggleOf(value: AuthConfigurationValue, field: ToggleField): boolean {
   const v = value[field.key];
-  if (typeof v === "boolean") return v;
-  if (same(v, "true")) return true;
-  if (same(v, "false")) return false;
-  return field.default;
+  return typeof v === "boolean" ? v : field.default;
 }
 
 /** Writes a switch, as a JSON boolean. The default isn't written into an entry without the key. */
@@ -341,12 +351,30 @@ function writtenPort(url: string): number | null {
  * can't (one is undefined, or only known when sent): the text is then not judged.
  */
 export function fieldProblem(value: AuthConfigurationValue, field: Field, resolve: (text: string) => string | null): string | null {
-  if (field.kind !== "text") return null;
-  const written = textOf(value, field.key);
-  if (written.trim() === "") return field.required ? `${field.label} is required.` : null;
-  if (!field.loopback) return null;
-  const resolved = resolve(written);
-  return resolved === null ? null : redirectProblem(resolved);
+  switch (field.kind) {
+    case "text": {
+      const written = textOf(value, field.key);
+      if (written.trim() === "") return field.required ? `${field.label} is required.` : null;
+      if (!field.loopback) return null;
+      const resolved = resolve(written);
+      return resolved === null ? null : redirectProblem(resolved);
+    }
+    case "secret": {
+      const { requiredUnless } = field;
+      if (!requiredUnless || same(value[requiredUnless.key], requiredUnless.value)) return null;
+      // Emptying the field leaves a reference to an emptied Secret (`writeSecret`): no secret either.
+      const written = textOf(value, field.key);
+      return written.trim() === "" || resolve(written)?.trim() === "" ? `${field.label} is required.` : null;
+    }
+    case "toggle": {
+      const written = value[field.key];
+      if (!field.booleanOnly || written === undefined || typeof written === "boolean") return null;
+      return `The file has ${JSON.stringify(written)} here, which is neither true nor false. Switch it to write one.`;
+    }
+    case "choice":
+    case "parameters":
+      return null;
+  }
 }
 
 // ------------------------------------------------------------------ the client secret

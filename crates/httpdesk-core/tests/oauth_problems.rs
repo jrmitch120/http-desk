@@ -132,7 +132,12 @@ async fn a_missing_required_key_is_refused_naming_the_key() {
     let client_credentials = client_credentials("http://idp.invalid");
     let authorization_code =
         with_key(authorization_code("http://idp.invalid", 8765), "Client Secret", json!("{{clientSecret}}"));
+    // `"Client Credentials": "none"` leaves the client's secret out of the token request,
+    // so only the secret can then be missing: the client is still named by its ID.
+    let without_credentials = with_key(client_credentials.clone(), "Client Credentials", json!("none"));
     let cases = [
+        (&without_credentials, "Client ID"),
+        (&without_credentials, "Token URL"),
         (&client_credentials, "Type"),
         (&client_credentials, "Grant Type"),
         (&client_credentials, "Client ID"),

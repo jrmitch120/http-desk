@@ -75,9 +75,10 @@
       }
     },
     {
-      "case": "no client credentials, and Acquire automatically switched off",
+      "case": "client credentials not sent (so no secret), and Acquire automatically switched off",
       "edits": [
         ["text", "Token URL", "https://id.example.com/oauth/token"],
+        ["text", "Client ID", "my-client"],
         ["choice", "Client Credentials", "none"],
         ["toggle", "Acquire Automatically", false],
         ["parameters", "Custom Request Parameters", [{ "name": "audience", "value": "pets" }]]
@@ -86,6 +87,7 @@
         "Type": "OAuth2",
         "Grant Type": "Client Credentials",
         "Token URL": "https://id.example.com/oauth/token",
+        "Client ID": "my-client",
         "Client Credentials": "none",
         "Acquire Automatically": false,
         "Custom Request Parameters": { "audience": "pets" }

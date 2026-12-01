@@ -140,6 +140,7 @@
         </div>
       {:else if field.kind === "secret"}
         {@const state = secretState(value, field.key)}
+        {@const problem = fieldProblem(value, field, resolved)}
         <div class="field">
           <span>{field.label}</span>
           <div class="with-btn">
@@ -155,6 +156,8 @@
                 <button class="btn small" onclick={() => writeSecret(environment, shared, configuration, state.value, field.key)}>Move to private file</button>
               {/snippet}
             </Banner>
+          {:else if problem}
+            <small class="problem" role="status">{problem}</small>
           {:else if state.kind === "reference"}
             <small class="muted">
               {#if ownVariable(state.variable)}
@@ -178,9 +181,10 @@
           {#if field.help}<small class="muted">{field.help}</small>{/if}
         </div>
       {:else if field.kind === "toggle"}
+        {@const problem = fieldProblem(value, field, resolved)}
         <div class="field row">
           <Toggle checked={toggleOf(value, field)} onchange={(on) => setToggle(value, field, on)} label={field.label} title={field.help} />
-          {#if field.help}<small class="muted">{field.help}</small>{/if}
+          {#if problem}<small class="problem" role="status">{problem}</small>{:else if field.help}<small class="muted">{field.help}</small>{/if}
         </div>
         {#if typeof value[field.key] === "object" && value[field.key] !== null}
           <small class="muted">The file gives <code>{field.key}</code> settings of its own, kept as written while it stays on.</small>

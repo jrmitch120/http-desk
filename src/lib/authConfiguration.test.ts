@@ -146,7 +146,18 @@ describe("a choice and a switch", () => {
     expect(choiceOf({ "Client Credentials": "In Body" }, placement)).toBe("in body");
     expect(choiceOf({ "Client Credentials": "header" }, placement)).toBe("header");
     expect(toggleOf({ "Acquire Automatically": false }, automatic)).toBe(false);
-    expect(toggleOf({ "Acquire Automatically": "False" }, automatic)).toBe(false);
+  });
+
+  it("read a switch only from a boolean: text in its place shows the default and is flagged where the core refuses it", () => {
+    // As the core reads them: `"Use ID Token": "true"` is off there too, and `"Acquire Automatically": "false"` blocks the send.
+    expect(toggleOf({ "Acquire Automatically": "False" }, automatic)).toBe(true);
+    expect(toggleOf({ "Use ID Token": "true" }, AUTHORIZATION_CODE.fields.find((f) => f.key === "Use ID Token") as ToggleField)).toBe(false);
+    expect(fieldProblem({ "Acquire Automatically": "False" }, automatic, (t) => t)).toBe('The file has "False" here, which is neither true nor false. Switch it to write one.');
+    expect(fieldProblem({ "Acquire Automatically": 0 }, automatic, (t) => t)).toBe("The file has 0 here, which is neither true nor false. Switch it to write one.");
+    expect(fieldProblem({ "Acquire Automatically": false }, automatic, (t) => t)).toBeNull();
+    expect(fieldProblem({}, automatic, (t) => t)).toBeNull();
+    // PKCE's own settings are an object the core reads: nothing to flag.
+    expect(fieldProblem({ PKCE: { "Code Challenge Method": "plain" } }, AUTHORIZATION_CODE.fields.find((f) => f.key === "PKCE")!, (t) => t)).toBeNull();
   });
 
   it("don't write the default into an entry that doesn't have the key", () => {
@@ -409,6 +420,25 @@ describe("what the form flags before a send", () => {
     expect(flagged).toEqual(["Auth URL", "Token URL", "Redirect URL", "Client ID"]);
     expect(fieldProblem(value, redirect, asWritten)).toBe("Redirect URL is required.");
     expect(fieldProblem({ "Redirect URL": "   " }, redirect, asWritten)).toBe("Redirect URL is required.");
+  });
+
+  it("the keys the client credentials grant can't do without: the Token URL, the Client ID, and the Client Secret unless client credentials aren't sent", () => {
+    const flagged = (value: AuthConfigurationValue, resolve: (text: string) => string | null = asWritten) =>
+      CLIENT_CREDENTIALS.fields.filter((f) => fieldProblem(value, f, resolve) !== null).map((f) => f.key);
+    const empty = { Type: "OAuth2", "Grant Type": "Client Credentials" };
+    expect(flagged(empty)).toEqual(["Token URL", "Client ID", "Client Secret"]);
+    expect(fieldProblem(empty, field("secret", KEYS.clientSecret), asWritten)).toBe("Client Secret is required.");
+    // `none` sends neither the ID nor the secret, so only the secret can be left out (the core's rule).
+    expect(flagged({ ...empty, "Client Credentials": "none" })).toEqual(["Token URL", "Client ID"]);
+    expect(flagged({ ...empty, "Client Credentials": " None " })).toEqual(["Token URL", "Client ID"]);
+    const complete = { ...empty, "Token URL": "https://id.example.com/token", "Client ID": "desk", "Client Secret": "{{clientSecret}}" };
+    expect(flagged(complete, () => "s3cr3t")).toEqual([]);
+    // An emptied field leaves the reference with an empty Secret behind it: still no secret.
+    expect(flagged(complete, () => "")).toEqual(["Client Secret"]);
+    // A Secret this environment doesn't define isn't judged here: the send says so.
+    expect(flagged(complete, () => null)).toEqual([]);
+    // The authorization code grant works without one, as a public client.
+    expect(fieldProblem({ Type: "OAuth2", "Grant Type": "Authorization Code" }, AUTHORIZATION_CODE.fields.find((f) => f.kind === "secret")!, asWritten)).toBeNull();
   });
 
   it("nothing in a complete configuration", () => {

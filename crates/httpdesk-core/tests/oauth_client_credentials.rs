@@ -608,13 +608,14 @@ async fn client_credentials_basic_is_the_default_and_none_sends_neither_the_clie
 }
 
 #[tokio::test]
-async fn a_configuration_that_omits_its_client_credentials_needs_no_client_id_or_secret() {
+async fn a_configuration_that_sends_no_client_credentials_needs_no_client_secret_and_sends_no_client_id() {
     let server = server(&[token("tok-1")]).await;
     let ws = Workspace::new();
     let configuration = json!({
         "Type": "OAuth2",
         "Grant Type": "Client Credentials",
         "Token URL": format!("{}{TOKEN_PATH}", server.uri()),
+        "Client ID": "my-client",
         "Client Credentials": "none"
     });
     ws.public_env("", json!({ "dev": with_auth("api", configuration) }));
@@ -739,11 +740,18 @@ async fn a_configuration_as_the_environments_modal_writes_it_gives_the_token_req
     }
 }
 
-/// The form shows `"Acquire Automatically": "False"` as off and `" In Body "` as in
-/// body (`toggleOf`, `choiceOf`): a send reads a hand-written file the same way.
+/// `Acquire Automatically` is a boolean (#266): text or a number in its place is never
+/// read as either `true` or `false`. It is reported, and nothing is sent.
 #[tokio::test]
-async fn hand_written_text_for_the_two_options_is_read_as_the_environments_modal_shows_it() {
-    for written in [json!("false"), json!("False"), json!(" FALSE ")] {
+async fn an_acquire_automatically_that_is_no_boolean_blocks_the_send_as_an_unsupported_value() {
+    for (written, value) in [
+        (json!("false"), "false"),
+        (json!(" FALSE "), " FALSE "),
+        (json!("true"), "true"),
+        (json!("no"), "no"),
+        (json!(0), "0"),
+        (Value::Null, "null"),
+    ] {
         let server = server(&[token("tok-1")]).await;
         let ws = workspace_with(&server, |c| with_key(c, "Acquire Automatically", written.clone()));
         let session = Arc::new(Session::default());
@@ -751,19 +759,27 @@ async fn hand_written_text_for_the_two_options_is_read_as_the_environments_modal
 
         let error = send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.err().unwrap();
 
-        assert_eq!(shown(&error)["details"]["reason"], "automaticAcquisitionOff", "{written}");
+        let shown = shown(&error);
+        let details =
+            json!({ "name": "api", "reason": "unsupportedValue", "key": "Acquire Automatically", "value": value });
+        assert_eq!(shown["details"], details, "{written}");
+        assert!(shown["message"].as_str().unwrap().contains("Use true or false"), "{shown}");
         assert!(server.received_requests().await.unwrap().is_empty(), "{written}");
     }
-    for written in [json!(true), json!("true"), json!("no"), json!(0), Value::Null] {
-        let server = server(&[token("tok-1")]).await;
-        let ws = workspace_with(&server, |c| with_key(c, "Acquire Automatically", written.clone()));
-        let session = Arc::new(Session::default());
-        let ctx = context(ws.root(), Some("dev"), &session);
+    let server = server(&[token("tok-1")]).await;
+    let ws = workspace_with(&server, |c| with_key(c, "Acquire Automatically", json!(true)));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
 
-        send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.unwrap();
+    send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.unwrap();
 
-        assert_eq!(token_requests(&server).await.len(), 1, "{written}");
-    }
+    assert_eq!(token_requests(&server).await.len(), 1);
+}
+
+/// The form shows `" In Body "` as in body (`choiceOf`): a send reads a hand-written
+/// file the same way.
+#[tokio::test]
+async fn a_hand_written_client_credentials_is_read_as_the_environments_modal_shows_it() {
     let server = server(&[token("tok-1")]).await;
     let ws = workspace_with(&server, |c| with_key(c, "Client Credentials", json!(" In Body ")));
     let session = Arc::new(Session::default());
