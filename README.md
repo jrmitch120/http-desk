@@ -82,6 +82,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Rename a variable | A variable's menu in the Environments modal (List or Matrix) → *Rename everywhere…*; renames it in every environment and, optionally, every `{{reference}}` (files with unsaved edits stay unsaved) |
 | Switch environment | Top-right selector, or `⌘⌥E` (macOS) / `Ctrl Alt E` (Windows, Linux), then type to filter and `Enter`; the window title names the active one |
 | Edit environments | Layers icon next to the selector, or `⌘/Ctrl E` |
+| Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create, rename, delete or *Copy to another environment*, and fill in the form (see [OAuth 2.0](#oauth-20)) |
 | Extract to variable | Select text in the URL bar or a value field, then right-click → *Extract to variable…* or `⌘⌥V` (macOS) / `Ctrl Alt V` (Windows, Linux); name it and pick File variable, the selected environment or all environments |
 | Settings | Gear icon in the top bar, or `⌘/Ctrl ,` |
 | Import OpenAPI | Top bar → *Import OpenAPI* |
@@ -129,6 +130,14 @@ filled in from the same environment, so put the value in
 ```json
 { "dev": { "clientSecret": "…" } }
 ```
+
+You don't have to write this by hand. In the Environments modal, pick an
+environment and *Auth configurations*: a form creates and edits the entries of
+the folder whose files the modal is showing. What you type as *Client Secret*
+is saved as a Secret in the private file, and the shared file gets only the
+`{{clientSecret}}` reference. A client secret someone wrote into the shared
+file is shown with a warning and a *Move to private file* button. Keys the form
+has no field for, and everything else in the file, are saved as they were.
 
 A request then uses the configuration by name, anywhere a variable works:
 

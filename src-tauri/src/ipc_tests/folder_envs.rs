@@ -79,6 +79,48 @@ fn an_environment_the_folder_doesnt_define_sends_with_no_environment_and_says_so
     assert_eq!(sent["warnings"], json!([warning, "Undefined variables: host"]));
 }
 
+#[test]
+fn the_environments_modal_saves_the_auth_configurations_of_the_set_it_sends() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    let env_file = root.join("http-client.env.json");
+    let hand_written = json!({ "Type": "OAuth2", "Grant Type": "Password", "Username": "u", "X-Unknown": [1] });
+    std::fs::write(
+        &env_file,
+        json!({ "dev": { "host": "h", "Security": { "Auth": { "legacy": hand_written, "old": { "Type": "OAuth2" } } } } })
+            .to_string(),
+    )
+    .unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+
+    // As loaded: each configuration whole, keys HttpDesk doesn't know included.
+    let mut set = h.ok("load_environments", json!({}));
+    assert_eq!(
+        set["environments"][0]["authConfigurations"],
+        json!([{ "name": "legacy", "value": hand_written }, { "name": "old", "value": { "Type": "OAuth2" } }])
+    );
+
+    // The form's edits: one deleted, one created with its client secret as a Secret.
+    let created = json!({
+        "Type": "OAuth2", "Grant Type": "Client Credentials", "Token URL": "https://id.example/token",
+        "Client ID": "my-client", "Client Secret": "{{clientSecret}}"
+    });
+    set["environments"][0]["authConfigurations"] =
+        json!([{ "name": "legacy", "value": hand_written }, { "name": "api", "value": created }]);
+    let secret = json!({ "name": "clientSecret", "value": "s3cr3t", "secret": true });
+    set["environments"][0]["variables"].as_array_mut().unwrap().push(secret);
+    h.ok("save_environments", json!({ "set": set }));
+
+    let read =
+        |path: &std::path::Path| -> Value { serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap() };
+    assert_eq!(
+        read(&env_file),
+        json!({ "dev": { "host": "h", "Security": { "Auth": { "legacy": hand_written, "api": created } } } })
+    );
+    assert_eq!(read(&root.join("http-client.private.env.json")), json!({ "dev": { "clientSecret": "s3cr3t" } }));
+}
+
 /// #88: the Environments modal loads and saves one folder's own pair (`dir`, relative to
 /// the root). Saving a nested folder leaves the root's files untouched, keeps Secrets in
 /// that folder's private file (git-ignored there), and isn't reported back as an
