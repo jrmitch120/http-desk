@@ -3,6 +3,7 @@
 // are chosen here, by kind.
 
 import { errorMessage } from "./api";
+import { authErrorFix, authErrorHeading, authErrorHint } from "./authErrors";
 import { joinAnd } from "./http";
 import type { app } from "./store.svelte";
 import type { SendError, SendErrorKind, TlsReason } from "./types";
@@ -20,6 +21,8 @@ const HEADINGS: Record<SendErrorKind, string> = {
   circularVariable: "Circular variable in the URL",
   unsentRequest: "Request not sent in this Session",
   unmatchedPath: "A Request variable matched nothing",
+  // Its heading is by reason: see authErrors.ts.
+  auth: "Could not get a token",
   file: "Couldn't read a file",
   untrustedWorkspace: "Scripts aren't trusted here",
   preRequestScript: "Pre-request script failed",
@@ -89,6 +92,8 @@ function hint(err: SendError): string | null {
           return `Looked in the latest exchange of \`${p.request}\`, received at ${at}. Check the path, or send \`${p.request}\` again if its response has changed.`;
         })
         .join(" ");
+    case "auth":
+      return authErrorHint(err.details);
     case "invalidUrl":
     case "file":
     case "untrustedWorkspace":
@@ -100,7 +105,8 @@ function hint(err: SendError): string | null {
 
 /** The error panel's heading, and the hint under the message (`null` when the message says it all). */
 export function describeSendError(err: SendError): { heading: string; hint: string | null } {
-  return { heading: HEADINGS[err.kind], hint: hint(err) };
+  const heading = err.kind === "auth" ? authErrorHeading(err.details) : HEADINGS[err.kind];
+  return { heading, hint: hint(err) };
 }
 
 /** The store actions a fix-it button can take. */
@@ -131,6 +137,8 @@ export function sendErrorFix(err: SendError): SendErrorFix | null {
       const name = err.details.names[0];
       return { label: `Send \`${name}\` first`, run: (actions, tabId) => actions.sendFirst(tabId, name) };
     }
+    case "auth":
+      return authErrorFix(err.details);
     default:
       return null;
   }

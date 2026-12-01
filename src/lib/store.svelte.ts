@@ -10,6 +10,7 @@ import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
 import { toSendError } from "./sendError";
+import { requestAuthReferences } from "./authReference";
 import { dropDocs } from "./responseDocs";
 import { definesVariable, renameInEnvironments, renameInFile, renameScope } from "./rename";
 import { environmentNames, environmentsFor, folderLabel, folderOf, nearestEnvFolder, within, writeFolder } from "./envFolders";
@@ -1796,11 +1797,13 @@ class AppStore {
     try {
       const response = await api.sendRequest({ runId, ...this.requestArgs(tab, req, doc), skipScripts: scripts === "skip" });
       // The Session changed if the jar kept cookies the response set, if the request is
-      // named (its exchange is now the latest, which Request variables read), or if its
-      // scripts ran (they may have set Global variables): views showing the Session read
-      // it again, even if the tab has closed.
+      // named (its exchange is now the latest, which Request variables read), if its
+      // scripts ran (they may have set Global variables), or if it uses an Auth
+      // configuration (the send may have acquired its token): views showing the Session
+      // read it again, even if the tab has closed.
       const named = getDirective(req, "name")?.trim();
-      if (response.cookies?.length || named || scripts === "run") this.sessionVersion++;
+      const usesAuth = requestAuthReferences(req, fileVariables(doc.file)).length > 0;
+      if (response.cookies?.length || named || scripts === "run" || usesAuth) this.sessionVersion++;
       this.session.noteExchange(tab.path, tab.key, req);
       // A tab that closed (or a workspace that changed) meanwhile never shows it.
       if (this.runs[tabId]?.runId !== runId) {

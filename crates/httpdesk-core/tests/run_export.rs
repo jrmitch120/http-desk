@@ -42,6 +42,7 @@ async fn run_files(root: &Path, files: &[(&str, &str)]) -> RunReport {
         scripts: Scripts::Run,
         session: Arc::new(Session::default()),
         clients: ClientPool::default(),
+        auth: Default::default(),
     };
     run::run(&ctx, items, RunOptions::default(), &Cancel::default(), |_, _| {}).await
 }

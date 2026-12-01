@@ -6,7 +6,9 @@
 //! { "$shared": { "version": "v1" }, "dev": { "baseUrl": "http://localhost:8080" } }
 //! ```
 //!
-//! Non-scalar entries such as `SSLConfiguration` are preserved on save.
+//! Non-scalar entries such as `SSLConfiguration` are preserved on save. One of them is
+//! read here as well as kept: a named environment's `Security.Auth` in the shareable
+//! file, its Auth configurations ([`crate::auth`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -78,6 +80,21 @@ pub struct Environment {
     /// The folders whose files supply it, when loaded (see [`load_for`]); ignored on save.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<EnvSource>,
+    /// Its Auth configurations: `Security.Auth` of the shareable file that supplies it
+    /// (never `$shared`'s or the private file's), as written and in file order. Ignored
+    /// on save, which keeps the file's `Security` object as it is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub auth_configurations: Vec<AuthConfigurationEntry>,
+}
+
+/// One Auth configuration as the environment file has it: its name and its entry,
+/// every key kept, known to HttpDesk or not, in the order written. What the UI lists
+/// and edits; a send reads the file again ([`crate::auth::configurations`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AuthConfigurationEntry {
+    pub name: String,
+    pub value: Map<String, Value>,
 }
 
 /// Which folders supply an environment (or `$shared`) to the requests of a folder
@@ -156,7 +173,7 @@ pub fn load(dir: &Path) -> Result<EnvironmentSet, EnvError> {
 
 /// The folders a request in `dir` looks in for env files, nearest first: `dir`, then each
 /// parent up to and including `root`. A `dir` outside `root` looks only in `root`.
-fn lookup_chain(root: &Path, dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn lookup_chain(root: &Path, dir: &Path) -> Vec<PathBuf> {
     if !dir.starts_with(root) {
         return vec![root.to_path_buf()];
     }
@@ -164,17 +181,17 @@ fn lookup_chain(root: &Path, dir: &Path) -> Vec<PathBuf> {
 }
 
 /// An environment (or `$shared`) as the nearest file of one kind defines it.
-struct Definition<'a> {
-    name: String,
+pub(crate) struct Definition<'a> {
+    pub(crate) name: String,
     /// The folder of the file it comes from.
-    dir: &'a Path,
-    obj: Map<String, Value>,
+    pub(crate) dir: &'a Path,
+    pub(crate) obj: Map<String, Value>,
 }
 
 /// For one kind of env file (public or private): each environment name (and `$shared`)
 /// with what the nearest file along `chain` defines for it, in the order names first
 /// appear reading from the farthest file (the root) down.
-fn nearest_definitions<'a>(chain: &'a [PathBuf], file: &str) -> Result<Vec<Definition<'a>>, EnvError> {
+pub(crate) fn nearest_definitions<'a>(chain: &'a [PathBuf], file: &str) -> Result<Vec<Definition<'a>>, EnvError> {
     let maps = chain.iter().map(|d| Ok((d.as_path(), read_map(&d.join(file))?))).collect::<Result<Vec<_>, _>>()?;
     let mut found: Vec<Definition> = Vec::new();
     for (dir, map) in maps.into_iter().rev() {
@@ -226,7 +243,24 @@ pub fn load_for(root: &Path, dir: &Path) -> Result<EnvironmentSet, EnvError> {
             }
         }
     }
+    // Auth configurations come with the environment from the shareable file that supplies it.
+    for Definition { name, obj, .. } in public.iter().filter(|d| d.name != SHARED) {
+        if let Some(env) = set.environments.iter_mut().find(|e| &e.name == name) {
+            env.auth_configurations = auth_configurations(obj);
+        }
+    }
     Ok(set)
+}
+
+/// The Auth configurations in an environment's object of the shareable file: each
+/// entry of its `Security.Auth` that is an object.
+fn auth_configurations(environment: &Map<String, Value>) -> Vec<AuthConfigurationEntry> {
+    let Some(auth) = crate::auth::config::auth_object(environment) else { return Vec::new() };
+    auth.iter()
+        .filter_map(|(name, value)| {
+            Some(AuthConfigurationEntry { name: name.clone(), value: value.as_object()?.clone() })
+        })
+        .collect()
 }
 
 /// The environments of the requests in a folder below the workspace root that has env
@@ -913,5 +947,72 @@ mod tests {
         assert_eq!(prod.client_certificate, Some(root.join("prod.pem")));
         assert_eq!(prod.client_certificate_key, Some(root.join("api").join("k.pem")));
         assert_eq!(ssl_config(root, &api, "qa"), SslConfig::default());
+    }
+
+    /// The names of `env`'s Auth configurations in `set`, in order.
+    fn auth_names(set: &EnvironmentSet, env: &str) -> Vec<String> {
+        let env = set.environments.iter().find(|e| e.name == env).unwrap();
+        env.auth_configurations.iter().map(|c| c.name.clone()).collect()
+    }
+
+    #[test]
+    fn auth_configurations_come_with_the_environment_from_the_nearest_shareable_file_that_defines_it() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let auth = |names: &[&str]| {
+            let entries: Map<String, Value> = names
+                .iter()
+                .map(|n| (n.to_string(), serde_json::json!({ "Type": "OAuth2", "X-Unknown": [1] })))
+                .collect();
+            serde_json::json!({ "Security": { "Auth": entries } })
+        };
+        write_env(
+            root,
+            "",
+            ENV_FILE,
+            serde_json::json!({ "dev": auth(&["zeta", "alpha"]), "prod": auth(&["root-prod"]) }),
+        );
+        write_env(root, "api", ENV_FILE, serde_json::json!({ "dev": auth(&["api-only"]) }));
+
+        let api = load_for(root, &root.join("api/users")).unwrap();
+        // `api/` defines `dev`, so it supplies all of it: nothing of the root's `dev` is borrowed.
+        assert_eq!(auth_names(&api, "dev"), ["api-only"]);
+        assert_eq!(auth_names(&api, "prod"), ["root-prod"]);
+        let at_root = load_for(root, root).unwrap();
+        assert_eq!(auth_names(&at_root, "dev"), ["zeta", "alpha"], "in file order");
+        // As written, keys HttpDesk doesn't know included.
+        let dev = at_root.environments.iter().find(|e| e.name == "dev").unwrap();
+        assert_eq!(
+            Value::Object(dev.auth_configurations[0].value.clone()),
+            serde_json::json!({ "Type": "OAuth2", "X-Unknown": [1] })
+        );
+        assert!(dev.variables.is_empty(), "`Security` is no variable");
+    }
+
+    #[test]
+    fn auth_configurations_are_not_read_from_shared_or_from_the_private_file() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let auth = serde_json::json!({ "Security": { "Auth": { "api": { "Type": "OAuth2" } } } });
+        write_env(root, "", ENV_FILE, serde_json::json!({ "$shared": auth, "dev": { "host": "h" } }));
+        write_env(root, "", PRIVATE_ENV_FILE, serde_json::json!({ "dev": auth }));
+
+        let set = load_for(root, root).unwrap();
+        assert_eq!(auth_names(&set, "dev"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn saving_a_set_keeps_the_files_auth_configurations() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let security = serde_json::json!({ "Auth": { "api": { "Type": "OAuth2", "Client ID": "c" } }, "Other": 1 });
+        write_env(root, "", ENV_FILE, serde_json::json!({ "dev": { "host": "h", "Security": security } }));
+
+        let mut set = load(root).unwrap();
+        set.environments[0].variables[0].value = "changed".into();
+        save(root, &set).unwrap();
+
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(root.join(ENV_FILE)).unwrap()).unwrap();
+        assert_eq!(written, serde_json::json!({ "dev": { "host": "changed", "Security": security } }));
     }
 }

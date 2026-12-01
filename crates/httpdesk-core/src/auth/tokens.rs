@@ -1,0 +1,147 @@
+//! The Session's Acquired tokens: for each Auth configuration ([`ConfigurationKey`]),
+//! the token HttpDesk obtained for it and its latest token request.
+//!
+//! A Session section like the others (see [`crate::session`]): in memory only, behind
+//! its own lock, emptied by Clear session. Nothing here is ever written to disk, and
+//! nothing here prints a token: `Debug` is written by hand.
+//!
+//! A token is valid for the configuration it was acquired with, until it expires: once
+//! the configuration's resolved values differ (an edited key, a changed variable), the
+//! token held under its key is no longer used (ADR-0014).
+
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+use super::config::{Configuration, ConfigurationKey};
+use crate::exec::SentRequest;
+
+/// How long before a token's stated expiry it stops being used, so one about to expire
+/// isn't sent with a request that would arrive after it has.
+pub const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
+
+/// The Acquired tokens of a Session, and the latest token request of each Auth
+/// configuration (see the module docs).
+#[derive(Default)]
+pub struct AcquiredTokens(Mutex<HashMap<ConfigurationKey, Entry>>);
+
+/// What the Session keeps for one Auth configuration.
+#[derive(Default)]
+struct Entry {
+    token: Option<Held>,
+    last_request: Option<TokenRequestRecord>,
+}
+
+/// An Acquired token as held.
+struct Held {
+    /// The configuration it was acquired with.
+    configuration: Configuration,
+    access_token: String,
+    /// When it stops being used: its expiry less [`EXPIRY_MARGIN`]. `None` when the
+    /// identity provider gave no `expires_in`: it then lasts for the Session.
+    usable_until: Option<Instant>,
+    /// When the identity provider said it expires, for the UI.
+    expires_at: Option<DateTime<Utc>>,
+}
+
+impl Held {
+    fn usable(&self) -> bool {
+        self.usable_until.is_none_or(|until| Instant::now() < until)
+    }
+}
+
+/// Whether an Acquired token is held for an Auth configuration, and until when:
+/// `TokenStatus` in `src/lib/types.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenStatus {
+    /// Whether a token is held that hasn't expired.
+    pub held: bool,
+    /// When the held token expires (RFC 3339, UTC); `None` with none held, or one
+    /// that lasts for the Session.
+    pub expires_at: Option<String>,
+}
+
+/// The latest token request of an Auth configuration, for the user to inspect when the
+/// identity provider refuses it. Its secrets are masked, and it never holds a token:
+/// the response body is kept only when the request failed.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenRequestRecord {
+    /// The status the identity provider answered with; `None` when it didn't answer.
+    pub status: Option<u16>,
+    /// The request as sent, with the client's credentials masked.
+    pub request: SentRequest,
+    /// Why it failed: the identity provider's error body, or the network's error.
+    /// `None` when it gave a token.
+    pub error: Option<String>,
+}
+
+impl AcquiredTokens {
+    /// The access token held for `configuration`, if it's still usable: acquired with
+    /// these very values, and not expired.
+    pub(crate) fn valid(&self, configuration: &Configuration) -> Option<String> {
+        let entries = self.lock();
+        let held = entries.get(&configuration.key)?.token.as_ref()?;
+        (held.configuration == *configuration && held.usable()).then(|| held.access_token.clone())
+    }
+
+    /// Holds `access_token` as `configuration`'s Acquired token, replacing any held.
+    /// `expires_in` is what the identity provider said, counted from now.
+    pub(crate) fn hold(&self, configuration: &Configuration, access_token: String, expires_in: Option<Duration>) {
+        let held = Held {
+            configuration: configuration.clone(),
+            access_token,
+            usable_until: expires_in.map(|d| Instant::now() + d.saturating_sub(EXPIRY_MARGIN)),
+            expires_at: expires_in.and_then(|d| chrono::Duration::from_std(d).ok()).map(|d| Utc::now() + d),
+        };
+        self.lock().entry(configuration.key.clone()).or_default().token = Some(held);
+    }
+
+    /// Keeps `record` as the latest token request of the configuration under `key`.
+    pub(crate) fn record_request(&self, key: &ConfigurationKey, record: TokenRequestRecord) {
+        self.lock().entry(key.clone()).or_default().last_request = Some(record);
+    }
+
+    /// Whether a token is held under `key`, and until when.
+    pub fn status(&self, key: &ConfigurationKey) -> TokenStatus {
+        let entries = self.lock();
+        match entries.get(key).and_then(|e| e.token.as_ref()).filter(|held| held.usable()) {
+            Some(held) => TokenStatus {
+                held: true,
+                expires_at: held.expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+            },
+            None => TokenStatus { held: false, expires_at: None },
+        }
+    }
+
+    /// The latest token request of the configuration under `key`, masked.
+    pub fn last_request(&self, key: &ConfigurationKey) -> Option<TokenRequestRecord> {
+        self.lock().get(key)?.last_request.clone()
+    }
+
+    /// Every token value held, expired ones included: what History and a Run's export
+    /// mask wherever it appears in a request.
+    pub fn values(&self) -> Vec<String> {
+        self.lock().values().filter_map(|e| e.token.as_ref()).map(|held| held.access_token.clone()).collect()
+    }
+
+    /// Discards every Acquired token and every token request kept.
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<ConfigurationKey, Entry>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// By hand, so a token is never printed: only how many configurations have an entry.
+impl std::fmt::Debug for AcquiredTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("AcquiredTokens").field(&self.lock().len()).finish()
+    }
+}

@@ -128,6 +128,8 @@ pub async fn run(
                 return RunReport { cancelled: true, requests: reports };
             }
         };
+        // A token the send acquired is masked like a Secret, wherever the request has it.
+        let secrets = secrets.with(ctx.session.acquired_tokens().values());
         let event = match result {
             Ok(sent) => {
                 let failing = failed(&sent.response);

@@ -11,6 +11,8 @@ A Postman-style desktop HTTP client whose requests live in plain, portable
 - Generate requests from **OpenAPI 3.0/3.1** (JSON/YAML, file or URL).
 - Environments via `http-client.env.json`; secrets go to
   `http-client.private.env.json`, which is git-ignored automatically.
+- **OAuth 2.0** tokens acquired for you from the JetBrains `Security.Auth`
+  configurations in the environment file (`{{$auth.token("name")}}`).
 - Requests run in Rust (reqwest), never on the UI thread.
 
 Built with Tauri 2, Rust and Svelte 5. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -94,13 +96,70 @@ Try it with `examples/demo`: open the folder, pick the `petstore` environment
 [Swagger Petstore](https://petstore3.swagger.io) and `httpbin.org`, so no account
 or token is needed. To try the importer, use `examples/petstore-openapi.yaml`.
 
+## OAuth 2.0
+
+HttpDesk reads the JetBrains HTTP Client's Auth configurations, so a collection
+that gets its own token in IntelliJ IDEA or Rider does so here too. An **Auth
+configuration** is a named entry under an environment's `Security.Auth` in
+`http-client.env.json`:
+
+```json
+{
+  "dev": {
+    "Security": {
+      "Auth": {
+        "api": {
+          "Type": "OAuth2",
+          "Grant Type": "Client Credentials",
+          "Token URL": "https://idp.example.com/oauth/token",
+          "Client ID": "my-client",
+          "Client Secret": "{{clientSecret}}",
+          "Scope": "read write"
+        }
+      }
+    }
+  }
+}
+```
+
+Keep the client secret out of that file: `{{variables}}` in a configuration are
+filled in from the same environment, so put the value in
+`http-client.private.env.json`:
+
+```json
+{ "dev": { "clientSecret": "…" } }
+```
+
+A request then uses the configuration by name, anywhere a variable works:
+
+```http
+GET https://api.example.com/orders
+Authorization: Bearer {{$auth.token("api")}}
+```
+
+When you send it with `dev` selected, HttpDesk first asks the `Token URL` for a
+token (the client credentials grant, with the client ID and secret as HTTP
+Basic) and sends your request with it. The token is kept for the session and
+reused until it expires; then the next send gets a new one. It is never written
+to disk, History shows it masked, and *Clear session* discards it. If the
+identity provider refuses, nothing is sent and its answer is shown as the error.
+A 401 from your API is shown as it is: HttpDesk doesn't ask for another token
+and send again.
+
+A configuration belongs to a named environment of the shared file (not
+`$shared`, and not the private file), in the folder whose file supplies that
+environment to the request. Each environment, and each folder's file, has its
+own token. This is a JetBrains convention: VS Code REST Client doesn't
+understand `{{$auth.token(…)}}`.
+
 ## Dynamic variables
 
 Values HttpDesk makes up when you send, such as `{{$uuid}}` or
 `{{$timestamp -1 d}}`. Typing `{{$` in any field lists them, and hovering one
 says what it gives. Both the VS Code REST Client spellings (arguments after a
 space) and the JetBrains ones (arguments in brackets) work. Every argument is
-optional except `NAME`.
+optional except `NAME`, and the name of the Auth configuration in
+`$auth.token("name")` (see [OAuth 2.0](#oauth-20)).
 
 <!-- dynamic-variables: generated from crates/httpdesk-core/dynamic-variables.json; src/lib/vars.test.ts checks it -->
 | Write | Gives |
@@ -122,6 +181,7 @@ optional except `NAME`.
 | `{{$processEnv NAME}}` | An environment variable of HttpDesk's process |
 | `{{$dotenv NAME}}` | A value from the .env file beside the .http file |
 | `{{$env.NAME}}` | An environment variable, as `$processEnv` |
+| `{{$auth.token("name")}}` | The OAuth token of Auth configuration name, acquired when the request is sent |
 <!-- /dynamic-variables -->
 
 ## Development
