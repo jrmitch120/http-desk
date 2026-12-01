@@ -267,7 +267,8 @@ let envSet = {
 };
 // `?handWrittenAuth=1`: `local` also has Auth configurations as someone might write them by
 // hand: `legacy`, with a literal client secret in the shared file and keys HttpDesk doesn't
-// act on, and `password`, with a grant the Environments modal's form doesn't edit.
+// act on, and two the Environments modal's form shows read-only: `password`, with a grant
+// HttpDesk doesn't support, and `fixed`, of JetBrains' `Mock` type.
 if (new URLSearchParams(location.search).get("handWrittenAuth") === "1") {
   (envSet.environments[0] as Environment).authConfigurations!.push(
     {
@@ -284,6 +285,7 @@ if (new URLSearchParams(location.search).get("handWrittenAuth") === "1") {
       },
     },
     { name: "password", value: { Type: "OAuth2", "Grant Type": "Password", "Token URL": "https://id.example.com/token", Username: "{{user}}" } },
+    { name: "fixed", value: { Type: "Mock", Token: "fixed-token-value", "ID Token": "{{idToken}}" } },
   );
 }
 // `?unreadAuth=1`: the root's `$shared` has a `Security.Auth` of its own, which isn't read:
