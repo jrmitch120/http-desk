@@ -63,6 +63,10 @@ pub enum AuthError {
     /// acquired one before it.
     #[error("There is no Acquired token for Auth configuration `{name}`. Send the request to acquire one.")]
     NotAcquired { name: String },
+    /// Its `Acquire Automatically` is `false` and no valid Acquired token is held: a
+    /// send doesn't acquire one for it. The explicit Acquire actions do.
+    #[error("Auth configuration `{name}` has \"Acquire Automatically\": false, and there is no valid Acquired token for it. Acquire one, then send again.")]
+    AutomaticAcquisitionOff { name: String },
     /// The identity provider refused the token request. `body` is what it answered.
     #[error("The identity provider refused the token request for Auth configuration `{name}` ({status}):\n{body}")]
     Provider { name: String, status: u16, body: String },
@@ -113,6 +117,7 @@ impl AuthError {
             | AuthError::MissingKey { name, .. }
             | AuthError::UndefinedVariables { name, .. }
             | AuthError::NotAcquired { name }
+            | AuthError::AutomaticAcquisitionOff { name }
             | AuthError::Provider { name, .. }
             | AuthError::TokenRequest { name, .. }
             | AuthError::InvalidResponse { name, .. }
@@ -137,6 +142,7 @@ impl AuthError {
             AuthError::MissingKey { .. } => "missingKey",
             AuthError::UndefinedVariables { .. } => "undefinedVariables",
             AuthError::NotAcquired { .. } => "notAcquired",
+            AuthError::AutomaticAcquisitionOff { .. } => "automaticAcquisitionOff",
             AuthError::Provider { .. } => "provider",
             AuthError::TokenRequest { .. } => "tokenRequest",
             AuthError::InvalidResponse { .. } => "invalidResponse",
@@ -176,7 +182,9 @@ impl AuthError {
             AuthError::SignInRefused { error, description, .. } => {
                 json!({ "error": error, "description": description })
             }
-            AuthError::SignInNeeded { .. } | AuthError::BrowserNotOpened { .. } => json!({}),
+            AuthError::SignInNeeded { .. }
+            | AuthError::BrowserNotOpened { .. }
+            | AuthError::AutomaticAcquisitionOff { .. } => json!({}),
         };
         if let (Some(details), serde_json::Value::Object(more)) = (details.as_object_mut(), more) {
             details.extend(more);
@@ -216,7 +224,9 @@ pub fn held_tokens(
 /// Resolver then reads. `references` are the ones the request makes
 /// ([`crate::exec::auth_references`]); `dir` is its folder and `variables` its
 /// environment's, Secrets included, which a configuration's `{{variables}}` resolve
-/// from. A reference that can't be satisfied, or a failed acquisition, blocks the send.
+/// from. A reference that can't be satisfied, or a failed acquisition, blocks the send;
+/// so does one whose configuration has `"Acquire Automatically": false` and no valid
+/// token, which only the explicit Acquire actions get.
 pub async fn tokens_for_send(
     ctx: &SendContext,
     dir: &Path,
@@ -233,6 +243,13 @@ pub async fn tokens_for_send(
         let acquirer = Acquirer::new(ctx, &ssl);
         for reference in references {
             let configuration = configurations.resolve(&reference.name, variables)?;
+            if !configuration.acquire_automatically {
+                // What `held_tokens` found is all this send may use.
+                if ctx.session.acquired_tokens().valid(&configuration).is_none() {
+                    return Err(AuthError::AutomaticAcquisitionOff { name: reference.name.clone() }.into());
+                }
+                continue;
+            }
             // The token this send got is the one it uses, however soon it expires.
             let token = acquirer.acquire(&configuration, Acquire::OrRefresh).await?;
             tokens.set(&reference.name, AuthToken::Held(token));

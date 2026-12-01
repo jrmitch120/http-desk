@@ -61,6 +61,13 @@ describe("a send blocked by an Auth configuration", () => {
     expect(sendErrorFix(auth(details))).toBeNull();
   });
 
+  it("says a send doesn't acquire for a configuration with Acquire Automatically off, and where to acquire", () => {
+    expect(describeSendError(auth({ name: "api", reason: "automaticAcquisitionOff" }))).toEqual({
+      heading: "No token acquired",
+      hint: "Nothing was sent. A send doesn't acquire a token for Auth configuration `api`: use Acquire or refresh on the request's Auth tab, or remove \"Acquire Automatically\": false from the configuration.",
+    });
+  });
+
   it("says a Run doesn't wait for a sign-in, and that one sign-in is enough", () => {
     expect(describeSendError(auth({ name: "api", reason: "signInNeeded" }))).toEqual({
       heading: "Sign-in needed",

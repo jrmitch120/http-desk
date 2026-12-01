@@ -13,7 +13,8 @@
 //! - Key names are the JetBrains ones, spaces included, kept here as constants so that
 //!   whatever writes a configuration spells them the same way.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -38,6 +39,8 @@ pub const AUTH_URL: &str = "Auth URL";
 pub const REDIRECT_URL: &str = "Redirect URL";
 pub const PKCE: &str = "PKCE";
 pub const CUSTOM_REQUEST_PARAMETERS: &str = "Custom Request Parameters";
+pub const CLIENT_CREDENTIALS: &str = "Client Credentials";
+pub const ACQUIRE_AUTOMATICALLY: &str = "Acquire Automatically";
 
 /// The keys of the object form of [`PKCE`].
 pub const CODE_CHALLENGE_METHOD: &str = "Code Challenge Method";
@@ -57,6 +60,11 @@ pub const GRANT_AUTHORIZATION_CODE: &str = "Authorization Code";
 pub const METHOD_SHA_256: &str = "SHA-256";
 pub const METHOD_S256: &str = "S256";
 pub const METHOD_PLAIN: &str = "plain";
+
+/// The values of [`CLIENT_CREDENTIALS`], matched without regard to case.
+pub const CREDENTIALS_BASIC: &str = "basic";
+pub const CREDENTIALS_IN_BODY: &str = "in body";
+pub const CREDENTIALS_NONE: &str = "none";
 
 /// The values of [`USE`], matched without regard to case.
 pub const USE_EVERYWHERE: &str = "Everywhere";
@@ -83,6 +91,9 @@ pub struct AuthConfigurations {
     environment: String,
     /// `Security.Auth` as written: each name with its entry.
     raw: Map<String, Value>,
+    /// The names of the environment's variables that are Secrets for this folder: a
+    /// value one of them supplied is masked wherever a token request is shown.
+    secret_names: HashSet<String>,
 }
 
 /// The Auth configurations a request in folder `dir` (inside workspace `root`) can use
@@ -97,10 +108,17 @@ pub fn configurations(root: &Path, dir: &Path, environment: &str) -> AuthConfigu
     let Some(definition) = definition else {
         return AuthConfigurations { environment: environment.to_string(), ..Default::default() };
     };
+    let raw = auth_object(&definition.obj).cloned().unwrap_or_default();
+    // Read only when there is a configuration to mask for: most environments have none.
+    let secret_names = match raw.is_empty() {
+        true => HashSet::new(),
+        false => env::load_for(root, dir).map(|set| env::secret_names(&set, Some(environment))).unwrap_or_default(),
+    };
     AuthConfigurations {
         env_file: Some(definition.dir.join(env::ENV_FILE)),
         environment: environment.to_string(),
-        raw: auth_object(&definition.obj).cloned().unwrap_or_default(),
+        raw,
+        secret_names,
     }
 }
 
@@ -130,7 +148,8 @@ impl AuthConfigurations {
         let Some(entry) = self.raw.get(name).and_then(Value::as_object) else {
             return Err(AuthError::NoConfiguration { name: name.to_string(), environment: self.environment.clone() });
         };
-        let entry = Entry { name, entry, variables: Resolver::new(variables.clone()) };
+        let entry =
+            Entry { name, entry, variables: Resolver::new(variables.clone()), resolved: RefCell::new(Vec::new()) };
         let kind = entry.text(TYPE).unwrap_or_default();
         if !kind.eq_ignore_ascii_case(TYPE_OAUTH2) {
             return Err(AuthError::UnsupportedType { name: name.to_string(), value: kind });
@@ -151,10 +170,24 @@ impl AuthConfigurations {
                 variables: undefined,
             });
         }
+        // A Secret whose value went into one of the configuration's values. (One that
+        // merely equals part of a value is masked too: too much, never too little.)
+        let resolved = entry.resolved.take();
+        let mut secret_values: Vec<String> = self
+            .secret_names
+            .iter()
+            .filter_map(|secret| variables.get(secret))
+            .filter(|value| !value.is_empty() && resolved.iter().any(|text| text.contains(value.as_str())))
+            .cloned()
+            .collect();
+        secret_values.sort();
+        secret_values.dedup();
         Ok(Configuration {
             key: self.key(name),
             grant,
-            acquire_automatically: true,
+            secret_values,
+            // Off only for `false`, as JetBrains writes it: anything else is the default.
+            acquire_automatically: entry.entry.get(ACQUIRE_AUTOMATICALLY) != Some(&Value::Bool(false)),
             use_id_token: false,
             unsupported_keys: Vec::new(),
         })
@@ -167,12 +200,22 @@ struct Entry<'a> {
     entry: &'a Map<String, Value>,
     /// Resolves from the environment alone; it also remembers the Undefined variables it met.
     variables: Resolver,
+    /// Every value read so far, resolved: what tells which Secrets the configuration used.
+    resolved: RefCell<Vec<String>>,
 }
 
 impl Entry<'_> {
     /// The value of `key` with its variables resolved; `None` when it's absent or not text.
     fn text(&self, key: &str) -> Option<String> {
-        self.entry.get(key).and_then(Value::as_str).map(|written| self.variables.resolve(written))
+        self.entry.get(key).and_then(Value::as_str).map(|written| self.resolve(written))
+    }
+
+    /// `written`, a text value anywhere in the entry, with its variables resolved.
+    /// Every value goes through here, so that `resolved` misses none.
+    fn resolve(&self, written: &str) -> String {
+        let resolved = self.variables.resolve(written);
+        self.resolved.borrow_mut().push(resolved.clone());
+        resolved
     }
 
     /// The value of `key`, which the grant can't do without.
@@ -189,15 +232,39 @@ impl Entry<'_> {
     }
 }
 
-/// The keys of the client credentials grant, with the defaults: the client's ID and
-/// secret, where to ask, and the scope if one is set.
+/// The keys of the client credentials grant, with the defaults: where to ask, the
+/// client's ID and secret and where they go, the scope if one is set, and the custom
+/// parameters. The ID and secret are needed unless `Client Credentials` leaves them out.
 fn client_credentials(entry: &Entry) -> Result<Grant, AuthError> {
+    let token_url = entry.required(TOKEN_URL)?.trim().to_string();
+    let credentials = placement(entry)?;
+    let (client_id, client_secret) = match credentials {
+        Placement::None => (entry.text(CLIENT_ID).unwrap_or_default(), entry.text(CLIENT_SECRET).unwrap_or_default()),
+        Placement::Basic | Placement::InBody => (entry.required(CLIENT_ID)?, entry.required(CLIENT_SECRET)?),
+    };
     Ok(Grant::ClientCredentials {
-        token_url: entry.required(TOKEN_URL)?.trim().to_string(),
-        client_id: entry.required(CLIENT_ID)?,
-        client_secret: entry.required(CLIENT_SECRET)?,
+        token_url,
+        client_id,
+        client_secret,
+        credentials,
         scope: entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        parameters: custom_parameters(entry)?,
     })
+}
+
+/// `Client Credentials`: where the token request carries the client's ID and secret.
+/// HTTP Basic when the key is absent, as in JetBrains.
+fn placement(entry: &Entry) -> Result<Placement, AuthError> {
+    match entry.text(CLIENT_CREDENTIALS) {
+        None => Ok(Placement::Basic),
+        Some(p) if p.eq_ignore_ascii_case(CREDENTIALS_BASIC) => Ok(Placement::Basic),
+        Some(p) if p.eq_ignore_ascii_case(CREDENTIALS_IN_BODY) => Ok(Placement::InBody),
+        Some(p) if p.eq_ignore_ascii_case(CREDENTIALS_NONE) => Ok(Placement::None),
+        Some(value) => {
+            let allowed = format!("\"{CREDENTIALS_BASIC}\", \"{CREDENTIALS_IN_BODY}\" or \"{CREDENTIALS_NONE}\"");
+            Err(entry.unsupported_value(CLIENT_CREDENTIALS, value, allowed))
+        }
+    }
 }
 
 /// The keys of the authorization code grant (RFC 6749 §4.1), with HttpDesk's defaults:
@@ -211,6 +278,7 @@ fn authorization_code(entry: &Entry) -> Result<Grant, AuthError> {
         // Required only for client credentials (the research note): without one this is
         // a public client.
         client_secret: entry.text(CLIENT_SECRET).filter(|secret| !secret.is_empty()),
+        credentials: placement(entry)?,
         scope: entry.text(SCOPE).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         pkce: pkce(entry)?,
         parameters: custom_parameters(entry)?,
@@ -244,7 +312,7 @@ fn pkce(entry: &Entry) -> Result<Option<Pkce>, AuthError> {
         Some(Value::Object(settings)) => settings,
         _ => return Ok(Some(Pkce { method: ChallengeMethod::S256, verifier: None })),
     };
-    let method = match settings.get(CODE_CHALLENGE_METHOD).and_then(Value::as_str).map(|m| entry.variables.resolve(m)) {
+    let method = match settings.get(CODE_CHALLENGE_METHOD).and_then(Value::as_str).map(|m| entry.resolve(m)) {
         None => ChallengeMethod::S256,
         Some(m) if m.eq_ignore_ascii_case(METHOD_SHA_256) || m.eq_ignore_ascii_case(METHOD_S256) => {
             ChallengeMethod::S256
@@ -255,13 +323,13 @@ fn pkce(entry: &Entry) -> Result<Option<Pkce>, AuthError> {
             return Err(entry.unsupported_value(&format!("{PKCE}.{CODE_CHALLENGE_METHOD}"), value, allowed));
         }
     };
-    let verifier = settings.get(CODE_VERIFIER).and_then(Value::as_str).map(|v| entry.variables.resolve(v));
+    let verifier = settings.get(CODE_VERIFIER).and_then(Value::as_str).map(|v| entry.resolve(v));
     Ok(Some(Pkce { method, verifier: verifier.filter(|v| !v.is_empty()) }))
 }
 
 /// `Custom Request Parameters`: each name with a string, an array (the parameter then
 /// goes once per element) or an object with `Value` and `Use`. A parameter with no
-/// `Use` goes to both requests. A value that is none of these is left out.
+/// `Use` goes to both requests (client credentials has only the token request). A value that is none of these is left out.
 fn custom_parameters(entry: &Entry) -> Result<Vec<CustomParameter>, AuthError> {
     let Some(written) = entry.entry.get(CUSTOM_REQUEST_PARAMETERS).and_then(Value::as_object) else {
         return Ok(Vec::new());
@@ -270,7 +338,7 @@ fn custom_parameters(entry: &Entry) -> Result<Vec<CustomParameter>, AuthError> {
     for (name, value) in written {
         let (value, to) = match value {
             Value::Object(restricted) => {
-                let to = match restricted.get(USE).and_then(Value::as_str).map(|u| entry.variables.resolve(u)) {
+                let to = match restricted.get(USE).and_then(Value::as_str).map(|u| entry.resolve(u)) {
                     None => Use::Everywhere,
                     Some(u) if u.eq_ignore_ascii_case(USE_EVERYWHERE) => Use::Everywhere,
                     Some(u) if u.eq_ignore_ascii_case(USE_IN_AUTH_REQUEST) => Use::InAuthRequest,
@@ -291,7 +359,7 @@ fn custom_parameters(entry: &Entry) -> Result<Vec<CustomParameter>, AuthError> {
             one => vec![one],
         };
         for value in values.into_iter().filter_map(Value::as_str) {
-            let value = entry.variables.resolve(value);
+            let value = entry.resolve(value);
             parameters.push(CustomParameter { name: name.clone(), value, to });
         }
     }
@@ -305,6 +373,9 @@ fn custom_parameters(entry: &Entry) -> Result<Vec<CustomParameter>, AuthError> {
 pub struct Configuration {
     pub key: ConfigurationKey,
     pub grant: Grant,
+    /// The values of the environment's Secrets that went into the configuration's
+    /// values, sorted: masked wherever its token request or the error of it is shown.
+    pub secret_values: Vec<String>,
     /// Whether a send acquires a token when it has no valid one. `true`: the JetBrains default.
     pub acquire_automatically: bool,
     /// Whether `$auth.token` yields the ID token. `false`: the JetBrains default.
@@ -317,7 +388,16 @@ pub struct Configuration {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Grant {
     /// The client credentials grant (RFC 6749 §4.4): the client's own ID and secret.
-    ClientCredentials { token_url: String, client_id: String, client_secret: String, scope: Option<String> },
+    ClientCredentials {
+        token_url: String,
+        /// Empty when `credentials` leaves the client's ID and secret out and none is written.
+        client_id: String,
+        client_secret: String,
+        credentials: Placement,
+        scope: Option<String>,
+        /// The `Custom Request Parameters`, in file order.
+        parameters: Vec<CustomParameter>,
+    },
     /// The authorization code grant (RFC 6749 §4.1): the user signs in (ADR-0013).
     AuthorizationCode(AuthorizationCode),
 }
@@ -333,11 +413,25 @@ pub struct AuthorizationCode {
     pub client_id: String,
     /// `None`: a public client, which authenticates with its ID alone (and PKCE).
     pub client_secret: Option<String>,
+    /// Where a client with a secret puts its ID and secret in the token request. A
+    /// public client's ID goes in the body whatever this says.
+    pub credentials: Placement,
     pub scope: Option<String>,
     /// `None`: PKCE is turned off (`"PKCE": false`).
     pub pkce: Option<Pkce>,
     /// The `Custom Request Parameters`, in file order.
     pub parameters: Vec<CustomParameter>,
+}
+
+/// Where a token request carries the client's ID and secret: `Client Credentials`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// An HTTP Basic `Authorization` header (RFC 6749 §2.3.1).
+    Basic,
+    /// The `client_id` and `client_secret` fields of the form body.
+    InBody,
+    /// Nowhere: the client is known to the identity provider some other way.
+    None,
 }
 
 /// A `Redirect URL` HttpDesk can receive the redirect on.
