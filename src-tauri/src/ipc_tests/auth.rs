@@ -122,7 +122,10 @@ fn acquire_or_refresh_obtains_a_token_only_when_none_is_valid_and_the_status_say
     let h = Harness::new();
     let (url, requests) = provider(vec![token("tok-1"), token("tok-2")]);
     let (_ws, root) = workspace(&h, &url);
-    assert_eq!(status(&h, &root, "dev"), json!({ "held": false, "expiresAt": null }));
+    assert_eq!(
+        status(&h, &root, "dev"),
+        json!({ "held": false, "expiresAt": null, "refreshable": false, "acquiredBySend": true })
+    );
 
     let acquired = acquire(&h, &root, false).unwrap();
 
@@ -231,7 +234,10 @@ fn an_acquired_token_is_its_environments_alone_is_discarded_by_clear_session_and
     }
 
     h.ok("clear_session", json!({}));
-    assert_eq!(status(&h, &root, "dev"), json!({ "held": false, "expiresAt": null }));
+    assert_eq!(
+        status(&h, &root, "dev"),
+        json!({ "held": false, "expiresAt": null, "refreshable": false, "acquiredBySend": true })
+    );
     assert_eq!(h.ok("last_token_request", of(&root, "dev")), Value::Null);
 }
 
@@ -247,7 +253,10 @@ fn the_status_stops_saying_held_once_the_configurations_resolved_values_change()
     let private = json!({ "dev": { "clientSecret": "another-secret" } });
     std::fs::write(root.join("http-client.private.env.json"), private.to_string()).unwrap();
 
-    assert_eq!(status(&h, &root, "dev"), json!({ "held": false, "expiresAt": null }));
+    assert_eq!(
+        status(&h, &root, "dev"),
+        json!({ "held": false, "expiresAt": null, "refreshable": false, "acquiredBySend": true })
+    );
 }
 
 #[test]
