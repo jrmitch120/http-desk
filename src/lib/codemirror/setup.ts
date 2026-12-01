@@ -429,7 +429,8 @@ async function varCompletion(ctx: CompletionContext): Promise<CompletionResult |
       // or between the quotes of a name in brackets: `{{$auth.token("|")}}`.
       const quoted = c.required && c.args?.startsWith('("');
       const text = quoted ? `${c.name}("` : c.required ? c.name + (c.name.endsWith(".") ? "" : " ") : c.name;
-      if (quoted) return { label: c.name, detail: c.source, type: "function", boost: -1, apply: applyWithCaret(text, `")${close}`), entry: c };
+      // The name completes next, from the Auth configurations in scope.
+      if (quoted) return { label: c.name, detail: c.source, type: "function", boost: -1, apply: applyWithCaret(text, `")${close}`), entry: c, reopen: true };
       return {
         label: c.name,
         detail: c.source,
@@ -449,7 +450,7 @@ function pathResult(start: number, path: PathCompletion, close: string): Complet
     (o): VarOption => ({
       label: o.label,
       type: "property",
-      apply: o.more ? applyWithCaret(o.insert, close) : o.insert + close,
+      apply: path.closing !== undefined ? applyThrough(o.insert, path.closing + "}}") : o.more ? applyWithCaret(o.insert, close) : o.insert + close,
       entry: { name: o.label, source: "request", ...(o.detail ? { description: o.detail } : {}) },
       reopen: o.insert.endsWith("."),
     }),
@@ -469,6 +470,24 @@ function applyWithCaret(text: string, close: string) {
       selection: { anchor: from + text.length },
       annotations: [pickedCompletion.of(completion), Transaction.userEvent.of("input.complete")],
     });
+}
+
+/**
+ * Applies an option that `tail` must follow (`")}}` after an Auth configuration's
+ * name): as much of `tail` as is already after the caret is replaced, not doubled, and
+ * the caret goes after it all.
+ */
+function applyThrough(text: string, tail: string) {
+  return (view: EditorView, completion: Completion, from: number, to: number) => {
+    const after = view.state.sliceDoc(to, to + tail.length);
+    let kept = 0;
+    while (kept < tail.length && after[kept] === tail[kept]) kept++;
+    view.dispatch({
+      changes: { from, to: to + kept, insert: text + tail },
+      selection: { anchor: from + text.length + tail.length },
+      annotations: [pickedCompletion.of(completion), Transaction.userEvent.of("input.complete")],
+    });
+  };
 }
 
 /** An autocomplete option's argument hint (after the name) and its value preview or description (after the source). */

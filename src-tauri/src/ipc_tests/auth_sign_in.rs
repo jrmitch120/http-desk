@@ -18,7 +18,7 @@ use super::{capture_server, json_server, Harness};
 /// A workspace whose `dev` environment has an authorization-code Auth configuration
 /// `api` (token endpoint at `token_url`, redirect on loopback `port`) and whose
 /// `api.http` sends its token to `api_url`. Returns it with the request and its path.
-fn workspace(h: &Harness, token_url: &str, api_url: &str, port: u16) -> (tempfile::TempDir, Value, String) {
+pub(super) fn workspace(h: &Harness, token_url: &str, api_url: &str, port: u16) -> (tempfile::TempDir, Value, String) {
     let ws = tempfile::tempdir().unwrap();
     let root = crate::paths::canonicalize(ws.path()).unwrap();
     let configuration = json!({
@@ -40,12 +40,12 @@ fn workspace(h: &Harness, token_url: &str, api_url: &str, port: u16) -> (tempfil
 }
 
 /// A loopback port nothing listens on.
-fn free_port() -> u16 {
+pub(super) fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 /// Replaces the browser by one that reports each URL it is asked to open.
-fn browser(h: &Harness) -> mpsc::Receiver<String> {
+pub(super) fn browser(h: &Harness) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
     h.app.state::<crate::AppState>().browser.replace(move |url| {
@@ -57,7 +57,7 @@ fn browser(h: &Harness) -> mpsc::Receiver<String> {
 
 /// What the identity provider does once the user has signed in at `authorization_url`:
 /// sends the browser to its `redirect_uri` with a code and the `state` it was given.
-fn redirect_back(authorization_url: &str) {
+pub(super) fn redirect_back(authorization_url: &str) {
     let url = tauri::Url::parse(authorization_url).unwrap();
     let asked = |name: &str| url.query_pairs().find(|(n, _)| n == name).unwrap().1.into_owned();
     let redirect = tauri::Url::parse(&asked("redirect_uri")).unwrap();
@@ -75,7 +75,7 @@ fn redirect_back(authorization_url: &str) {
 }
 
 /// Every `sign-in-waiting` event, as it's emitted.
-fn waiting_events(h: &Harness) -> mpsc::Receiver<Value> {
+pub(super) fn waiting_events(h: &Harness) -> mpsc::Receiver<Value> {
     let (tx, rx) = mpsc::channel();
     h.webview.listen_any("sign-in-waiting", move |e| {
         let _ = tx.send(serde_json::from_str::<Value>(e.payload()).unwrap());

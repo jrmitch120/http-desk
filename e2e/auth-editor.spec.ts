@@ -1,0 +1,238 @@
+// The Auth editor and an Auth configuration (#270). A Bearer token that is exactly
+// `{{$auth.token("name")}}` is still a Bearer token: the Authorization section names
+// the configuration, shows whether an Acquired token is held for the selected
+// environment and when it expires, offers "Acquire or refresh" and "Force acquire",
+// shows the last token request on demand, and links to the Environments modal.
+// Choosing a configuration there writes the reference, and says where it works.
+// Autocomplete offers the names in scope after `$auth.token(`.
+//
+// The mocked workspace's `local` environment has Auth configuration `api`; `staging`
+// has none. The mock makes its tokens up (they last an hour), lists the token requests
+// its identity provider got in `__mock.tokenRequests`, and refuses them all with
+// `?sendError=auth`. `?signIn=<ms|never>` adds `user`, which takes a sign-in (#273).
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { dialog, fileText, mockState, openApp, openRequest, sentRequests, writeFileText } from "./helpers";
+
+const PETS = "/demo/api/pets.http";
+const REFERENCE = '{{$auth.token("api")}}';
+
+/** List pets on its Authorization section, in the app opened with `query`. */
+async function authorization(page: Page, query = ""): Promise<void> {
+  await openApp(page, query);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+}
+
+/** The same, with List pets' Bearer token already the reference to `api` in the file. */
+async function authorizationUsingApi(page: Page, query = ""): Promise<void> {
+  await openApp(page, query);
+  await writeFileText(page, PETS, (await fileText(page, PETS)).replace("Bearer {{token}}", `Bearer ${REFERENCE}`));
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+}
+
+const configuration = (page: Page) => page.getByRole("combobox", { name: "Auth configuration" });
+const token = (page: Page) => page.getByRole("group", { name: "Acquired token" });
+const status = (page: Page) => token(page).getByRole("status");
+const acquire = (page: Page) => token(page).getByRole("button", { name: "Acquire or refresh" });
+const force = (page: Page) => token(page).getByRole("button", { name: "Force acquire" });
+const lastRequest = (page: Page) => token(page).getByRole("group", { name: "Last token request" });
+const tokenRequests = (page: Page) => mockState(page, "tokenRequests");
+
+/** Picks `name` in the Select `select`. */
+async function pick(page: Page, select: Locator, name: string): Promise<void> {
+  await select.click();
+  await page.getByRole("option", { name, exact: true }).click();
+}
+
+test("a Bearer token that is a reference is shown as using its Auth configuration, still as a Bearer token", async ({ page }) => {
+  await authorizationUsingApi(page);
+
+  await expect(page.getByRole("combobox", { name: "Authorization type" })).toHaveText("Bearer Token");
+  await expect(page.locator(".subtab", { hasText: "Authorization" })).toContainText("Bearer");
+  await expect(configuration(page)).toHaveText("api");
+  await expect(page.locator(".auth .help")).toContainText("The token is the Acquired token of Auth configuration api");
+  await expect(token(page)).toBeVisible();
+  // The file's text is as it was: the reference is the token.
+  await expect(page.locator(".auth .preview code")).toHaveText(`Authorization: Bearer ${REFERENCE}`);
+  await expect(page.getByRole("textbox", { name: "Token" })).toHaveText(REFERENCE);
+  expect(await fileText(page, PETS)).toContain(`Authorization: Bearer ${REFERENCE}\n`);
+});
+
+test("choosing an Auth configuration writes the reference as the token, and says it works in Rider and not in VS Code", async ({ page }) => {
+  await authorization(page);
+  await expect(configuration(page)).toHaveText("None");
+  await expect(token(page)).toHaveCount(0);
+  // Said where the reference is inserted, before it is.
+  await expect(page.locator(".auth .note")).toContainText(`Choosing one writes {{$auth.token("name")}} as the token. It works in Rider, and not in VS Code`);
+
+  await pick(page, configuration(page), "api");
+
+  await expect(page.getByRole("textbox", { name: "Token" })).toHaveText(REFERENCE);
+  await expect(page.getByRole("combobox", { name: "Authorization type" })).toHaveText("Bearer Token");
+  await expect(token(page)).toBeVisible();
+  await page.keyboard.press("Meta+s");
+  await expect.poll(() => fileText(page, PETS)).toContain(`Authorization: Bearer ${REFERENCE}\n`);
+
+  // "None" takes the reference out again.
+  await pick(page, configuration(page), "None");
+  await expect(page.locator(".auth .preview code")).toHaveText("Authorization: Bearer <token>");
+  await expect(token(page)).toHaveCount(0);
+});
+
+test("the editor shows whether an Acquired token is held and when it expires; Acquire or refresh obtains one only when none is valid, Force acquire always", async ({ page }) => {
+  await authorizationUsingApi(page);
+  await expect(status(page)).toHaveText("No Acquired token. Sending the request acquires one.");
+  const before = await acquire(page).boundingBox();
+
+  await acquire(page).click();
+  await expect(status(page)).toHaveText(/^Acquired token held\. It expires at \d.*\.$/);
+  expect(await tokenRequests(page)).toEqual([{ name: "api", environment: "local", ok: true }]);
+  // The status line was there all along: getting a token moved nothing.
+  expect(await acquire(page).boundingBox()).toEqual(before);
+
+  // One is held and valid: nothing more is asked of the identity provider.
+  await acquire(page).click();
+  await expect(status(page)).toHaveText(/^Acquired token held/);
+  expect(await tokenRequests(page)).toHaveLength(1);
+
+  await force(page).click();
+  await expect.poll(() => tokenRequests(page)).toHaveLength(2);
+  await expect(status(page)).toHaveText(/^Acquired token held/);
+
+  // The send uses the token the action acquired.
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => sentRequests(page).then((s) => s.length)).toBe(1);
+  expect(await tokenRequests(page)).toHaveLength(2);
+  await page.getByRole("button", { name: "Resolved", exact: true }).click();
+  const preview = page.getByRole("region", { name: "Resolved request" });
+  await preview.getByRole("button", { name: "Reveal Secrets" }).click();
+  await expect(preview).toContainText("Bearer mock-token-2");
+});
+
+test("a token a send acquired is shown as held, and Clear session discards it", async ({ page }) => {
+  await authorizationUsingApi(page);
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+
+  await page.keyboard.press("Meta+Enter");
+  await expect(status(page)).toHaveText(/^Acquired token held\. It expires at /);
+
+  await page.keyboard.press("Meta+j");
+  await page.getByRole("region", { name: "Session" }).getByRole("button", { name: "Clear session" }).click();
+  await dialog(page, "Clear the session?").getByRole("button", { name: "Clear session" }).click();
+  await expect(status(page)).toHaveText("No Acquired token. Sending the request acquires one.");
+});
+
+test("the token is the selected environment's: one without the configuration says so and offers no action", async ({ page }) => {
+  await authorizationUsingApi(page);
+  await acquire(page).click();
+  await expect(status(page)).toHaveText(/^Acquired token held/);
+
+  const environment = page.getByRole("combobox", { name: "Active environment" });
+  await pick(page, environment, "staging");
+  await expect(status(page)).toHaveText('Environment "staging" has no Auth configuration `api`.');
+  await expect(acquire(page)).toBeDisabled();
+  await expect(force(page)).toBeDisabled();
+  // The token still names it; the list says the environment lacks it.
+  await expect(configuration(page)).toHaveText("api");
+
+  await pick(page, environment, "No environment");
+  await expect(status(page)).toHaveText("No environment is selected. Auth configurations belong to one.");
+  await expect(acquire(page)).toBeDisabled();
+
+  await pick(page, environment, "local");
+  await expect(status(page)).toHaveText(/^Acquired token held/);
+  await expect(acquire(page)).toBeEnabled();
+});
+
+test("the last token request can be inspected: its status, the request with secrets masked, and the identity provider's error body", async ({ page }) => {
+  await authorizationUsingApi(page, "?sendError=auth");
+  await token(page).getByRole("button", { name: "Last token request" }).click();
+  await expect(lastRequest(page)).toHaveText("No token request for this Auth configuration in this Session.");
+
+  await acquire(page).click();
+
+  // The refusal is the action's error, as it would be a send's.
+  await expect(token(page).getByRole("alert")).toContainText("The identity provider refused the token request for Auth configuration `api` (401)");
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+  await expect(lastRequest(page)).toContainText("Status 401");
+  const [request, answer] = [lastRequest(page).locator("pre").first(), lastRequest(page).locator("pre").nth(1)];
+  await expect(request).toContainText("POST http://127.0.0.1:8765/token");
+  await expect(request).toContainText("Authorization: ••••••••");
+  await expect(request).toContainText("grant_type=client_credentials&scope=pets%3Aread");
+  await expect(answer).toHaveText('{"error":"invalid_client","error_description":"Unknown client"}');
+  // The client secret (the Secret `token`) is nowhere in it.
+  await expect(token(page)).not.toContainText("dev-token-123");
+});
+
+test("the last token request of a token that was given says so, and never shows the token", async ({ page }) => {
+  await authorizationUsingApi(page);
+  await acquire(page).click();
+  await token(page).getByRole("button", { name: "Last token request" }).click();
+
+  await expect(lastRequest(page)).toContainText("Status 200");
+  await expect(lastRequest(page)).toContainText("The identity provider gave a token, which is held in the Session and not shown here.");
+  await expect(token(page)).not.toContainText("mock-token");
+});
+
+test("a link in the Auth editor opens the Environments modal", async ({ page }) => {
+  await authorization(page);
+  await page.locator(".auth").getByRole("button", { name: "Open Environments" }).click();
+  await expect(page.getByRole("dialog", { name: "Environments" })).toBeVisible();
+});
+
+test("autocomplete after $auth.token( offers the Auth configurations in scope for the request, and says when there are none", async ({ page }) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await page.locator(".subtab", { hasText: "Headers" }).click();
+  const cell = page.locator(".kv-row").first().locator(".c-value");
+  const list = page.locator(".popup-layer .cm-tooltip-autocomplete");
+  const retype = async (text: string) => {
+    await cell.click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type(text);
+  };
+
+  await retype('{{$auth.token("');
+  const option = list.getByRole("option");
+  await expect(option).toHaveCount(1);
+  await expect(option.locator(".cm-completionLabel")).toHaveText("api");
+  await expect(option).toContainText("Auth configuration");
+  await page.keyboard.press("Enter");
+  await expect(cell).toHaveText(REFERENCE);
+  await expect(list).toBeHidden();
+
+  // `staging` has no Auth configurations: the list says so, and picking the row changes nothing.
+  await page.keyboard.press("Tab");
+  await pick(page, page.getByRole("combobox", { name: "Active environment" }), "staging");
+  await retype("{{$auth.token(");
+  await expect(list.getByRole("option")).toHaveText('Environment "staging" has no Auth configurations');
+});
+
+test("an Acquire action that needs a sign-in says which host it waits on, and cancelling it acquires nothing", async ({ page }) => {
+  // `?signIn=` adds configuration `user`, of the authorization code grant, to `local`.
+  await authorization(page, "?signIn=never");
+  await pick(page, configuration(page), "user");
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+
+  await force(page).click();
+  await expect(status(page)).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
+  await expect(acquire(page)).toBeDisabled();
+  await token(page).getByRole("button", { name: "Cancel" }).click();
+
+  // Cancelling is no failure to explain, and nothing was acquired.
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+  await expect(token(page).getByRole("alert")).toHaveCount(0);
+  await expect(acquire(page)).toBeEnabled();
+  expect(await tokenRequests(page)).toEqual([]);
+});
+
+test("an Acquire action holds the token once the user has signed in", async ({ page }) => {
+  await authorization(page, "?signIn=400");
+  await pick(page, configuration(page), "user");
+
+  await acquire(page).click();
+  await expect(status(page)).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
+  await expect(status(page)).toHaveText(/^Acquired token held\. It expires at /);
+  expect(await tokenRequests(page)).toEqual([{ name: "user", environment: "local", ok: true }]);
+});

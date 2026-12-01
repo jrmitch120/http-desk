@@ -6,6 +6,7 @@ import type { Definition, Resolution, VarCompletion, VarInfo, VarProvider } from
 import { promptMasked, segments } from "./http";
 import type { EnvironmentSet, EnvSource, EnvVar, ExchangeShape, Prompt, Variable } from "./types";
 import { requestPathCompletion, type PathCompletion } from "./requestPaths";
+import { authNameCompletion } from "./authReference";
 import catalogue from "../../crates/httpdesk-core/dynamic-variables.json";
 
 /**
@@ -124,6 +125,12 @@ export interface Scope {
   requestNames?: string[];
   /** The shape of a named request's latest exchange in the Session, null if unsent: what its paths complete from. */
   exchange?: (name: string) => Promise<ExchangeShape | null>;
+  /**
+   * The names of the Auth configurations in scope: those of the selected environment, as
+   * the request's folder gets it (`authConfigurationNames`). Left out where there is no
+   * request (a value in the Environments modal): no names are offered there.
+   */
+  authConfigurations?: string[];
 }
 
 interface Entry {
@@ -136,7 +143,7 @@ interface Entry {
   definition?: Definition;
 }
 
-export function makeVarProvider({ env, fileVars, requestVars, globals = {}, preRequestVars = {}, headerVars = [], envName, prompts = [], answers = {}, requestNames = [], exchange }: Scope): VarProvider {
+export function makeVarProvider({ env, fileVars, requestVars, globals = {}, preRequestVars = {}, headerVars = [], envName, prompts = [], answers = {}, requestNames = [], exchange, authConfigurations }: Scope): VarProvider {
   // Answered prompts are used as typed, over everything else; unanswered ones are asked when sent.
   const prompted = new Map<string, { value: string; masked: boolean } | null>();
   for (const p of prompts) prompted.set(p.name, Object.hasOwn(answers, p.name) ? { value: answers[p.name], masked: promptMasked(p.name) } : null);
@@ -248,6 +255,9 @@ export function makeVarProvider({ env, fileVars, requestVars, globals = {}, preR
   }
 
   async function pathCompletions(typed: string): Promise<PathCompletion | null> {
+    // The name of an Auth configuration, after `$auth.token(`, where the scope says which there are.
+    const configuration = authConfigurations ? authNameCompletion(typed, authConfigurations, envName) : null;
+    if (configuration) return configuration;
     const dot = typed.indexOf(".");
     const name = dot > 0 ? typed.slice(0, dot) : "";
     if (!name || !requestNames.includes(name)) return null;

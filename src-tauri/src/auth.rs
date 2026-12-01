@@ -1,0 +1,95 @@
+//! The Auth editor's commands (#270): the two Acquire actions, the token status of an
+//! Auth configuration and its latest token request (GLOSSARY "Auth configuration",
+//! "Acquired token"; ADR-0014).
+//!
+//! Each names the configuration as the request's tab does: the request's file (its
+//! folder decides which environment file supplies the configuration, ADR-0004), the
+//! selected environment and the configuration's name. The core does the rest
+//! (`httpdesk_core::auth::actions`); nothing here is written anywhere.
+
+use std::path::{Path, PathBuf};
+
+use httpdesk_core::auth::actions;
+use httpdesk_core::auth::{Acquire, TokenRequestRecord, TokenStatus};
+use httpdesk_core::exec::ExecError;
+use tauri::{AppHandle, State};
+
+use crate::{off_main, send_context, signing_in, AppState, CmdResult};
+
+/// The folder a request of `file_path` reads its environment from, as a send does: its
+/// file's, else the workspace root (an unsaved request).
+fn folder(root: Option<&Path>, file_path: Option<&Path>) -> PathBuf {
+    file_path
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .or_else(|| root.map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// "Acquire or refresh" (`force` false: a valid Acquired token is left alone) and
+/// "Force acquire" (`force` true: a new one is always obtained) for Auth configuration
+/// `name` of the request in `file_path`, with `environment` selected. The token request
+/// goes out as a send's would, and like a tab's send it may sign the user in through
+/// their browser (ADR-0013), saying so with `sign-in-waiting` events for `run_id`;
+/// `cancel_request(run_id)` stops it, a sign-in's wait included. Returns the status of
+/// the token then held. Like `send_request`, a failure is a classified
+/// `{ kind, message, details }` object, so the editor explains it as a send would.
+#[tauri::command]
+pub async fn acquire_auth_token<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    run_id: String,
+    file_path: Option<PathBuf>,
+    environment: Option<String>,
+    name: String,
+    force: bool,
+) -> Result<TokenStatus, ExecError> {
+    // No script runs here, so whether the workspace is trusted doesn't matter.
+    let ctx = send_context(&state, environment, true, signing_in(&app, &run_id));
+    let dir = folder(ctx.root.as_deref(), file_path.as_deref());
+    let how = if force { Acquire::Force } else { Acquire::OrRefresh };
+    let task = tokio::spawn(async move { actions::acquire(&ctx, &dir, &name, how).await });
+    state.running.lock().unwrap().insert(run_id.clone(), task.abort_handle());
+    let result = task.await;
+    state.running.lock().unwrap().remove(&run_id);
+    match result {
+        Ok(result) => result,
+        Err(e) if e.is_cancelled() => Err(ExecError::Other("Token request cancelled".into())),
+        Err(e) => Err(ExecError::Other(e.to_string())),
+    }
+}
+
+/// Whether the Session holds an Acquired token the next send of the request in
+/// `file_path` would use for Auth configuration `name`, and when it expires. Off the
+/// main thread, since it reads the environment files.
+#[tauri::command]
+pub async fn auth_token_status<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    file_path: Option<PathBuf>,
+    environment: Option<String>,
+    name: String,
+) -> CmdResult<TokenStatus> {
+    off_main(app, move |state| {
+        let root = state.root.lock().unwrap().clone();
+        let dir = folder(root.as_deref(), file_path.as_deref());
+        Ok(actions::token_status(root.as_deref(), &dir, environment.as_deref(), &name, &state.session()))
+    })
+    .await
+}
+
+/// The latest token request the Session keeps for Auth configuration `name` of the
+/// request in `file_path`, its secrets masked: `null` when none was made in this
+/// Session. Held in the Session only.
+#[tauri::command]
+pub async fn last_token_request<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    file_path: Option<PathBuf>,
+    environment: Option<String>,
+    name: String,
+) -> CmdResult<Option<TokenRequestRecord>> {
+    off_main(app, move |state| {
+        let root = state.root.lock().unwrap().clone();
+        let dir = folder(root.as_deref(), file_path.as_deref());
+        Ok(actions::last_token_request(root.as_deref(), &dir, environment.as_deref(), &name, &state.session()))
+    })
+    .await
+}

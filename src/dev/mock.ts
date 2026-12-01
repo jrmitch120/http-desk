@@ -11,7 +11,7 @@ import { displayName, hasScripts, promptMasked, requestPrompts, segments } from 
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
 import { authReference } from "../lib/authReference";
-import { acquiredToken, acquireForSend, clearAcquiredTokens, signInConfiguration, signInForSend } from "./mockAuth";
+import { acquiredToken, acquireForSend, acquireToken, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, tokenRequests, tokenStatus } from "./mockAuth";
 import { environmentMissing, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
 import { bmpImage, largeHttpFile, largeJson, toBase64 } from "./perfFixtures";
 import type { BodyFetchView } from "../lib/api";
@@ -310,8 +310,11 @@ function loadFor(chain: string[], label = (d: string) => d): MockSet & { sharedS
       if (i >= 0) vars[i] = { ...v };
       else vars.push({ ...v });
     }
-    return { vars, source: { public: pub === undefined ? null : label(pub), private: priv === undefined ? null : label(priv) } };
+    return { vars, pub, source: { public: pub === undefined ? null : label(pub), private: priv === undefined ? null : label(priv) } };
   };
+  // Like the core: an environment's Auth configurations come with it from the folder whose public file supplies it.
+  const configurations = (name: string, pub: string | undefined) =>
+    pub === undefined ? undefined : (pairOf(pub)?.environments as Environment[] | undefined)?.find((e) => e.name === name)?.authConfigurations;
   const names = [...new Set([...chain].reverse().flatMap((d) => pairOf(d)?.environments.map((e) => e.name) ?? []))];
   const shared = pick((s) => s.shared, false);
   return {
@@ -319,7 +322,8 @@ function loadFor(chain: string[], label = (d: string) => d): MockSet & { sharedS
     ...(shared ? { sharedSource: shared.source } : {}),
     environments: names.flatMap((name) => {
       const e = pick((s) => s.environments.find((e) => e.name === name)?.variables, true);
-      return e ? [{ name, variables: e.vars, source: e.source }] : [];
+      const auth = e && configurations(name, e.pub);
+      return e ? [{ name, variables: e.vars, source: e.source, ...(auth?.length ? { authConfigurations: auth } : {}) } as MockSet["environments"][number]] : [];
     }),
     privateFileIgnored: pairOf(chain[0])?.privateFileIgnored ?? envSet.privateFileIgnored,
   };
@@ -802,6 +806,10 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   },
   /** A click on the native menu item `id`: sends the `menu` event the shell would. */
   menuClick,
+  /** Every token request the mock's identity provider got, in order (see mockAuth.ts). */
+  get tokenRequests() {
+    return clone(tokenRequests);
+  },
   /** The URLs the opener opened in the browser, in order. */
   get openedUrls() {
     return [...openedUrls];
@@ -2032,6 +2040,18 @@ mockIPC(
       case "clear_cookies":
         sessionJar.clear();
         return null;
+      // The Auth editor's commands (src-tauri/src/auth.rs). With `?sendError=auth` the identity provider refuses.
+      case "acquire_auth_token":
+        if (!(await signInForAction(args.runId, envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, () => cancelledRuns.has(args.runId))))
+        {
+          cancelledRuns.delete(args.runId);
+          throw { kind: "other", message: "Token request cancelled", details: null };
+        }
+        return acquireToken(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, sendError?.kind === "auth" ? sendError : null);
+      case "auth_token_status":
+        return tokenStatus(args.environment ?? null, args.name);
+      case "last_token_request":
+        return clone(lastTokenRequest(args.environment ?? null, args.name));
       case "session_globals":
         return [...sessionGlobals].sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => ({ name, value }));
       case "delete_global":
