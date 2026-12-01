@@ -1,6 +1,9 @@
 // Typed wrappers around Tauri commands (src-tauri/src/lib.rs).
 import { invoke, type Channel } from "@tauri-apps/api/core";
 import type {
+  AuthConfigurationRef,
+  TokenRequestRecord,
+  TokenStatus,
   AppInfo,
   AppSettings,
   BodyKind,
@@ -142,6 +145,17 @@ export const api = {
   /** Sends the request, then runs its response handler unless `skipScripts`. A request
    *  with a script in a workspace that isn't trusted fails `untrustedWorkspace`, unsent. */
   sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean }) => invoke<HttpResponse>("send_request", args),
+  /**
+   * The Acquire actions of an Auth configuration: "Acquire or refresh" leaves a valid
+   * Acquired token alone, "Force acquire" (`force`) always obtains a new one. Answers
+   * with the status of the token then held; rejects like `sendRequest`, with a
+   * classified send error. `cancelRequest(runId)` stops the token request.
+   */
+  acquireAuthToken: (args: AuthConfigurationRef & { runId: string; force: boolean }) => invoke<TokenStatus>("acquire_auth_token", { ...args }),
+  /** Whether the Session holds an Acquired token the next send would use for the Auth configuration, and when it expires. */
+  authTokenStatus: (configuration: AuthConfigurationRef) => invoke<TokenStatus>("auth_token_status", { ...configuration }),
+  /** The Auth configuration's latest token request in this Session, its secrets masked; null when there was none. */
+  lastTokenRequest: (configuration: AuthConfigurationRef) => invoke<TokenRequestRecord | null>("last_token_request", { ...configuration }),
   /** What `sendRequest` with the same arguments would send, without sending it. */
   previewRequest: (args: RequestArgs) => invoke<RequestPreview>("preview_request", args),
   /** Cancels a send, or stops a run (its request in flight included), by its run id. */

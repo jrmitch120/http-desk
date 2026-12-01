@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authReference, authReferenceText, authReferencesIn, requestAuthReferences, wholeAuthReference } from "./authReference";
+import { authConfigurationNames, authNameCompletion, authReference,authReferenceText, authReferencesIn, requestAuthReferences, wholeAuthReference } from "./authReference";
 import { newRequest } from "./http";
 
 const api = { name: "api", member: "token" };
@@ -47,5 +47,66 @@ describe("requestAuthReferences (the Auth configurations a send needs a token fo
   it("finds none in a request that uses no Auth configuration", () => {
     expect(requestAuthReferences(newRequest())).toEqual([]);
     expect(authReferencesIn("Bearer {{token}} {{$uuid}}")).toEqual([]);
+  });
+});
+
+describe("authNameCompletion (the configuration's name, after `$auth.token(`)", () => {
+  const names = ["api", "admin", "billing"];
+
+  it("offers every Auth configuration in scope once the bracket is typed, with or without a quote", () => {
+    const all = [
+      { label: "api", insert: `"api`, detail: "Auth configuration" },
+      { label: "admin", insert: `"admin`, detail: "Auth configuration" },
+      { label: "billing", insert: `"billing`, detail: "Auth configuration" },
+    ];
+    expect(authNameCompletion("$auth.token(", names, "dev")).toEqual({ from: 12, options: all, closing: `")` });
+    expect(authNameCompletion(`$auth.token("`, names, "dev")).toEqual({ from: 12, options: all, closing: `")` });
+  });
+
+  it("narrows to the names matching what is typed, and keeps the quote that was typed", () => {
+    expect(authNameCompletion(`$auth.token("a`, names, "dev")!.options.map((o) => o.label)).toEqual(["api", "admin"]);
+    expect(authNameCompletion(`$auth.token('bil`, names, "dev")).toEqual({
+      from: 12,
+      options: [{ label: "billing", insert: "'billing", detail: "Auth configuration" }],
+      closing: "')",
+    });
+    expect(authNameCompletion("$auth.token(ad", names, "dev")!.options.map((o) => o.insert)).toEqual([`"admin`]);
+  });
+
+  it("offers nothing more once the name is one of them", () => {
+    expect(authNameCompletion(`$auth.token("billing`, names, "dev")).toEqual({ from: 12, options: [], closing: `")` });
+  });
+
+  it("says why there is nothing to offer", () => {
+    expect(authNameCompletion(`$auth.token("`, [], "dev")).toEqual({ from: 12, options: [], hint: 'Environment "dev" has no Auth configurations', closing: `")` });
+    expect(authNameCompletion(`$auth.token("`, [], null)).toMatchObject({ options: [], hint: "No environment selected: Auth configurations belong to one" });
+    expect(authNameCompletion(`$auth.token("zz`, names, "dev")).toMatchObject({ options: [], hint: 'No Auth configuration of environment "dev" matches' });
+  });
+
+  it.each(["$auth.token", "$auth", `$auth.token("api")`, `$auth.token("api", `, "login.response.", "$uuid", `$auth.tokens("`])("%s is not where a name goes", (typed) => {
+    expect(authNameCompletion(typed, names, "dev")).toBeNull();
+  });
+});
+
+describe("authConfigurationNames (the configurations in scope for a request)", () => {
+  const entry = (name: string) => ({ name, value: { Type: "OAuth2" } });
+  const set = {
+    shared: [],
+    environments: [
+      { name: "dev", variables: [], authConfigurations: [entry("zeta"), entry("api")] },
+      { name: "staging", variables: [] },
+    ],
+    privateFileIgnored: null,
+  };
+
+  it("are the selected environment's, in file order", () => {
+    expect(authConfigurationNames(set, "dev")).toEqual(["zeta", "api"]);
+  });
+
+  it("are none for an environment without any, one that isn't defined, or no environment", () => {
+    expect(authConfigurationNames(set, "staging")).toEqual([]);
+    expect(authConfigurationNames(set, "prod")).toEqual([]);
+    expect(authConfigurationNames(set, null)).toEqual([]);
+    expect(authConfigurationNames(null, "dev")).toEqual([]);
   });
 });

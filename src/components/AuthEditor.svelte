@@ -1,5 +1,13 @@
 <script lang="ts">
+  // The request tab's Authorization section. A Bearer token that is exactly a
+  // reference to an Auth configuration, `{{$auth.token("name")}}`, is still a Bearer
+  // token (no kind is added, in the file or here): the editor names the configuration,
+  // lets the user pick another in scope, and shows its Acquired token and the Acquire
+  // actions (`AuthConfigurationStatus.svelte`, #270).
   import type { ApiKeyLocation, Auth, AuthKind } from "../lib/types";
+  import { authReferenceText, wholeAuthReference } from "../lib/authReference";
+  import { app } from "../lib/store.svelte";
+  import AuthConfigurationStatus from "./AuthConfigurationStatus.svelte";
   import { basicUsernameError, headerNameError } from "../lib/http";
   import SectionBar from "./SectionBar.svelte";
   import Icon from "./Icon.svelte";
@@ -8,8 +16,31 @@
   import VarField from "../lib/codemirror/VarField.svelte";
   import type { VarProvider } from "../lib/codemirror/setup";
 
-  let { auth = $bindable(), variables = null }: { auth: Auth; variables?: VarProvider | null } = $props();
+  interface Props {
+    auth: Auth;
+    variables?: VarProvider | null;
+    /** The request's file, whose folder's environments supply its Auth configurations; null for an unsaved one. */
+    filePath?: string | null;
+    /** The selected environment. */
+    envName?: string | null;
+    /** The names of the Auth configurations in scope for the request (`authConfigurationNames`). */
+    configurations?: readonly string[];
+  }
+  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [] }: Props = $props();
   let reveal = $state(false);
+
+  /** The Auth configuration the Bearer token refers to, when the token is exactly such a reference. */
+  const reference = $derived(auth.kind === "bearer" ? wholeAuthReference(auth.token) : null);
+  /** "None", the configurations in scope, and the one referred to if the selected environment lacks it. */
+  const configurationOptions = $derived.by((): SelectOption[] => {
+    const missing = reference && !configurations.includes(reference.name) ? [{ value: reference.name, label: reference.name, note: "not in this environment" }] : [];
+    return [{ value: "", label: "None" }, ...configurations.map((name) => ({ value: name, label: name })), ...missing];
+  });
+  /** Makes the token a reference to configuration `name`; "None" clears a token that was one, and leaves any other. */
+  function useConfiguration(name: string) {
+    if (name) auth.token = authReferenceText(name);
+    else if (reference) auth.token = "";
+  }
 
   // A header key is written as a header line; either way the name goes on the `# @httpdesk-auth` line, which splits at spaces.
   const keyNameError = $derived(
@@ -56,7 +87,11 @@
       {:else if auth.kind === "basic"}
         Username and password are Base64-encoded into the Authorization header when the request is sent.
       {:else if auth.kind === "bearer"}
-        The token is sent in the Authorization header. Use <code>{"{{variables}}"}</code> to keep secrets in an environment.
+        {#if reference}
+          The token is the Acquired token of Auth configuration <code>{reference.name}</code>: HttpDesk acquires it when the request is sent, and sends it in the Authorization header.
+        {:else}
+          The token is sent in the Authorization header. Use <code>{"{{variables}}"}</code> to keep secrets in an environment.
+        {/if}
       {:else}
         The key is sent as a header or query parameter.
       {/if}
@@ -91,6 +126,17 @@
           <button class="icon-btn" aria-label={reveal ? "Hide" : "Show"} use:tooltip onclick={() => (reveal = !reveal)}><Icon name={reveal ? "eye-off" : "eye"} /></button>
         </div>
       </div>
+      <div class="field">
+        <span>Auth configuration</span>
+        <Select class="auth-select" options={configurationOptions} value={reference?.name ?? ""} onchange={useConfiguration} label="Auth configuration" />
+        <span class="note">
+          Choosing one writes <code>{authReferenceText("name")}</code> as the token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
+          <button class="link" onclick={() => (app.modal = "env")}>Open Environments</button>
+        </span>
+      </div>
+      {#if reference}
+        <AuthConfigurationStatus name={reference.name} {filePath} {envName} {configurations} />
+      {/if}
     {:else if auth.kind === "apiKey"}
       <div class="field">
         <span>Key</span>
@@ -141,6 +187,10 @@
   .field :global(.auth-select) {
     width: 100%;
     color: var(--text);
+  }
+  .note {
+    font-size: 11.5px;
+    line-height: 1.55;
   }
   .field-error {
     color: var(--danger);

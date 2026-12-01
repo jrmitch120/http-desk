@@ -278,6 +278,36 @@ export interface AuthConfigurationEntry {
   value: Record<string, unknown>;
 }
 
+/** Whether the Session holds an Acquired token for an Auth configuration, and until when (core `auth::TokenStatus`). */
+export interface TokenStatus {
+  /** Whether a token is held that the next send would use. */
+  held: boolean;
+  /** When the held token expires (RFC 3339, UTC); null with none held, or one that lasts for the Session. */
+  expiresAt: string | null;
+}
+
+/**
+ * The latest token request of an Auth configuration, kept in the Session only (core
+ * `auth::TokenRequestRecord`). It never holds a token: the identity provider's answer is
+ * kept only when the request failed.
+ */
+export interface TokenRequestRecord {
+  /** The status the identity provider answered with; null when it didn't answer. */
+  status: number | null;
+  /** The request as sent, with the client's credentials masked. */
+  request: SentRequest;
+  /** Why it failed: the identity provider's error body, or the network's error. Null when it gave a token. */
+  error: string | null;
+}
+
+/** Which Auth configuration the Auth editor's commands act on: named as the request in `filePath` names it with `environment` selected. */
+export interface AuthConfigurationRef {
+  /** The request's file, whose folder decides which environment file supplies the configuration (ADR-0004); null for an unsaved one. */
+  filePath: string | null;
+  environment: string | null;
+  name: string;
+}
+
 /**
  * Which folders supply an environment (or the shared variables) to a folder's
  * requests (ADR-0004): the nearest whose public file defines it and the nearest whose

@@ -377,7 +377,10 @@ paths), File variable values and environment values.
   the core generates (and its `reads` flags to `vars::READING`); `src/lib/vars.test.ts`
   fails when the README's table of them is out of date. One that needs its argument (`$processEnv`, `$dotenv`, `$env.`)
   leaves the caret before `}}`; one whose argument is a quoted name in brackets
-  (`$auth.token("name")`) is completed as `$auth.token("")` with the caret between the quotes.
+  (`$auth.token("name")`) is completed as `$auth.token("")` with the caret between the quotes,
+  where the list opens again with the names of the Auth configurations in scope for the
+  request (the selected environment's); picking one writes the name and leaves the caret
+  after the reference. With none to offer, the list's one row says why.
 - **Extract to variable**: with text selected, ⌘⌥V (macOS) / Ctrl+Alt+V (Windows,
   Linux, as in JetBrains), or "Extract to variable…" in the [edit menu](#the-edit-menu)
   of a right-click on the selection (or Shift+F10), opens the Extract to

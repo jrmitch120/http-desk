@@ -1,27 +1,92 @@
 // The dev mock's stand-in for Auth configurations and Acquired tokens (the core's
 // `auth` module), called from mock.ts: which token the mock "acquired" for each Auth
-// configuration, kept like the Session keeps them. No identity provider is involved:
-// a token is made up the first time a send needs one and reused after that. For a
-// configuration of the authorization code grant the send first waits for the mock's
-// "user" to sign in (`signInForSend`), without any browser.
+// configuration, and its last token request, kept like the Session keeps them. No
+// identity provider is involved: a token is made up when a send or an Acquire action
+// needs one, lasts an hour, and is reused until then. For a configuration of the
+// authorization code grant the send first waits for the mock's "user" to sign in
+// (`signInForSend`), without any browser.
 //
 // The mock's Auth configurations themselves are in its environments
 // (`Environment.authConfigurations`), like the core's.
 
 import { emit } from "@tauri-apps/api/event";
 import { requestAuthReferences } from "../lib/authReference";
-import type { AuthConfigurationEntry, EnvironmentSet, Request, Variable } from "../lib/types";
+import { MASK } from "../lib/vars";
+import type { AuthConfigurationEntry, EnvironmentSet, Request, SendError, TokenRequestRecord, TokenStatus, Variable } from "../lib/types";
+
+/** How long a made-up token lasts. */
+const LIFETIME_MS = 60 * 60 * 1000;
+
+/** An Acquired token of the mock's Session. */
+interface Held {
+  token: string;
+  /** When it expires (epoch ms). */
+  expiresAt: number;
+}
 
 /** The Acquired tokens of the mock's Session, by environment and configuration name. */
-let tokens = new Map<string, string>();
+let tokens = new Map<string, Held>();
+/** The last token request of each configuration, by the same key. */
+let lastRequests = new Map<string, TokenRequestRecord>();
 /** How many tokens the mock has made up: each is different, so a test can tell a reuse from a new one. */
 let acquired = 0;
+/** Every token request the mock "sent", in order: the configuration's name and whether it gave a token (`window.__mock.tokenRequests`). */
+export const tokenRequests: { name: string; environment: string; ok: boolean }[] = [];
 
 const tokenKey = (environment: string, name: string) => `${environment}\0${name}`;
 
-/** Like the core's `Session::clear` (and a new Session): every Acquired token is discarded. */
+/** Like the core's `Session::clear` (and a new Session): every Acquired token and token request kept is discarded. */
 export function clearAcquiredTokens(): void {
   tokens = new Map();
+  lastRequests = new Map();
+}
+
+/** The entry of configuration `name` in `environment` of `set`, if it has one. */
+function configuration(set: EnvironmentSet, environment: string, name: string): Record<string, unknown> | undefined {
+  return set.environments.find((e) => e.name === environment)?.authConfigurations?.find((c) => c.name === name)?.value;
+}
+
+/** The token request the core would send for `entry`, masked as it keeps it. */
+function tokenRequest(entry: Record<string, unknown>): TokenRequestRecord["request"] {
+  const scope = typeof entry.Scope === "string" && entry.Scope ? `&scope=${encodeURIComponent(entry.Scope)}` : "";
+  const body = signsIn(entry) ? `grant_type=authorization_code&code=${MASK}` : `grant_type=client_credentials${scope}`;
+  return {
+    method: "POST",
+    url: String(entry["Token URL"] ?? ""),
+    headers: [
+      ["Authorization", MASK],
+      ["Content-Type", "application/x-www-form-urlencoded"],
+      ["Accept", "application/json"],
+    ],
+    bodyPreview: body,
+    bodySize: body.length,
+  };
+}
+
+/** Whether `entry` is of the authorization code grant: its token takes a sign-in. */
+const signsIn = (entry: Record<string, unknown>) => String(entry["Grant Type"] ?? "").toLowerCase() === "authorization code";
+
+/** The held token of `key`, unless it has expired. */
+function valid(key: string): Held | undefined {
+  const held = tokens.get(key);
+  return held && held.expiresAt > Date.now() ? held : undefined;
+}
+
+/**
+ * "Sends" the token request of configuration `name` in `environment`, whose entry is
+ * `entry`, and keeps it as its last: with `refusal` the identity provider answers 401
+ * (and the refusal is thrown, like the core's), otherwise a new token is held.
+ */
+function request(environment: string, name: string, entry: Record<string, unknown>, refusal: SendError | null): void {
+  const key = tokenKey(environment, name);
+  tokenRequests.push({ name, environment, ok: !refusal });
+  if (refusal) {
+    const body = refusal.kind === "auth" && refusal.details.reason === "provider" ? refusal.details.body : refusal.message;
+    lastRequests.set(key, { status: 401, request: tokenRequest(entry), error: body });
+    throw structuredClone(refusal);
+  }
+  lastRequests.set(key, { status: 200, request: tokenRequest(entry), error: null });
+  tokens.set(key, { token: `mock-token-${++acquired}`, expiresAt: Date.now() + LIFETIME_MS });
 }
 
 /**
@@ -29,20 +94,44 @@ export function clearAcquiredTokens(): void {
  * to that `environment` of `set` (the request's folder's) has and that holds none yet.
  * Returns the names it acquired one for.
  */
-export function acquireForSend(request: Request, fileVariables: Variable[], set: EnvironmentSet, environment: string | null): string[] {
-  const configurations = set.environments.find((e) => e.name === environment)?.authConfigurations ?? [];
+export function acquireForSend(sent: Request, fileVariables: Variable[], set: EnvironmentSet, environment: string | null): string[] {
   const newly: string[] = [];
-  for (const { name } of requestAuthReferences(request, fileVariables)) {
-    if (environment === null || !configurations.some((c) => c.name === name) || tokens.has(tokenKey(environment, name))) continue;
-    tokens.set(tokenKey(environment, name), `mock-token-${++acquired}`);
+  for (const { name } of requestAuthReferences(sent, fileVariables)) {
+    const entry = environment === null ? undefined : configuration(set, environment, name);
+    if (environment === null || !entry || valid(tokenKey(environment, name))) continue;
+    request(environment, name, entry, null);
     newly.push(name);
   }
   return newly;
 }
 
+/**
+ * Like the core's Acquire actions (`auth::actions::acquire`): "Acquire or refresh"
+ * leaves a valid token alone, `force` always makes up a new one. With `refusal` the
+ * identity provider refuses every token request. Returns the status of the token then held.
+ */
+export function acquireToken(set: EnvironmentSet, environment: string | null, name: string, force: boolean, refusal: SendError | null): TokenStatus {
+  const entry = environment === null ? undefined : configuration(set, environment, name);
+  // The Auth editor turns its actions off without a configuration, so the mock doesn't word the core's errors for it.
+  if (environment === null || !entry) throw `The mock has no Auth configuration ${name} in environment ${environment}`;
+  if (force || !valid(tokenKey(environment, name))) request(environment, name, entry, refusal);
+  return tokenStatus(environment, name);
+}
+
+/** Like the core's `auth::actions::token_status`: whether a token is held for the configuration, and until when. */
+export function tokenStatus(environment: string | null, name: string): TokenStatus {
+  const held = environment === null ? undefined : valid(tokenKey(environment, name));
+  return held ? { held: true, expiresAt: new Date(held.expiresAt).toISOString() } : { held: false, expiresAt: null };
+}
+
+/** Like the core's `auth::actions::last_token_request`: the configuration's latest token request, or null. */
+export function lastTokenRequest(environment: string | null, name: string): TokenRequestRecord | null {
+  return (environment === null ? undefined : lastRequests.get(tokenKey(environment, name))) ?? null;
+}
+
 /** The Acquired token held for configuration `name` in `environment`, if any. */
 export function acquiredToken(environment: string | null, name: string): string | undefined {
-  return environment === null ? undefined : tokens.get(tokenKey(environment, name));
+  return environment === null ? undefined : valid(tokenKey(environment, name))?.token;
 }
 
 // `?signIn=<ms>` or `?signIn=never`: the `local` environment also has Auth configuration
@@ -86,13 +175,28 @@ export async function signInForSend(
   const configurations = set.environments.find((e) => e.name === environment)?.authConfigurations ?? [];
   for (const { name } of requestAuthReferences(request, fileVariables)) {
     const value = configurations.find((c) => c.name === name)?.value;
-    const signsIn = String(value?.["Grant Type"] ?? "").toLowerCase() === "authorization code";
-    if (environment === null || !value || !signsIn || tokens.has(tokenKey(environment, name))) continue;
-    await emit("sign-in-waiting", { runId, host: new URL(String(value["Auth URL"])).host });
-    const until = signIn === "never" ? Infinity : Date.now() + (Number(signIn) || 0);
-    while (Date.now() < until && !cancelled()) await delay(25);
-    await emit("sign-in-waiting", { runId, host: null });
-    if (cancelled()) return false;
+    if (environment === null || !value || !signsIn(value) || valid(tokenKey(environment, name))) continue;
+    if (!(await userSignsIn(runId, value, cancelled))) return false;
   }
   return true;
+}
+
+/** `runId` waits for the mock's user to sign in for the configuration whose entry is `entry`; false when `cancelled` said it was cancelled meanwhile. */
+async function userSignsIn(runId: string, entry: Record<string, unknown>, cancelled: () => boolean): Promise<boolean> {
+  await emit("sign-in-waiting", { runId, host: new URL(String(entry["Auth URL"])).host });
+  const until = signIn === "never" ? Infinity : Date.now() + (Number(signIn) || 0);
+  while (Date.now() < until && !cancelled()) await delay(25);
+  await emit("sign-in-waiting", { runId, host: null });
+  return !cancelled();
+}
+
+/**
+ * Like the core's sign-in for an Acquire action: when the action `runId` would ask for a
+ * token of an authorization-code configuration (`force`, or none valid), it first waits
+ * for the mock's user to sign in. Returns false when it was cancelled meanwhile.
+ */
+export async function signInForAction(runId: string, set: EnvironmentSet, environment: string | null, name: string, force: boolean, cancelled: () => boolean): Promise<boolean> {
+  const entry = environment === null ? undefined : configuration(set, environment, name);
+  if (environment === null || !entry || !signsIn(entry) || (!force && valid(tokenKey(environment, name)))) return true;
+  return userSignsIn(runId, entry, cancelled);
 }

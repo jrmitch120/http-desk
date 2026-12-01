@@ -34,10 +34,10 @@ test("autocomplete offers $auth.token and leaves the caret between the quotes fo
   await expect(option).toContainText("dynamic");
   await expect(option).toContainText('("name")');
   await expect(option).toContainText("The OAuth token of Auth configuration name");
-  await expect(async () => {
-    await page.keyboard.press("Enter");
-    await expect(list).toBeHidden({ timeout: 200 });
-  }).toPass();
+  await option.click();
+  // The caret is between the quotes, where the list opens again with the names in scope (#270).
+  await expect(cell).toHaveText('{{$auth.token("")}}');
+  await expect(list.getByRole("option").locator(".cm-completionLabel")).toHaveText(["api"]);
   await page.keyboard.type("api");
   await expect(cell).toHaveText('{{$auth.token("api")}}');
 });

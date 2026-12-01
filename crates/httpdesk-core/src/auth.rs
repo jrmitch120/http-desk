@@ -14,9 +14,11 @@
 //! - a token request is not an Exchange: it never reaches History or a Request
 //!   variable. The latest one per configuration is kept in the Session, masked ([`acquire`]).
 //!
-//! The send path makes one call, [`tokens_for_send`]; everything else is in the submodules.
+//! The send path makes one call, [`tokens_for_send`]; the Acquire actions and what the
+//! Auth editor shows are in [`actions`]; everything else is in the other submodules.
 
 pub mod acquire;
+pub mod actions;
 pub mod config;
 pub mod sign_in;
 pub mod tokens;

@@ -5,6 +5,7 @@
   import type { GlobalVariable, KeyValue, PortabilityMark } from "../lib/types";
   import { applyUrlText, basename, composeUrl, displayName, fileVariables, headerNameError, HEADER_NAMES, methodClass, customMethod, requestNames, requestPrompts, STANDARD_METHODS } from "../lib/http";
   import { envVariables, makeVarProvider } from "../lib/vars";
+  import { authConfigurationNames } from "../lib/authReference";
   import { promptAnswersOf } from "../lib/promptAnswers.svelte";
   import { sessionView } from "../lib/sessionView.svelte";
   import { bodyFilePaths, portabilityLineMarks, requestChecks, type Check, type QuickFix, type Section } from "../lib/checks";
@@ -71,6 +72,7 @@
       answers: answers.current,
       requestNames: requestNames(doc.file),
       exchange: (name: string) => app.exchangeShape(tab.path, name),
+      authConfigurations: authConfigurationNames(envSet, app.envName),
     };
     return {
       ...makeVarProvider(scope),
@@ -449,7 +451,7 @@
               <p class="hint muted">An authorization {req.auth.kind === "apiKey" && req.auth.keyLocation === "query" ? "query parameter" : "header"} is added from the Authorization tab.</p>
             {/if}
           {:else if section === "auth"}
-            <AuthEditor bind:auth={req.auth} {variables} />
+            <AuthEditor bind:auth={req.auth} {variables} filePath={tab.path} envName={app.envName} configurations={authConfigurationNames(envSet, app.envName)} />
           {:else if section === "body"}
             <BodyEditor {req} filePath={tab.path} {variables} onsend={() => app.send(tab.id)} />
           {:else}

@@ -146,6 +146,16 @@ identity provider refuses, nothing is sent and its answer is shown as the error.
 A 401 from your API is shown as it is: HttpDesk doesn't ask for another token
 and send again.
 
+In a request tab, **Authorization** shows a Bearer token written this way as
+using the Auth configuration (it is still a Bearer token, and the file is
+unchanged): whether a token is held for the selected environment and when it
+expires, *Acquire or refresh* (gets a token if none is valid) and *Force
+acquire* (always gets a new one, signing you in again where the configuration
+asks for it), and the last token request with its secrets
+masked, for when the identity provider refuses. Its *Auth configuration* list
+writes the reference for you, and autocomplete offers the names after
+`{{$auth.token(`.
+
 A configuration belongs to a named environment of the shared file (not
 `$shared`, and not the private file), in the folder whose file supplies that
 environment to the request. Each environment, and each folder's file, has its

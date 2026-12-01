@@ -162,6 +162,8 @@ export interface MockState {
   menu: { layout: { label: string; items: MenuEntry[] }[] };
   /** Each `set_menu_state` batch, in order. */
   menuStateChanges: MenuStateChange[][];
+  /** Every token request the mock's identity provider got, in order: the Auth configuration, its environment, and whether it gave a token. */
+  tokenRequests: { name: string; environment: string; ok: boolean }[];
   /** The URLs the opener opened in the browser, in order (refused ones aren't listed). */
   openedUrls: string[];
   /** The script files "Open in default editor" opened, in order. */
