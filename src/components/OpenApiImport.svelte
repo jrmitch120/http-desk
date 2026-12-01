@@ -43,6 +43,8 @@
   let grouping = $state<Grouping>("tag");
   let baseUrlVariable = $state("baseUrl");
   let paramDescriptions = $state(true);
+  // Opt-in (#276): the reference it writes is read by Rider, not by VS Code (ADR-0007).
+  let authConfigurations = $state(false);
   let outputDir = $state("");
   let generating = $state(false);
 
@@ -133,6 +135,7 @@
       baseUrlVariable: baseUrlVariable.trim() || "baseUrl",
       singleFileName: null,
       paramDescriptions,
+      authConfigurations,
     };
     try {
       const preview = await api.openapiGenerate({ source, options, outputDir: dir, overwrite: false, dryRun: true });
@@ -160,6 +163,7 @@
       app.toast("success", `Generated ${n} request${n === 1 ? "" : "s"} in ${report.files.length} file${report.files.length === 1 ? "" : "s"}.${envNote}`);
       if (report.gitignoreUpdated) app.gitignoreUpdated("");
       if (report.warnings.length) {
+        // The core lists a redirect URL to register first, so it is among the three shown.
         app.toast("info", `${report.warnings.length} warning${report.warnings.length === 1 ? "" : "s"}: ${report.warnings.slice(0, 3).join("; ")}${report.warnings.length > 3 ? "…" : ""}`);
       }
       app.modal = null;
@@ -297,6 +301,22 @@
             <span>Parameter descriptions</span>
             <Toggle checked={paramDescriptions} onchange={(v) => (paramDescriptions = v)} label={paramDescriptions ? "Included" : "Not included"} title="Write each parameter's description, allowed values and default as # @param / # @header comments" />
             <small class="muted">Shown next to params and headers. Request descriptions are always included.</small>
+          </div>
+          <div class="field">
+            <span>OAuth 2.0</span>
+            <Toggle
+              checked={authConfigurations}
+              onchange={(v) => (authConfigurations = v)}
+              label="Generate OAuth configuration"
+              title={'Write an Auth configuration for each oauth2 scheme to http-client.env.json, and have its requests use {{$auth.token("scheme")}}'}
+            />
+            <small class="muted">
+              {#if authConfigurations}
+                Each <span class="mono">oauth2</span> scheme becomes an Auth configuration in every environment, and its requests get their own token with <span class="mono">{'{{$auth.token("scheme")}}'}</span>. Rider reads that; VS Code does not.
+              {:else}
+                Requests of an <span class="mono">oauth2</span> scheme use <span class="mono">{"Bearer {{accessToken}}"}</span>, a token you supply.
+              {/if}
+            </small>
           </div>
           <label class="field">
             <span>Output directory</span>

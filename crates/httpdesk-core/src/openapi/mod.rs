@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::env::{self, AuthConfigurationEntry, EnvironmentSet};
 use crate::model::HttpFile;
 
 pub use generate::HTTP_METHODS;
@@ -93,6 +94,11 @@ pub struct GenerateOptions {
     pub single_file_name: Option<String>,
     /// Write parameter descriptions as `# @param` / `# @header` lines.
     pub param_descriptions: bool,
+    /// Generate an Auth configuration for each `oauth2` security scheme and have the
+    /// requests that use the scheme read its token (`{{$auth.token("scheme")}}`). Off
+    /// unless asked for: the reference is not portable to VS Code (ADR-0007), and with
+    /// it off the output is what it was before the choice existed (#276).
+    pub auth_configurations: bool,
 }
 
 impl Default for GenerateOptions {
@@ -103,6 +109,7 @@ impl Default for GenerateOptions {
             base_url_variable: "baseUrl".into(),
             single_file_name: None,
             param_descriptions: true,
+            auth_configurations: false,
         }
     }
 }
@@ -121,6 +128,23 @@ pub struct GeneratedEnvironment {
     pub variables: Vec<(String, String)>,
     /// Credential variables (empty values) destined for the private env file.
     pub secrets: Vec<(String, String)>,
+    /// The Auth configurations generated from the spec's `oauth2` schemes, destined for
+    /// the environment's `Security.Auth` in the shared env file. Empty (and left out of
+    /// what the app receives) unless [`GenerateOptions::auth_configurations`] is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auth_configurations: Vec<AuthConfigurationEntry>,
+}
+
+impl GeneratedEnvironment {
+    /// Adds this environment to `set`, creating it if needed: its variables, its Secrets
+    /// and its Auth configurations. Nothing `set` already has is overwritten, so
+    /// importing again keeps what the user filled in or edited. Merge every generated
+    /// environment first and save once with [`crate::env::save_folder`].
+    pub fn merge_into(&self, set: &mut EnvironmentSet) {
+        env::merge_variables(set, &self.name, &self.variables, false);
+        env::merge_variables(set, &self.name, &self.secrets, true);
+        env::merge_auth_configurations(set, &self.name, &self.auth_configurations);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -249,12 +273,19 @@ impl OpenApiDoc {
 
     /// Resolves relative server URLs against the spec URL (or localhost).
     fn absolutize(&self, url: &str) -> String {
+        self.resolve_url(url).trim_end_matches('/').to_string()
+    }
+
+    /// `url` as written when it is absolute, else resolved against the spec URL (or
+    /// localhost), as OpenAPI 3.1 allows for a flow's URLs. Nothing is trimmed: an
+    /// identity provider's endpoint is used character for character.
+    pub(crate) fn resolve_url(&self, url: &str) -> String {
         if url.contains("://") {
-            return url.trim_end_matches('/').to_string();
+            return url.to_string();
         }
         let base = self.source_url.as_deref().unwrap_or("http://localhost/");
         match url::Url::parse(base).and_then(|b| b.join(url)) {
-            Ok(u) => u.to_string().trim_end_matches('/').to_string(),
+            Ok(u) => u.to_string(),
             Err(_) => url.to_string(),
         }
     }

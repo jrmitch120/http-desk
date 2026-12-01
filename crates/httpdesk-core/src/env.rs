@@ -478,6 +478,24 @@ pub fn merge_variables(set: &mut EnvironmentSet, env_name: &str, vars: &[(String
     }
 }
 
+/// Adds the Auth configurations that don't exist yet to `set`'s `env_name` (creating it
+/// if needed), after those it has. One the environment already has by that name is
+/// never overwritten, as with [`merge_variables`].
+pub fn merge_auth_configurations(set: &mut EnvironmentSet, env_name: &str, configurations: &[AuthConfigurationEntry]) {
+    if configurations.is_empty() {
+        return;
+    }
+    if !set.environments.iter().any(|e| e.name == env_name) {
+        set.environments.push(Environment { name: env_name.to_string(), ..Default::default() });
+    }
+    let env = set.environments.iter_mut().find(|e| e.name == env_name).unwrap();
+    for configuration in configurations {
+        if !env.auth_configurations.iter().any(|c| c.name == configuration.name) {
+            env.auth_configurations.push(configuration.clone());
+        }
+    }
+}
+
 /// What the repository's `.gitignore` rules say about the private env file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GitignoreRule {

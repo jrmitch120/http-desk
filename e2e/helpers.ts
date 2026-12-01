@@ -121,6 +121,8 @@ export interface MockState {
   sentCookies: string[];
   /** The options each run got, in order. */
   runOptions: { skipScripts?: boolean; delayMs?: number; stopOnFailure?: boolean }[];
+  /** The options each OpenAPI generation got, dry runs included, in order. */
+  openapiOptions: { authConfigurations?: boolean; paramDescriptions?: boolean; grouping?: string }[];
   /** The settings it last saved. */
   settings: {
     theme: string;
