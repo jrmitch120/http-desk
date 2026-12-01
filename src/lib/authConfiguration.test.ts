@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import core from "../../crates/httpdesk-core/src/auth/config.rs?raw";
+import formCases from "../../crates/httpdesk-core/tests/fixtures/auth-form-cases.json";
 import {
   CLIENT_CREDENTIALS,
   GRANTS,
@@ -20,6 +21,8 @@ import {
   unknownKeys,
   writeSecret,
   type ChoiceField,
+  type AuthConfigurationValue,
+  type ParameterRow,
   type ToggleField,
 } from "./authConfiguration";
 import type { AuthConfigurationEntry, Environment } from "./types";
@@ -34,6 +37,47 @@ describe("the keys the form writes", () => {
   it("are spelled as the core reads them", () => {
     for (const written of [KEYS.type, KEYS.grantType, KEYS.tokenUrl, KEYS.clientId, KEYS.clientSecret, KEYS.scope, "OAuth2", CLIENT_CREDENTIALS.value]) {
       expect(core, written).toContain(`= "${written}";`);
+    }
+  });
+
+  it("and so are the options' keys and each value a choice writes", () => {
+    for (const written of [KEYS.clientCredentials, KEYS.acquireAutomatically, KEYS.customRequestParameters, "Value", "Use", ...placement.options.map((o) => o.value)]) {
+      expect(core, written).toContain(`= "${written}";`);
+    }
+    expect(placement.options.map((o) => o.value)).toEqual(["basic", "in body", "none"]);
+  });
+
+  // The other half is in crates/httpdesk-core/tests/oauth_client_credentials.rs, which
+  // sends with each `entry` and expects the token request the fixture describes.
+  describe("the entries the core's tests send with are what the form writes", () => {
+    type Edit = ["text", string, string] | ["secret", string, string] | ["choice", string, string] | ["toggle", string, boolean] | ["parameters", string, ParameterRow[]];
+    for (const c of formCases.cases) {
+      it(c.case, () => {
+        const configuration: AuthConfigurationEntry = { name: "api", value: newConfiguration() };
+        const environment = env([], [configuration]);
+        const { value } = configuration;
+        for (const [kind, key, entered] of c.edits as Edit[]) {
+          const of = <F>() => CLIENT_CREDENTIALS.fields.find((f) => f.kind === kind && f.key === key) as F;
+          expect(of(), `${kind} ${key}`).toBeDefined();
+          if (kind === "text") setText(value, key, entered);
+          else if (kind === "secret") writeSecret(environment, [], configuration, entered, key);
+          else if (kind === "choice") setChoice(value, of<ChoiceField>(), entered);
+          else if (kind === "toggle") setToggle(value, of<ToggleField>(), entered);
+          else {
+            // As AuthConfigurationForm.svelte's `setParameters` writes the grid's rows.
+            const written = parametersValue(entered);
+            if (written === undefined) delete value[key];
+            else value[key] = written;
+            // And the grid shows them again from what it wrote.
+            expect(parameterRows(value[key])).toEqual(entered);
+          }
+        }
+        expect(value).toEqual(c.entry);
+        // Order too: the core sends custom request parameters in the file's order.
+        expect(JSON.stringify(value[KEYS.customRequestParameters])).toBe(JSON.stringify((c.entry as AuthConfigurationValue)[KEYS.customRequestParameters]));
+        expect(Object.fromEntries(environment.variables.map((v) => [v.name, v.value]))).toEqual(c.secrets);
+        expect(environment.variables.every((v) => v.secret)).toBe(true);
+      });
     }
   });
 

@@ -683,6 +683,99 @@ async fn custom_request_parameters_go_with_the_token_request_in_each_of_their_fo
     );
 }
 
+/// What the Environments modal's form writes is what a send reads (#272, #269): the
+/// entries in `fixtures/auth-form-cases.json`, which `src/lib/authConfiguration.test.ts`
+/// checks the form's writers produce, each give the token request the fixture says.
+#[tokio::test]
+async fn a_configuration_as_the_environments_modal_writes_it_gives_the_token_request_its_form_describes() {
+    #[derive(serde::Deserialize)]
+    struct Cases {
+        cases: Vec<Case>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Case {
+        case: String,
+        entry: Value,
+        secrets: Value,
+        sent: Sent,
+    }
+    #[derive(serde::Deserialize)]
+    struct Sent {
+        /// The reason a send is blocked for, until the explicit action acquires.
+        blocked: Option<String>,
+        basic: Option<(String, String)>,
+        form: Vec<(String, String)>,
+    }
+    let cases: Cases = serde_json::from_str(include_str!("fixtures/auth-form-cases.json")).unwrap();
+    assert!(cases.cases.len() >= 4);
+    for Case { case, entry, secrets, sent } in cases.cases {
+        let server = server(&[token("tok-1")]).await;
+        let ws = Workspace::new();
+        let entry = with_key(entry, "Token URL", json!(format!("{}{TOKEN_PATH}", server.uri())));
+        ws.public_env("", json!({ "dev": with_auth("api", entry) })).private_env("", json!({ "dev": secrets }));
+        let session = Arc::new(Session::default());
+        let ctx = context(ws.root(), Some("dev"), &session);
+        let (file, text) = (ws.file("a.http"), bearer(&server, "/me"));
+
+        let first = send_one(&ctx, &file, &text, 0).await;
+        match &sent.blocked {
+            Some(reason) => {
+                assert_eq!(shown(&first.err().unwrap())["details"]["reason"], reason.as_str(), "{case}");
+                assert!(server.received_requests().await.unwrap().is_empty(), "{case}");
+                acquire_now(&ctx, "api").await.unwrap();
+                send_one(&ctx, &file, &text, 0).await.unwrap();
+            }
+            None => {
+                first.unwrap();
+            }
+        }
+
+        let requests = token_requests(&server).await;
+        assert_eq!(requests.len(), 1, "{case}");
+        assert_eq!(basic(&requests[0]), sent.basic, "{case}");
+        assert_eq!(header(&requests[0], "authorization").is_some(), sent.basic.is_some(), "{case}");
+        assert_eq!(form(&requests[0]), sent.form, "{case}");
+        assert_eq!(authorizations(&server, "/me").await, ["Bearer tok-1"], "{case}");
+    }
+}
+
+/// The form shows `"Acquire Automatically": "False"` as off and `" In Body "` as in
+/// body (`toggleOf`, `choiceOf`): a send reads a hand-written file the same way.
+#[tokio::test]
+async fn hand_written_text_for_the_two_options_is_read_as_the_environments_modal_shows_it() {
+    for written in [json!("false"), json!("False"), json!(" FALSE ")] {
+        let server = server(&[token("tok-1")]).await;
+        let ws = workspace_with(&server, |c| with_key(c, "Acquire Automatically", written.clone()));
+        let session = Arc::new(Session::default());
+        let ctx = context(ws.root(), Some("dev"), &session);
+
+        let error = send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.err().unwrap();
+
+        assert_eq!(shown(&error)["details"]["reason"], "automaticAcquisitionOff", "{written}");
+        assert!(server.received_requests().await.unwrap().is_empty(), "{written}");
+    }
+    for written in [json!(true), json!("true"), json!("no"), json!(0), Value::Null] {
+        let server = server(&[token("tok-1")]).await;
+        let ws = workspace_with(&server, |c| with_key(c, "Acquire Automatically", written.clone()));
+        let session = Arc::new(Session::default());
+        let ctx = context(ws.root(), Some("dev"), &session);
+
+        send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.unwrap();
+
+        assert_eq!(token_requests(&server).await.len(), 1, "{written}");
+    }
+    let server = server(&[token("tok-1")]).await;
+    let ws = workspace_with(&server, |c| with_key(c, "Client Credentials", json!(" In Body ")));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+
+    send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.unwrap();
+
+    let request = token_requests(&server).await.pop().unwrap();
+    assert_eq!(basic(&request), None);
+    assert_eq!(form_field(&request, "client_secret").as_deref(), Some(SECRET));
+}
+
 #[tokio::test]
 async fn with_acquire_automatically_off_a_send_is_blocked_until_a_token_is_acquired_explicitly() {
     let server = server(&[token("tok-1")]).await;
@@ -840,6 +933,74 @@ async fn an_identity_providers_refusal_that_repeats_a_secret_value_is_shown_with
     let record = last_token_request(&ws, &session).to_string();
     for text in [shown.to_string(), record] {
         assert!(!text.contains("5ecret") && !text.contains("s3cr3t"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_secret_is_masked_where_the_configuration_trimmed_it_and_where_the_provider_repeats_it_escaped() {
+    let server = MockServer::start().await;
+    // As a JSON answer spells them: the quote escaped, and the slash too by some providers.
+    let answer = r#"{"error_description":"client id-\"5ecret with secret s3cr3t\/+= for scope scope-5ecret"}"#;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(400).set_body_string(answer)).mount(&server).await;
+    let ws = Workspace::new();
+    let configuration = json!({
+        "Type": "OAuth2",
+        "Grant Type": "Client Credentials",
+        "Token URL": "{{tokenUrl}}",
+        "Client ID": "{{clientId}}",
+        "Client Secret": "{{clientSecret}}",
+        "Client Credentials": "in body",
+        "Scope": "{{scope}}"
+    });
+    ws.public_env("", json!({ "dev": with_auth("api", configuration) }));
+    // The whole `Token URL` and the `Scope` are Secrets with white space around them.
+    let private = json!({
+        "tokenUrl": format!("  {}/url-5ecret/token \n", server.uri()),
+        "clientId": "id-\"5ecret",
+        "clientSecret": SECRET,
+        "scope": " scope-5ecret "
+    });
+    ws.private_env("", json!({ "dev": private }));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+
+    let error = send_one(&ctx, &ws.file("a.http"), &bearer(&server, "/me"), 0).await.err().unwrap();
+
+    // The identity provider was asked with the values themselves, trimmed.
+    let request = server.received_requests().await.unwrap().pop().unwrap();
+    assert_eq!(request.url.path(), "/url-5ecret/token");
+    assert_eq!(form_field(&request, "scope").as_deref(), Some("scope-5ecret"));
+    assert_eq!(form_field(&request, "client_id").as_deref(), Some("id-\"5ecret"));
+    let shown = shown(&error);
+    assert_eq!(shown["details"]["reason"], "provider");
+    assert!(shown["details"]["body"].as_str().unwrap().starts_with("{\"error_description\":\"client "), "{shown}");
+    let record = last_token_request(&ws, &session);
+    assert_eq!(record["request"]["url"], MASK);
+    for text in [shown.to_string(), record.to_string()] {
+        assert!(!text.contains("5ecret") && !text.contains("s3cr3t"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_secret_in_the_token_urls_host_is_masked_in_the_network_error_that_names_the_url_normalised() {
+    let api = server(&[]).await;
+    let ws = Workspace::new();
+    // Nothing listens on port 1. The client lower-cases the host and encodes the path.
+    let unreachable = with_key(client_credentials(""), "Token URL", json!("http://{{host}}:1/{{tenant}}/token"));
+    let private = json!({ "clientSecret": SECRET, "host": "LocalHost", "tenant": "Ténant 5ecret" });
+    ws.public_env("", json!({ "dev": with_auth("api", unreachable) })).private_env("", json!({ "dev": private }));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+
+    let error = send_one(&ctx, &ws.file("a.http"), &bearer(&api, "/me"), 0).await.err().unwrap();
+
+    let shown = shown(&error);
+    assert_eq!(shown["details"]["reason"], "tokenRequest");
+    assert_eq!(shown["details"]["url"], format!("http://{MASK}:1/{MASK}/token"));
+    let record = last_token_request(&ws, &session).to_string();
+    for text in [shown.to_string(), format!("{error:?}"), record] {
+        let lower = text.to_lowercase();
+        assert!(!lower.contains("localhost") && !lower.contains("5ecret") && !lower.contains("nant"), "{text}");
     }
 }
 

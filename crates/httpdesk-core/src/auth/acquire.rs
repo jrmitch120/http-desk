@@ -216,6 +216,9 @@ impl<'a> Acquirer<'a> {
         secrets: &MaskedValues,
     ) -> (Result<TokenResponse, AuthError>, TokenRequestRecord) {
         let url = secrets.mask(&request.url);
+        // A network error names the URL as the client normalised it (a host in lower
+        // case or punycode), where a value from a Secret is no longer found.
+        let normalised = url::Url::parse(&request.url).ok().map(String::from);
         let shown = masked(SentRequest::of(&request), secrets);
         let outcome = match self.clients.checkout(&request, self.settings, self.ssl) {
             Ok(client) => exec::execute_on(&client, request, self.settings, None, |_| {}).await,
@@ -224,7 +227,12 @@ impl<'a> Acquirer<'a> {
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(e) => {
-                let message = secrets.mask(&e.to_string());
+                let message = e.to_string();
+                let message = match &normalised {
+                    Some(normalised) => message.replace(normalised.as_str(), &url),
+                    None => message,
+                };
+                let message = secrets.mask(&message);
                 let error = AuthError::TokenRequest { name: name.to_string(), url, message: message.clone() };
                 return (Err(error), TokenRequestRecord { status: None, request: shown, error: Some(message) });
             }
@@ -260,7 +268,16 @@ struct Client<'a> {
 /// client secret) and `credentials`, the request's own, wherever they came from.
 fn secrets<'a>(configuration: &Configuration, credentials: impl IntoIterator<Item = &'a str>) -> MaskedValues {
     let credentials = credentials.into_iter().map(str::to_string);
-    MaskedValues::new(configuration.secret_values.iter().cloned().chain(credentials).collect())
+    let values: Vec<String> = configuration.secret_values.iter().cloned().chain(credentials).collect();
+    // An identity provider's JSON answer repeats a value escaped (`"`, `\`, and from
+    // some a `/` as `\/`): those spellings are masked too.
+    let escaped = values.iter().flat_map(|value| {
+        let json = serde_json::to_string(value).unwrap_or_default();
+        let json = json.trim_matches('"').to_string();
+        [json.replace('/', "\\/"), json]
+    });
+    let escaped: Vec<String> = escaped.filter(|spelling| !values.contains(spelling)).collect();
+    MaskedValues::new(values.into_iter().chain(escaped).collect())
 }
 
 /// `request` as the user may see it: its `Authorization` header and every one of
