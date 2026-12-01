@@ -1,6 +1,8 @@
 // TypeScript mirror of the Rust model (crates/httpdesk-core/src/model.rs etc.).
 // Keep in sync when changing serde structs.
 
+import type { AuthErrorDetails } from "./authErrors";
+
 export type LineEnding = "lf" | "crlf";
 
 export interface Variable {
@@ -261,6 +263,19 @@ export interface Environment {
   variables: EnvVar[];
   /** The folders whose files supply it, in the sets the core loads for requests; ignored on save. */
   source?: EnvSource;
+  /**
+   * Its Auth configurations: `Security.Auth` of the public file that supplies it, as
+   * written and in file order (core `env::Environment::auth_configurations`). Ignored
+   * on save, which keeps what the file has.
+   */
+  authConfigurations?: AuthConfigurationEntry[];
+}
+
+/** One Auth configuration as the environment file has it, every key kept (core `env::AuthConfigurationEntry`). */
+export interface AuthConfigurationEntry {
+  name: string;
+  /** Its entry, by the JetBrains key names (`"Grant Type"`, `"Token URL"`, …). */
+  value: Record<string, unknown>;
 }
 
 /**
@@ -636,6 +651,8 @@ export type SendError = { message: string } & (
   | { kind: "unsentRequest"; details: { names: string[] } }
   /** Request variables whose path reads nothing from their request's latest exchange. */
   | { kind: "unmatchedPath"; details: { paths: UnmatchedPath[] } }
+  /** A `{{$auth.…}}` reference can't be satisfied, or its token couldn't be acquired: `details.reason` says which. */
+  | { kind: "auth"; details: AuthErrorDetails }
   | { kind: "other"; details: null }
 );
 

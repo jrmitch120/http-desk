@@ -425,8 +425,11 @@ async function varCompletion(ctx: CompletionContext): Promise<CompletionResult |
     options: provider.completions().map((c): VarOption => {
       // A named request goes on with its path (`{{login.|}}`), completed next.
       if (c.source === "request") return { label: c.name, detail: "request", type: "variable", apply: applyWithCaret(c.name + ".", close), entry: c, reopen: true };
-      // One that needs its argument leaves the caret where it goes: `{{$processEnv |}}`.
-      const text = c.required ? c.name + (c.name.endsWith(".") ? "" : " ") : c.name;
+      // One that needs its argument leaves the caret where it goes: `{{$processEnv |}}`,
+      // or between the quotes of a name in brackets: `{{$auth.token("|")}}`.
+      const quoted = c.required && c.args?.startsWith('("');
+      const text = quoted ? `${c.name}("` : c.required ? c.name + (c.name.endsWith(".") ? "" : " ") : c.name;
+      if (quoted) return { label: c.name, detail: c.source, type: "function", boost: -1, apply: applyWithCaret(text, `")${close}`), entry: c };
       return {
         label: c.name,
         detail: c.source,

@@ -7,7 +7,7 @@
 //!
 //! Each part of the Session is its own section with its own lock, so a send reading
 //! one never waits on another: prompt answers, the cookie jar, the latest exchange
-//! of each named request, and Global variables.
+//! of each named request, Global variables, and Acquired tokens.
 //!
 //! A new section is a private field with an accessor, and a line in [`Session::clear`]
 //! (which won't compile until it has one), so Clear session empties it too.
@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::auth::AcquiredTokens;
 use crate::cookies::CookieJar;
 use crate::exchange::Exchanges;
 
@@ -26,6 +27,7 @@ pub struct Session {
     cookies: CookieJar,
     exchanges: Exchanges,
     globals: GlobalVariables,
+    acquired_tokens: AcquiredTokens,
 }
 
 impl Session {
@@ -51,15 +53,22 @@ impl Session {
         &self.globals
     }
 
+    /// The Acquired token of each Auth configuration a send needed one for, and its
+    /// latest token request (ADR-0014).
+    pub fn acquired_tokens(&self) -> &AcquiredTokens {
+        &self.acquired_tokens
+    }
+
     /// Empties every section, as a new Session would be (Clear session). A send
     /// under way when it's cleared may still add to it as it finishes.
     pub fn clear(&self) {
         // Destructured, so a new section fails to compile until it's cleared here too.
-        let Session { prompt_answers, cookies, exchanges, globals } = self;
+        let Session { prompt_answers, cookies, exchanges, globals, acquired_tokens } = self;
         prompt_answers.clear();
         cookies.clear();
         exchanges.clear();
         globals.clear();
+        acquired_tokens.clear();
     }
 }
 

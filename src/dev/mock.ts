@@ -10,13 +10,15 @@ import jetbrainsText from "./jetbrains.http?raw";
 import { displayName, hasScripts, promptMasked, requestPrompts, segments } from "../lib/http";
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
+import { authReference } from "../lib/authReference";
+import { acquiredToken, acquireForSend, clearAcquiredTokens } from "./mockAuth";
 import { environmentMissing, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
 import { bmpImage, largeHttpFile, largeJson, toBase64 } from "./perfFixtures";
 import type { BodyFetchView } from "../lib/api";
 import { currentOS, forceOS } from "../lib/platform";
 import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
-import type { AuthPart, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SentRequest, StoredCookie } from "../lib/types";
+import type { AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SentRequest, StoredCookie } from "../lib/types";
 
 /** What the shell rejects with for a response id whose body has been released. */
 const RESPONSE_GONE = "Response is no longer available";
@@ -245,7 +247,17 @@ const layouts: Record<string, unknown> = JSON.parse(sessionStorage.getItem(SAVED
 let envSet = {
   shared: [{ name: "version", value: "v1", secret: false }],
   environments: [
-    { name: "local", variables: [{ name: "baseUrl", value: "http://127.0.0.1:8765", secret: false }, { name: "token", value: "dev-token-123", secret: true }] },
+    {
+      name: "local",
+      variables: [{ name: "baseUrl", value: "http://127.0.0.1:8765", secret: false }, { name: "token", value: "dev-token-123", secret: true }],
+      // Its `Security.Auth`: a request uses it as `{{$auth.token("api")}}` (see mockAuth.ts).
+      authConfigurations: [
+        {
+          name: "api",
+          value: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "http://127.0.0.1:8765/token", "Client ID": "demo-client", "Client Secret": "{{token}}", Scope: "pets:read" },
+        },
+      ],
+    },
     { name: "staging", variables: [{ name: "baseUrl", value: "https://staging.example.com", secret: false }] },
   ],
   // `?privateFileIgnored=false` simulates a private env file git doesn't ignore.
@@ -353,6 +365,9 @@ function previewRequest({ request: r, filePath, fileVariables, environment, requ
       .map(({ text: whole, ref }) => {
         if (ref === undefined) return whole;
         if (!sending && prompts.some((p) => p.name === ref) && Object.hasOwn(promptValues, ref) && promptMasked(ref)) return MASK;
+        // Like the core: an Acquired token is shown like a Secret, and none is acquired here.
+        const held = acquiredToken(environment, authReference(ref)?.name ?? "");
+        if (held !== undefined) return `${SECRET_OPEN}${held}${SECRET_CLOSE}`;
         const res = vars.resolve(whole);
         res.undefined.forEach((n) => undefinedNames.add(n));
         circular.push(...res.circular);
@@ -1264,6 +1279,11 @@ const sendErrors: SendErrorFixtures = {
       paths: [{ reference: "createPet.response.body.$.idd", request: "createPet", received: "2026-11-13T09:05:07.000Z", reason: "`$.idd` matches nothing" }],
     },
   },
+  auth: {
+    message:
+      'The identity provider refused the token request for Auth configuration `api` (401):\n{"error":"invalid_client","error_description":"Unknown client"}',
+    details: { name: "api", reason: "provider", status: 401, body: '{"error":"invalid_client","error_description":"Unknown client"}' },
+  },
   other: { message: "Something unexpected went wrong", details: null },
 };
 const sendError: SendError | null =
@@ -1665,6 +1685,8 @@ async function mockSend(args: any) {
   // An environment defines the missing variable, so picking one fixes it.
   if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw clone(sendError);
   const r = args.request;
+  // Like the core: the send acquires a token for each Auth configuration it refers to.
+  acquireForSend(r, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null);
   if (runScripts) setGlobals(r.responseHandler);
   const named = r.directives.find((d: { name: string }) => d.name === "name")?.value.trim();
   // Like the core: a named request's exchange becomes its latest (its response side once known).
@@ -1856,6 +1878,7 @@ mockIPC(
         sessionPrompts = new Map();
         sessionJar = new Map();
         sessionGlobals = new Map();
+        clearAcquiredTokens();
         forgetExchanges();
         openRoot = otherRoots.includes(args.path) ? args.path : ROOT;
         return { root: openRoot, tree: openTree(), gitignoreUpdated: false };
@@ -1889,6 +1912,13 @@ mockIPC(
         const set = clone(args.set) as MockSet & { sharedSource?: unknown; environments: { source?: unknown }[] };
         delete set.sharedSource;
         for (const e of set.environments) delete e.source;
+        // Like the core, saving keeps the Auth configurations the files have, by environment name.
+        const kept = (args.dir ? folderPairs[args.dir] : envSet)?.environments ?? [];
+        for (const e of set.environments as Environment[]) {
+          const configurations = (kept as Environment[]).find((k) => k.name === e.name)?.authConfigurations;
+          if (configurations) e.authConfigurations = configurations;
+          else delete e.authConfigurations;
+        }
         if (args.dir) {
           if (!findNode(tree, `${ROOT}/${args.dir}`)) throw `${args.dir} is not a folder of the workspace`;
           folderPairs[args.dir] = set;
@@ -2004,6 +2034,7 @@ mockIPC(
         sessionPrompts = new Map();
         sessionJar = new Map();
         sessionGlobals = new Map();
+        clearAcquiredTokens();
         forgetExchanges();
         return null;
       case "named_exchanges":

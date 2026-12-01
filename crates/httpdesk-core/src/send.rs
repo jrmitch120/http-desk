@@ -2,11 +2,13 @@
 //! 1. resolve the Request variables the request writes, blocking on unsent or
 //!    unmatched ones. Nothing has run yet: not even an untrusted workspace is reported;
 //! 2. the pre-request script, which may set variables the request uses;
-//! 3. resolve the rest and prepare (blocking on an Undefined variable in the host,
+//! 3. acquire a token for each Auth configuration the request refers to that has no
+//!    valid one (ADR-0014), blocking when one can't be had;
+//! 4. resolve the rest and prepare (blocking on an Undefined variable in the host,
 //!    and on Request variables inside other variables' values);
-//! 4. execute with the Session's cookie jar;
-//! 5. the response handler;
-//! 6. record the named request's exchange in the Session.
+//! 5. execute with the Session's cookie jar;
+//! 6. the response handler;
+//! 7. record the named request's exchange in the Session.
 //!
 //! The shell's `send_request` and `run_requests` both send through [`send`], so a
 //! step added here applies to both. The shell keeps only what is the UI's: the body
@@ -19,6 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 
+use crate::auth::{self, AuthHost};
 use crate::env::{self, EnvironmentSet};
 use crate::exchange;
 use crate::exec::{self, ClientPool, ExecError, ExecSettings, HttpResponse, SentRequest};
@@ -92,6 +95,8 @@ pub struct SendContext {
     pub session: Arc<Session>,
     /// Idle clients, so a send can reuse a connection an earlier one left open.
     pub clients: ClientPool,
+    /// What acquiring an Auth configuration's token needs from whoever sends.
+    pub auth: AuthHost,
 }
 
 /// A send's response, with its complete body.
@@ -118,9 +123,10 @@ pub struct RequestScope {
 
 /// What `out` is sent with: the variables (its folder's environment from disk, the
 /// Session's Global variables, File variables and its own, and the Prompt variable
-/// answers the Session holds for its request key; precedence is the Resolver's), and
-/// the Request variables of its file's named requests (read
-/// from their latest exchanges in the Session). Shared by send and preview so the two
+/// answers the Session holds for its request key; precedence is the Resolver's), the
+/// Request variables of its file's named requests (read from their latest exchanges in
+/// the Session), and the Acquired tokens the Session holds for its environment's Auth
+/// configurations (none is acquired here). Shared by send and preview so the two
 /// can't disagree.
 pub fn scope(
     root: Option<&Path>,
@@ -154,7 +160,8 @@ pub fn scope(
             Some(file) => session.exchanges().for_file(file, &out.request_names),
             // Unsaved nowhere: its named requests have no exchanges.
             None => out.request_names.iter().map(|n| (n.clone(), None)).collect(),
-        });
+        })
+        .with_auth_tokens(auth::held_tokens(root, &base_dir, environment, &env_vars, session));
     Ok(RequestScope { resolver, base_dir, env_warning, environment: env_vars, secrets, prompt_answers })
 }
 
@@ -268,7 +275,8 @@ pub(crate) struct BodyAndMaskedValues {
     /// The start of the body it sent, up to [`crate::history::BODY_CAP`] bytes: more
     /// of it than the request as sent shows ([`SentRequest::body_preview`]).
     pub body: Option<Vec<u8>>,
-    /// The values to mask in it: its Secret values and prompt answers ([`MaskedValues::for_history`]).
+    /// The values to mask in it: its Secret values and prompt answers
+    /// ([`MaskedValues::for_history`]), and the Session's Acquired tokens.
     pub masked: MaskedValues,
 }
 
@@ -292,6 +300,15 @@ impl Attempt {
     fn resolved(&self, scope: &RequestScope) {
         if let Some(history) = &self.history {
             history.lock().unwrap().masked = MaskedValues::for_history(scope);
+        }
+    }
+
+    /// Notes the Session's Acquired tokens as values to mask too: one is masked
+    /// wherever it appears in the request, like a Secret.
+    fn acquired(&self, session: &Session) {
+        if let Some(history) = &self.history {
+            let mut history = history.lock().unwrap();
+            history.masked = std::mem::take(&mut history.masked).with(session.acquired_tokens().values());
         }
     }
 
@@ -346,6 +363,11 @@ pub async fn send_attempt(
         // The Global variables again: the script may have set some.
         let resolver =
             scope.resolver.with_pre_request_variables(&pre.variables).with_globals(ctx.session.globals().list());
+        // After the script, which may have set a variable whose value holds a reference.
+        let references = exec::auth_references(&out.request, &resolver, &scope.base_dir);
+        let tokens = auth::tokens_for_send(ctx, &scope.base_dir, &scope.environment, &references).await?;
+        attempt.acquired(&ctx.session);
+        let resolver = resolver.with_auth_tokens(tokens);
         let mut prepared = exec::prepare(&out.request, &resolver, &scope.base_dir, &ctx.settings)?;
         prepared.warnings.splice(0..0, scope.env_warning);
         if scripts.any() && !run_scripts {

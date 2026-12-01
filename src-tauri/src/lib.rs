@@ -747,7 +747,15 @@ fn send_context(state: &AppState, environment: Option<String>, skip_scripts: boo
         (false, true) => Scripts::Run,
         (false, false) => Scripts::Untrusted,
     };
-    SendContext { root, environment, settings, scripts, session: state.session(), clients: state.clients.clone() }
+    SendContext {
+        root,
+        environment,
+        settings,
+        scripts,
+        session: state.session(),
+        clients: state.clients.clone(),
+        auth: Default::default(),
+    }
 }
 
 /// Keeps a send's body for the viewer, by response id, until it's released (ADR-0006).

@@ -33,6 +33,7 @@ fn context(root: Option<&Path>, session: &Arc<Session>) -> SendContext {
         scripts: Scripts::Run,
         session: session.clone(),
         clients: ClientPool::default(),
+        auth: Default::default(),
     }
 }
 

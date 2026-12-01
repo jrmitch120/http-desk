@@ -2,6 +2,7 @@
 //! request execution (a send and a Run), the workspace Session, History and OpenAPI generation. No UI or Tauri
 //! dependencies.
 
+pub mod auth;
 pub mod body_format;
 pub mod cookies;
 pub mod env;
