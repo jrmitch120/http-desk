@@ -393,8 +393,22 @@ describe("a reference to an Auth configuration the environment doesn't have", ()
     });
     expect(missingAuthConfigurations(req, variables)).toEqual([
       { name: "nope", env: "dev", sections: ["url", "headers"] },
-      { name: "gone", env: "dev", sections: ["headers"] },
+      // Not written by the request itself: `{{auth}}` is where the request reaches it.
+      { name: "gone", env: "dev", sections: ["headers"], through: ["auth"] },
     ]);
+  });
+
+  it("names each variable the request reaches it through, however many variables lie between", () => {
+    const fileVars = [
+      { name: "tok", value: '{{$auth.token("nope")}}' },
+      { name: "header", value: "Bearer {{tok}}" },
+    ];
+    const variables = makeVarProvider(scope({ authConfigurations: ["api"], fileVars }));
+    const req = request((r) => {
+      r.url = "https://x.test/?t={{ tok }}";
+      r.headers.items.push({ enabled: true, name: "Authorization", value: "{{header}}" }, { enabled: true, name: "X-Again", value: "{{tok}}" });
+    });
+    expect(missingAuthConfigurations(req, variables)).toEqual([{ name: "nope", env: "dev", sections: ["url", "headers"], through: ["tok", "header"] }]);
   });
 
   it("isn't looked for where nothing is known of the configurations in scope", () => {

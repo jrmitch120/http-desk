@@ -8,6 +8,8 @@
 //
 // The mocked workspace's `local` environment has Auth configuration `api`; `staging`
 // has none. `?unreadAuth=1` puts a `Security.Auth` in the root's `$shared`.
+// A reference that only a variable's value holds is reported where the request uses
+// that variable.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { activeTab, fileText, menuClick, mockState, openApp, openRequest, writeFileText } from "./helpers";
 
@@ -132,4 +134,27 @@ test("the Environments modal says when a Security.Auth is where HttpDesk doesn't
   await expect(modal(page).getByRole("alert").or(modal(page).getByRole("status")).filter({ hasText: "has no effect" })).toContainText(
     "Auth configuration `everywhere` of $shared in http-client.env.json has no effect: HttpDesk reads Auth configurations only from a named environment.",
   );
+});
+
+test("a reference that only a variable's value holds is underlined where the request uses the variable, and listed in the Problems panel", async ({ page }) => {
+  await openApp(page);
+  const text = await fileText(page, PETS);
+  await writeFileText(page, PETS, `@tok = ${NOPE}\n${text.replace("Bearer {{token}}", "Bearer {{tok}}")}`);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await expect(strip(page)).toContainText("No Auth configuration nope in environment local");
+
+  // In the request's source, where it writes `{{tok}}`.
+  await page.getByRole("button", { name: ".http", exact: true }).click();
+  const underlined = page.locator(".cm-underline-error", { hasText: "{{tok}}" });
+  await expect(underlined).toHaveAttribute("data-message", "No Auth configuration `nope` in environment `local`, which {{tok}} refers to");
+
+  await menuClick(page, "toggle-problems");
+  const entry = problems(page).getByRole("group", { name: "api/pets.http" }).getByRole("listitem").filter({ hasText: "No Auth configuration `nope` in environment `local`, which {{tok}} refers to" });
+  await expect(entry).toBeVisible();
+  await entry.click();
+  await expect(page.locator(".file-view .file-code .cm-activeLine")).toHaveText("Authorization: Bearer {{tok}}");
+
+  // It blocks the send, as the reference written out would.
+  await page.keyboard.press("Meta+Enter");
+  await expect(page.getByRole("alert").filter({ hasText: "Auth configuration not found" })).toContainText("There is no Auth configuration `nope` in environment `local`.");
 });

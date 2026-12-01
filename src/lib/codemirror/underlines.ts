@@ -33,7 +33,8 @@ const isComment = (line: string) => /^\s*(#|\/\/)/.test(line);
  * order of the text. A problem runs from its column to its line's end (less trailing
  * blanks); one on a line the text doesn't have is left out. Undefined variables are
  * underlined where a sent line references them (not in comments or `#~` lines), and so
- * is a `{{$auth.…}}` reference to an Auth configuration there isn't.
+ * is a `{{$auth.…}}` reference to an Auth configuration there isn't, where a sent line
+ * writes it or uses a variable whose value holds it (`Check.through`).
  */
 export function checkUnderlines(text: string, checks: Check[]): Underline[] {
   // Nothing to place: the text (a whole file's, in the file view) isn't split for nothing.
@@ -46,6 +47,12 @@ export function checkUnderlines(text: string, checks: Check[]): Underline[] {
   const undefinedNames = new Set(checks.flatMap((c) => (c.kind === "undefined" ? [c.name] : [])));
   /** By configuration name, the message of each Auth configuration a reference names in vain. */
   const noConfiguration = new Map(checks.flatMap((c) => (c.kind === "authConfiguration" ? [[c.name, authConfigurationMessage(c.name, c.env)] as const] : [])));
+  /** By variable name, the messages of the missing configurations the request reaches by using it. */
+  const heldBy = new Map<string, string[]>();
+  for (const c of checks) {
+    if (c.kind !== "authConfiguration") continue;
+    for (const variable of c.through ?? []) heldBy.set(variable, [...(heldBy.get(variable) ?? []), authConfigurationMessage(c.name, c.env, variable)]);
+  }
   for (const check of checks) {
     if (check.kind === "problem") {
       const { line, column, severity, message } = check.problem;
@@ -70,6 +77,8 @@ export function checkUnderlines(text: string, checks: Check[]): Underline[] {
         // It blocks the send, so it is an error; where the request writes the reference itself.
         const message = noConfiguration.size ? noConfiguration.get(authReference(s.ref)?.name ?? "") : undefined;
         if (message) out.push({ from, to, severity: "error", message });
+        // And where it uses a variable whose value is (or leads to) that reference.
+        for (const message of heldBy.get(s.ref) ?? []) out.push({ from, to, severity: "error", message });
       }
     });
   }
