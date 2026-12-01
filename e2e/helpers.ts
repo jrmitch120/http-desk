@@ -98,6 +98,18 @@ export function sentRequests(page: Page): Promise<{ method: string; url: string 
 export type SavedFile = { requests: { name: string; body: { text: string } }[] };
 type EnvFile = Record<string, Record<string, unknown>>;
 
+/**
+ * What the shared env file has for the mocked `local` environment besides its variables:
+ * its Auth configuration `api`. A save that edits variables writes it back as it was.
+ */
+export const LOCAL_SECURITY = {
+  Security: {
+    Auth: {
+      api: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "http://127.0.0.1:8765/token", "Client ID": "demo-client", "Client Secret": "{{token}}", Scope: "pets:read" },
+    },
+  },
+};
+
 /** What the mocked backend exposes to tests as `window.__mock` (see src/dev/mock.ts). */
 export interface MockState {
   sent: { method: string; url: string }[];
@@ -138,7 +150,7 @@ export interface MockState {
   runExports: { format: "junit" | "json"; path: string; requests: RunRequestReport[] }[];
   /** The response ids `response_shape` was asked for, in order. */
   shapeRequests: string[];
-  /** The two env files as last written. */
+  /** The two env files as last written; an environment's Auth configurations are its `Security.Auth` in `shared`. */
   envFiles: { shared: EnvFile; private: EnvFile };
   /** Each folder's own environments below the root, as last saved, by folder ("api"). */
   folderPairs: Record<string, { shared: unknown[]; environments: { name: string; variables: { name: string; value: string; secret: boolean }[] }[] }>;
