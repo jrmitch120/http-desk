@@ -31,13 +31,15 @@ pub async fn acquire(ctx: &SendContext, dir: &Path, name: &str, how: Acquire) ->
     let configuration = configurations(root, dir, environment).resolve(name, &variables)?;
     let ssl = env::ssl_config(root, dir, environment);
     Acquirer::new(ctx, &ssl).acquire(&configuration, how).await?;
-    Ok(ctx.session.acquired_tokens().status(&configuration.key))
+    Ok(ctx.session.acquired_tokens().status_of(&configuration))
 }
 
 /// Whether `session` holds an Acquired token that a send from folder `dir` with
-/// `environment` selected would use for Auth configuration `name`, and until when. None
-/// is held for a configuration that isn't there or can't be used, nor once its resolved
-/// values differ from the ones the token was acquired with (ADR-0014).
+/// `environment` selected would use for Auth configuration `name`, and until when; if
+/// not, whether one that expired can be refreshed, and whether a send acquires one at
+/// all ([`TokenStatus`]). None is held for a configuration that isn't there or can't be
+/// used, nor once its resolved values differ from the ones the token was acquired with
+/// (ADR-0014).
 pub fn token_status(
     root: Option<&Path>,
     dir: &Path,
@@ -45,14 +47,11 @@ pub fn token_status(
     name: &str,
     session: &Session,
 ) -> TokenStatus {
-    let none = TokenStatus { held: false, expires_at: None };
-    let (Some(root), Some(environment)) = (root, environment) else { return none };
-    let Ok(variables) = variables(root, dir, environment) else { return none };
-    let Ok(configuration) = configurations(root, dir, environment).resolve(name, &variables) else { return none };
-    let tokens = session.acquired_tokens();
-    match tokens.valid(&configuration) {
-        Some(_) => tokens.status(&configuration.key),
-        None => none,
+    let (Some(root), Some(environment)) = (root, environment) else { return TokenStatus::none() };
+    let Ok(variables) = variables(root, dir, environment) else { return TokenStatus::none() };
+    match configurations(root, dir, environment).resolve(name, &variables) {
+        Ok(configuration) => session.acquired_tokens().status_of(&configuration),
+        Err(_) => TokenStatus::none(),
     }
 }
 

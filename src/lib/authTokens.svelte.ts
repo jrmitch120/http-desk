@@ -14,6 +14,21 @@ import { toSendError } from "./sendError";
 import { app } from "./store.svelte";
 import type { AuthConfigurationRef, SendError, TokenRequestRecord, TokenStatus } from "./types";
 
+/** The Acquire actions a view let go of while they asked only the identity provider, by run: none of them may wait on a sign-in. */
+const unseen = new Set<string>();
+let watchingUnseen = false;
+
+/** Has the Acquire action `runId`, which no view shows any more, cancelled as soon as it waits on the user to sign in. */
+function cancelIfItSignsIn(runId: string): void {
+  unseen.add(runId);
+  if (watchingUnseen) return;
+  watchingUnseen = true;
+  // For the life of the page: there is one listener, however many views come and go.
+  void listen<{ runId: string; host: string | null }>("sign-in-waiting", (e) => {
+    if (e.payload.host !== null && unseen.delete(e.payload.runId)) void api.cancelRequest(e.payload.runId);
+  });
+}
+
 /** Which Acquire action is under way. */
 export type Acquiring = "refresh" | "force";
 
@@ -48,20 +63,35 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
   let signInHost = $state<string | null>(null);
   /** Bumped to read the status again when nothing else changed (the token's expiry). */
   let tick = $state(0);
+  /** The Acquire action this view started and still shows, as the shell knows it. */
   let runId: string | null = null;
 
   /** As JSON, so the same configuration named again (a re-render) reads nothing. */
   const key = $derived(JSON.stringify(configuration()));
 
   // A failure belongs to the configuration it was for, and so does an action under way:
-  // it is stopped when the view turns to another configuration or its component goes
-  // (the user left the Auth editor), since its Cancel goes with it. A sign-in must
-  // never be left waiting where nothing can cancel it (ADR-0013).
+  // the view lets go of it when it turns to another configuration or its component goes
+  // (the user left the Auth editor).
   $effect(() => {
     void key;
     error = null;
-    return () => cancel();
+    return () => leave();
   });
+
+  /**
+   * Lets go of the action under way. One waiting on the user to sign in is cancelled:
+   * its Cancel goes with the view, and a sign-in must never be left waiting where
+   * nothing can cancel it (ADR-0013). One that asks only the identity provider (client
+   * credentials, a refresh) is left to finish, unseen; should it come to need a sign-in
+   * after all, it is cancelled then (`cancelIfItSignsIn`).
+   */
+  function leave(): void {
+    if (!runId) return;
+    if (signInHost !== null) return cancel();
+    cancelIfItSignsIn(runId);
+    runId = null;
+    acquiring = null;
+  }
 
   $effect(() => {
     void app.sessionVersion;
@@ -76,7 +106,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     let live = true;
     api.authTokenStatus(of).then(
       (s) => live && (status = s),
-      () => live && (status = { held: false, expiresAt: null }),
+      () => live && (status = { held: false, expiresAt: null, refreshable: false, acquiredBySend: true }),
     );
     api.lastTokenRequest(of).then(
       (r) => live && (lastRequest = r),
@@ -116,9 +146,13 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
       // One the user stopped isn't a failure to explain.
       if (runId === id) error = toSendError(e);
     } finally {
-      acquiring = null;
-      signInHost = null;
-      runId = null;
+      // Unless the view let go of it meanwhile (`leave`), and may show another by now.
+      if (runId === id) {
+        acquiring = null;
+        signInHost = null;
+        runId = null;
+      }
+      unseen.delete(id);
       // The Session has a new token or a new last token request either way: every view of it reads again.
       app.sessionVersion++;
     }
@@ -129,6 +163,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     void api.cancelRequest(runId);
     runId = null;
     signInHost = null;
+    acquiring = null;
   }
 
   return {

@@ -90,8 +90,8 @@
     font-size: 12px;
   }
   .status {
-    /* Two lines are reserved (what the longest status takes in a narrow editor), so the first answer from the shell and a token coming or going move nothing. */
-    min-height: 3em;
+    /* Three lines are reserved (what the longest status takes in a narrow editor), so the first answer from the shell and a token coming or going move nothing. */
+    min-height: 4.5em;
     line-height: 1.5;
     color: var(--text-2);
   }

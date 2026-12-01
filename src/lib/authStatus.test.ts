@@ -1,22 +1,39 @@
 import { describe, expect, it } from "vitest";
 import { authTokenCard, configurationProblem, nextStatusCheck, tokenRequestText, tokenStatusText } from "./authStatus";
+import type { TokenStatus } from "./types";
+
+/** No token, for a configuration a send acquires one for: what `but` doesn't say otherwise. */
+const status = (but: Partial<TokenStatus> = {}): TokenStatus => ({ held: false, expiresAt: null, refreshable: false, acquiredBySend: true, ...but });
 
 describe("tokenStatusText (what the Auth editor says of the Acquired token)", () => {
   const now = new Date(2026, 11, 1, 9, 0, 0);
 
   it("says none is held, and that a send acquires one", () => {
-    expect(tokenStatusText({ held: false, expiresAt: null }, now)).toBe("No Acquired token. Sending the request acquires one.");
+    expect(tokenStatusText(status(), now)).toBe("No Acquired token. Sending the request acquires one.");
+  });
+
+  it("says an expired token is refreshed by the next send while its refresh token is held", () => {
+    expect(tokenStatusText(status({ refreshable: true }), now)).toBe("The Acquired token has expired. Sending the request refreshes it, without a new sign-in.");
+  });
+
+  it("doesn't say a send acquires or refreshes one for a configuration with Acquire Automatically off", () => {
+    expect(tokenStatusText(status({ acquiredBySend: false }), now)).toBe('No Acquired token. A send doesn\'t acquire one ("Acquire Automatically": false): use Acquire or refresh.');
+    expect(tokenStatusText(status({ acquiredBySend: false, refreshable: true }), now)).toBe(
+      'The Acquired token has expired. A send doesn\'t refresh it ("Acquire Automatically": false): use Acquire or refresh.',
+    );
+    // A held token is held, whoever acquired it.
+    expect(tokenStatusText(status({ held: true, acquiredBySend: false }), now)).toBe("Acquired token held for this Session. The identity provider gave it no expiry.");
   });
 
   it("says when a held token expires: the time today, the date too on another day", () => {
     const today = new Date(2026, 11, 1, 9, 59, 30);
-    expect(tokenStatusText({ held: true, expiresAt: today.toISOString() }, now)).toBe(`Acquired token held. It expires at ${today.toLocaleTimeString()}.`);
+    expect(tokenStatusText(status({ held: true, expiresAt: today.toISOString() }), now)).toBe(`Acquired token held. It expires at ${today.toLocaleTimeString()}.`);
     const later = new Date(2026, 11, 3, 8, 0, 0);
-    expect(tokenStatusText({ held: true, expiresAt: later.toISOString() }, now)).toBe(`Acquired token held. It expires at ${later.toLocaleString()}.`);
+    expect(tokenStatusText(status({ held: true, expiresAt: later.toISOString() }), now)).toBe(`Acquired token held. It expires at ${later.toLocaleString()}.`);
   });
 
   it("says a token the identity provider gave no expiry for lasts for the Session", () => {
-    expect(tokenStatusText({ held: true, expiresAt: null }, now)).toBe("Acquired token held for this Session. The identity provider gave it no expiry.");
+    expect(tokenStatusText(status({ held: true, expiresAt: null }), now)).toBe("Acquired token held for this Session. The identity provider gave it no expiry.");
   });
 });
 
@@ -39,17 +56,17 @@ describe("nextStatusCheck (when a held token's status is worth reading again)", 
   const at = (iso: string) => new Date(iso).getTime();
 
   it("is just after the token stops being used, 30 s before it expires", () => {
-    expect(nextStatusCheck({ held: true, expiresAt }, at("2026-12-01T09:00:00.000Z"))).toBe(59 * 60_000 + 30_000 + 500);
+    expect(nextStatusCheck(status({ held: true, expiresAt }), at("2026-12-01T09:00:00.000Z"))).toBe(59 * 60_000 + 30_000 + 500);
   });
 
   it("is never sooner than a second away, so a token at its end isn't asked about in a loop", () => {
-    expect(nextStatusCheck({ held: true, expiresAt }, at("2026-12-01T09:59:30.000Z"))).toBe(1000);
-    expect(nextStatusCheck({ held: true, expiresAt }, at("2026-12-01T10:05:00.000Z"))).toBe(1000);
+    expect(nextStatusCheck(status({ held: true, expiresAt }), at("2026-12-01T09:59:30.000Z"))).toBe(1000);
+    expect(nextStatusCheck(status({ held: true, expiresAt }), at("2026-12-01T10:05:00.000Z"))).toBe(1000);
   });
 
   it("is never for no token, or one that doesn't expire", () => {
-    expect(nextStatusCheck({ held: false, expiresAt: null }, 0)).toBeNull();
-    expect(nextStatusCheck({ held: true, expiresAt: null }, 0)).toBeNull();
+    expect(nextStatusCheck(status(), 0)).toBeNull();
+    expect(nextStatusCheck(status({ held: true, expiresAt: null }), 0)).toBeNull();
     expect(nextStatusCheck(null, 0)).toBeNull();
   });
 });
@@ -81,17 +98,24 @@ describe("authTokenCard (what a reference's hover card says it reads)", () => {
 
   it("shows a held token masked, never the token, and until when it is held", () => {
     const at = new Date(2026, 11, 1, 9, 59, 30);
-    expect(authTokenCard("api", "dev", ["api"], { held: true, expiresAt: at.toISOString() }, now)).toEqual({
+    expect(authTokenCard("api", "dev", ["api"], status({ held: true, expiresAt: at.toISOString() }), now)).toEqual({
       text: `•••••••• Acquired token of \`api\`, held until ${at.toLocaleTimeString()}`,
       bad: false,
     });
-    expect(authTokenCard("api", "dev", ["api"], { held: true, expiresAt: null }, now).text).toBe("•••••••• Acquired token of `api`, held for this Session");
+    expect(authTokenCard("api", "dev", ["api"], status({ held: true, expiresAt: null }), now).text).toBe("•••••••• Acquired token of `api`, held for this Session");
   });
 
   it("says a send acquires one when none is held, or the status isn't known", () => {
     const none = { text: "No Acquired token for `api` yet: sending the request acquires one", bad: false };
-    expect(authTokenCard("api", "dev", ["api"], { held: false, expiresAt: null }, now)).toEqual(none);
+    expect(authTokenCard("api", "dev", ["api"], status(), now)).toEqual(none);
     expect(authTokenCard("api", "dev", ["api"], null, now)).toEqual(none);
+  });
+
+  it("says an expired token is refreshed by a send, and when a send acquires none at all", () => {
+    expect(authTokenCard("api", "dev", ["api"], status({ refreshable: true }), now)).toEqual({ text: "The Acquired token of `api` has expired: sending the request refreshes it", bad: false });
+    const off = 'a send doesn\'t acquire one ("Acquire Automatically": false). Use Acquire or refresh on the Authorization tab';
+    expect(authTokenCard("api", "dev", ["api"], status({ acquiredBySend: false }), now)).toEqual({ text: `No Acquired token for \`api\`: ${off}`, bad: false });
+    expect(authTokenCard("api", "dev", ["api"], status({ acquiredBySend: false, refreshable: true }), now)).toEqual({ text: `The Acquired token of \`api\` has expired: ${off}`, bad: false });
   });
 
   it("says why a reference has no configuration, whatever the status", () => {

@@ -119,6 +119,21 @@ pub struct TokenStatus {
     /// When the held token expires (RFC 3339, UTC); `None` with none held, or one
     /// that lasts for the Session.
     pub expires_at: Option<String>,
+    /// Whether the token has expired while the refresh token that came with it is
+    /// still held: the next acquisition gets a new one without the user signing in.
+    /// Never with `held`.
+    pub refreshable: bool,
+    /// Whether a send acquires the token when no valid one is held: the
+    /// configuration's `Acquire Automatically`. When not, only the Acquire actions do.
+    pub acquired_by_send: bool,
+}
+
+impl TokenStatus {
+    /// No token is held, and nothing says a send wouldn't acquire one: also the
+    /// status of a configuration that isn't there or can't be used.
+    pub fn none() -> TokenStatus {
+        TokenStatus { held: false, expires_at: None, refreshable: false, acquired_by_send: true }
+    }
 }
 
 /// The latest token request of an Auth configuration, for the user to inspect when the
@@ -257,16 +272,30 @@ impl AcquiredTokens {
         }
     }
 
-    /// Whether a token is held under `key`, and until when.
-    pub fn status(&self, key: &ConfigurationKey) -> TokenStatus {
+    /// What the Auth editor is told of `configuration`'s token: whether one acquired
+    /// with these very values is held and until when, or has expired with its
+    /// refresh token still held, and whether a send acquires one.
+    pub fn status_of(&self, configuration: &Configuration) -> TokenStatus {
+        let none = TokenStatus { acquired_by_send: configuration.acquire_automatically, ..TokenStatus::none() };
         let held = self.lock();
-        match held.entries.get(key).and_then(|e| e.token.as_ref()).filter(|token| token.usable()) {
-            Some(token) => TokenStatus {
+        let token = held.entries.get(&configuration.key).and_then(|e| e.token.as_ref());
+        match token.filter(|token| token.configuration == *configuration) {
+            Some(token) if token.usable() => TokenStatus {
                 held: true,
                 expires_at: token.expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                ..none
             },
-            None => TokenStatus { held: false, expires_at: None },
+            Some(token) => TokenStatus { refreshable: token.refresh_token.is_some(), ..none },
+            None => none,
         }
+    }
+
+    /// The status of the token held under `key`, for the configuration it was acquired
+    /// with (see [`Self::status_of`]).
+    pub fn status(&self, key: &ConfigurationKey) -> TokenStatus {
+        let configuration =
+            self.lock().entries.get(key).and_then(|e| e.token.as_ref()).map(|t| t.configuration.clone());
+        configuration.map(|configuration| self.status_of(&configuration)).unwrap_or_else(TokenStatus::none)
     }
 
     /// The latest token request of the configuration under `key`, masked.

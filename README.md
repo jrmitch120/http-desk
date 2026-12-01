@@ -144,9 +144,12 @@ sign-in in your browser), and the form shows the fields of the one chosen;
 switching keeps what the two share. For an authorization code configuration it
 has *Auth URL*, *Redirect URL*, *PKCE* (on unless you turn it off, which writes
 `"PKCE": false`) and *Use ID Token*, and the *Client Secret* may stay empty for
-a public client. The form says so at once when the *Redirect URL* is missing or
-isn't one HttpDesk can listen on: it must be `http://localhost` or
-`http://127.0.0.1` with a port. A configuration the form doesn't edit (a grant
+a public client. The form says so at once when a key the grant can't do without
+is empty (the *Token URL* and the *Client ID* for both, the *Client Secret* for
+client credentials unless they are sent *Not at all*, the *Auth URL* and the
+*Redirect URL* for authorization code), and when the *Redirect URL* isn't one
+HttpDesk can listen on: it must be `http://localhost` or `http://127.0.0.1`
+with a port. A configuration the form doesn't edit (a grant
 HttpDesk doesn't support, or a `"Type": "Mock"`, which requests use as
 written) is shown read-only with the reason and saved as it was.
 
@@ -169,7 +172,9 @@ and send again.
 In a request tab, **Authorization** shows a Bearer token written this way as
 using the Auth configuration (it is still a Bearer token, and the file is
 unchanged): whether a token is held for the selected environment and when it
-expires, *Acquire or refresh* (gets a token if none is valid) and *Force
+expires, or that it has expired and the next send refreshes it, or that a send
+won't acquire one (`"Acquire Automatically": false`); *Acquire or refresh*
+(gets a token if none is valid) and *Force
 acquire* (always gets a new one, signing you in again where the configuration
 asks for it), and the last token request with its secrets
 masked, for when the identity provider refuses. Its *Auth configuration* list
@@ -199,8 +204,15 @@ Nothing is sent, to the identity provider or to your API, when a request's
   `Device Authorization` are refused, naming the grant. `Type` must be `OAuth2`
   or `Mock`. These values, and `Use`, are read in any case.
 - **A missing key.** `Client ID` and `Token URL` for both grants, `Client
-  Secret` for client credentials, `Auth URL` and `Redirect URL` for
-  authorization code. The error names the key.
+  Secret` for client credentials (unless `"Client Credentials"` is `none`),
+  `Auth URL` and `Redirect URL` for authorization code. The error names the key.
+- **A value that isn't one the key can have.** `"Acquire Automatically"` is
+  `true` or `false`: text such as `"false"` is never read as either, and the
+  error says so. The same goes for an unknown `Client Credentials`, `Use` or
+  code challenge method.
+- **A token only you acquire.** With `"Acquire Automatically": false` and no
+  valid token held, the error has an *Acquire token* button: it gets the token
+  (signing you in where the configuration asks for it), and you send again.
 - **A variable that reads from your computer.** `{{$processEnv NAME}}`,
   `{{$env.NAME}}` and `{{$dotenv NAME}}` are not resolved inside an Auth
   configuration, directly or through an environment variable: the environment
@@ -319,12 +331,12 @@ environment.
 | `Type` | both grants | required | `OAuth2`, the only type supported |
 | `Grant Type` | both grants | required | `Client Credentials` or `Authorization Code` |
 | `Token URL` | both grants | required | Where the token is asked for |
-| `Client ID` | both grants | required (not with `"Client Credentials": "none"` in the client credentials grant) | The client's ID |
+| `Client ID` | both grants | required | The client's ID |
 | `Client Secret` | both grants | required for client credentials (not with `"Client Credentials": "none"`); none for authorization code, which is then a public client | The client's secret. Keep it in a variable of the private file |
-| `Client Credentials` | both grants | `basic` | Where the token request carries the client ID and secret: `basic` (an HTTP Basic `Authorization` header), `in body` (the `client_id` and `client_secret` form fields) or `none` (not sent) |
+| `Client Credentials` | both grants | `basic` | Where the token request carries the client ID and secret: `basic` (an HTTP Basic `Authorization` header), `in body` (the `client_id` and `client_secret` form fields) or `none` (neither is sent, though the `Client ID` must still be written). A client with no secret is a public client whatever this says: its ID goes in the body |
 | `Scope` | both grants | none sent | The scopes to ask for, separated by spaces |
 | `Custom Request Parameters` | both grants | none | Extra parameters by name. A value is a string, an array (the parameter is sent once per element), or `{ "Value": …, "Use": … }` where `Use` is `Everywhere` (the default), `In Auth Request` or `In Token Request`. The client credentials grant has only a token request, so `In Auth Request` parameters aren't sent with it |
-| `Acquire Automatically` | both grants | `true` | With `false` (or the text `"false"`), a send never acquires a token: with no valid one held it is blocked, saying so, until you acquire one yourself |
+| `Acquire Automatically` | both grants | `true` | With `false`, a send never acquires a token: with no valid one held it is blocked, saying so and offering to acquire one, until you acquire one yourself. A boolean: anything else is reported and blocks the send |
 | `Auth URL` | authorization code | required | The page the browser opens to sign in |
 | `Redirect URL` | authorization code | required | Where the identity provider sends the browser back: `http://localhost:port/…` or `http://127.0.0.1:port/…` |
 | `PKCE` | authorization code | on, SHA-256, generated verifier | `false` turns it off; `{ "Code Challenge Method": "SHA-256" or "plain", "Code Verifier": "…" }` chooses |

@@ -107,7 +107,7 @@ export function authErrorHint(details: AuthErrorDetails): string | null {
     case "sessionCleared":
       return "Nothing was sent to the API. A token acquired for a Session that has since been cleared is discarded.";
     case "automaticAcquisitionOff":
-      return `Nothing was sent. A send doesn't acquire a token for ${configuration}: use Acquire or refresh on the request's Authorization tab, or remove "Acquire Automatically": false from the configuration.`;
+      return `Nothing was sent. A send doesn't acquire a token for ${configuration}, which has "Acquire Automatically": false. Acquire one, then send again.`;
     case "signInNeeded":
       return "Nothing was sent for this request. The Acquired token is kept for the Session, so one sign-in is enough for the Run.";
     case "portUnavailable":
@@ -137,6 +137,9 @@ export function authErrorFix(details: AuthErrorDetails): SendErrorFix | null {
     // Where the configuration is, or is missing: its environment's Auth configurations.
     case "noConfiguration":
       return { label: "Open Environments", run: (actions, tabId) => actions.openAuthConfigurationsFor(tabId, details.environment) };
+    // What a send won't do for this configuration: the Auth editor's "Acquire or refresh", from here.
+    case "automaticAcquisitionOff":
+      return { label: "Acquire token", run: (actions, tabId) => void actions.acquireTokenFor(tabId, details.name) };
     default:
       return null;
   }

@@ -257,6 +257,58 @@ async fn an_id_token_the_identity_provider_did_not_return_is_reported_and_blocks
     }
 }
 
+/// What the Auth editor is told of `api`'s token (`auth::actions::token_status`), as
+/// JSON: `TokenStatus` in `src/lib/types.ts`.
+fn status(s: &SignedIn) -> Value {
+    let status =
+        httpdesk_core::auth::actions::token_status(Some(s.ws.root()), s.ws.root(), Some("dev"), "api", &s.session);
+    serde_json::to_value(status).unwrap()
+}
+
+#[tokio::test]
+async fn the_status_of_an_expired_token_says_that_the_next_send_refreshes_it_while_a_refresh_token_is_held() {
+    let responses = [refreshable(expired("tok-1"), "refresh-1"), token("tok-2")];
+    let s = SignedIn::with(&responses, |c| c).await;
+    let none = json!({ "held": false, "expiresAt": null, "refreshable": false, "acquiredBySend": true });
+    assert_eq!(status(&s), none);
+
+    s.send("/me").await.unwrap();
+
+    // Expired, not gone: the refresh token gets the next one without a sign-in.
+    assert_eq!(status(&s), json!({ "held": false, "expiresAt": null, "refreshable": true, "acquiredBySend": true }));
+
+    s.send("/me").await.unwrap();
+
+    assert_eq!(status(&s), json!({ "held": true, "expiresAt": null, "refreshable": false, "acquiredBySend": true }));
+    // A refresh token belongs to the configuration it came with: once that says
+    // something else, there is nothing to refresh with.
+    let changed = with_key(authorization_code(&s.server.uri(), s.port), "Scope", json!("other"));
+    s.ws.public_env("", json!({ "dev": with_auth("api", changed) }));
+    assert_eq!(status(&s), none);
+}
+
+#[tokio::test]
+async fn the_status_of_an_expired_token_with_no_refresh_token_is_that_none_is_held() {
+    let s = SignedIn::with(&[expired("tok-1")], |c| c).await;
+
+    s.send("/me").await.unwrap();
+
+    assert_eq!(status(&s), json!({ "held": false, "expiresAt": null, "refreshable": false, "acquiredBySend": true }));
+}
+
+#[tokio::test]
+async fn the_status_says_when_a_send_does_not_acquire_the_token() {
+    let s = SignedIn::with(&[token("tok-1")], |c| with_key(c, "Acquire Automatically", json!(false))).await;
+
+    assert_eq!(status(&s), json!({ "held": false, "expiresAt": null, "refreshable": false, "acquiredBySend": false }));
+
+    let acquired = serde_json::to_value(acquire_now(&s.ctx(), "api").await.unwrap()).unwrap();
+
+    let held = json!({ "held": true, "expiresAt": null, "refreshable": false, "acquiredBySend": false });
+    assert_eq!(acquired, held);
+    assert_eq!(status(&s), held);
+}
+
 #[tokio::test]
 async fn force_acquire_ignores_the_held_access_and_refresh_tokens_and_signs_in_again() {
     let responses =

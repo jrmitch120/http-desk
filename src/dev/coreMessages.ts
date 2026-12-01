@@ -35,6 +35,10 @@ export const noAuthEnvironment = (name: string) =>
 export const noAuthConfiguration = (name: string, environment: string) =>
   `There is no Auth configuration \`${name}\` in environment \`${environment}\`. Add it under that environment's Security.Auth in http-client.env.json.`;
 
+/** `AuthError::AutomaticAcquisitionOff` (auth.rs): a send that may not acquire the token of Auth configuration `name`, and has none. */
+export const automaticAcquisitionOff = (name: string) =>
+  `Auth configuration \`${name}\` has "Acquire Automatically": false, and there is no valid Acquired token for it. Acquire one, then send again.`;
+
 /** What loading the environments says of a `Security.Auth` in `$shared` (env.rs `unread_auth_notice`), naming its one configuration `name`. */
 export const unreadSharedAuth = (name: string) =>
   `Auth configuration \`${name}\` of $shared in http-client.env.json has no effect: HttpDesk reads Auth configurations only from a named environment. Move the Security.Auth into each environment that uses it.`;
