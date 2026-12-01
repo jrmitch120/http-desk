@@ -454,3 +454,27 @@ is `Device Authorization`); `Client Credentials` values and `basic` default (#26
 defaulting to `true` (#269); `$auth.token` and `$auth.idToken` and `Use ID Token` (#274); the
 public file as the documented home of `Security.Auth` (#267, #268); `Custom Request Headers`
 being a real key, out of scope by the spec's choice; no OAuth in `ijhttp`.
+
+---
+
+## Decisions taken from this note
+
+Settled after the note was read (2026-12-01) and written into #266 and its tickets. They are
+HttpDesk's choices, not JetBrains behaviour.
+
+- **`Mock` is supported** (#268): no token request; `Token` and `ID Token` stand in for the
+  access and ID tokens. The Environments modal shows a `Mock` configuration read-only (#275).
+- **PKCE is used unless `"PKCE": false`** (#273). An absent key means SHA-256 with a generated
+  verifier. This departs from Rider, where the key enables PKCE: providers ignore parameters
+  they don't recognise, and OAuth 2.1 requires PKCE.
+- **PKCE method values** (#273): `SHA-256`, `S256` and `plain`, case-insensitively. In the
+  object form a missing method means SHA-256 and a missing verifier is generated.
+- **Public clients** (#273, #274, #275): an authorization-code configuration may have no
+  `Client Secret`; the client ID then goes in the token request body and no `Authorization`
+  header is sent, whatever `Client Credentials` says.
+- **Missing required keys** (#268) are refused at send time, naming the key. `Redirect URL` is
+  required for authorization code, because HttpDesk listens on it (ADR-0013).
+- **Case** (#268): `Type`, `Grant Type`, `Client Credentials` and `Use` values are matched
+  case-insensitively.
+- **Custom parameters** (#269, #274): an array is sent as the parameter repeated; a value with
+  no `Use` means `Everywhere`; a refresh request counts as a token request.
