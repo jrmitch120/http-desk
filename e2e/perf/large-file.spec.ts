@@ -14,9 +14,13 @@
 //
 // Timings come from a Chrome trace of the page's main thread (each task's
 // duration), not from timestamps taken in the page: those would also count the
-// wait for the next frame, which is up to a frame whatever the work. The trace
-// adds a little to each task; PERF_CPU_THROTTLE slows the CPU as in
-// large-response.spec.ts.
+// wait for the next frame, which is up to a frame whatever the work.
+// PERF_CPU_THROTTLE slows the CPU as in large-response.spec.ts.
+//
+// Enter is the slowest keystroke in a file of any size (about a third more work
+// than a character, measured on #263): the editor sets the selection itself after
+// a new line, and every line below it is painted again. So a stall on the machine
+// that lands on it is the likeliest to take a keystroke past a frame.
 import { expect, test, type Page } from "@playwright/test";
 import { activeTab, openApp, tab, treeItem, treeMenu } from "../helpers";
 import { MOVE_MEASURE } from "../../src/lib/textViews.svelte";
@@ -63,7 +67,7 @@ async function caretAfter(page: Page, text: string): Promise<void> {
   await page.keyboard.press("End");
 }
 
-/** A task the page's main thread ran (a Chrome trace event), and what ran in it. */
+/** A Chrome trace event: a task the page's main thread ran, or a mark the page made. */
 interface TraceEvent {
   name: string;
   ts: number;
@@ -71,34 +75,57 @@ interface TraceEvent {
   pid: number;
   tid: number;
   ph: string;
-  args?: { name?: string; data?: { type?: string } };
+  args?: { name?: string };
 }
 
-/** The main thread's tasks while `step` runs, each with the events inside it. */
-async function traceTasks(page: Page, step: () => Promise<void>): Promise<{ task: TraceEvent; inside: TraceEvent[] }[]> {
+/** The page's marks, by which a keystroke's tasks are found: at each keydown, and in the frame after it. */
+const KEY_MARK = "perf:keydown";
+const FRAME_MARK = "perf:frame";
+
+/**
+ * The main thread's tasks while `step` runs, each with the marks made in it.
+ * `toplevel` has the tasks, `blink.user_timing` the marks. Not `devtools.timeline`,
+ * whose events would say what ran in each task: its `Layout` event counts the
+ * page's layout objects each time, 6,500 of them with the outline of a
+ * 1,000-request file and three times a keystroke, which added 1–1.5 ms to each
+ * keystroke's work (#263).
+ */
+async function traceTasks(page: Page, step: () => Promise<void>): Promise<{ task: TraceEvent; marks: string[] }[]> {
+  await page.evaluate(
+    ([key, frame]) =>
+      window.addEventListener(
+        "keydown",
+        () => {
+          performance.mark(key);
+          requestAnimationFrame(() => performance.mark(frame));
+        },
+        true,
+      ),
+    [KEY_MARK, FRAME_MARK],
+  );
   const cdp = await page.context().newCDPSession(page);
   const events: TraceEvent[] = [];
   cdp.on("Tracing.dataCollected", (e) => events.push(...(e.value as unknown as TraceEvent[])));
   const complete = new Promise((done) => cdp.once("Tracing.tracingComplete", done));
-  // `toplevel` has the tasks; `devtools.timeline` what ran in them (events, frames).
-  await cdp.send("Tracing.start", { categories: "toplevel,devtools.timeline", transferMode: "ReportEvents" });
+  await cdp.send("Tracing.start", { categories: "toplevel,blink.user_timing", transferMode: "ReportEvents" });
   await step();
   await cdp.send("Tracing.end");
   await complete;
   await cdp.detach();
   const main = events.find((e) => e.name === "thread_name" && e.args?.name === "CrRendererMain")!;
-  const onMain = events.filter((e) => e.pid === main.pid && e.tid === main.tid && e.ph === "X").sort((a, b) => a.ts - b.ts);
+  const onMain = events.filter((e) => e.pid === main.pid && e.tid === main.tid).sort((a, b) => a.ts - b.ts);
+  const marks = onMain.filter((e) => e.name === KEY_MARK || e.name === FRAME_MARK);
   return onMain
-    .filter((e) => e.name === "ThreadControllerImpl::RunTask")
-    .map((task) => ({ task, inside: onMain.filter((e) => e !== task && e.ts >= task.ts && e.ts + e.dur <= task.ts + task.dur) }));
+    .filter((e) => e.ph === "X" && e.name === "ThreadControllerImpl::RunTask")
+    .map((task) => ({ task, marks: marks.filter((m) => m.ts >= task.ts && m.ts <= task.ts + task.dur).map((m) => m.name) }));
 }
 
-/** Each keystroke's work, in ms: its key's task, and the task that painted the frame after it. */
+/** Each keystroke's work, in ms: its key's task, and the task of the frame after it, which paints it. */
 function keystrokes(tasks: Awaited<ReturnType<typeof traceTasks>>): number[] {
   const out: number[] = [];
-  tasks.forEach(({ task, inside }, i) => {
-    if (!inside.some((e) => e.name === "EventDispatch" && e.args?.data?.type === "keydown")) return;
-    const frame = tasks.slice(i + 1).find((t) => t.inside.some((e) => e.name === "Paint"));
+  tasks.forEach(({ task, marks }, i) => {
+    if (!marks.includes(KEY_MARK)) return;
+    const frame = tasks.slice(i + 1).find((t) => t.marks.includes(FRAME_MARK));
     out.push((task.dur + (frame?.task.dur ?? 0)) / 1000);
   });
   return out;

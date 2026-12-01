@@ -380,4 +380,25 @@ describe("re-parsing after an edit (#168)", () => {
     // 400 parses of a 14 kB text, each listed and compared: about 2 s alone, past the
     // default 5 s on a shared CI runner with every other test file running beside it.
   }, 30_000);
+
+  it("reads no more of the text after an edit however many blocks it keeps (#263)", () => {
+    /** How many times a parse after typing in the first of `blocks` blocks reads from the text. */
+    const reads = (blocks: number) => {
+      const text = Array.from({ length: blocks }, (_, i) => `### Request ${i}\nGET {{host}}/pets/${i}\nAccept: application/json\n`).join("\n");
+      const at = text.indexOf("/pets/0");
+      const fragments = TreeFragment.applyChanges(TreeFragment.addTree(httpLanguage.parser.parse(text)), [{ fromA: at, toA: at, fromB: at, toB: at + 1 }]);
+      const after = text.slice(0, at) + "x" + text.slice(at);
+      let count = 0;
+      const input = {
+        length: after.length,
+        lineChunks: false,
+        chunk: (from: number) => (count++, after.slice(from)),
+        read: (from: number, to: number) => (count++, after.slice(from, to)),
+      };
+      const tree = httpLanguage.parser.parse(input, fragments);
+      expect(nodes(tree)).toEqual(nodes(httpLanguage.parser.parse(after)));
+      return count;
+    };
+    expect(reads(400)).toBe(reads(40));
+  });
 });
