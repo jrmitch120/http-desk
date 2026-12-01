@@ -4,7 +4,8 @@
 // saved as a Secret, with only a `{{variable}}` reference in the shared file. The mocked
 // `local` environment has configuration `api`, whose secret is its Secret `token`;
 // `?handWrittenAuth=1` adds `legacy` (a literal secret, keys the form has no field for)
-// and `password` (a grant the form doesn't edit).
+// and `password` and `fixed` (a grant and a type the form doesn't edit: see
+// auth-authorization-code-form.spec.ts).
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, LOCAL_SECURITY, mockState, openApp, openRequest, sentRequests } from "./helpers";
 
@@ -228,7 +229,7 @@ test("Copy to another environment duplicates a configuration there, with that en
 
 test("a literal client secret in the shared file is warned about, and Move to private file replaces it with a reference", async ({ page }) => {
   await authConfigurations(page, "local", "?handWrittenAuth=1");
-  await expect(names(page)).toHaveText(["api", "legacy", "password"]);
+  await expect(names(page)).toHaveText(["api", "legacy", "password", "fixed"]);
   await names(page).nth(1).click();
   const warning = form(page, "legacy").getByRole("status").filter({ hasText: "The Client Secret is written in http-client.env.json, the shared file, where it can be committed." });
   await expect(warning).toBeVisible();
@@ -264,7 +265,8 @@ test("saving keeps what the form has no field for: unknown keys, hand-written va
 
   // A grant the form doesn't edit is said to be kept as written, and can still be renamed, copied or deleted.
   await names(page).nth(2).click();
-  await expect(form(page, "password")).toContainText("This one has Type OAuth2 and Grant Type Password: it is kept as written.");
+  await expect(form(page, "password")).toContainText("It has Grant Type Password, which HttpDesk doesn't support");
+  await expect(form(page, "password")).toContainText("It is kept as written: edit it in http-client.env.json.");
   await expect(form(page, "password").getByRole("textbox")).toHaveCount(0);
   await expect(modal(page).getByRole("button", { name: "Rename Auth configuration" })).toBeEnabled();
 
