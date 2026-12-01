@@ -236,3 +236,20 @@ test("an Acquire action holds the token once the user has signed in", async ({ p
   await expect(status(page)).toHaveText(/^Acquired token held\. It expires at /);
   expect(await tokenRequests(page)).toEqual([{ name: "user", environment: "local", ok: true }]);
 });
+
+test("leaving the Auth editor while an Acquire action waits on a sign-in cancels it", async ({ page }) => {
+  // Its Cancel goes with the editor, so the wait must too (ADR-0013: a sign-in can always be cancelled).
+  await authorization(page, "?signIn=600");
+  await pick(page, configuration(page), "user");
+
+  await force(page).click();
+  await expect(status(page)).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
+  await page.locator(".subtab", { hasText: "Headers" }).click();
+  await expect(token(page)).toHaveCount(0);
+  await page.waitForTimeout(900);
+
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+  await expect(status(page)).toHaveText(/^No Acquired token/);
+  await expect(force(page)).toBeEnabled();
+  expect(await tokenRequests(page)).toEqual([]);
+});

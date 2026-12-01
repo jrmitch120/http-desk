@@ -1453,7 +1453,9 @@ Decisions made during implementation, beyond the plan above:
   differ) and `last_token_request` (the Session's `TokenRequestRecord`). The page's
   state is `src/lib/authTokens.svelte.ts` (`tokenView`: read again when
   `app.sessionVersion` or the environments change, and just after a held token stops
-  being used; an action bumps `app.sessionVersion`), its wording
+  being used; an action bumps `app.sessionVersion`, and one under way is cancelled
+  when the view goes or turns to another configuration, so no sign-in waits where
+  nothing can cancel it), its wording
   `src/lib/authStatus.ts`. Autocomplete offers the names in scope after
   `$auth.token(` through the provider's `pathCompletions` (`authNameCompletion`; a
   `PathCompletion.closing` of `")` is written once, whatever is already after the caret).

@@ -53,10 +53,14 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
   /** As JSON, so the same configuration named again (a re-render) reads nothing. */
   const key = $derived(JSON.stringify(configuration()));
 
-  // A failure belongs to the configuration it was for.
+  // A failure belongs to the configuration it was for, and so does an action under way:
+  // it is stopped when the view turns to another configuration or its component goes
+  // (the user left the Auth editor), since its Cancel goes with it. A sign-in must
+  // never be left waiting where nothing can cancel it (ADR-0013).
   $effect(() => {
     void key;
     error = null;
+    return () => cancel();
   });
 
   $effect(() => {
