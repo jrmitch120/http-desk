@@ -194,6 +194,45 @@ test("the file view marks the lines that behave differently too, each with what 
   await expect(page.getByRole("tooltip")).toHaveText("VS Code doesn't know this variable and sends it as written");
 });
 
+// #271: REST Client has no `$auth` variable, so a reference to an Auth configuration is VS Code's to note.
+const AUTH_LINES = ['Authorization: Bearer {{$auth.token("api")}}', 'X-Id: {{$auth.idToken("api")}}'];
+
+/** Opens samples/jetbrains.http as text with `editors` turned on and types both `$auth` references, then a line only VS Code reads, above its handler; gives the file view and how many lines were marked before. */
+async function typeAuthReferences(page: Page, editors: string) {
+  await openApp(page, editors);
+  await treeItem(page, "samples").click();
+  await treeMenu(page, "jetbrains.http", "View file as text");
+  const fileView = page.locator(".file-view .file-code");
+  await expect(fileView.locator(".cm-line", { hasText: "> {%" }).first()).toBeVisible();
+  const before = await fileView.locator(".cm-line-mark").count();
+  await fileView.locator(".cm-line", { hasText: "> {%" }).first().click();
+  await page.keyboard.press("Home");
+  await page.keyboard.type(`${AUTH_LINES.join("\n")}\nX-Token: {{$aadToken}}\n`);
+  await expect(fileView.locator(".cm-line", { hasText: "X-Token: {{$aadToken}}" })).toBeVisible();
+  return { fileView, before };
+}
+
+test("a line reading an Auth configuration's token is noted for VS Code: REST Client won't resolve the reference", async ({ page }) => {
+  const { fileView } = await typeAuthReferences(page, "?portability=vscode");
+  for (const line of AUTH_LINES) {
+    await hoverMarkerOf(page, line, fileView);
+    await expect(page.getByRole("tooltip")).toHaveText("VS Code's REST Client won't resolve this $auth reference and sends it as written");
+  }
+});
+
+test("a line reading an Auth configuration's token is not noted for Rider, which reads it", async ({ page }) => {
+  const { fileView, before } = await typeAuthReferences(page, "?portability=rider");
+  // The marks follow the typed text: the sign-in variable only VS Code fetches is noted, and nothing else typed is.
+  await hoverMarkerOf(page, "X-Token: {{$aadToken}}", fileView);
+  await expect(page.getByRole("tooltip")).toHaveText("Rider doesn't know this sign-in variable and sends it as written");
+  await expect(fileView.locator(".cm-line-mark")).toHaveCount(before + 1);
+});
+
+test("a line reading an Auth configuration's token is not noted while VS Code is turned off, Rider too", async ({ page }) => {
+  const { fileView } = await typeAuthReferences(page, "");
+  await expect(fileView.locator(".cm-line-mark")).toHaveCount(0);
+});
+
 test("Settings → Portability is a category of its own, holding the editor switches", async ({ page }) => {
   await openApp(page);
   await page.keyboard.press("Meta+Comma");
