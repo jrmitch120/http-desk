@@ -861,7 +861,8 @@ Decisions made during implementation, beyond the plan above:
   a note in the info tone after any problems, not a warning).
 * **Portability.** `crates/httpdesk-text/src/portability.rs` holds the portability
   table: every construct HttpDesk reads that the editors might treat differently
-  (directives, dynamic variables, `> {% %}` handlers and `< {% %}` pre-request
+  (directives, dynamic variables, `{{$auth.token(…)}}` and `{{$auth.idToken(…)}}`
+  references to an Auth configuration, which REST Client won't resolve (#271), `> {% %}` handlers and `< {% %}` pre-request
   scripts, `>>` redirects, the GraphQL request types, `<@` file bodies, Request
   variables and HttpDesk's own comment lines), classified portable, JetBrains-only,
   VS Code-only or HttpDesk-only, each row citing the documentation (or, where the docs
