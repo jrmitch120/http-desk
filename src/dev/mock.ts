@@ -297,6 +297,23 @@ if (new URLSearchParams(location.search).get("handWrittenAuth") === "1") {
     { name: "fixed", value: { Type: "Mock", Token: "fixed-token-value", "ID Token": "{{idToken}}" } },
   );
 }
+// `?oddSwitches=1`: `local` also has `odd`, whose switches the file writes in ways the
+// form's switches don't: `PKCE` as an object of settings, and `Acquire Automatically` as text.
+if (new URLSearchParams(location.search).get("oddSwitches") === "1") {
+  (envSet.environments[0] as Environment).authConfigurations!.push({
+    name: "odd",
+    value: {
+      Type: "OAuth2",
+      "Grant Type": "Authorization Code",
+      "Auth URL": "https://idp.example.com/authorize",
+      "Token URL": "https://idp.example.com/token",
+      "Redirect URL": "http://localhost:8765/callback",
+      "Client ID": "demo-client",
+      PKCE: { "Code Challenge Method": "plain" },
+      "Acquire Automatically": "false",
+    },
+  });
+}
 // `?unreadAuth=1`: the root's `$shared` has a `Security.Auth` of its own, which isn't read:
 // loading the environments says so, as the core does (`EnvironmentSet.authNotices`).
 const unreadAuth = new URLSearchParams(location.search).get("unreadAuth") === "1";

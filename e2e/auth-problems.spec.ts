@@ -38,7 +38,7 @@ async function pick(page: Page, select: Locator, name: string): Promise<void> {
 async function expectAuthConfigurationsOf(page: Page, environment: string): Promise<void> {
   await expect(modal(page).locator("aside .env.selected")).toContainText(environment);
   await expect(modal(page).getByRole("radio", { name: /^Auth configurations/ })).toBeChecked();
-  await expect(modal(page).getByRole("group", { name: "Auth configurations" })).toBeVisible();
+  await expect(modal(page).getByRole("list", { name: "Auth configurations" })).toBeVisible();
 }
 
 test("a reference to an Auth configuration the environment lacks is its own problem in the strip, with a way to the editor", async ({ page }) => {
@@ -51,7 +51,7 @@ test("a reference to an Auth configuration the environment lacks is its own prob
   await check.getByRole("button", { name: "Open Environments" }).click();
   await expectAuthConfigurationsOf(page, "local");
   // The environment's own configuration is there; the missing one is for the user to add.
-  await expect(modal(page).getByRole("group", { name: "Auth configurations" }).getByRole("button", { name: "api", exact: true })).toBeVisible();
+  await expect(modal(page).getByRole("list", { name: "Auth configurations" }).getByRole("listitem").filter({ hasText: "api" })).toBeVisible();
 });
 
 test("sending it sends nothing and says which configuration and environment, with the same way to the editor", async ({ page }) => {

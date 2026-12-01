@@ -9,6 +9,7 @@
   import { authReferenceText } from "../lib/authReference";
   import type { VarProvider } from "../lib/codemirror/setup";
   import { menu, type MenuItem } from "../lib/menu.svelte";
+  import { rovingList } from "../lib/rovingList";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import type { AuthConfigurationEntry, EnvironmentSet, Environment } from "../lib/types";
   import AuthConfigurationForm from "./AuthConfigurationForm.svelte";
@@ -92,12 +93,14 @@
       <span class="muted">Auth configurations</span>
       <button class="icon-btn" aria-label="New Auth configuration" use:tooltip onclick={add}><Icon name="plus" /></button>
     </div>
-    <div class="names-list" role="group" aria-label="Auth configurations">
+    <!-- A list (`use:rovingList`): one Tab stop, the arrow keys move, Enter shows the row's configuration. -->
+    <div class="names-list" role="list" aria-label="Auth configurations" use:rovingList>
       {#each configurations as configuration (configuration)}
-        <button class="name" class:selected={configuration === selected} aria-pressed={configuration === selected} onclick={() => (picked = configuration)}>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+        <div role="listitem" tabindex="-1" class="list-row" class:current={configuration === selected} aria-current={configuration === selected ? "true" : undefined} onclick={() => (picked = configuration)}>
           <Icon name="lock" size={13} />
           <span class="ellipsis">{configuration.name}</span>
-        </button>
+        </div>
       {/each}
     </div>
   </div>
@@ -166,32 +169,12 @@
   }
   .names-list {
     overflow: auto;
-    padding: 0 6px 8px;
+    padding: 0 0 8px;
     flex: 1;
   }
-  .name {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 6px 8px;
-    border: none;
-    background: none;
-    border-radius: 5px;
-    color: var(--text-2);
-    text-align: left;
-    cursor: pointer;
-  }
-  .name:hover {
-    background: var(--hover);
-  }
-  .name.selected {
-    background: var(--accent-soft);
-    color: var(--text);
-  }
-  .name :global(svg) {
-    color: var(--muted);
+  .names-list :global(svg) {
     flex: none;
+    color: var(--muted);
   }
   .detail {
     flex: 1;

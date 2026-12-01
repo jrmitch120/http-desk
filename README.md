@@ -367,7 +367,7 @@ tenant in the `Token URL` as much as the client secret) are masked.
 
 ### Auth configurations from an OpenAPI spec
 
-*Import OpenAPI* has a **Generate OAuth configuration** switch, off by default.
+*Import OpenAPI* has a **Generate Auth configurations** switch, off by default.
 Turn it on and each `oauth2` security scheme in the spec becomes an Auth
 configuration named after the scheme, in every environment the import
 generates, and the requests that use the scheme are written with

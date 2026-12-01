@@ -280,7 +280,7 @@ fn unread_auth_notice(name: &str, environment: &Map<String, Value>, dir: &str, p
     Some(if private {
         format!(
             "{it} {names} of environment \"{name}\" in {file} {has} no effect: HttpDesk reads Auth configurations only \
-             from {ENV_FILE}. Move the Security.Auth there, and keep only its secrets in the private file, as variables."
+             from {ENV_FILE}. Move the Security.Auth there, and keep only its Secrets in the private file, as variables."
         )
     } else {
         format!(
@@ -1137,7 +1137,7 @@ mod tests {
             in_api.auth_notices[1],
             "Auth configurations `mine`, `other` of environment \"dev\" in api/http-client.private.env.json have no \
              effect: HttpDesk reads Auth configurations only from http-client.env.json. Move the Security.Auth there, \
-             and keep only its secrets in the private file, as variables."
+             and keep only its Secrets in the private file, as variables."
         );
         assert_eq!(auth_names(&in_api, "dev"), ["api"], "the public file's are read as ever");
 

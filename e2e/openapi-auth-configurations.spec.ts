@@ -1,4 +1,4 @@
-// #276: the OpenAPI import dialog's "Generate OAuth configuration" choice. It is off unless
+// #276: the OpenAPI import dialog's "Generate Auth configurations" choice. It is off unless
 // the user turns it on, because the reference it makes the importer write
 // ({{$auth.token("scheme")}}) is read by Rider and not by VS Code; what the core generates
 // with it is covered by crates/httpdesk-core/tests/openapi.rs.
@@ -12,13 +12,13 @@ async function loadSpec(page: Page) {
   const importer = dialog(page, "Import OpenAPI specification");
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
-  await expect(importer.getByRole("switch", { name: "Generate OAuth configuration" })).toBeVisible();
+  await expect(importer.getByRole("switch", { name: "Generate Auth configurations" })).toBeVisible();
   return importer;
 }
 
 test("the choice is off by default, and an import then asks for no Auth configurations", async ({ page }) => {
   const importer = await loadSpec(page);
-  const choice = importer.getByRole("switch", { name: "Generate OAuth configuration" });
+  const choice = importer.getByRole("switch", { name: "Generate Auth configurations" });
   await expect(choice).toHaveAttribute("aria-checked", "false");
   await expect(importer.getByText("a token you supply")).toBeVisible();
 
@@ -32,7 +32,7 @@ test("the choice is off by default, and an import then asks for no Auth configur
 
 test("turned on, it says the reference is not for VS Code, asks for Auth configurations, and shows the redirect URL to register", async ({ page }) => {
   const importer = await loadSpec(page);
-  const choice = importer.getByRole("switch", { name: "Generate OAuth configuration" });
+  const choice = importer.getByRole("switch", { name: "Generate Auth configurations" });
   await choice.click();
   await expect(choice).toHaveAttribute("aria-checked", "true");
   await expect(importer.getByText("Rider reads that; VS Code does not.")).toBeVisible();
