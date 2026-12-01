@@ -1,25 +1,33 @@
 import { describe, expect, it } from "vitest";
 import core from "../../crates/httpdesk-core/src/auth/config.rs?raw";
+import research from "../../docs/research/oauth-security-auth.md?raw";
 import {
+  AUTHORIZATION_CODE,
   CLIENT_CREDENTIALS,
   GRANTS,
   KEYS,
   choiceOf,
   copyConfiguration,
+  fieldProblem,
   grantOf,
   nameError,
   newConfiguration,
   parameterRows,
   parametersValue,
+  readOnlyRows,
+  redirectProblem,
   secretState,
   setChoice,
   setText,
   setToggle,
+  switchGrant,
   textOf,
   toggleOf,
   unknownKeys,
+  unsupportedReason,
   writeSecret,
   type ChoiceField,
+  type Field,
   type ToggleField,
 } from "./authConfiguration";
 import type { AuthConfigurationEntry, Environment } from "./types";
@@ -255,5 +263,196 @@ describe("copying a configuration to another environment", () => {
     const prod: Environment = { name: "prod", variables: [], authConfigurations: [{ name: "a", value: {} }, { name: "api", value: { old: true } }, { name: "z", value: {} }] };
     copyConfiguration({ name: "api", value: { Type: "OAuth2" } }, prod);
     expect(prod.authConfigurations).toEqual([{ name: "a", value: {} }, { name: "api", value: { Type: "OAuth2" } }, { name: "z", value: {} }]);
+  });
+});
+
+// ---------------------------------------------------------------- the authorization code grant (#275)
+
+const acField = <K extends string>(kind: K, key: string) => AUTHORIZATION_CODE.fields.find((f) => f.kind === kind && f.key === key) as never;
+const SIGN_IN = {
+  Type: "OAuth2",
+  "Grant Type": "Authorization Code",
+  "Auth URL": "https://id.example.com/authorize",
+  "Token URL": "https://id.example.com/token",
+  "Redirect URL": "http://localhost:8765/callback",
+  "Client ID": "app",
+};
+/** A resolver for values with no variables in them. */
+const asWritten = (text: string) => text;
+
+describe("the authorization code grant", () => {
+  it("is spelled as the core and the research note spell it", () => {
+    for (const written of [KEYS.authUrl, KEYS.redirectUrl, KEYS.pkce, AUTHORIZATION_CODE.value]) expect(core, written).toContain(`= "${written}";`);
+    expect(research).toContain("| `Use ID Token` |");
+    expect(KEYS.useIdToken).toBe("Use ID Token");
+  });
+
+  it("is a grant the form edits, with the keys HttpDesk honours for it", () => {
+    expect(grantOf({ Type: "OAuth2", "Grant Type": "authorization code" })).toBe(AUTHORIZATION_CODE);
+    expect(AUTHORIZATION_CODE.fields.map((f) => f.key)).toEqual([
+      "Auth URL",
+      "Token URL",
+      "Redirect URL",
+      "Client ID",
+      "Client Secret",
+      "Scope",
+      "PKCE",
+      "Use ID Token",
+      "Client Credentials",
+      "Acquire Automatically",
+      "Custom Request Parameters",
+    ]);
+  });
+
+  it("has PKCE on unless the file says false, and turning it off writes false", () => {
+    const pkce = acField("toggle", KEYS.pkce) as ToggleField;
+    const value: Record<string, unknown> = { ...SIGN_IN };
+    expect(toggleOf(value, pkce)).toBe(true);
+    // The object form chooses a method: still on.
+    expect(toggleOf({ PKCE: { "Code Challenge Method": "plain" } }, pkce)).toBe(true);
+    setToggle(value, pkce, false);
+    expect(value.PKCE).toBe(false);
+    expect(toggleOf(value, pkce)).toBe(false);
+  });
+
+  it("has Use ID Token off unless the file says true", () => {
+    const useIdToken = acField("toggle", KEYS.useIdToken) as ToggleField;
+    const value: Record<string, unknown> = { ...SIGN_IN };
+    expect(toggleOf(value, useIdToken)).toBe(false);
+    setToggle(value, useIdToken, true);
+    expect(value["Use ID Token"]).toBe(true);
+  });
+});
+
+describe("switching grant", () => {
+  it("keeps what both grants have and takes the old grant's own keys out of the entry", () => {
+    const value: Record<string, unknown> = { ...SIGN_IN, "Client Secret": "{{secret}}", Scope: "read", PKCE: false, "Custom Request Headers": { a: "b" } };
+    switchGrant(value, CLIENT_CREDENTIALS);
+    expect(value).toEqual({
+      Type: "OAuth2",
+      "Grant Type": "Client Credentials",
+      "Token URL": "https://id.example.com/token",
+      "Client ID": "app",
+      "Client Secret": "{{secret}}",
+      Scope: "read",
+      "Custom Request Headers": { a: "b" },
+    });
+    expect(grantOf(value)).toBe(CLIENT_CREDENTIALS);
+  });
+
+  it("gives them back on a switch back, with what was edited meanwhile", () => {
+    const value: Record<string, unknown> = { ...SIGN_IN, PKCE: false };
+    switchGrant(value, CLIENT_CREDENTIALS);
+    setText(value, "Token URL", "https://other.example.com/token");
+    switchGrant(value, AUTHORIZATION_CODE);
+    expect(value).toEqual({ ...SIGN_IN, "Token URL": "https://other.example.com/token", PKCE: false });
+  });
+
+  it("to the grant it already has changes nothing, not even how the file spells it", () => {
+    const value = { Type: "OAuth2", "Grant Type": "client credentials", "Auth URL": "kept" };
+    switchGrant(value, CLIENT_CREDENTIALS);
+    expect(value).toEqual({ Type: "OAuth2", "Grant Type": "client credentials", "Auth URL": "kept" });
+  });
+});
+
+describe("what the form flags before a send", () => {
+  const redirect = acField("text", KEYS.redirectUrl) as Field;
+
+  it("a required key left empty, for the authorization code grant", () => {
+    const value = { Type: "OAuth2", "Grant Type": "Authorization Code" };
+    const flagged = AUTHORIZATION_CODE.fields.filter((f) => fieldProblem(value, f, asWritten) !== null).map((f) => f.key);
+    expect(flagged).toEqual(["Auth URL", "Token URL", "Redirect URL", "Client ID"]);
+    expect(fieldProblem(value, redirect, asWritten)).toBe("Redirect URL is required.");
+    expect(fieldProblem({ "Redirect URL": "   " }, redirect, asWritten)).toBe("Redirect URL is required.");
+  });
+
+  it("nothing in a complete configuration", () => {
+    expect(AUTHORIZATION_CODE.fields.map((f) => fieldProblem(SIGN_IN, f, asWritten)).filter(Boolean)).toEqual([]);
+  });
+
+  it("accepts a Redirect URL on localhost or 127.0.0.1 over http with its port written", () => {
+    for (const url of ["http://localhost:8765/callback", "http://127.0.0.1:12345", "http://localhost:80/", " http://LOCALHOST:8765/a?b=c "]) expect(redirectProblem(url), url).toBeNull();
+  });
+
+  it("says why any other Redirect URL can't be used", () => {
+    expect(redirectProblem("https://app.example.com/callback")).toContain("over plain http, not https");
+    expect(redirectProblem("https://localhost:8765/callback")).toContain("over plain http, not https");
+    expect(redirectProblem("http://app.example.com:8765/callback")).toContain("app.example.com is not a loopback address");
+    expect(redirectProblem("http://[::1]:8765/callback")).toContain("is not a loopback address");
+    expect(redirectProblem("http://localhost/callback")).toContain("Add the port");
+    // A port somewhere else in the URL is not the one to listen on.
+    expect(redirectProblem("http://localhost/callback?next=http://localhost:80")).toContain("Add the port");
+    expect(redirectProblem("http://user:pw@localhost:8765/")).toContain("user name or password");
+    expect(redirectProblem("localhost")).toContain("isn't a URL");
+  });
+
+  it("judges a Redirect URL by what its variables resolve to, and not at all when they can't be resolved", () => {
+    const value = { "Redirect URL": "{{redirect}}" };
+    expect(fieldProblem(value, redirect, () => "https://app.example.com/cb")).toContain("over plain http");
+    expect(fieldProblem(value, redirect, () => "http://localhost:8765/cb")).toBeNull();
+    expect(fieldProblem(value, redirect, () => null)).toBeNull();
+  });
+});
+
+describe("a configuration the form doesn't edit", () => {
+  it("says why: a Mock type, another type, or a grant HttpDesk doesn't support", () => {
+    expect(unsupportedReason({ Type: "Mock", Token: "t" })).toBe("It has Type Mock: a fixed token in place of an identity provider, which HttpDesk doesn't support.");
+    expect(unsupportedReason({ Type: "SAML" })).toBe("It has Type SAML, which HttpDesk doesn't support: it reads OAuth2 configurations.");
+    expect(unsupportedReason({ Type: "OAuth2", "Grant Type": "Password" })).toBe(
+      "It has Grant Type Password, which HttpDesk doesn't support: it acquires tokens with client credentials and authorization code.",
+    );
+    expect(unsupportedReason({ Type: "OAuth2" })).toContain("It has no Grant Type");
+    expect(unsupportedReason({})).toContain("It has no Type");
+  });
+
+  it("shows its keys as the file has them, with a credential written out masked", () => {
+    expect(readOnlyRows({ Type: "Mock", Token: "abc", "ID Token": "{{idToken}}", Extra: { a: 1 }, On: true })).toEqual([
+      { key: "Type", text: "Mock", masked: false },
+      { key: "Token", text: "abc", masked: true },
+      { key: "ID Token", text: "{{idToken}}", masked: false },
+      { key: "Extra", text: '{"a":1}', masked: false },
+      { key: "On", text: "true", masked: false },
+    ]);
+  });
+
+  it("has none for one it edits", () => {
+    expect(unsupportedReason(SIGN_IN)).toBeNull();
+    expect(unsupportedReason(newConfiguration())).toBeNull();
+  });
+});
+
+describe("an optional client secret (a public client)", () => {
+  it("left empty writes no key and no Secret", () => {
+    const configuration: AuthConfigurationEntry = { name: "user", value: { ...SIGN_IN } };
+    const environment = env([], [configuration]);
+    writeSecret(environment, [], configuration, "", KEYS.clientSecret, true);
+    expect(configuration.value).toEqual(SIGN_IN);
+    expect(environment.variables).toEqual([]);
+  });
+
+  it("typed and then emptied takes back the key and the Secret it made", () => {
+    const configuration: AuthConfigurationEntry = { name: "user", value: { ...SIGN_IN } };
+    const environment = env([{ name: "baseUrl", value: "u", secret: false }], [configuration]);
+    writeSecret(environment, [], configuration, "s", KEYS.clientSecret, true);
+    expect(configuration.value["Client Secret"]).toBe("{{clientSecret}}");
+    writeSecret(environment, [], configuration, "", KEYS.clientSecret, true);
+    expect(configuration.value).toEqual(SIGN_IN);
+    expect(environment.variables).toEqual([{ name: "baseUrl", value: "u", secret: false }]);
+  });
+
+  it("emptied removes the key and leaves a Secret that was there before, or that another configuration uses", () => {
+    const configuration: AuthConfigurationEntry = { name: "user", value: { ...SIGN_IN, "Client Secret": "{{token}}" } };
+    const environment = env([{ name: "token", value: "t", secret: true }], [configuration]);
+    writeSecret(environment, [], configuration, "", KEYS.clientSecret, true);
+    expect(configuration.value).toEqual(SIGN_IN);
+    expect(environment.variables).toEqual([{ name: "token", value: "t", secret: true }]);
+
+    const first: AuthConfigurationEntry = { name: "a", value: { ...SIGN_IN } };
+    const second: AuthConfigurationEntry = { name: "b", value: { ...SIGN_IN } };
+    const both = env([], [first, second]);
+    writeSecret(both, [], first, "s", KEYS.clientSecret, true);
+    second.value["Client Secret"] = "{{clientSecret}}";
+    writeSecret(both, [], first, "", KEYS.clientSecret, true);
+    expect(both.variables).toEqual([{ name: "clientSecret", value: "s", secret: true }]);
   });
 });
