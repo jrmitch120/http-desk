@@ -29,6 +29,7 @@ Download the installer for your platform from the
 | macOS (Apple Silicon) | `HttpDesk_<version>_aarch64.dmg` |
 | macOS (Intel) | `HttpDesk_<version>_x64.dmg` |
 | Windows | `HttpDesk_<version>_x64-setup.exe` or `.msi` |
+| Windows, no installer | `HttpDesk_<version>_x64-standalone.exe` |
 | Linux | `.AppImage`, `.deb` or `.rpm` |
 
 The installers aren't code-signed yet, so Windows and macOS warn you the first
@@ -36,6 +37,13 @@ time you open the app. Updates installed from inside the app don't show the warn
 
 **Windows:** if you see *"Windows protected your PC"*, click **More info**, then
 **Run anyway**.
+
+**Windows, no installer:** the Standalone build (`-standalone.exe`) is a single
+program file: download it and run it, nothing gets installed. It shares settings
+with an installed HttpDesk on the same PC. When a newer version is out it tells
+you and links to its release page; download the new file yourself, since it
+never installs updates. It needs the WebView2 runtime, which is built into
+Windows 11 and on nearly all Windows 10 PCs.
 
 **macOS:** drag HttpDesk to Applications and open it. If macOS says Apple
 *"could not verify"* the app, open **System Settings → Privacy & Security**,
@@ -488,8 +496,10 @@ docs/ARCHITECTURE.md    design and decisions
 2. Check that they agree: `node scripts/check-release-version.mjs v0.2.0`.
 3. Commit the bump, merge it to `main`, then tag and push:
    `git tag v0.2.0 && git push origin v0.2.0`.
-4. `.github/workflows/release.yml` builds installers for all three platforms and
-   attaches them to a **draft** GitHub release. Publish the draft to ship it.
+4. `.github/workflows/release.yml` builds installers for all three platforms,
+   plus the Windows Standalone build (`HttpDesk_<version>_x64-standalone.exe`,
+   built with `--features standalone`), and attaches them to a **draft** GitHub
+   release. Publish the draft to ship it.
    The workflow fails before building if the tag doesn't match all four versions.
 
 Installed apps check `releases/latest/download/latest.json` on startup (and from
