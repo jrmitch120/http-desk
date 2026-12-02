@@ -10,13 +10,15 @@ import jetbrainsText from "./jetbrains.http?raw";
 import { displayName, hasScripts, promptMasked, requestPrompts, segments } from "../lib/http";
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
-import { environmentMissing, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
+import { authReference } from "../lib/authReference";
+import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, tokenRequests, tokenStatus } from "./mockAuth";
+import { environmentMissing, unreadSharedAuth, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
 import { bmpImage, largeHttpFile, largeJson, toBase64 } from "./perfFixtures";
 import type { BodyFetchView } from "../lib/api";
 import { currentOS, forceOS } from "../lib/platform";
 import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
-import type { AuthPart, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SentRequest, StoredCookie } from "../lib/types";
+import type { AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SentRequest, StoredCookie } from "../lib/types";
 
 /** What the shell rejects with for a response id whose body has been released. */
 const RESPONSE_GONE = "Response is no longer available";
@@ -245,12 +247,76 @@ const layouts: Record<string, unknown> = JSON.parse(sessionStorage.getItem(SAVED
 let envSet = {
   shared: [{ name: "version", value: "v1", secret: false }],
   environments: [
-    { name: "local", variables: [{ name: "baseUrl", value: "http://127.0.0.1:8765", secret: false }, { name: "token", value: "dev-token-123", secret: true }] },
+    {
+      name: "local",
+      variables: [{ name: "baseUrl", value: "http://127.0.0.1:8765", secret: false }, { name: "token", value: "dev-token-123", secret: true }],
+      // Its `Security.Auth`: a request uses it as `{{$auth.token("api")}}` (see mockAuth.ts).
+      authConfigurations: [
+        {
+          name: "api",
+          value: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "http://127.0.0.1:8765/token", "Client ID": "demo-client", "Client Secret": "{{token}}", Scope: "pets:read" },
+        },
+        // `?signIn=`: one the user signs in for (see mockAuth.ts).
+        ...(signInConfiguration ? [signInConfiguration] : []),
+      ],
+    },
     { name: "staging", variables: [{ name: "baseUrl", value: "https://staging.example.com", secret: false }] },
   ],
   // `?privateFileIgnored=false` simulates a private env file git doesn't ignore.
   privateFileIgnored: new URLSearchParams(location.search).get("privateFileIgnored") !== "false",
 };
+// `?acquireAutomatically=false`: `api` has `"Acquire Automatically": false`, so a send
+// doesn't acquire its token. `?authInVariable=1`: `local` has a variable `apiToken` whose
+// value is the reference to `api`, for a request that reaches it through `{{apiToken}}`.
+if (new URLSearchParams(location.search).get("acquireAutomatically") === "false") {
+  ((envSet.environments[0] as Environment).authConfigurations![0].value as Record<string, unknown>)["Acquire Automatically"] = false;
+}
+if (new URLSearchParams(location.search).get("authInVariable") === "1") {
+  envSet.environments[0].variables.push({ name: "apiToken", value: '{{$auth.token("api")}}', secret: false });
+}
+// `?handWrittenAuth=1`: `local` also has Auth configurations as someone might write them by
+// hand: `legacy`, with a literal client secret in the shared file and keys HttpDesk doesn't
+// act on, and two the Environments modal's form shows read-only: `password`, with a grant
+// HttpDesk doesn't support, and `fixed`, of JetBrains' `Mock` type.
+if (new URLSearchParams(location.search).get("handWrittenAuth") === "1") {
+  (envSet.environments[0] as Environment).authConfigurations!.push(
+    {
+      name: "legacy",
+      value: {
+        Type: "OAuth2",
+        "Grant Type": "client credentials",
+        "Token URL": "https://id.example.com/token",
+        "Client ID": "legacy-client",
+        "Client Secret": "hand-written-secret",
+        "Client Credentials": "in body",
+        "Custom Request Parameters": { audience: "https://api.example.com", resource: { Value: "pets", Use: "In Token Request" } },
+        "Custom Request Headers": { "X-Tenant": "acme" },
+      },
+    },
+    { name: "password", value: { Type: "OAuth2", "Grant Type": "Password", "Token URL": "https://id.example.com/token", Username: "{{user}}" } },
+    { name: "fixed", value: { Type: "Mock", Token: "fixed-token-value", "ID Token": "{{idToken}}" } },
+  );
+}
+// `?oddSwitches=1`: `local` also has `odd`, whose switches the file writes in ways the
+// form's switches don't: `PKCE` as an object of settings, and `Acquire Automatically` as text.
+if (new URLSearchParams(location.search).get("oddSwitches") === "1") {
+  (envSet.environments[0] as Environment).authConfigurations!.push({
+    name: "odd",
+    value: {
+      Type: "OAuth2",
+      "Grant Type": "Authorization Code",
+      "Auth URL": "https://idp.example.com/authorize",
+      "Token URL": "https://idp.example.com/token",
+      "Redirect URL": "http://localhost:8765/callback",
+      "Client ID": "demo-client",
+      PKCE: { "Code Challenge Method": "plain" },
+      "Acquire Automatically": "false",
+    },
+  });
+}
+// `?unreadAuth=1`: the root's `$shared` has a `Security.Auth` of its own, which isn't read:
+// loading the environments says so, as the core does (`EnvironmentSet.authNotices`).
+const unreadAuth = new URLSearchParams(location.search).get("unreadAuth") === "1";
 // `?folderEnvs=1`: api/ has env files of its own (ADR-0004). Its public file defines `local`
 // with its own baseUrl (the root's private `local` token still applies: private files are
 // looked up separately) and `qa`, which no other folder defines.
@@ -296,17 +362,23 @@ function loadFor(chain: string[], label = (d: string) => d): MockSet & { sharedS
       if (i >= 0) vars[i] = { ...v };
       else vars.push({ ...v });
     }
-    return { vars, source: { public: pub === undefined ? null : label(pub), private: priv === undefined ? null : label(priv) } };
+    return { vars, pub, source: { public: pub === undefined ? null : label(pub), private: priv === undefined ? null : label(priv) } };
   };
+  // Like the core: an environment's Auth configurations come with it from the folder whose public file supplies it.
+  const configurations = (name: string, pub: string | undefined) =>
+    pub === undefined ? undefined : (pairOf(pub)?.environments as Environment[] | undefined)?.find((e) => e.name === name)?.authConfigurations;
   const names = [...new Set([...chain].reverse().flatMap((d) => pairOf(d)?.environments.map((e) => e.name) ?? []))];
   const shared = pick((s) => s.shared, false);
   return {
     shared: shared?.vars ?? [],
     ...(shared ? { sharedSource: shared.source } : {}),
+    ...(unreadAuth ? { authNotices: [unreadSharedAuth("everywhere")] } : {}),
     environments: names.flatMap((name) => {
       const e = pick((s) => s.environments.find((e) => e.name === name)?.variables, true);
-      return e ? [{ name, variables: e.vars, source: e.source }] : [];
-    }),
+      if (!e) return [];
+      const auth = configurations(name, e.pub);
+      return [{ name, variables: e.vars, source: e.source, ...(auth?.length ? { authConfigurations: structuredClone(auth) } : {}) }];
+    }) as MockSet["environments"],
     privateFileIgnored: pairOf(chain[0])?.privateFileIgnored ?? envSet.privateFileIgnored,
   };
 }
@@ -353,9 +425,15 @@ function previewRequest({ request: r, filePath, fileVariables, environment, requ
       .map(({ text: whole, ref }) => {
         if (ref === undefined) return whole;
         if (!sending && prompts.some((p) => p.name === ref) && Object.hasOwn(promptValues, ref) && promptMasked(ref)) return MASK;
+        // Like the core: an Acquired token is shown like a Secret, and none is acquired here.
+        const held = acquiredToken(environment, authReference(ref)?.name ?? "");
+        if (held !== undefined) return `${SECRET_OPEN}${held}${SECRET_CLOSE}`;
         const res = vars.resolve(whole);
         res.undefined.forEach((n) => undefinedNames.add(n));
         circular.push(...res.circular);
+        // Like the core: a reference that a variable's value holds reads the Acquired token too.
+        const throughVariable = segments(res.value).map((s) => [s.text, s.ref === undefined ? undefined : acquiredToken(environment, authReference(s.ref)?.name ?? "")] as const);
+        if (throughVariable.some(([, token]) => token !== undefined)) return throughVariable.map(([text, token]) => (token === undefined ? text : `${SECRET_OPEN}${token}${SECRET_CLOSE}`)).join("");
         return res.secret ? `${SECRET_OPEN}${res.value}${SECRET_CLOSE}` : res.value;
       })
       .join("");
@@ -467,13 +545,17 @@ type EnvMap = Record<string, Record<string, unknown>>;
  * What saving writes to http-client.env.json (`shared`) and
  * http-client.private.env.json (`private`), like `env::save` in the Rust core:
  * a Secret's value goes only to the private file; a Secret already listed in
- * the shared file keeps an empty placeholder there.
+ * the shared file keeps an empty placeholder there. An environment's Auth
+ * configurations are its `Security.Auth` in the shared file, each entry whole.
  */
 function splitEnvFiles(set: typeof envSet, old: { shared: EnvMap }): { shared: EnvMap; private: EnvMap } {
   const shared: EnvMap = {};
   const priv: EnvMap = {};
-  const named: [string, MockEnvVar[]][] = [["$shared", set.shared], ...set.environments.map((e): [string, MockEnvVar[]] => [e.name, e.variables])];
-  for (const [env, vars] of named) {
+  const named: [string, MockEnvVar[], Environment["authConfigurations"]?][] = [
+    ["$shared", set.shared],
+    ...(set.environments as Environment[]).map((e): [string, MockEnvVar[], Environment["authConfigurations"]] => [e.name, e.variables, e.authConfigurations]),
+  ];
+  for (const [env, vars, configurations] of named) {
     const pub: Record<string, unknown> = {};
     const sec: Record<string, unknown> = {};
     for (const v of vars.filter((v) => v.name)) {
@@ -482,6 +564,7 @@ function splitEnvFiles(set: typeof envSet, old: { shared: EnvMap }): { shared: E
         if (old.shared[env] && v.name in old.shared[env]) pub[v.name] = "";
       } else pub[v.name] = v.value;
     }
+    if (configurations?.length) pub.Security = { Auth: Object.fromEntries(configurations.map((c) => [c.name, structuredClone(c.value)])) };
     if (env !== "$shared" || Object.keys(pub).length || old.shared[env]) shared[env] = pub;
     if (Object.keys(sec).length) priv[env] = sec;
   }
@@ -543,6 +626,8 @@ const sentPrompts: Record<string, string>[] = [];
 const sentSkipScripts: boolean[] = [];
 /** The options each `run_requests` got, in order. */
 const runOptions: Record<string, unknown>[] = [];
+/** The options each OpenAPI generation got, dry runs included, in order. */
+const openapiOptions: Record<string, unknown>[] = [];
 /** Like the Session's Global variables: what scripts stored with `client.global.set`, by name. Opening a workspace empties them. */
 let sessionGlobals = new Map<string, string>();
 /** Like the core's script engine, roughly: each `client.global.set("name", "value")` in
@@ -770,6 +855,7 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   sentSkipScripts,
   sentCookies,
   runOptions,
+  openapiOptions,
   get savedPaths() {
     return [...savedPaths];
   },
@@ -785,6 +871,10 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   },
   /** A click on the native menu item `id`: sends the `menu` event the shell would. */
   menuClick,
+  /** Every token request the mock's identity provider got, in order (see mockAuth.ts). */
+  get tokenRequests() {
+    return clone(tokenRequests);
+  },
   /** The URLs the opener opened in the browser, in order. */
   get openedUrls() {
     return [...openedUrls];
@@ -1226,6 +1316,8 @@ function unsentRequests(r: Request, filePath: string | null, requestNames: strin
 // `?sendError=<kind>`: every send fails with that kind of classified error (see `SendError`),
 // except that `unresolvedVariable` fails only while no environment is selected.
 const sendErrorKind = new URLSearchParams(location.search).get("sendError");
+// `?tokenRequest=<ms>`: how long the mock's identity provider takes to answer an Acquire action before any sign-in.
+const tokenRequestMs = Number(new URLSearchParams(location.search).get("tokenRequest")) || 0;
 /** A transport error's message as the core writes it: reqwest's error chain ending in `cause`. */
 const connectErrorChain = (cause: string) => `error sending request for url (http://api.exmaple.com/pets): client error (Connect): ${cause}`;
 /** The fixture for each kind: the rest of the `SendError` of that kind. */
@@ -1263,6 +1355,11 @@ const sendErrors: SendErrorFixtures = {
     details: {
       paths: [{ reference: "createPet.response.body.$.idd", request: "createPet", received: "2026-11-13T09:05:07.000Z", reason: "`$.idd` matches nothing" }],
     },
+  },
+  auth: {
+    message:
+      'The identity provider refused the token request for Auth configuration `api` (401):\n{"error":"invalid_client","error_description":"Unknown client"}',
+    details: { name: "api", reason: "provider", status: 401, body: '{"error":"invalid_client","error_description":"Unknown client"}' },
   },
   other: { message: "Something unexpected went wrong", details: null },
 };
@@ -1652,6 +1749,16 @@ async function mockSend(args: any) {
       throw { kind: "preRequestScript", message, details: { line: null } };
     }
   }
+  // Like the core: a reference to an Auth configuration there isn't blocks the send, with its own reason.
+  const authProblem = authProblemForSend(args.request, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null);
+  if (authProblem) throw authProblem;
+  // Like the core: a token that needs the user to sign in is waited for before anything goes out.
+  const signedIn = await signInForSend(args.runId, args.request, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, () => cancelledRuns.has(args.runId));
+  if (!signedIn) {
+    // Cancelled while waiting: nothing went out, so (unlike "cancelled") History records nothing.
+    cancelledRuns.delete(args.runId);
+    throw "cancelled before anything was sent";
+  }
   if (slowDownload) {
     for (let i = 1; i <= 20; i++) {
       await delay(100);
@@ -1662,9 +1769,12 @@ async function mockSend(args: any) {
   } else {
     await delay(450);
   }
+  const r = args.request;
+  // Like the core: the send acquires a token for each Auth configuration it refers to, before
+  // anything goes to the API. With `?sendError=auth` the identity provider refuses, and that is the send's error.
+  acquireForSend(r, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, sendError?.kind === "auth" ? sendError : null);
   // An environment defines the missing variable, so picking one fixes it.
   if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw clone(sendError);
-  const r = args.request;
   if (runScripts) setGlobals(r.responseHandler);
   const named = r.directives.find((d: { name: string }) => d.name === "name")?.value.trim();
   // Like the core: a named request's exchange becomes its latest (its response side once known).
@@ -1840,7 +1950,7 @@ mockIPC(
       }
       case "open_terminal_link":
         // Like the shell (src-tauri/src/opening.rs): a web address and nothing else.
-        if (!/^https?:\/\/[\p{L}\p{N}[]\S*$/iu.test(args.url)) throw "Only http and https links can be opened from a Terminal";
+        if (!/^https?:\/\/[\p{L}\p{N}[]\S*$/iu.test(args.url)) throw "Only http and https links can be opened";
         if (browserFails) throw "No application knows how to open the URL";
         openedUrls.push(args.url);
         return null;
@@ -1856,6 +1966,7 @@ mockIPC(
         sessionPrompts = new Map();
         sessionJar = new Map();
         sessionGlobals = new Map();
+        clearAcquiredTokens();
         forgetExchanges();
         openRoot = otherRoots.includes(args.path) ? args.path : ROOT;
         return { root: openRoot, tree: openTree(), gitignoreUpdated: false };
@@ -1886,9 +1997,12 @@ mockIPC(
         return clone(folderEnvironments());
       case "save_environments": {
         // Sources are what loading reports; saving ignores them.
-        const set = clone(args.set) as MockSet & { sharedSource?: unknown; environments: { source?: unknown }[] };
+        const set = clone(args.set) as MockSet & { sharedSource?: unknown; authNotices?: unknown; environments: { source?: unknown }[] };
         delete set.sharedSource;
+        delete set.authNotices;
         for (const e of set.environments) delete e.source;
+        // Like the core, an environment's Auth configurations are the set's: one it doesn't carry is gone.
+        for (const e of set.environments as Environment[]) if (!e.authConfigurations?.length) delete e.authConfigurations;
         if (args.dir) {
           if (!findNode(tree, `${ROOT}/${args.dir}`)) throw `${args.dir} is not a folder of the workspace`;
           folderPairs[args.dir] = set;
@@ -1993,6 +2107,21 @@ mockIPC(
       case "clear_cookies":
         sessionJar.clear();
         return null;
+      // The Auth editor's commands (src-tauri/src/auth.rs). With `?sendError=auth` the identity provider refuses;
+      // with `?tokenRequest=<ms>` it takes that long over what needs no sign-in (as a refresh would), unless cancelled.
+      case "acquire_auth_token":
+        for (let waited = 0; waited < tokenRequestMs && !cancelledRuns.has(args.runId); waited += 25) await delay(25);
+        // Like the shell: cancelling aborts the action wherever it is, a token request under way included.
+        if (cancelledRuns.has(args.runId) || !(await signInForAction(args.runId, envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, () => cancelledRuns.has(args.runId))))
+        {
+          cancelledRuns.delete(args.runId);
+          throw { kind: "other", message: "Token request cancelled", details: null };
+        }
+        return acquireToken(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, sendError?.kind === "auth" ? sendError : null);
+      case "auth_token_status":
+        return tokenStatus(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name);
+      case "last_token_request":
+        return clone(lastTokenRequest(args.environment ?? null, args.name));
       case "session_globals":
         return [...sessionGlobals].sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => ({ name, value }));
       case "delete_global":
@@ -2004,6 +2133,7 @@ mockIPC(
         sessionPrompts = new Map();
         sessionJar = new Map();
         sessionGlobals = new Map();
+        clearAcquiredTokens();
         forgetExchanges();
         return null;
       case "named_exchanges":
@@ -2209,7 +2339,12 @@ mockIPC(
         const files = [`${ROOT}/swagger-petstore/pet.http`];
         const conflicts = openapiConflicts ? files : [];
         const written = !args.dryRun && (args.overwrite || !conflicts.length);
-        return { files, conflicts, written, environments: ["production"], envDir: ROOT, gitignoreUpdated: false, warnings: [] };
+        openapiOptions.push(clone(args.options ?? {}));
+        // As the core warns for a generated authorization-code configuration (openapi/generate.rs).
+        const warnings = args.options?.authConfigurations
+          ? ['Auth configuration "petstore_auth" signs in through the redirect URL http://localhost:8765/callback: register it with the identity provider, or change it in the Environments modal']
+          : [];
+        return { files, conflicts, written, environments: ["production"], envDir: ROOT, gitignoreUpdated: false, warnings };
       }
       default:
         return null; // plugins (dialog, window title, opener), cancel, etc.

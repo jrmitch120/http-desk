@@ -1,0 +1,46 @@
+// #276: the OpenAPI import dialog's "Generate Auth configurations" choice. It is off unless
+// the user turns it on, because the reference it makes the importer write
+// ({{$auth.token("scheme")}}) is read by Rider and not by VS Code; what the core generates
+// with it is covered by crates/httpdesk-core/tests/openapi.rs.
+import { expect, test, type Page } from "@playwright/test";
+import { dialog, importOpenApiButton, mockState, openApp } from "./helpers";
+
+/** Opens the importer and loads the mock's specification, up to the options. */
+async function loadSpec(page: Page) {
+  await openApp(page);
+  await importOpenApiButton(page).click();
+  const importer = dialog(page, "Import OpenAPI specification");
+  await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
+  await page.keyboard.press("Enter");
+  await expect(importer.getByRole("switch", { name: "Generate Auth configurations" })).toBeVisible();
+  return importer;
+}
+
+test("the choice is off by default, and an import then asks for no Auth configurations", async ({ page }) => {
+  const importer = await loadSpec(page);
+  const choice = importer.getByRole("switch", { name: "Generate Auth configurations" });
+  await expect(choice).toHaveAttribute("aria-checked", "false");
+  await expect(importer.getByText("a token you supply")).toBeVisible();
+
+  await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
+  await expect(importer).toBeHidden();
+
+  // The dry run and the write.
+  expect((await mockState(page, "openapiOptions")).map((o) => o.authConfigurations)).toEqual([false, false]);
+  await expect(page.getByText("register it with the identity provider")).toHaveCount(0);
+});
+
+test("turned on, it says the reference is not for VS Code, asks for Auth configurations, and shows the redirect URL to register", async ({ page }) => {
+  const importer = await loadSpec(page);
+  const choice = importer.getByRole("switch", { name: "Generate Auth configurations" });
+  await choice.click();
+  await expect(choice).toHaveAttribute("aria-checked", "true");
+  await expect(importer.getByText("Rider reads that; VS Code does not.")).toBeVisible();
+  await expect(importer.getByText('{{$auth.token("scheme")}}')).toBeVisible();
+
+  await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
+  await expect(importer).toBeHidden();
+
+  expect((await mockState(page, "openapiOptions")).map((o) => o.authConfigurations)).toEqual([true, true]);
+  await expect(page.getByText(/1 warning: Auth configuration "petstore_auth" signs in through the redirect URL http:\/\/localhost:8765\/callback/)).toBeVisible();
+});

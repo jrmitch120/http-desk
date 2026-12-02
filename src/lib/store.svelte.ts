@@ -10,6 +10,7 @@ import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
 import { toSendError } from "./sendError";
+import { requestAuthReferences } from "./authReference";
 import { dropDocs } from "./responseDocs";
 import { definesVariable, renameInEnvironments, renameInFile, renameScope } from "./rename";
 import { environmentNames, environmentsFor, folderLabel, folderOf, nearestEnvFolder, within, writeFolder } from "./envFolders";
@@ -38,6 +39,7 @@ import type {
   AppSettings,
   ResponsePosition,
   EnvironmentSet,
+  EnvVar,
   ExchangeShape,
   EnvironmentSettings,
   MatrixWidths,
@@ -100,6 +102,8 @@ export interface RunState {
   cancelled?: boolean;
   /** Body bytes received on the wire so far, while loading (`send-progress` events). */
   received?: number;
+  /** The identity provider's host, while the send waits for the user to sign in there (`sign-in-waiting` events). */
+  signInHost?: string;
   /** For a History entry's response: how much of its body History kept. */
   bodyKept?: HistoryBodyKept;
   /** A response restored from History (not sent in this Session): when its entry was sent. */
@@ -120,7 +124,7 @@ export interface Toast {
 export { CANCEL, type DialogButton, type DialogField, type DialogState } from "./dialog";
 
 /** A definition's row to open; with `add`, one with an empty value is added if there's none. */
-export type WantedDefinition = Definition & { add?: boolean };
+export type WantedDefinition = Definition & { add?: boolean; auth?: boolean };
 
 /** The user's answer to the Rename variable form: the new name, and the usages
  *  whose references to update (null: rename it in the environments only). */
@@ -395,6 +399,9 @@ class AppStore {
     await listen<{ message: string }>("workspace-watch-error", (e) => this.onWatchError(e.payload.message));
     await listen<{ runId: string; received: number }>("send-progress", (e) =>
       this.onSendProgress(e.payload.runId, e.payload.received),
+    );
+    await listen<{ runId: string; host: string | null }>("sign-in-waiting", (e) =>
+      this.onSignInWaiting(e.payload.runId, e.payload.host),
     );
     await listen<RunProgress>("run-progress", (e) => this.onRunProgress(e.payload));
     // The window's close button, and on macOS ⌘Q / Dock Quit (the shell always
@@ -1666,6 +1673,12 @@ class AppStore {
     };
   }
 
+  /** The variables the selected environment gives the requests of the file at `path`: its folder's shared ones and the environment's own. */
+  private environmentVariablesFor(path: string): EnvVar[] {
+    const set = this.envSetFor(path);
+    return [...(set?.shared ?? []), ...(set?.environments.find((e) => e.name === this.envName)?.variables ?? [])];
+  }
+
   /**
    * The values the Session remembers for the tab's request's Prompt variables, by
    * name. The Session (in the shell) holds them, never the webview.
@@ -1793,14 +1806,18 @@ class AppStore {
     const fromHistory = this.runs[tabId]?.fromHistory;
     const bodyKept = fromHistory && this.runs[tabId]?.bodyKept;
     this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous };
+    // Whether the send may acquire a token: a reference the request writes, or one held in
+    // the value of a variable it can use, its environment's included.
+    const usesAuth = requestAuthReferences(req, [...fileVariables(doc.file), ...this.environmentVariablesFor(tab.path)]).length > 0;
     try {
       const response = await api.sendRequest({ runId, ...this.requestArgs(tab, req, doc), skipScripts: scripts === "skip" });
       // The Session changed if the jar kept cookies the response set, if the request is
-      // named (its exchange is now the latest, which Request variables read), or if its
-      // scripts ran (they may have set Global variables): views showing the Session read
-      // it again, even if the tab has closed.
+      // named (its exchange is now the latest, which Request variables read), if its
+      // scripts ran (they may have set Global variables), or if it uses an Auth
+      // configuration (the send may have acquired its token): views showing the Session
+      // read it again, even if the tab has closed.
       const named = getDirective(req, "name")?.trim();
-      if (response.cookies?.length || named || scripts === "run") this.sessionVersion++;
+      if (response.cookies?.length || named || scripts === "run" || usesAuth) this.sessionVersion++;
       this.session.noteExchange(tab.path, tab.key, req);
       // A tab that closed (or a workspace that changed) meanwhile never shows it.
       if (this.runs[tabId]?.runId !== runId) {
@@ -1811,8 +1828,10 @@ class AppStore {
       if (previous?.id !== response.id) this.releaseResponse(previous);
       this.markTests(tab.key, response.tests);
     } catch (e) {
-      // A pre-request script that failed may have set Global variables first.
-      if (scripts === "run") this.sessionVersion++;
+      // A pre-request script that failed may have set Global variables first, and a send
+      // that uses an Auth configuration leaves a token request behind when the identity
+      // provider refuses it, or a token when only the API then couldn't be reached.
+      if (scripts === "run" || usesAuth) this.sessionVersion++;
       if (this.runs[tabId]?.runId !== runId) return;
       if (this.cancelled.delete(runId)) {
         this.runs[tabId] = { runId, loading: false, startedAt: 0, cancelled: true, response: previous, fromHistory: previous && fromHistory, bodyKept: (previous && bodyKept) || undefined };
@@ -1891,6 +1910,14 @@ class AppStore {
     if (run?.loading) run.received = received;
   }
 
+  /** Records that a send that is still loading waits for the user to sign in at
+   *  `host` in their browser (#273), or with `null` that it no longer does; a late
+   *  event for a finished or replaced run is ignored. */
+  onSignInWaiting(runId: string, host: string | null) {
+    const run = Object.values(this.runs).find((r) => r.runId === runId);
+    if (run?.loading) run.signInHost = host ?? undefined;
+  }
+
   /** Lets the shell drop a response no tab shows any more (closed, replaced or
    *  gone with the workspace); until then it keeps the body for Save, Hex,
    *  Pretty and the filter. A failure only means it was already gone. The
@@ -1899,6 +1926,35 @@ class AppStore {
     if (!response) return;
     dropDocs(response.id);
     api.releaseResponse(response.id).catch(() => {});
+  }
+
+  /**
+   * "Acquire token" on a send blocked because Auth configuration `name` has
+   * `"Acquire Automatically": false` (#269): what the Auth editor's "Acquire or refresh"
+   * does, for the request of tab `tabId`. The tab shows it like a send under way (a
+   * sign-in's wait and Cancel included). With the token held, the blocked send's error
+   * goes and the user sends again; a failure is explained in its place.
+   */
+  async acquireTokenFor(tabId: string, name: string) {
+    const tab = this.tabs.find((t): t is RequestTab => t.id === tabId && t.kind === "request");
+    const blocked = this.runs[tabId];
+    if (!tab || blocked?.loading) return;
+    const runId = uid();
+    this.runs[tabId] = { runId, loading: true, startedAt: performance.now() };
+    try {
+      await api.acquireAuthToken({ filePath: tab.path, environment: this.envName, name, runId, force: false });
+      if (this.runs[tabId]?.runId === runId) delete this.runs[tabId];
+      this.toast("info", `Acquired a token for Auth configuration \`${name}\`. Send the request again.`);
+    } catch (e) {
+      if (this.runs[tabId]?.runId !== runId) return;
+      // Cancelled: the send is as blocked as it was.
+      if (this.cancelled.delete(runId)) this.runs[tabId] = { runId, loading: false, startedAt: 0, error: blocked?.error };
+      else this.runs[tabId] = { runId, loading: false, startedAt: 0, error: toSendError(e) };
+    } finally {
+      this.cancelled.delete(runId);
+      // The Session has a new token or a new last token request either way.
+      this.sessionVersion++;
+    }
   }
 
   /** Runs the user cancelled; their failure is shown as Cancelled, not as an error. */
@@ -2422,6 +2478,22 @@ class AppStore {
    *  view if it's on: a timeout error's "Open request Settings", or a File variable's Edit or Add. */
   showRequestSettings(tabId: string) {
     this.requestSettingsFor = tabId;
+  }
+
+  /** Opens the Environments modal on environment `env`'s Auth configurations, in the
+   *  pair of env files of folder `dir` (without it, the folder the modal would open on):
+   *  where to add the one a `{{$auth.…}}` reference names in vain. */
+  openAuthConfigurations(env: string, dir?: string) {
+    this.definitionWanted = { kind: "env", env, name: "", ...(dir !== undefined ? { dir } : {}), auth: true };
+    this.modal = "env";
+  }
+
+  /** `openAuthConfigurations` for the request of tab `tabId`: in the folder whose
+   *  shared env file supplies `env` to it (a send error's "Open Environments"). */
+  openAuthConfigurationsFor(tabId: string, env: string) {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    const set = tab ? this.envSetFor(tab.path) : null;
+    this.openAuthConfigurations(env, set?.environments.find((e) => e.name === env)?.source?.public ?? undefined);
   }
 
   /** Opens the environment picker in the top bar. */

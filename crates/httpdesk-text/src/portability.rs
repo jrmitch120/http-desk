@@ -54,6 +54,7 @@ pub enum Construct {
     VscodeDynamicVariable,
     VscodeSignInVariable,
     ExampleServer,
+    AuthVariable,
     RandomIntRange,
     TimestampOffset,
     GraphqlRequestTypeHeader,
@@ -357,6 +358,17 @@ pub static TABLE: &[Row] = &[
         label: "{{$exampleServer}}",
         hover: "VS Code doesn't know this variable and sends it as written",
         jetbrains: &[JB_DYNAMIC],
+        vscode: &[VSC_SYSTEM, VSC_SYSTEM_SRC],
+    },
+    // A reference to an Auth configuration's Acquired token (#266, #271): JetBrains'
+    // convention, which REST Client has no variable for.
+    Row {
+        construct: Construct::AuthVariable,
+        id: "auth-variable",
+        support: Support::JetbrainsOnly,
+        label: "{{$auth.token(\"…\")}}, {{$auth.idToken(\"…\")}}",
+        hover: "VS Code's REST Client won't resolve this $auth reference and sends it as written",
+        jetbrains: &[jb!("oauth-2-0-authorization.html"), "docs/research/oauth-security-auth.md#auth-members"],
         vscode: &[VSC_SYSTEM, VSC_SYSTEM_SRC],
     },
     Row {
@@ -680,6 +692,7 @@ fn reference(name: &str) -> Option<Construct> {
         "guid" | "datetime" | "localDatetime" | "processEnv" | "dotenv" => Construct::VscodeDynamicVariable,
         "aadToken" | "aadV2Token" | "oidcAccessToken" => Construct::VscodeSignInVariable,
         "exampleServer" => Construct::ExampleServer,
+        "auth.token" | "auth.idToken" => Construct::AuthVariable,
         _ => return None,
     })
 }

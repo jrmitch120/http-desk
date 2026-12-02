@@ -11,6 +11,8 @@ A Postman-style desktop HTTP client whose requests live in plain, portable
 - Generate requests from **OpenAPI 3.0/3.1** (JSON/YAML, file or URL).
 - Environments via `http-client.env.json`; secrets go to
   `http-client.private.env.json`, which is git-ignored automatically.
+- **OAuth 2.0** tokens acquired for you from the JetBrains `Security.Auth`
+  configurations in the environment file (`{{$auth.token("name")}}`).
 - Requests run in Rust (reqwest), never on the UI thread.
 
 Built with Tauri 2, Rust and Svelte 5. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -80,6 +82,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Rename a variable | A variable's menu in the Environments modal (List or Matrix) → *Rename everywhere…*; renames it in every environment and, optionally, every `{{reference}}` (files with unsaved edits stay unsaved) |
 | Switch environment | Top-right selector, or `⌘⌥E` (macOS) / `Ctrl Alt E` (Windows, Linux), then type to filter and `Enter`; the window title names the active one |
 | Edit environments | Layers icon next to the selector, or `⌘/Ctrl E` |
+| Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create, rename, delete or *Copy to another environment*, and fill in the form (see [OAuth 2.0](#oauth-20)) |
 | Extract to variable | Select text in the URL bar or a value field, then right-click → *Extract to variable…* or `⌘⌥V` (macOS) / `Ctrl Alt V` (Windows, Linux); name it and pick File variable, the selected environment or all environments |
 | Settings | Gear icon in the top bar, or `⌘/Ctrl ,` |
 | Import OpenAPI | Top bar → *Import OpenAPI* |
@@ -94,13 +97,302 @@ Try it with `examples/demo`: open the folder, pick the `petstore` environment
 [Swagger Petstore](https://petstore3.swagger.io) and `httpbin.org`, so no account
 or token is needed. To try the importer, use `examples/petstore-openapi.yaml`.
 
+## OAuth 2.0
+
+HttpDesk reads the JetBrains HTTP Client's Auth configurations, so a collection
+that gets its own token in IntelliJ IDEA or Rider does so here too. An **Auth
+configuration** is a named entry under an environment's `Security.Auth` in
+`http-client.env.json`:
+
+```json
+{
+  "dev": {
+    "Security": {
+      "Auth": {
+        "api": {
+          "Type": "OAuth2",
+          "Grant Type": "Client Credentials",
+          "Token URL": "https://idp.example.com/oauth/token",
+          "Client ID": "my-client",
+          "Client Secret": "{{clientSecret}}",
+          "Scope": "read write"
+        }
+      }
+    }
+  }
+}
+```
+
+Keep the client secret out of that file: `{{variables}}` in a configuration are
+filled in from the same environment, so put the value in
+`http-client.private.env.json`:
+
+```json
+{ "dev": { "clientSecret": "…" } }
+```
+
+You don't have to write this by hand. In the Environments modal, pick an
+environment and *Auth configurations*: a form creates and edits the entries of
+the folder whose files the modal is showing. What you type as *Client Secret*
+is saved as a Secret in the private file, and the shared file gets only the
+`{{clientSecret}}` reference. A client secret someone wrote into the shared
+file is shown with a warning and a *Move to private file* button. Keys the form
+has no field for, and everything else in the file, are saved as they were.
+
+*Grant type* chooses between *Client credentials* and *Authorization code* (a
+sign-in in your browser), and the form shows the fields of the one chosen;
+switching keeps what the two share. For an authorization code configuration it
+has *Auth URL*, *Redirect URL*, *PKCE* (on unless you turn it off, which writes
+`"PKCE": false`) and *Use ID Token*, and the *Client Secret* may stay empty for
+a public client. The form says so at once when a key the grant can't do without
+is empty (the *Token URL* and the *Client ID* for both, the *Client Secret* for
+client credentials unless they are sent *Not at all*, the *Auth URL* and the
+*Redirect URL* for authorization code), and when the *Redirect URL* isn't one
+HttpDesk can listen on: it must be `http://localhost` or `http://127.0.0.1`
+with a port. A configuration the form doesn't edit (a grant
+HttpDesk doesn't support, or a `"Type": "Mock"`, which requests use as
+written) is shown read-only with the reason and saved as it was.
+
+A request then uses the configuration by name, anywhere a variable works:
+
+```http
+GET https://api.example.com/orders
+Authorization: Bearer {{$auth.token("api")}}
+```
+
+When you send it with `dev` selected, HttpDesk first asks the `Token URL` for a
+token (the client credentials grant, with the client ID and secret as HTTP
+Basic) and sends your request with it. The token is kept for the session and
+reused until it expires; then the next send gets a new one. It is never written
+to disk, History shows it masked, and *Clear session* discards it. If the
+identity provider refuses, nothing is sent and its answer is shown as the error.
+A 401 from your API is shown as it is: HttpDesk doesn't ask for another token
+and send again.
+
+In a request tab, **Authorization** shows a Bearer token written this way as
+using the Auth configuration (it is still a Bearer token, and the file is
+unchanged): whether a token is held for the selected environment and when it
+expires, or that it has expired and the next send refreshes it, or that a send
+won't acquire one (`"Acquire Automatically": false`); *Acquire or refresh*
+(gets a token if none is valid) and *Force
+acquire* (always gets a new one, signing you in again where the configuration
+asks for it), and the last token request with its secrets
+masked, for when the identity provider refuses. Its *Auth configuration* list
+writes the reference for you, and autocomplete offers the names after
+`{{$auth.token(`.
+
+A configuration belongs to a named environment of the shared file (not
+`$shared`, and not the private file), in the folder whose file supplies that
+environment to the request. Each environment, and each folder's file, has its
+own token. This is a JetBrains convention: VS Code REST Client doesn't
+understand `{{$auth.token(…)}}`.
+
+### When a configuration can't be used
+
+Nothing is sent, to the identity provider or to your API, when a request's
+`{{$auth.…}}` reference can't be satisfied. The send's error says exactly why:
+
+- **No such configuration, or no environment.** A reference naming no Auth
+  configuration of the selected environment is reported as that (*no Auth
+  configuration `api` in environment `dev`*), with a button that opens the
+  Environments window on that environment. It is not an undefined variable.
+  With no environment selected the request is blocked too: configurations
+  belong to one. The request's check strip and the Problems panel say both
+  before you send.
+- **A grant or type HttpDesk doesn't support.** `Grant Type` must be
+  `Client Credentials` or `Authorization Code`; `Implicit`, `Password` and
+  `Device Authorization` are refused, naming the grant. `Type` must be `OAuth2`
+  or `Mock`. These values, and `Use`, are read in any case.
+- **A missing key.** `Client ID` and `Token URL` for both grants, `Client
+  Secret` for client credentials (unless `"Client Credentials"` is `none`),
+  `Auth URL` and `Redirect URL` for authorization code. The error names the key.
+- **A value that isn't one the key can have.** `"Acquire Automatically"` is
+  `true` or `false`: text such as `"false"` is never read as either, and the
+  error says so. The same goes for an unknown `Client Credentials`, `Use` or
+  code challenge method.
+- **A token only you acquire.** With `"Acquire Automatically": false` and no
+  valid token held, the error has an *Acquire token* button: it gets the token
+  (signing you in where the configuration asks for it), and you send again.
+- **A variable that reads from your computer.** `{{$processEnv NAME}}`,
+  `{{$env.NAME}}` and `{{$dotenv NAME}}` are not resolved inside an Auth
+  configuration, directly or through an environment variable: the environment
+  file of a repository you cloned could otherwise send a value of yours to an
+  identity provider of its choosing. Environment variables, Secrets from your
+  private file and generated values (`{{$uuid}}`) resolve as usual.
+
+Keys HttpDesk doesn't act on (`Custom Request Headers`, the device and password
+keys, anything else) don't stop a send: the response's warnings name them, and
+they stay in the file when HttpDesk saves it. A `Security.Auth` under `$shared`
+or in the private file is not read; the Environments window says so.
+
+`"Type": "Mock"` needs no identity provider: the configuration's `Token` is
+what `{{$auth.token("name")}}` gives and its `ID Token`, if it has one, what
+`{{$auth.idToken("name")}}` gives (`"Use ID Token": true` makes `$auth.token`
+give the ID token). Both are masked like any acquired token.
+
+```json
+"api": { "Type": "Mock", "Token": "a-token-for-testing", "ID Token": "an-id-token" }
+```
+
+Looking never acquires: the resolved preview and the hover cards show a token
+masked when one is held and the reference as written when not, and neither
+makes a token request.
+
+### Signing in (authorization code)
+
+For an API that needs a user, use the authorization code grant:
+
+```json
+{
+  "dev": {
+    "Security": {
+      "Auth": {
+        "user": {
+          "Type": "OAuth2",
+          "Grant Type": "Authorization Code",
+          "Auth URL": "https://idp.example.com/oauth/authorize",
+          "Token URL": "https://idp.example.com/oauth/token",
+          "Redirect URL": "http://localhost:8765/callback",
+          "Client ID": "my-client",
+          "Scope": "openid profile"
+        }
+      }
+    }
+  }
+}
+```
+
+When you send a request that uses `{{$auth.token("user")}}` and no token is
+held, HttpDesk opens the `Auth URL` in your own browser, where your password
+manager, passkeys and existing sign-in are. The send shows *Waiting for sign-in
+at idp.example.com* until you have signed in, and can be cancelled. HttpDesk
+then exchanges the code at the `Token URL` and sends your request. The token is
+kept for the session. If you don't finish within five minutes the send fails.
+Other sends that need the same configuration meanwhile wait on the same
+sign-in, so only one tab opens.
+
+**You sign in once.** When the identity provider gives a refresh token with the
+access token (many do only when the `Scope` includes `offline_access`), the
+next send after the access token expires gets a new one with it, with no
+browser. A new refresh token in the answer replaces the one held. If there is
+no refresh token, or the identity provider no longer takes it, the send signs
+you in again. *Force acquire* uses neither the held token nor the refresh
+token: it always signs you in, which is how you sign in as someone else.
+
+**ID tokens.** `{{$auth.idToken("user")}}` gives the ID token that came with
+the access token (an OpenID Connect provider gives one when the `Scope`
+includes `openid`), and `"Use ID Token": true` in the configuration makes
+`{{$auth.token("user")}}` give it too. If the request asks for an ID token and
+the identity provider gave none, the send is blocked and says so.
+
+Access, refresh and ID tokens are kept only in the session, never on disk, and
+are masked in History and in a Run's export like a secret. *Clear session*
+discards them; a sign-in still open in the browser at that moment leaves no
+token behind, and the send that was waiting on it fails saying so.
+
+**The `Redirect URL` must be `http://localhost:port/…` or
+`http://127.0.0.1:port/…`**, with the port written, and registered with the
+identity provider exactly as written. HttpDesk listens on that port of your
+computer, only while a sign-in is in progress, to receive the redirect. Rider
+shows the sign-in in a browser of its own and accepts any redirect URL, so a
+configuration with another kind of URL works there and is refused here, with
+the reason. If the port is already in use the sign-in fails saying so; no other
+port is tried, because the identity provider accepts only the registered one.
+
+- **PKCE is on unless you turn it off.** With no `PKCE` key, or `"PKCE": true`,
+  the sign-in uses SHA-256 with a generated verifier. Only `"PKCE": false`
+  signs in without it. (In Rider PKCE is off unless the key is set.) The object
+  form `"PKCE": { "Code Challenge Method": "SHA-256", "Code Verifier": "…" }`
+  is honoured: the method is `SHA-256` (also written `S256`) or `plain`, in any
+  case, SHA-256 when left out, and the verifier is generated when left out.
+- **No `Client Secret` means a public client:** the client ID goes in the body
+  of the token request and no `Authorization` header is sent, whatever
+  `Client Credentials` says. With a secret, the token request authenticates as
+  `Client Credentials` says: HTTP Basic unless it is set. A refresh
+  authenticates the same way.
+- **`Custom Request Parameters`** such as `audience` or `resource` are sent
+  with both the authorization request and the token request, unless their
+  `Use` chooses one (see the key table below). A refresh is a token request:
+  it carries the parameters whose `Use` is `Everywhere` or `In Token Request`.
+- **A Run never opens the browser.** A request in a Run that would need a
+  sign-in fails as a blocked send; sign in first by sending one request that
+  uses the configuration, and the Run then uses that token, refreshing it if
+  it expires and a refresh token is held.
+
+### The keys of an Auth configuration
+
+These are the keys HttpDesk acts on, spelled as JetBrains spells them. Values
+that are words (`Type`, `Grant Type`, `Client Credentials`, `Use`, the PKCE
+method) are read in any case. Every text value may use `{{variables}}` of the
+environment.
+
+| Key | Used by | Default | What it does |
+|---|---|---|---|
+| `Type` | both grants | required | `OAuth2`, the only type supported |
+| `Grant Type` | both grants | required | `Client Credentials` or `Authorization Code` |
+| `Token URL` | both grants | required | Where the token is asked for |
+| `Client ID` | both grants | required | The client's ID |
+| `Client Secret` | both grants | required for client credentials (not with `"Client Credentials": "none"`); none for authorization code, which is then a public client | The client's secret. Keep it in a variable of the private file |
+| `Client Credentials` | both grants | `basic` | Where the token request carries the client ID and secret: `basic` (an HTTP Basic `Authorization` header), `in body` (the `client_id` and `client_secret` form fields) or `none` (neither is sent, though the `Client ID` must still be written). A client with no secret is a public client whatever this says: its ID goes in the body |
+| `Scope` | both grants | none sent | The scopes to ask for, separated by spaces |
+| `Custom Request Parameters` | both grants | none | Extra parameters by name. A value is a string, an array (the parameter is sent once per element), or `{ "Value": …, "Use": … }` where `Use` is `Everywhere` (the default), `In Auth Request` or `In Token Request`. The client credentials grant has only a token request, so `In Auth Request` parameters aren't sent with it |
+| `Acquire Automatically` | both grants | `true` | With `false`, a send never acquires a token: with no valid one held it is blocked, saying so and offering to acquire one, until you acquire one yourself. A boolean: anything else is reported and blocks the send |
+| `Auth URL` | authorization code | required | The page the browser opens to sign in |
+| `Redirect URL` | authorization code | required | Where the identity provider sends the browser back: `http://localhost:port/…` or `http://127.0.0.1:port/…` |
+| `PKCE` | authorization code | on, SHA-256, generated verifier | `false` turns it off; `{ "Code Challenge Method": "SHA-256" or "plain", "Code Verifier": "…" }` chooses |
+
+For example, an identity provider that wants the credentials in the body and an
+`audience` (Auth0), with acquisition left to you:
+
+```json
+"api": {
+  "Type": "OAuth2",
+  "Grant Type": "Client Credentials",
+  "Token URL": "https://example.eu.auth0.com/oauth/token",
+  "Client ID": "{{clientId}}",
+  "Client Secret": "{{clientSecret}}",
+  "Client Credentials": "in body",
+  "Custom Request Parameters": { "audience": "https://api.example.com/" },
+  "Acquire Automatically": false
+}
+```
+
+An Acquired token belongs to the configuration as it was when the token was
+acquired: edit a key, or change a variable the configuration uses, and the next
+send acquires a new one with the new settings. HttpDesk keeps the latest token
+request of each configuration for the session so you can see why an identity
+provider refused it; in it, and in the error of a failed token request, the
+client's credentials and every value that came from a Secret (a client ID or a
+tenant in the `Token URL` as much as the client secret) are masked.
+
+### Auth configurations from an OpenAPI spec
+
+*Import OpenAPI* has a **Generate Auth configurations** switch, off by default.
+Turn it on and each `oauth2` security scheme in the spec becomes an Auth
+configuration named after the scheme, in every environment the import
+generates, and the requests that use the scheme are written with
+`Authorization: Bearer {{$auth.token("scheme")}}`. A scheme with an
+`authorizationCode` flow becomes an authorization-code configuration with PKCE
+and `"Redirect URL": "http://localhost:8765/callback"`: register that URL with
+your identity provider, or change it to the one you registered. Otherwise a
+`clientCredentials` flow becomes a client-credentials configuration. The URLs
+come from the flow and `Scope` is what the spec's operations require. You fill
+in `clientId` (a variable of the environment) and `clientSecret` (a Secret).
+
+Schemes that only have `implicit` or `password` flows, and `openIdConnect`
+schemes, keep `Bearer {{accessToken}}`, a token you supply, and the import says
+so. Leave the switch off for files you also use in VS Code REST Client, which
+doesn't read `{{$auth.token(…)}}`: every `oauth2` scheme then uses
+`Bearer {{accessToken}}`, as before.
+
 ## Dynamic variables
 
 Values HttpDesk makes up when you send, such as `{{$uuid}}` or
 `{{$timestamp -1 d}}`. Typing `{{$` in any field lists them, and hovering one
 says what it gives. Both the VS Code REST Client spellings (arguments after a
 space) and the JetBrains ones (arguments in brackets) work. Every argument is
-optional except `NAME`.
+optional except `NAME`, and the name of the Auth configuration in
+`$auth.token("name")` and `$auth.idToken("name")` (see [OAuth 2.0](#oauth-20)).
 
 <!-- dynamic-variables: generated from crates/httpdesk-core/dynamic-variables.json; src/lib/vars.test.ts checks it -->
 | Write | Gives |
@@ -122,6 +414,8 @@ optional except `NAME`.
 | `{{$processEnv NAME}}` | An environment variable of HttpDesk's process |
 | `{{$dotenv NAME}}` | A value from the .env file beside the .http file |
 | `{{$env.NAME}}` | An environment variable, as `$processEnv` |
+| `{{$auth.token("name")}}` | The OAuth token of Auth configuration name, acquired when the request is sent |
+| `{{$auth.idToken("name")}}` | The ID token of Auth configuration name |
 <!-- /dynamic-variables -->
 
 ## Development

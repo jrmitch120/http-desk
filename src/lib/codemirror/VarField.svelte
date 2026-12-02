@@ -206,7 +206,7 @@
     const render = (c: { name: string }) =>
       variables &&
       node.replaceChildren(
-        varCard(c.name, variables.info(c.name), { edit: variables.edit, findUsages: variables.findUsages, readRequestVariable: variables.readRequestVariable, close: hideNow }),
+        varCard(c.name, variables.info(c.name), { edit: variables.edit, findUsages: variables.findUsages, readRequestVariable: variables.readRequestVariable, readAuthToken: variables.readAuthToken, close: hideNow }),
       );
     render(c);
     return { update: render };

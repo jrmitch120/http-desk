@@ -1,6 +1,8 @@
 // TypeScript mirror of the Rust model (crates/httpdesk-core/src/model.rs etc.).
 // Keep in sync when changing serde structs.
 
+import type { AuthErrorDetails } from "./authErrors";
+
 export type LineEnding = "lf" | "crlf";
 
 export interface Variable {
@@ -261,6 +263,54 @@ export interface Environment {
   variables: EnvVar[];
   /** The folders whose files supply it, in the sets the core loads for requests; ignored on save. */
   source?: EnvSource;
+  /**
+   * Its Auth configurations: `Security.Auth` of the public file that supplies it, as
+   * written and in file order (core `env::Environment::auth_configurations`). Saved as
+   * that file's `Security.Auth`: a set that leaves one out deletes it, so whatever
+   * saves a set passes on the ones it loaded.
+   */
+  authConfigurations?: AuthConfigurationEntry[];
+}
+
+/** One Auth configuration as the environment file has it, every key kept (core `env::AuthConfigurationEntry`). */
+export interface AuthConfigurationEntry {
+  name: string;
+  /** Its entry, by the JetBrains key names (`"Grant Type"`, `"Token URL"`, …). */
+  value: Record<string, unknown>;
+}
+
+/** Whether the Session holds an Acquired token for an Auth configuration, and until when (core `auth::TokenStatus`). */
+export interface TokenStatus {
+  /** Whether a token is held that the next send would use. */
+  held: boolean;
+  /** When the held token expires (RFC 3339, UTC); null with none held, or one that lasts for the Session. */
+  expiresAt: string | null;
+  /** Whether the token has expired while its refresh token is still held: the next acquisition needs no sign-in. Never with `held`. */
+  refreshable: boolean;
+  /** Whether a send acquires the token when no valid one is held (the configuration's `Acquire Automatically`); when not, only the Acquire actions do. */
+  acquiredBySend: boolean;
+}
+
+/**
+ * The latest token request of an Auth configuration, kept in the Session only (core
+ * `auth::TokenRequestRecord`). It never holds a token: the identity provider's answer is
+ * kept only when the request failed.
+ */
+export interface TokenRequestRecord {
+  /** The status the identity provider answered with; null when it didn't answer. */
+  status: number | null;
+  /** The request as sent, with the client's credentials masked. */
+  request: SentRequest;
+  /** Why it failed: the identity provider's error body, or the network's error. Null when it gave a token. */
+  error: string | null;
+}
+
+/** Which Auth configuration the Auth editor's commands act on: named as the request in `filePath` names it with `environment` selected. */
+export interface AuthConfigurationRef {
+  /** The request's file, whose folder decides which environment file supplies the configuration (ADR-0004); null for an unsaved one. */
+  filePath: string | null;
+  environment: string | null;
+  name: string;
 }
 
 /**
@@ -280,6 +330,11 @@ export interface EnvironmentSet {
   privateFileIgnored: boolean | null;
   /** The folders supplying the shared variables (see `Environment.source`). */
   sharedSource?: EnvSource | null;
+  /**
+   * What the core says about each `Security.Auth` it found where Auth configurations
+   * aren't read (`$shared`, the private file): it has no effect there. Only when loaded.
+   */
+  authNotices?: string[];
 }
 
 /**
@@ -636,6 +691,8 @@ export type SendError = { message: string } & (
   | { kind: "unsentRequest"; details: { names: string[] } }
   /** Request variables whose path reads nothing from their request's latest exchange. */
   | { kind: "unmatchedPath"; details: { paths: UnmatchedPath[] } }
+  /** A `{{$auth.…}}` reference can't be satisfied, or its token couldn't be acquired: `details.reason` says which. */
+  | { kind: "auth"; details: AuthErrorDetails }
   | { kind: "other"; details: null }
 );
 
@@ -796,6 +853,8 @@ export interface GenerateOptions {
   baseUrlVariable: string;
   singleFileName: string | null;
   paramDescriptions: boolean;
+  /** Generate an Auth configuration for each `oauth2` scheme, used as `{{$auth.token("scheme")}}`. Off: output as before the choice existed. */
+  authConfigurations: boolean;
 }
 
 export interface GenerateReport {

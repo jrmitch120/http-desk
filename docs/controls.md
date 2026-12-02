@@ -376,7 +376,11 @@ paths), File variable values and environment values.
   `crates/httpdesk-core/dynamic-variables.json`, which a core test keeps equal to what
   the core generates (and its `reads` flags to `vars::READING`); `src/lib/vars.test.ts`
   fails when the README's table of them is out of date. One that needs its argument (`$processEnv`, `$dotenv`, `$env.`)
-  leaves the caret before `}}`.
+  leaves the caret before `}}`; one whose argument is a quoted name in brackets
+  (`$auth.token("name")`) is completed as `$auth.token("")` with the caret between the quotes,
+  where the list opens again with the names of the Auth configurations in scope for the
+  request (the selected environment's); picking one writes the name and leaves the caret
+  after the reference. With none to offer, the list's one row says why.
 - **Extract to variable**: with text selected, ⌘⌥V (macOS) / Ctrl+Alt+V (Windows,
   Linux, as in JetBrains), or "Extract to variable…" in the [edit menu](#the-edit-menu)
   of a right-click on the selection (or Shift+F10), opens the Extract to
@@ -823,6 +827,11 @@ buttons under the message, then its notes. The kinds (`Check` in `src/lib/checks
 a problem the core found reading its source (`problem`: the line and the parser's
 message, a missing `< file` among them), an Undefined variable ("`{{token}}` is
 undefined, used in Headers and Authorization", with its fixes; ARCHITECTURE §10), an
+Auth configuration a `{{$auth.…}}` reference names that the selected environment
+doesn't have (`authConfiguration`: "No Auth configuration `api` in environment
+**dev**, used in Authorization: the request can't be sent", with "Open Environments",
+which opens the Environments modal on that environment's Auth configurations; with no
+environment selected, "Choose environment"), an
 environment the request's folder doesn't define (`envMissing`), a `# @name` other
 requests in the file share (`duplicateName`), and the portability notes (`portability`:
 how many lines behave differently in VS Code or Rider, and a Request variable Rider
@@ -831,7 +840,8 @@ info-toned (`li.note`), or as warnings at the warning level (Settings → Portab
 
 - Props: `checks` (`Check[]` from `src/lib/checks.ts`; empty renders nothing) and
   `onfix(check, fix)`. It is a `region` named "Pre-send checks", with a list item per
-  entry. It never blocks sending.
+  entry. It never blocks sending itself: a missing Auth configuration is what the core
+  refuses to send, and the strip says so beforehand.
 - Warning-toned and boxed like an inline [Banner](#banner), but a list: a Banner is one
   message with one set of actions. More than three entries scroll inside it.
 - A new kind of check is a new `Check` variant, rendered in its own `{#if check.kind}`

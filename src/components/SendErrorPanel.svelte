@@ -28,5 +28,7 @@
     color: var(--text);
     margin: 4px 0 6px;
     word-break: break-word;
+    /* A message of several lines (an identity provider's error body) keeps them. */
+    white-space: pre-wrap;
   }
 </style>

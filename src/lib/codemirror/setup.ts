@@ -9,6 +9,7 @@ import { javascript } from "@codemirror/lang-javascript";
 import { bracketMatching, foldGutter, foldKeymap, HighlightStyle, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { EditorState, Facet, RangeSetBuilder, Transaction, type Extension } from "@codemirror/state";
+import { authReference } from "../authReference";
 import { bodySyntaxWarnings, segments } from "../http";
 import { dynamicUsage, dynamicVariable, MASK, requestVariable, varClass } from "../vars";
 import type { PathCompletion } from "../requestPaths";
@@ -193,6 +194,12 @@ export type Definition =
  * variables and references that don't resolve are left as written. `undefined` is
  * sorted; `circular` lists each chain once, in the order found.
  */
+/** What a hover card says a `{{$auth.…}}` reference reads: `bad` when it can't be satisfied. */
+export interface AuthTokenRead {
+  text: string;
+  bad: boolean;
+}
+
 export interface Resolution {
   value: string;
   undefined: string[];
@@ -230,6 +237,17 @@ export interface VarProvider {
    * isn't a path of a named request, and `completions` applies.
    */
   pathCompletions?: (typed: string) => Promise<PathCompletion | null>;
+  /**
+   * The Auth configurations a `{{$auth.…}}` reference can name: those of the selected
+   * environment `envName` (null: none is selected) for the request's folder. Without
+   * it nothing is known about them, and no reference is flagged.
+   */
+  auth?: { envName: string | null; names: readonly string[] };
+  /**
+   * What a `{{$auth.…}}` reference to configuration `name` reads now, for its hover
+   * card (`authTokenCard`): asked of the Session, never of an identity provider.
+   */
+  readAuthToken?: (name: string) => Promise<AuthTokenRead | null>;
   /** Opens a definition's row (the hover card's Edit); without it the card has no Edit. */
   edit?: (definition: Definition) => void;
   /** Lists where a variable is used (the hover card's Find usages); without it the card has none. */
@@ -287,7 +305,7 @@ function varTooltip(provider: VarProvider) {
       const [from, to, name] = [line.from + s.from, line.from + s.from + s.text.length, s.ref];
       if (pos < from || pos > to) continue;
       const close = () => view.dispatch({ effects: closeHoverTooltips });
-      const actions = { edit: provider.edit, findUsages: provider.findUsages, readRequestVariable: provider.readRequestVariable, close };
+      const actions = { edit: provider.edit, findUsages: provider.findUsages, readRequestVariable: provider.readRequestVariable, readAuthToken: provider.readAuthToken, close };
       return { pos: from, end: to, create: () => ({ dom: varCard(name, provider.info(name), actions) }) };
     }
     return null;
@@ -311,6 +329,7 @@ export function varCard(
     edit?: (d: Definition) => void;
     findUsages?: (name: string) => void;
     readRequestVariable?: VarProvider["readRequestVariable"];
+    readAuthToken?: VarProvider["readAuthToken"];
     close?: () => void;
   } = {},
 ): HTMLElement {
@@ -353,6 +372,17 @@ export function varCard(
       body.textContent = read.value;
       body.classList.toggle("var-card-bad", read.bad);
       if (source) source.textContent = read.source;
+    });
+  }
+  // A reference to an Auth configuration: what it reads now, a held token masked. Looking never acquires.
+  const configuration = dynamic ? authReference(name) : null;
+  if (configuration && actions.readAuthToken) {
+    const reads = div("var-card-source");
+    dom.append(reads);
+    void actions.readAuthToken(configuration.name).then((read) => {
+      if (!read) return reads.remove();
+      reads.textContent = read.text;
+      reads.classList.toggle("var-card-bad", read.bad);
     });
   }
   // The note on portability (ADR-0007): quiet, and on every Request variable.
@@ -425,8 +455,12 @@ async function varCompletion(ctx: CompletionContext): Promise<CompletionResult |
     options: provider.completions().map((c): VarOption => {
       // A named request goes on with its path (`{{login.|}}`), completed next.
       if (c.source === "request") return { label: c.name, detail: "request", type: "variable", apply: applyWithCaret(c.name + ".", close), entry: c, reopen: true };
-      // One that needs its argument leaves the caret where it goes: `{{$processEnv |}}`.
-      const text = c.required ? c.name + (c.name.endsWith(".") ? "" : " ") : c.name;
+      // One that needs its argument leaves the caret where it goes: `{{$processEnv |}}`,
+      // or between the quotes of a name in brackets: `{{$auth.token("|")}}`.
+      const quoted = c.required && c.args?.startsWith('("');
+      const text = quoted ? `${c.name}("` : c.required ? c.name + (c.name.endsWith(".") ? "" : " ") : c.name;
+      // The name completes next, from the Auth configurations in scope.
+      if (quoted) return { label: c.name, detail: c.source, type: "function", boost: -1, apply: applyWithCaret(text, `")${close}`), entry: c, reopen: true };
       return {
         label: c.name,
         detail: c.source,
@@ -446,7 +480,7 @@ function pathResult(start: number, path: PathCompletion, close: string): Complet
     (o): VarOption => ({
       label: o.label,
       type: "property",
-      apply: o.more ? applyWithCaret(o.insert, close) : o.insert + close,
+      apply: path.closing !== undefined ? applyThrough(o.insert, path.closing + "}}") : o.more ? applyWithCaret(o.insert, close) : o.insert + close,
       entry: { name: o.label, source: "request", ...(o.detail ? { description: o.detail } : {}) },
       reopen: o.insert.endsWith("."),
     }),
@@ -466,6 +500,24 @@ function applyWithCaret(text: string, close: string) {
       selection: { anchor: from + text.length },
       annotations: [pickedCompletion.of(completion), Transaction.userEvent.of("input.complete")],
     });
+}
+
+/**
+ * Applies an option that `tail` must follow (`")}}` after an Auth configuration's
+ * name): as much of `tail` as is already after the caret is replaced, not doubled, and
+ * the caret goes after it all.
+ */
+function applyThrough(text: string, tail: string) {
+  return (view: EditorView, completion: Completion, from: number, to: number) => {
+    const after = view.state.sliceDoc(to, to + tail.length);
+    let kept = 0;
+    while (kept < tail.length && after[kept] === tail[kept]) kept++;
+    view.dispatch({
+      changes: { from, to: to + kept, insert: text + tail },
+      selection: { anchor: from + text.length + tail.length },
+      annotations: [pickedCompletion.of(completion), Transaction.userEvent.of("input.complete")],
+    });
+  };
 }
 
 /** An autocomplete option's argument hint (after the name) and its value preview or description (after the source). */

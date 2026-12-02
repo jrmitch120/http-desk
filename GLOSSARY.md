@@ -29,7 +29,7 @@ _Avoid_: private variable, credential
 
 **Undefined variable**:
 A `{{name}}` reference with no definition in scope: not in the request, the file, the Global variables, the selected environment or the shared variables, and, for `{{name.response…}}`, no `# @name name` in the file.
-A circular reference, an unanswered Prompt variable, and a Request variable whose request hasn't been sent or whose path matches nothing in its exchange are reported separately, not as undefined.
+A circular reference, an unanswered Prompt variable, a Request variable whose request hasn't been sent or whose path matches nothing in its exchange, and a `{{$auth.…}}` reference naming no Auth configuration in the selected environment are reported separately, not as undefined.
 _Avoid_: unresolved variable, missing variable
 
 **Circular reference**:
@@ -46,6 +46,19 @@ _Avoid_: input variable, ask variable
 An environment the user has marked as production: sending anything but GET, HEAD or OPTIONS with it selected asks for confirmation first.
 The mark is an app setting, not part of the env files.
 _Avoid_: live environment, protected environment
+
+### Authentication
+
+**Auth configuration**:
+A named entry under an environment's `Security.Auth` in the environment file, describing how to obtain an OAuth 2.0 token; a request refers to it as `{{$auth.token("name")}}`.
+It is the JetBrains convention, and belongs to the environment, not to a request.
+_Avoid_: OAuth profile, auth provider, token config
+
+**Acquired token**:
+What HttpDesk obtained from an identity provider for one Auth configuration.
+It is the access token together with the ID token and the refresh token that came with it, when they did.
+It is held in the Session, never written to disk, and masked wherever a Secret is.
+_Avoid_: cached token, access token (for the concept), OAuth secret
 
 ### Bodies
 
@@ -70,7 +83,7 @@ Only sends the user makes from a tab are recorded; a Run's sends and requests ma
 _Avoid_: log, request log
 
 **Session**:
-What HttpDesk remembers about a workspace from one send to the next: the latest exchange of each named request, Global variables, cookies and prompt answers.
+What HttpDesk remembers about a workspace from one send to the next: the latest exchange of each named request, Global variables, cookies, prompt answers and Acquired tokens.
 It lives in memory until the workspace is closed or HttpDesk quits, and is never written to disk.
 _Avoid_: context, state
 

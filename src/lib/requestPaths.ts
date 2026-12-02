@@ -26,6 +26,12 @@ export interface PathCompletion {
   options: PathOption[];
   /** Why there are no paths to offer (the request hasn't been sent, its body isn't JSON). */
   hint?: string;
+  /**
+   * What goes between a picked option and the `}}`: the `")` after an Auth
+   * configuration's name (`authNameCompletion`). The part of it already after the caret
+   * is kept rather than written twice, and the caret ends up after the whole reference.
+   */
+  closing?: string;
 }
 
 /**

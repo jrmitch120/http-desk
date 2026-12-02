@@ -5,6 +5,8 @@
   import type { GlobalVariable, KeyValue, PortabilityMark } from "../lib/types";
   import { applyUrlText, basename, composeUrl, displayName, fileVariables, headerNameError, HEADER_NAMES, methodClass, customMethod, requestNames, requestPrompts, STANDARD_METHODS } from "../lib/http";
   import { envVariables, makeVarProvider } from "../lib/vars";
+  import { authConfigurationNames } from "../lib/authReference";
+  import { authTokenCard } from "../lib/authStatus";
   import { promptAnswersOf } from "../lib/promptAnswers.svelte";
   import { sessionView } from "../lib/sessionView.svelte";
   import { bodyFilePaths, portabilityLineMarks, requestChecks, type Check, type QuickFix, type Section } from "../lib/checks";
@@ -71,6 +73,7 @@
       answers: answers.current,
       requestNames: requestNames(doc.file),
       exchange: (name: string) => app.exchangeShape(tab.path, name),
+      authConfigurations: authConfigurationNames(envSet, app.envName),
     };
     return {
       ...makeVarProvider(scope),
@@ -78,6 +81,13 @@
       findUsages: (name: string) => app.findUsages(name),
       // Extract puts `{{name}}` in the text, so a read-only tab doesn't offer it.
       extract: lock ? undefined : (value: string) => app.extractVariable(tab.id, value),
+      // Read from the Session alone: looking at a reference never acquires.
+      readAuthToken: async (name: string) => {
+        const names = scope.authConfigurations;
+        const known = scope.envName !== null && names.includes(name);
+        const status = known ? await api.authTokenStatus({ filePath: tab.path, environment: scope.envName, name }).catch(() => null) : null;
+        return authTokenCard(name, scope.envName, names, status);
+      },
       readRequestVariable: async (reference: string) => {
         const reading = await api.requestVariable(tab.path, reference).catch(() => null);
         return reading && readingCard(reading, workspaceFile(app.root, tab.path));
@@ -152,6 +162,7 @@
   function fix(check: Check, fix: QuickFix) {
     if (fix.kind === "selectEnvironment") app.selectEnvironment(fix.env);
     else if (fix.kind === "chooseEnvironment") app.chooseEnvironment();
+    else if (fix.kind === "openAuthConfigurations") app.openAuthConfigurations(fix.env, fix.dir);
     else if (check.kind !== "undefined") return;
     else if (fix.kind === "addToEnvironment") app.editDefinition(tab.id, { kind: "env", env: fix.env, name: check.name, dir: fix.dir, add: true });
     else app.editDefinition(tab.id, { kind: "file", name: check.name, add: true });
@@ -449,7 +460,7 @@
               <p class="hint muted">An authorization {req.auth.kind === "apiKey" && req.auth.keyLocation === "query" ? "query parameter" : "header"} is added from the Authorization tab.</p>
             {/if}
           {:else if section === "auth"}
-            <AuthEditor bind:auth={req.auth} {variables} />
+            <AuthEditor bind:auth={req.auth} {variables} filePath={tab.path} envName={app.envName} configurations={authConfigurationNames(envSet, app.envName)} />
           {:else if section === "body"}
             <BodyEditor {req} filePath={tab.path} {variables} onsend={() => app.send(tab.id)} />
           {:else}

@@ -3,6 +3,8 @@
 //! covering the vertical slice open → edit → toggle → send → save → reopen.
 
 mod app_info;
+mod auth;
+mod auth_sign_in;
 mod bodies;
 mod confinement;
 mod copying;

@@ -23,6 +23,7 @@ fn context(session: &Arc<Session>) -> SendContext {
         scripts: Scripts::Run,
         session: session.clone(),
         clients: ClientPool::default(),
+        auth: Default::default(),
     }
 }
 

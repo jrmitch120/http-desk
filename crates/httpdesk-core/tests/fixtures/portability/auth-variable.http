@@ -1,0 +1,3 @@
+### Protected
+GET https://example.com/me
+Authorization: Bearer {{$auth.token("api")}}

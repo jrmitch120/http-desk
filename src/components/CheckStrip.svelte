@@ -2,12 +2,13 @@
   // The strip above a request's sections listing what the request would be sent
   // with (src/lib/checks.ts): what the core couldn't read cleanly in its source, by
   // line (also underlined in the source), each Undefined variable once, where it is used, and its
-  // quick fixes, a selected environment the request's folder doesn't define, and a
+  // quick fixes, each Auth configuration a `{{$auth.…}}` reference names that the selected
+  // environment doesn't have (which blocks the send), a selected environment the request's folder doesn't define, and a
   // `# @name` another request in the file also has. Portability notes (`isNote`) come
   // last, in the info tone rather than the warning one: a Request variable, which Rider
   // refuses to send (ADR-0007), is noted for as long as the request has one, and so are
   // the lines of its source only one of VS Code and Rider reads (the core's portability
-  // table; the source marks each). It never blocks sending, and it isn't there when
+  // table; the source marks each). It never blocks sending itself, and it isn't there when
   // there's nothing to list. Each kind of check renders in its own branch below.
   import { differsText, isNote, SECTION_LABELS, type Check, type QuickFix } from "../lib/checks";
   import { folderLabel } from "../lib/envFolders";
@@ -19,6 +20,7 @@
   /** Each entry's identity: one per kind, but one per Undefined variable, per problem and per portability note. */
   function key(check: Check): string {
     if (check.kind === "undefined") return `undefined:${check.name}`;
+    if (check.kind === "authConfiguration") return `authConfiguration:${check.name}`;
     if (check.kind === "problem") return `problem:${check.problem.line}:${check.problem.column}:${check.problem.code}`;
     if (check.kind === "portability") return `portability:${check.note.kind}:${check.note.kind === "differs" ? check.note.editor : ""}`;
     return check.kind;
@@ -58,6 +60,21 @@
             <span class="message">
               <code class="name"># @name {check.name}</code> is also the name of {check.others === 1 ? "another request" : `${check.others} other requests`} in this file, so
               <code class="name">{`{{${check.name}.response…}}`}</code> reads whichever was sent last
+            </span>
+          {:else if check.kind === "authConfiguration"}
+            <span class="message">
+              {#if check.env === null}
+                Auth configuration <code class="name">{check.name}</code> needs an environment, and none is selected
+              {:else}
+                No Auth configuration <code class="name">{check.name}</code> in environment <strong>{check.env}</strong>
+              {/if}, used in {joinAnd(check.sections.map((s) => SECTION_LABELS[s]))}: the request can't be sent
+            </span>
+            <span class="fixes">
+              {#each check.fixes as fix (fix.kind)}
+                <button class="btn small ghost" onclick={() => onfix(check, fix)}>
+                  {fix.kind === "chooseEnvironment" ? "Choose environment" : "Open Environments"}
+                </button>
+              {/each}
             </span>
           {:else if check.kind === "undefined"}
             <span class="message">

@@ -5,7 +5,8 @@
 // they then follow its edits until it's given others.
 import { EditorSelection, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, hoverTooltip, keymap, showTooltip, type DecorationSet, type Tooltip } from "@codemirror/view";
-import type { Check } from "../checks";
+import { authReference } from "../authReference";
+import { authConfigurationMessage, type Check } from "../checks";
 import { segments } from "../http";
 import type { HttpFile } from "../types";
 
@@ -31,7 +32,9 @@ const isComment = (line: string) => /^\s*(#|\/\/)/.test(line);
  * Where `checks` show in `text`, the request's source they were found in, in the
  * order of the text. A problem runs from its column to its line's end (less trailing
  * blanks); one on a line the text doesn't have is left out. Undefined variables are
- * underlined where a sent line references them (not in comments or `#~` lines).
+ * underlined where a sent line references them (not in comments or `#~` lines), and so
+ * is a `{{$auth.…}}` reference to an Auth configuration there isn't, where a sent line
+ * writes it or uses a variable whose value holds it (`Check.through`).
  */
 export function checkUnderlines(text: string, checks: Check[]): Underline[] {
   // Nothing to place: the text (a whole file's, in the file view) isn't split for nothing.
@@ -42,6 +45,14 @@ export function checkUnderlines(text: string, checks: Check[]): Underline[] {
   const out: Underline[] = [];
   const lineEnd = (i: number) => starts[i] + lines[i].trimEnd().length;
   const undefinedNames = new Set(checks.flatMap((c) => (c.kind === "undefined" ? [c.name] : [])));
+  /** By configuration name, the message of each Auth configuration a reference names in vain. */
+  const noConfiguration = new Map(checks.flatMap((c) => (c.kind === "authConfiguration" ? [[c.name, authConfigurationMessage(c.name, c.env)] as const] : [])));
+  /** By variable name, the messages of the missing configurations the request reaches by using it. */
+  const heldBy = new Map<string, string[]>();
+  for (const c of checks) {
+    if (c.kind !== "authConfiguration") continue;
+    for (const variable of c.through ?? []) heldBy.set(variable, [...(heldBy.get(variable) ?? []), authConfigurationMessage(c.name, c.env, variable)]);
+  }
   for (const check of checks) {
     if (check.kind === "problem") {
       const { line, column, severity, message } = check.problem;
@@ -56,13 +67,18 @@ export function checkUnderlines(text: string, checks: Check[]): Underline[] {
       });
     }
   }
-  if (undefinedNames.size) {
+  if (undefinedNames.size || noConfiguration.size) {
     lines.forEach((l, i) => {
       if (isComment(l)) return;
       for (const s of segments(l)) {
-        if (s.ref !== undefined && undefinedNames.has(s.ref)) {
-          out.push({ from: starts[i] + s.from, to: starts[i] + s.from + s.text.length, severity: "warning", message: `{{${s.ref}}} is undefined`, onCard: true });
-        }
+        if (s.ref === undefined) continue;
+        const [from, to] = [starts[i] + s.from, starts[i] + s.from + s.text.length];
+        if (undefinedNames.has(s.ref)) out.push({ from, to, severity: "warning", message: `{{${s.ref}}} is undefined`, onCard: true });
+        // It blocks the send, so it is an error; where the request writes the reference itself.
+        const message = noConfiguration.size ? noConfiguration.get(authReference(s.ref)?.name ?? "") : undefined;
+        if (message) out.push({ from, to, severity: "error", message });
+        // And where it uses a variable whose value is (or leads to) that reference.
+        for (const message of heldBy.get(s.ref) ?? []) out.push({ from, to, severity: "error", message });
       }
     });
   }

@@ -1,0 +1,131 @@
+{
+  "about": "Auth configurations as the Environments modal's form writes them, and the token request the core makes from each. src/lib/authConfiguration.test.ts applies `edits` to a new configuration with the form's own writers and expects `entry` (and `secrets` in the environment); crates/httpdesk-core/tests/oauth_client_credentials.rs sends with `entry` (its Token URL pointed at a mock identity provider) and expects `sent`. An edit is [field kind, key, what is entered]; a parameters edit enters the grid's rows.",
+  "cases": [
+    {
+      "case": "the fields filled in, everything else at its default",
+      "edits": [
+        ["text", "Token URL", "https://id.example.com/oauth/token"],
+        ["text", "Client ID", "my-client"],
+        ["secret", "Client Secret", "s3cr3t/+="],
+        ["text", "Scope", "read write"]
+      ],
+      "entry": {
+        "Type": "OAuth2",
+        "Grant Type": "Client Credentials",
+        "Token URL": "https://id.example.com/oauth/token",
+        "Client ID": "my-client",
+        "Client Secret": "{{clientSecret}}",
+        "Scope": "read write"
+      },
+      "secrets": { "clientSecret": "s3cr3t/+=" },
+      "sent": {
+        "basic": ["my-client", "s3cr3t/+="],
+        "form": [["grant_type", "client_credentials"], ["scope", "read write"]]
+      }
+    },
+    {
+      "case": "credentials in the body, and custom request parameters in each form the grid writes",
+      "edits": [
+        ["text", "Token URL", "https://id.example.com/oauth/token"],
+        ["text", "Client ID", "my-client"],
+        ["secret", "Client Secret", "s3cr3t"],
+        ["choice", "Client Credentials", "in body"],
+        ["parameters", "Custom Request Parameters", [
+          { "name": "audience", "value": "https://api.example.com/" },
+          { "name": "resource", "value": "https://a.example.com" },
+          { "name": "resource", "value": "https://b.example.com" },
+          { "name": "tenant", "value": "acme", "use": "In Token Request" },
+          { "name": "everywhere", "value": "e", "use": "Everywhere" },
+          { "name": "bare", "value": "b1", "use": "" },
+          { "name": "bare", "value": "b2", "use": "" },
+          { "name": "prompt", "value": "consent", "use": "In Auth Request" }
+        ]]
+      ],
+      "entry": {
+        "Type": "OAuth2",
+        "Grant Type": "Client Credentials",
+        "Token URL": "https://id.example.com/oauth/token",
+        "Client ID": "my-client",
+        "Client Secret": "{{clientSecret}}",
+        "Client Credentials": "in body",
+        "Custom Request Parameters": {
+          "audience": "https://api.example.com/",
+          "resource": ["https://a.example.com", "https://b.example.com"],
+          "tenant": { "Value": "acme", "Use": "In Token Request" },
+          "everywhere": { "Value": "e", "Use": "Everywhere" },
+          "bare": { "Value": ["b1", "b2"] },
+          "prompt": { "Value": "consent", "Use": "In Auth Request" }
+        }
+      },
+      "secrets": { "clientSecret": "s3cr3t" },
+      "sent": {
+        "basic": null,
+        "form": [
+          ["grant_type", "client_credentials"],
+          ["client_id", "my-client"],
+          ["client_secret", "s3cr3t"],
+          ["audience", "https://api.example.com/"],
+          ["resource", "https://a.example.com"],
+          ["resource", "https://b.example.com"],
+          ["tenant", "acme"],
+          ["everywhere", "e"],
+          ["bare", "b1"],
+          ["bare", "b2"]
+        ]
+      }
+    },
+    {
+      "case": "client credentials not sent (so no secret), and Acquire automatically switched off",
+      "edits": [
+        ["text", "Token URL", "https://id.example.com/oauth/token"],
+        ["text", "Client ID", "my-client"],
+        ["choice", "Client Credentials", "none"],
+        ["toggle", "Acquire Automatically", false],
+        ["parameters", "Custom Request Parameters", [{ "name": "audience", "value": "pets" }]]
+      ],
+      "entry": {
+        "Type": "OAuth2",
+        "Grant Type": "Client Credentials",
+        "Token URL": "https://id.example.com/oauth/token",
+        "Client ID": "my-client",
+        "Client Credentials": "none",
+        "Acquire Automatically": false,
+        "Custom Request Parameters": { "audience": "pets" }
+      },
+      "secrets": {},
+      "sent": {
+        "blocked": "automaticAcquisitionOff",
+        "basic": null,
+        "form": [["grant_type", "client_credentials"], ["audience", "pets"]]
+      }
+    },
+    {
+      "case": "both options changed and set back, which writes the defaults out",
+      "edits": [
+        ["text", "Token URL", "https://id.example.com/oauth/token"],
+        ["text", "Client ID", "my-client"],
+        ["secret", "Client Secret", "s3cr3t"],
+        ["choice", "Client Credentials", "in body"],
+        ["choice", "Client Credentials", "basic"],
+        ["toggle", "Acquire Automatically", false],
+        ["toggle", "Acquire Automatically", true],
+        ["parameters", "Custom Request Parameters", [{ "name": "audience", "value": "pets" }]],
+        ["parameters", "Custom Request Parameters", []]
+      ],
+      "entry": {
+        "Type": "OAuth2",
+        "Grant Type": "Client Credentials",
+        "Token URL": "https://id.example.com/oauth/token",
+        "Client ID": "my-client",
+        "Client Secret": "{{clientSecret}}",
+        "Client Credentials": "basic",
+        "Acquire Automatically": true
+      },
+      "secrets": { "clientSecret": "s3cr3t" },
+      "sent": {
+        "basic": ["my-client", "s3cr3t"],
+        "form": [["grant_type", "client_credentials"]]
+      }
+    }
+  ]
+}

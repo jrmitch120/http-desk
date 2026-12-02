@@ -2,7 +2,7 @@
 // field becomes `{{name}}`, and `name` is defined as a File variable, in the
 // selected environment or in every environment.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { activeTab, dialog, mockState, openApp, openRequest, urlBar } from "./helpers";
+import { activeTab, dialog, LOCAL_SECURITY, mockState, openApp, openRequest, urlBar } from "./helpers";
 
 const HOST = "https://example.com";
 
@@ -65,6 +65,8 @@ test("⌘⌥V / Ctrl+Alt+V extracts into every environment, written to the env f
   const shared = (await mockState(page, "envFiles")).shared;
   expect(shared.local.exampleHost).toBe(HOST);
   expect(shared.staging.exampleHost).toBe(HOST);
+  // The save carries local's Auth configurations: the set a save sends is all the file keeps of them (#272).
+  expect(shared.local.Security).toEqual(LOCAL_SECURITY.Security);
   await expect(page.getByText("Added exampleHost to every environment")).toBeVisible();
   // The selected environment (local) now defines it.
   await expect(urlBar(page).locator(".cm-var-ok")).toHaveText("{{exampleHost}}");
@@ -138,6 +140,7 @@ test("works in a header value with the shortcut, into the selected environment",
   const files = await mockState(page, "envFiles");
   expect(files.shared.local.accept).toBe("application/json");
   expect(files.shared.staging.accept).toBeUndefined();
+  expect(files.shared.local.Security).toEqual(LOCAL_SECURITY.Security);
   await expect(activeTab(page).locator(".dot")).toBeVisible();
 });
 

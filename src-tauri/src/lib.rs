@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use httpdesk_core::auth::AuthHost;
 use httpdesk_core::body_format::{self, BodyKind, FormatMode};
 use httpdesk_core::cookies::StoredCookie;
 use httpdesk_core::env::{self, EnvironmentSet, SaveReport};
@@ -21,6 +22,7 @@ use httpdesk_core::{HttpFile, Request, Variable};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+mod auth;
 mod bodies;
 mod confine;
 mod copying;
@@ -732,10 +734,36 @@ struct SendProgress {
     received: usize,
 }
 
+/// Payload of the `sign-in-waiting` event: the send `run_id` is waiting for the user to
+/// sign in at identity provider `host` in their browser (ADR-0013), or with no `host`
+/// has stopped waiting. A send that never needs a sign-in emits none.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInWaiting {
+    run_id: String,
+    host: Option<String>,
+}
+
+/// What a tab's send `run_id` may do to get an Auth configuration's token: open the
+/// identity provider's page in the user's browser, and tell the page it is waiting on
+/// the sign-in. A Run gets [`AuthHost::default`] instead, which opens nothing.
+fn signing_in<R: tauri::Runtime>(app: &AppHandle<R>, run_id: &str) -> AuthHost {
+    let (opener, emitter, run_id) = (app.clone(), app.clone(), run_id.to_string());
+    AuthHost {
+        open_url: Some(Arc::new(move |url: &str| opener.state::<AppState>().browser.open(&opener, url))),
+        on_sign_in: Some(Arc::new(move |host: Option<&str>| {
+            let waiting = SignInWaiting { run_id: run_id.clone(), host: host.map(str::to_string) };
+            let _ = emitter.emit("sign-in-waiting", waiting);
+        })),
+        ..AuthHost::default()
+    }
+}
+
 /// What sends and runs share: the open workspace and its settings, whether its scripts
 /// run (trusted, or skipped by the user's choice), the selected environment, and the
 /// Session they start in, which they keep even if another workspace opens meanwhile.
-fn send_context(state: &AppState, environment: Option<String>, skip_scripts: bool) -> SendContext {
+/// `auth` is what acquiring a token may do: sign the user in, for a tab's send only.
+fn send_context(state: &AppState, environment: Option<String>, skip_scripts: bool, auth: AuthHost) -> SendContext {
     let root = state.root.lock().unwrap().clone();
     let (settings, trusted) = {
         let s = state.settings.lock().unwrap();
@@ -747,7 +775,7 @@ fn send_context(state: &AppState, environment: Option<String>, skip_scripts: boo
         (false, true) => Scripts::Run,
         (false, false) => Scripts::Untrusted,
     };
-    SendContext { root, environment, settings, scripts, session: state.session(), clients: state.clients.clone() }
+    SendContext { root, environment, settings, scripts, session: state.session(), clients: state.clients.clone(), auth }
 }
 
 /// Keeps a send's body for the viewer, by response id, until it's released (ADR-0006).
@@ -808,7 +836,7 @@ async fn send_request<R: tauri::Runtime>(
     request_names: Option<Vec<String>>,
     skip_scripts: Option<bool>,
 ) -> Result<HttpResponse, ExecError> {
-    let ctx = send_context(&state, environment, skip_scripts.unwrap_or(false));
+    let ctx = send_context(&state, environment, skip_scripts.unwrap_or(false), signing_in(&app, &run_id));
     let out =
         Outgoing { request, file_path, file_variables, request_names: request_names.unwrap_or_default(), request_key };
     let (progress_id, emitter) = (run_id.clone(), app.clone());
@@ -923,7 +951,8 @@ async fn run_requests<R: tauri::Runtime>(
     options: Option<RunOptions>,
 ) -> CmdResult<RunSummary> {
     let options = options.unwrap_or_default();
-    let ctx = send_context(&state, selection.environment, options.skip_scripts);
+    // A Run never waits for the user: a request that would need a sign-in is a blocked send.
+    let ctx = send_context(&state, selection.environment, options.skip_scripts, AuthHost::default());
     let cancel = run::Cancel::default();
     state.runs.lock().unwrap().insert(run_id.clone(), cancel.clone());
     let run_options = run::RunOptions {
@@ -1578,8 +1607,7 @@ fn openapi_generate_blocking(state: &AppState, request: &GenerateRequest) -> Cmd
         // Merged first and saved once, so each env file is written (and recorded) once.
         let mut set = env::load(&env_dir).map_err(err)?;
         for e in &output.environments {
-            env::merge_variables(&mut set, &e.name, &e.variables, false);
-            env::merge_variables(&mut set, &e.name, &e.secrets, true);
+            e.merge_into(&mut set);
         }
         let saved = env::save_folder(&env_dir, &env_dir, &set, state.recording_env_writes()).map_err(err)?;
         report.gitignore_updated = saved.gitignore_updated;
@@ -1709,6 +1737,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             menu::set_menu_state,
             layout::load_layout,
             layout::save_layout,
+            auth::acquire_auth_token,
+            auth::auth_token_status,
+            auth::last_token_request,
             terminals::terminal_start,
             terminals::terminal_write,
             terminals::terminal_ack,

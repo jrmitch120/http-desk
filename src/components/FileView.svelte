@@ -10,6 +10,7 @@
   import type { GlobalVariable, HttpFile, PortabilityMark, Problem, Variable } from "../lib/types";
   import { basename, fileVariables, requestNames } from "../lib/http";
   import { envVariables, makeVarProvider } from "../lib/vars";
+  import { authConfigurationNames } from "../lib/authReference";
   import { sessionView } from "../lib/sessionView.svelte";
   import { portabilityLineMarks, ReferenceChecks, type OutsideScope } from "../lib/checks";
   import { checkUnderlines, fileUnderlines } from "../lib/codemirror/underlines";
@@ -50,6 +51,7 @@
     env: envVariables(envSet, app.envName),
     envName: app.envName,
     globals: Object.fromEntries((globals.current ?? []).map((g) => [g.name, g.value])),
+    authConfigurations: authConfigurationNames(envSet, app.envName),
   });
   /**
    * The file's variables and request names, as JSON: what `variables` follows, so an
@@ -57,6 +59,8 @@
    * which would have it colour every reference again (#168).
    */
   const declared = $derived(doc ? JSON.stringify([fileVariables(doc.file), doc.file.header.variables, requestNames(doc.file)]) : null);
+  /** The Auth configurations a request of the file can name (its folder's, for the selected environment), as JSON: the same while they are. */
+  const authConfigurations = $derived(JSON.stringify(authConfigurationNames(envSet, app.envName)));
   // Every `@name` line is a File variable here; no request's Prompt variables or answers apply.
   const variables = $derived.by(() => {
     if (!declared) return null;
@@ -69,6 +73,7 @@
         requestVars: [],
         requestNames: names,
         exchange: (name: string) => app.exchangeShape(tab.path, name),
+        authConfigurations: JSON.parse(authConfigurations) as string[],
       }),
       findUsages: (name: string) => app.findUsages(name),
     };

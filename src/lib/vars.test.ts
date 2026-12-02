@@ -417,6 +417,18 @@ describe("what autocomplete offers in a Request variable's path", () => {
     expect((await p.pathCompletions!("login."))!.options[0]).toMatchObject({ insert: "response.", more: true });
   });
 
+  it("completes an Auth configuration's name after `$auth.token(` from the configurations in scope", async () => {
+    const p = makeVarProvider({ env: {}, fileVars: [], requestVars: [], envName: "dev", requestNames: ["login"], authConfigurations: ["api", "admin"] });
+    expect(await offered(p, `$auth.token("`)).toEqual({ from: 12, labels: ["api", "admin"] });
+    expect(await offered(p, `$auth.token("ad`)).toEqual({ from: 12, labels: ["admin"] });
+    expect((await p.pathCompletions!(`$auth.token("`))!.closing).toBe(`")`);
+    // Before the bracket it is still a dynamic variable's name, completed like the others.
+    expect(await p.pathCompletions!("$auth.tok")).toBeNull();
+    expect(await offered(p, "login.")).toMatchObject({ labels: ["response", "request"] });
+    // A scope that doesn't say which configurations there are (the Environments modal) offers no names.
+    expect(await provider(null).pathCompletions!(`$auth.token("`)).toBeNull();
+  });
+
   it("without an exchange offers the structure but no paths, with a hint that it hasn't been sent", async () => {
     const p = provider(null);
     const hint = "login hasn't been sent in this Session";

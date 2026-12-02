@@ -1,4 +1,11 @@
 //! OpenAPI loading, validation and `.http` generation tests.
+//!
+//! The opt-in "Generate Auth configurations" choice (#276) is covered at the end:
+//! observed as the files and environments generated, and, with those written to a
+//! workspace as the app writes them, as what the core's reader makes of them and what
+//! a send's identity provider and API receive.
+
+mod oauth;
 
 use httpdesk_core::openapi::*;
 use httpdesk_core::*;
@@ -552,4 +559,322 @@ fn parameter_descriptions_can_be_turned_off() {
     }
     // Request descriptions (operation summaries/descriptions) are unaffected.
     assert!(out.files.iter().any(|f| f.file.requests.iter().any(|r| !r.comments.is_empty())));
+}
+
+// ---------------------------------------------------------------- Auth configurations (#276)
+
+const OAUTH: &str = include_str!("fixtures/openapi/oauth-3.0.yaml");
+
+fn oauth_spec() -> OpenApiDoc {
+    OpenApiDoc::parse(OAUTH, None).expect("the OAuth fixture parses")
+}
+
+/// The fixture generated with "Generate Auth configurations" on.
+fn with_auth_configurations(doc: &OpenApiDoc) -> GenerationOutput {
+    doc.generate(&GenerateOptions { auth_configurations: true, ..Default::default() })
+}
+
+/// The Bearer token of each generated request, by `# @name`.
+fn bearer_tokens(out: &GenerationOutput) -> Vec<(String, String)> {
+    let requests = out.files.iter().flat_map(|f| &f.file.requests);
+    requests
+        .filter(|r| r.auth.kind == AuthKind::Bearer)
+        .map(|r| (r.directives[0].value.clone(), r.auth.token.clone()))
+        .collect()
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+}
+
+/// The Auth configurations the fixture is to generate, by name: `generated-auth-configurations.json`,
+/// which `src/lib/authConfiguration.test.ts` checks the Environments modal's form edits.
+fn expected_configurations() -> Vec<env::AuthConfigurationEntry> {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/openapi/generated-auth-configurations.json")).unwrap();
+    let configurations = fixture["configurations"].as_object().unwrap();
+    configurations
+        .iter()
+        .map(|(name, value)| env::AuthConfigurationEntry {
+            name: name.clone(),
+            value: value.as_object().unwrap().clone(),
+        })
+        .collect()
+}
+
+/// Writes what was generated to the workspace root's environment files, as the app does.
+fn write_environments(root: &std::path::Path, out: &GenerationOutput) {
+    let mut set = env::load(root).unwrap();
+    for environment in &out.environments {
+        environment.merge_into(&mut set);
+    }
+    env::save_folder(root, root, &set, |_, _| {}).unwrap();
+}
+
+#[test]
+fn without_the_choice_oauth2_schemes_stay_bearer_access_token_and_no_auth_configuration_is_generated() {
+    let out = oauth_spec().generate(&GenerateOptions::default());
+    assert_eq!(
+        bearer_tokens(&out),
+        pairs(&[
+            ("listReports", "{{accessToken}}"),
+            ("createReport", "{{accessToken}}"),
+            ("whoAmI", "{{accessToken}}"),
+            ("listOrders", "{{accessToken}}"),
+            ("readArchive", "{{accessToken}}"),
+            ("listSessions", "{{accessToken}}"),
+        ])
+    );
+    for environment in &out.environments {
+        assert!(environment.auth_configurations.is_empty());
+        assert_eq!(environment.variables.len(), 1, "the base URL alone: {:?}", environment.variables);
+        assert_eq!(environment.secrets, pairs(&[("accessToken", "")]));
+    }
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let written = serde_json::to_value(&out.environments[0]).unwrap();
+    assert_eq!(
+        written.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["name", "variables", "secrets"],
+        "what the app receives is what it received before the choice existed"
+    );
+    let options = serde_json::from_str::<GenerateOptions>("{}").unwrap();
+    assert!(!options.auth_configurations, "off unless asked for");
+}
+
+#[test]
+fn with_the_choice_each_oauth2_scheme_becomes_an_auth_configuration_in_every_environment_and_its_requests_use_it() {
+    let out = with_auth_configurations(&oauth_spec());
+
+    assert_eq!(
+        bearer_tokens(&out),
+        pairs(&[
+            ("listReports", "{{$auth.token(\"machine\")}}"),
+            ("createReport", "{{$auth.token(\"machine\")}}"),
+            ("whoAmI", "{{$auth.token(\"user_login\")}}"),
+            ("listOrders", "{{$auth.token(\"user_login\")}}"),
+            ("readArchive", "{{accessToken}}"),
+            ("listSessions", "{{accessToken}}"),
+        ])
+    );
+    let names: Vec<_> = out.environments.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["production", "staging"]);
+    for environment in &out.environments {
+        // Authorization code where the scheme has that flow, else client credentials;
+        // the flow's URLs; the scopes its operations require, not all it declares.
+        assert_eq!(environment.auth_configurations, expected_configurations(), "{}", environment.name);
+        assert_eq!(environment.variables[1..], pairs(&[("clientId", "")]), "after the base URL");
+        assert_eq!(environment.secrets, pairs(&[("clientSecret", ""), ("accessToken", "")]));
+    }
+    assert_eq!(
+        out.warnings,
+        [
+            "Auth configuration \"user_login\" signs in through the redirect URL http://localhost:8765/callback: \
+             register it with the identity provider, or change it in the Environments modal",
+            "Security scheme `old_app` has only implicit and password flows, which HttpDesk cannot acquire a token \
+             with: its requests keep `Bearer {{accessToken}}`",
+            "Security scheme `sso` uses OpenID Connect discovery, which HttpDesk does not read: its requests keep \
+             `Bearer {{accessToken}}`",
+        ]
+    );
+}
+
+#[test]
+fn only_the_fallbacks_a_generated_request_uses_are_warned_about_and_given_a_secret() {
+    let reports =
+        GenerateOptions { operation_ids: vec!["listReports".into()], auth_configurations: true, ..Default::default() };
+    let out = oauth_spec().generate(&reports);
+    assert_eq!(out.environments[0].secrets, pairs(&[("clientSecret", "")]));
+    assert_eq!(out.warnings.len(), 1, "the redirect URL to register: {:?}", out.warnings);
+    assert_eq!(out.environments[0].auth_configurations, expected_configurations(), "every scheme of the spec");
+}
+
+#[test]
+fn a_generated_reference_is_written_as_a_bearer_authorization_header_and_read_back_as_one() {
+    let out = with_auth_configurations(&oauth_spec());
+    let text = serialize(file(&out, "reports.http"));
+    assert!(text.contains("Authorization: Bearer {{$auth.token(\"machine\")}}\n"), "{text}");
+    let back = parse(&text);
+    assert_eq!(
+        (back.requests[0].auth.kind, back.requests[0].auth.token.as_str()),
+        (AuthKind::Bearer, "{{$auth.token(\"machine\")}}")
+    );
+}
+
+#[test]
+fn a_scheme_with_no_usable_flow_or_a_name_a_reference_cannot_hold_keeps_bearer_access_token_with_a_warning() {
+    let spec = r#"
+openapi: 3.0.3
+info: { title: t, version: '1' }
+paths:
+  /a:
+    get: { operationId: a, security: [{ 'my "api"': [] }], responses: { '200': { description: ok } } }
+  /b:
+    get: { operationId: b, security: [{ no_url: [] }], responses: { '200': { description: ok } } }
+  /c:
+    get: { operationId: c, security: [{ relative: [] }], responses: { '200': { description: ok } } }
+components:
+  securitySchemes:
+    'my "api"':
+      type: oauth2
+      flows: { clientCredentials: { tokenUrl: https://id.example.com/token, scopes: {} } }
+    no_url:
+      type: oauth2
+      flows: { authorizationCode: { authorizationUrl: https://id.example.com/authorize, scopes: {} } }
+    relative:
+      type: oauth2
+      flows: { clientCredentials: { tokenUrl: /oauth/token, scopes: {} } }
+"#;
+    let out = with_auth_configurations(&OpenApiDoc::parse(spec, None).unwrap());
+    assert_eq!(
+        bearer_tokens(&out),
+        pairs(&[("a", "{{accessToken}}"), ("b", "{{accessToken}}"), ("c", "{{$auth.token(\"relative\")}}")])
+    );
+    let generated = &out.environments[0].auth_configurations;
+    assert_eq!(generated.len(), 1);
+    // A relative URL is resolved as a relative server URL is; no required scope, no `Scope`.
+    assert_eq!(
+        serde_json::Value::Object(generated[0].value.clone()),
+        serde_json::json!({
+            "Type": "OAuth2",
+            "Grant Type": "Client Credentials",
+            "Token URL": "http://localhost/oauth/token",
+            "Client ID": "{{clientId}}",
+            "Client Secret": "{{clientSecret}}"
+        })
+    );
+    assert_eq!(
+        out.warnings,
+        [
+            "Security scheme `my \"api\"` has a name an Auth configuration reference cannot hold (quotes, commas, \
+             brackets or braces): its requests keep `Bearer {{accessToken}}`",
+            "Security scheme `no_url` has no authorizationCode flow with both its URLs and no clientCredentials \
+             flow with a token URL: its requests keep `Bearer {{accessToken}}`",
+        ]
+    );
+}
+
+#[test]
+fn importing_again_keeps_an_auth_configuration_the_environment_already_has() {
+    let ws = oauth::Workspace::new();
+    let edited =
+        serde_json::json!({ "Type": "OAuth2", "Grant Type": "Client Credentials", "Token URL": "https://mine" });
+    ws.public_env("", serde_json::json!({ "production": oauth::with_auth("machine", edited.clone()) }));
+
+    write_environments(ws.root(), &with_auth_configurations(&oauth_spec()));
+
+    let set = env::load(ws.root()).unwrap();
+    let production = set.environments.iter().find(|e| e.name == "production").unwrap();
+    let names: Vec<_> = production.auth_configurations.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["machine", "user_login"]);
+    assert_eq!(serde_json::Value::Object(production.auth_configurations[0].value.clone()), edited);
+}
+
+#[test]
+fn the_cores_reader_accepts_each_generated_auth_configuration_once_the_client_is_filled_in() {
+    use httpdesk_core::auth::config::{ChallengeMethod, Placement};
+    use httpdesk_core::auth::{self, Grant};
+
+    let ws = oauth::Workspace::new();
+    write_environments(ws.root(), &with_auth_configurations(&oauth_spec()));
+    // The client secret is a Secret: it went to the private file, the configuration to the shared one.
+    let private = std::fs::read_to_string(ws.root().join(env::PRIVATE_ENV_FILE)).unwrap();
+    assert!(private.contains("clientSecret") && !private.contains("Security"), "{private}");
+    let shared = std::fs::read_to_string(ws.root().join(env::ENV_FILE)).unwrap();
+    assert!(shared.contains("\"Security\"") && !shared.contains("\"clientSecret\""), "{shared}");
+
+    for environment in ["production", "staging"] {
+        let configurations = auth::configurations(ws.root(), ws.root(), environment);
+        assert_eq!(configurations.names(), ["machine", "user_login"]);
+        let mut variables = env::variables(&env::load(ws.root()).unwrap(), Some(environment));
+        // As generated, the client is still to fill in: that is what the reader reports.
+        let unfilled = configurations.resolve("machine", &variables).unwrap_err();
+        assert!(matches!(unfilled.problem, auth::AuthProblem::MissingKey { .. }), "{unfilled}");
+        variables.insert("clientId".into(), "my-client".into());
+
+        // Without a client secret, the authorization-code client is a public one.
+        let Grant::AuthorizationCode(code) = configurations.resolve("user_login", &variables).unwrap().grant else {
+            panic!("user_login is an authorization-code configuration")
+        };
+        assert_eq!(code.token.client_secret, None);
+        variables.insert("clientSecret".into(), "s3cr3t".into());
+
+        let machine = configurations.resolve("machine", &variables).unwrap();
+        assert!(machine.unsupported_keys.is_empty(), "{:?}", machine.unsupported_keys);
+        assert_eq!(machine.secret_values, ["s3cr3t"], "masked as a Secret");
+        let Grant::ClientCredentials(client) = machine.grant else {
+            panic!("machine is a client-credentials configuration")
+        };
+        assert_eq!(client.token_url, "https://id.example.com/oauth/token");
+        assert_eq!((client.client_id.as_str(), client.client_secret.as_deref()), ("my-client", Some("s3cr3t")));
+        assert_eq!(client.credentials, Placement::Basic);
+        assert_eq!(client.scope.as_deref(), Some("reports:read reports:write orders:read"));
+        assert!(client.parameters.is_empty());
+
+        let user = configurations.resolve("user_login", &variables).unwrap();
+        assert!(user.unsupported_keys.is_empty(), "{:?}", user.unsupported_keys);
+        let Grant::AuthorizationCode(code) = user.grant else { panic!("an authorization-code configuration") };
+        assert_eq!(code.auth_url, "https://id.example.com/oauth/authorize");
+        assert_eq!(code.token.token_url, "https://id.example.com/oauth/token");
+        assert_eq!(
+            (code.redirect.url.as_str(), code.redirect.host.as_str(), code.redirect.port, code.redirect.path.as_str()),
+            ("http://localhost:8765/callback", "localhost", 8765, "/callback")
+        );
+        assert_eq!((code.token.client_id.as_str(), code.token.client_secret.as_deref()), ("my-client", Some("s3cr3t")));
+        assert_eq!(code.token.scope.as_deref(), Some("profile orders:read"));
+        let pkce = code.pkce.expect("PKCE is on");
+        assert!(pkce.method == ChallengeMethod::S256 && pkce.verifier.is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_generated_request_sent_from_the_generated_files_acquires_its_token_from_the_specs_token_url() {
+    use oauth::*;
+
+    let server = server(&[token("tok-1")]).await;
+    let spec = format!(
+        r#"
+openapi: 3.0.3
+info: {{ title: Reports, version: '1' }}
+servers: [{{ url: '{api}/v1' }}]
+paths:
+  /reports:
+    get:
+      operationId: listReports
+      security: [{{ machine: ['reports:read', 'audit'] }}]
+      responses: {{ '200': {{ description: ok }} }}
+components:
+  securitySchemes:
+    machine:
+      type: oauth2
+      flows: {{ clientCredentials: {{ tokenUrl: '{api}{TOKEN_PATH}', scopes: {{}} }} }}
+"#,
+        api = server.uri()
+    );
+    let out = with_auth_configurations(&OpenApiDoc::parse(&spec, None).unwrap());
+    let ws = Workspace::new();
+    write_environments(ws.root(), &out);
+    // The user fills in the client: its ID in the shared file, its secret in the private one.
+    let mut set = env::load(ws.root()).unwrap();
+    for variable in &mut set.environments[0].variables {
+        match variable.name.as_str() {
+            "clientId" => variable.value = "my-client".into(),
+            "clientSecret" => variable.value = "s3cr3t".into(),
+            _ => {}
+        }
+    }
+    env::save_folder(ws.root(), ws.root(), &set, |_, _| {}).unwrap();
+    let text = serialize(&out.files[0].file);
+    let session = std::sync::Arc::new(httpdesk_core::session::Session::default());
+    let ctx = context(ws.root(), Some("default"), &session);
+
+    let sent = send_one(&ctx, &ws.file("reports/default.http"), &text, 0).await.unwrap();
+
+    assert_eq!(sent.response.status, 200);
+    assert!(sent.response.warnings.is_empty(), "{:?}", sent.response.warnings);
+    let api = received(&server, "/v1/reports").await.pop().expect("the API was called");
+    assert_eq!(header(&api, "authorization").as_deref(), Some("Bearer tok-1"));
+    let requests = token_requests(&server).await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(basic(&requests[0]), Some(("my-client".to_string(), "s3cr3t".to_string())));
+    assert_eq!(form(&requests[0]), pairs(&[("grant_type", "client_credentials"), ("scope", "reports:read audit")]));
 }

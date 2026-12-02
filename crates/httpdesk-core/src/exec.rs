@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use crate::auth::AuthError;
 use crate::body_format::{self, ResponseKind};
 use crate::cookies::{self, CookieJar, ResponseCookie};
 use crate::env::SslConfig;
@@ -22,7 +23,7 @@ use crate::exchange::UnmatchedPath;
 use crate::model::*;
 use crate::parser::{self, BodyLine, FileReference, DISABLED_MARKER};
 use crate::query::{self, Part};
-use crate::vars::Resolver;
+use crate::vars::{AuthReference, Resolver};
 
 mod body;
 
@@ -82,6 +83,10 @@ pub enum ExecError {
     /// Request variables whose path reads nothing from their request's latest exchange.
     #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))]
     UnmatchedPath(Vec<UnmatchedPath>),
+    /// A `{{$auth.…}}` reference can't be satisfied, or its token couldn't be acquired
+    /// (ADR-0014). Nothing was sent.
+    #[error(transparent)]
+    Auth(#[from] AuthError),
 }
 
 /// "… `login` hasn't been sent …", naming each request.
@@ -127,6 +132,8 @@ pub enum ErrorKind {
     CircularVariable,
     UnsentRequest,
     UnmatchedPath,
+    /// Every Auth configuration problem: `details.reason` says which (`AuthError::reason`).
+    Auth,
     File,
     UntrustedWorkspace,
     PreRequestScript,
@@ -147,6 +154,7 @@ impl ExecError {
             ExecError::CircularHost(_) => ErrorKind::CircularVariable,
             ExecError::UnsentRequest(_) => ErrorKind::UnsentRequest,
             ExecError::UnmatchedPath(_) => ErrorKind::UnmatchedPath,
+            ExecError::Auth(_) => ErrorKind::Auth,
             ExecError::File { .. } => ErrorKind::File,
             ExecError::UntrustedWorkspace => ErrorKind::UntrustedWorkspace,
             ExecError::PreRequestScript { .. } => ErrorKind::PreRequestScript,
@@ -181,6 +189,7 @@ impl ExecError {
                     "reason": p.reason,
                 })).collect::<Vec<_>>()
             }),
+            ExecError::Auth(e) => e.details(),
             ExecError::File { path, reason } => json!({ "path": path, "reason": reason }),
             ExecError::PreRequestScript { line, .. } => json!({ "line": line }),
             _ => serde_json::Value::Null,
@@ -415,6 +424,28 @@ pub fn check_request_variables(req: &Request, resolver: &Resolver) -> Result<(),
     request_variable_errors(&only)
 }
 
+/// The `{{$auth.…}}` references `req` makes when it's sent with `resolver`: in its URL,
+/// params, headers, auth and body, and in the values of the variables those use. What
+/// a send acquires tokens for before it prepares the request (ADR-0014). Read with a
+/// throwaway copy of `resolver`, so nothing is generated or reported on it. Body files
+/// in `base_dir` are read only when one of them is filled in (`<@`).
+pub fn auth_references(req: &Request, resolver: &Resolver, base_dir: &Path) -> Vec<AuthReference> {
+    let probe = resolver.auth_probe();
+    let _ = head(req, &probe);
+    let filled_in = req.body.text.contains("<@");
+    let read = |path: &str| if filled_in { read_file(base_dir, path) } else { Ok(Vec::new()) };
+    let _ = build_body(&req.body, &probe, &read);
+    probe.auth_references()
+}
+
+/// Fails when a `{{$auth.…}}` reference `resolver` met can't be satisfied, with the first.
+fn auth_errors(resolver: &Resolver) -> Result<(), ExecError> {
+    match resolver.auth_problems().into_iter().next() {
+        Some(problem) => Err(ExecError::Auth(problem)),
+        None => Ok(()),
+    }
+}
+
 fn dynamic_errors(resolver: &Resolver) -> Result<(), ExecError> {
     let errors = resolver.errors();
     if errors.is_empty() {
@@ -619,6 +650,8 @@ fn warnings(req: &Request, resolver: &Resolver, headers: &[(String, String)]) ->
     for chain in resolver.circular() {
         warnings.push(format!("Circular variable reference: {}", chain.join(" → ")));
     }
+    // What the request is told about the Auth configurations it uses (keys not acted on).
+    warnings.extend(resolver.auth_notices());
     if req.body.enabled && req.body.mode == BodyMode::Multipart {
         let ct =
             headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str()).unwrap_or("");
@@ -653,6 +686,7 @@ pub fn prepare(
     }
     dynamic_errors(resolver)?;
     request_variable_errors(resolver)?;
+    auth_errors(resolver)?;
     if let Some(e) = url_error(&url, resolver) {
         return Err(e);
     }
@@ -660,6 +694,7 @@ pub fn prepare(
     let body = build_body(&req.body, resolver, &|path| read_file(base_dir, path))?;
     dynamic_errors(resolver)?;
     request_variable_errors(resolver)?;
+    auth_errors(resolver)?;
     add_default_headers(&req.body, &mut headers);
     let warnings = warnings(req, resolver, &headers);
 
@@ -729,6 +764,7 @@ pub fn preview(req: &Request, resolver: Resolver) -> RequestPreview {
     // The message names the URL as shown, with any Secret in it masked.
     let error = error
         .or_else(|| request_variable_errors(&resolver).err())
+        .or_else(|| auth_errors(&resolver).err())
         .or_else(|| url_error(&checked, &resolver))
         .map(|e| match e {
             ExecError::InvalidUrl { reason, .. } => {
