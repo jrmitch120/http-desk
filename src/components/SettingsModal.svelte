@@ -5,7 +5,7 @@
   // stop, the arrow keys and Home/End select and focus, and Tab goes on into the page.
   // A page can be a component of its own (HistorySettings): the styles below reach into it.
   import { open } from "@tauri-apps/plugin-dialog";
-  import { appInfo, versionLabel } from "../lib/about";
+  import { appInfo, settingsVersionLabel } from "../lib/about";
   import { updates } from "../lib/updates.svelte";
   import { app, type SettingsCategory } from "../lib/store.svelte";
   import type { AppSettings, ExecSettings } from "../lib/types";
@@ -43,7 +43,7 @@
   // top bar: switches on click, text and number fields on blur or Enter.
   const settings = $derived(app.settings);
   let version = $state("");
-  appInfo().then((i) => (version = versionLabel(i))).catch(() => {});
+  appInfo().then((i) => (version = settingsVersionLabel(i))).catch(() => {});
 
   type PathKey = "caCertPath" | "clientCertPath" | "clientKeyPath";
 

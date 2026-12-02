@@ -31,8 +31,8 @@ export function versionLine(i: AppInfo): string {
   return `HttpDesk ${i.version} (${i.os} ${i.arch})`;
 }
 
-/** "HttpDesk 0.1.3", or "HttpDesk 0.1.3 (standalone)" in the Standalone build: Settings' version line. */
-export function versionLabel(i: AppInfo): string {
+/** Settings' version label, under "Check for updates on startup": "HttpDesk 0.1.3", or "HttpDesk 0.1.3 (standalone)" in the Standalone build. */
+export function settingsVersionLabel(i: AppInfo): string {
   return `HttpDesk ${i.version}${i.standalone ? " (standalone)" : ""}`;
 }
 
