@@ -48,6 +48,8 @@ jobs:
       - run: pnpm check
       - run: pnpm test
       - run: cargo test --workspace
+      # The Standalone build (GLOSSARY.md) the Windows bundle job builds.
+      - run: cargo test --workspace --features httpdesk/standalone
 
   bundle:
     needs: preflight
