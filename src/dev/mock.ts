@@ -1875,7 +1875,7 @@ mockIPC(
         return null;
       case "app_info": {
         const os = currentOS();
-        return { version: "0.9.8", os: os === "mac" ? "macos" : os, arch: os === "mac" ? "aarch64" : "x86_64" };
+        return { version: "0.9.8", os: os === "mac" ? "macos" : os, arch: os === "mac" ? "aarch64" : "x86_64", standalone: false };
       }
       case "plugin:window|set_title":
         windowTitle = args.value;

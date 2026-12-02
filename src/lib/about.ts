@@ -26,6 +26,11 @@ export function versionLine(i: AppInfo): string {
   return `HttpDesk ${i.version} (${i.os} ${i.arch})`;
 }
 
+/** "HttpDesk 0.1.3", or "HttpDesk 0.1.3 (standalone)" in the Standalone build: Settings' version line. */
+export function versionLabel(i: AppInfo): string {
+  return `HttpDesk ${i.version}${i.standalone ? " (standalone)" : ""}`;
+}
+
 /** A new GitHub issue with the version, OS and architecture filled in. */
 export function reportIssueUrl(i: AppInfo): string {
   const body = `**Version:** ${versionLine(i)}\n\n**What happened?**\n\n\n**What did you expect?**\n\n\n**Steps to reproduce**\n\n`;

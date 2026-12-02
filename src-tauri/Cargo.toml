@@ -9,6 +9,11 @@ license.workspace = true
 name = "httpdesk_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# The Standalone build (GLOSSARY.md): the Windows single program file the release
+# workflow builds alongside the installers. Off by default.
+standalone = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
