@@ -48,6 +48,8 @@ jobs:
       - run: pnpm check
       - run: pnpm test
       - run: cargo test --workspace
+      # The Standalone build (GLOSSARY.md) the Windows bundle job builds.
+      - run: cargo test --workspace --features httpdesk/standalone
 
   bundle:
     needs: preflight
@@ -112,3 +114,23 @@ jobs:
             ${{ matrix.args }}
             --config src-tauri/tauri.updater.conf.json
             --config src-tauri/tauri.prebuilt-frontend.conf.json
+      # The Standalone build (GLOSSARY.md): the Windows single program file. It
+      # reuses dist/ (tauri.prebuilt-frontend.conf.json) and leaves out
+      # tauri.updater.conf.json, so it needs no updater artifacts and gets no
+      # signing secrets.
+      - name: Build Standalone build
+        if: runner.os == 'Windows'
+        shell: bash
+        run: >-
+          pnpm tauri build --features standalone --no-bundle
+          --config src-tauri/tauri.prebuilt-frontend.conf.json
+      # --clobber so a re-run replaces the asset instead of failing.
+      - name: Upload Standalone build
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          asset="HttpDesk_${RELEASE_TAG#v}_x64-standalone.exe"
+          cp target/release/httpdesk.exe "$asset"
+          gh release upload "$RELEASE_TAG" "$asset" --clobber --repo "$GITHUB_REPOSITORY"

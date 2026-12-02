@@ -1497,11 +1497,19 @@ struct AppInfo {
     os: &'static str,
     /// Rust's name for the CPU architecture: "aarch64", "x86_64".
     arch: &'static str,
+    /// Whether this is the Standalone build: built with the `standalone` feature,
+    /// never detected at run time.
+    standalone: bool,
 }
 
 #[tauri::command]
 fn app_info<R: tauri::Runtime>(app: AppHandle<R>) -> AppInfo {
-    AppInfo { version: app.package_info().version.to_string(), os: std::env::consts::OS, arch: std::env::consts::ARCH }
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        standalone: cfg!(feature = "standalone"),
+    }
 }
 
 // ------------------------------------------------------------------ OpenAPI

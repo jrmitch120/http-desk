@@ -44,6 +44,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # --no-fail-fast: a failing test binary doesn't hide the results of the rest.
       - run: cargo test --workspace --no-fail-fast
+      # The Standalone build (GLOSSARY.md) is the shell built with the `standalone`
+      # feature. It ships only for Windows, so it is checked there only.
+      - if: runner.os == 'Windows'
+        run: cargo clippy --workspace --all-targets --features httpdesk/standalone -- -D warnings
+      - if: runner.os == 'Windows'
+        run: cargo test --workspace --no-fail-fast --features httpdesk/standalone
 
   # Playwright drives the real UI under the Vite dev server with the mocked
   # backend (src/dev/mock.ts). It parses and renders .http text with the core

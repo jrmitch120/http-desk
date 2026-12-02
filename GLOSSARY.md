@@ -152,3 +152,10 @@ _Avoid_: shell session, console, session
 The bottom panel that holds the workspace's Terminals, one tab each.
 Hiding it leaves its Terminals running.
 _Avoid_: terminal drawer, console
+
+### Distribution
+
+**Standalone build**:
+The Windows HttpDesk that is a single program file, run without installing.
+It keeps its settings where the installed HttpDesk does, so the two share them. It tells the user when a newer version is out but never installs one; they download it themselves.
+_Avoid_: portable build, portable exe (Portability means sharing `.http` files with other editors)

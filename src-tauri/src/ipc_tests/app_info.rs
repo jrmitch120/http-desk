@@ -18,6 +18,21 @@ fn app_info_is_the_configured_version_with_the_os_and_architecture() {
     assert!(!info["arch"].as_str().unwrap().is_empty(), "{info}");
 }
 
+/// The Standalone build is a build-time choice: the `standalone` feature, off by default.
+#[test]
+#[cfg(not(feature = "standalone"))]
+fn app_info_says_a_default_build_is_not_the_standalone_build() {
+    let info = Harness::new().ok("app_info", json!({}));
+    assert_eq!(info["standalone"], json!(false), "{info}");
+}
+
+#[test]
+#[cfg(feature = "standalone")]
+fn app_info_says_a_build_with_the_standalone_feature_is_the_standalone_build() {
+    let info = Harness::new().ok("app_info", json!({}));
+    assert_eq!(info["standalone"], json!(true), "{info}");
+}
+
 /// The app with its real capabilities (src-tauri/capabilities) and the opener plugin.
 fn with_capabilities() -> Harness {
     Harness::with(mock_builder().plugin(tauri_plugin_opener::init()), tauri::generate_context!(test = true))

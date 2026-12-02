@@ -736,6 +736,8 @@ export interface AppInfo {
   os: string;
   /** Rust's name for the CPU architecture: "aarch64", "x86_64". */
   arch: string;
+  /** Whether this is the Standalone build (built with the shell's `standalone` feature). */
+  standalone: boolean;
 }
 
 /** Where a request tab shows the response (GLOSSARY "Response position"): on the right or below. */
