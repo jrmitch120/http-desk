@@ -106,6 +106,28 @@ describe("Standalone build, update found", () => {
   });
 });
 
+describe("Build unknown, update found", () => {
+  // If the shell can't say which build this is, offer the release page: it can
+  // never install a second copy beside a Standalone build.
+  it("offers the Standalone build's Open download page and installs nothing", async () => {
+    const u = update();
+    plugins.check.mockResolvedValue(u);
+    click("Open download page");
+    const updates = await load(false);
+    plugins.appInfo.mockRejectedValue("no shell");
+    await updates.check(true);
+
+    expect(dialog().buttons).toEqual([
+      { label: "Later", role: "cancel" },
+      { label: "Open download page", role: "primary" },
+    ]);
+    expect(plugins.openUrl).toHaveBeenCalledWith("https://github.com/jrmitch120/http-desk/releases/tag/v0.5.0");
+    expect(app.toast).not.toHaveBeenCalled();
+    expect(u.downloadAndInstall).not.toHaveBeenCalled();
+    expect(plugins.relaunch).not.toHaveBeenCalled();
+  });
+});
+
 describe("Installed build, update found", () => {
   it("offers to install and restart, and does so", async () => {
     const u = update();

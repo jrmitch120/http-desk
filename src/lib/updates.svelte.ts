@@ -8,6 +8,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { app } from "./store.svelte";
 import { errorMessage } from "./api";
 import { appInfo, openLink, releasePageUrl } from "./about";
+import type { DialogButton } from "./dialog";
 
 class Updates {
   checking = $state(false);
@@ -22,7 +23,7 @@ class Updates {
     let standalone = false;
     try {
       update = await check();
-      if (update) standalone = (await appInfo()).standalone;
+      if (update) standalone = await isStandalone();
     } catch (e) {
       if (manual) app.toast("error", `Couldn't check for updates: ${errorMessage(e)}`);
       else console.warn("update check failed", e);
@@ -40,13 +41,10 @@ class Updates {
 
   /** The Standalone build's offer: the release page, opened in the browser. */
   private async offerDownload(update: Update) {
-    const r = await app.choose(
-      `HttpDesk ${update.version} is available`,
+    const r = await ask(
+      update,
       `You have version ${update.currentVersion}. You can download the new version from its release page.${releaseNotes(update)}`,
-      [
-        { label: "Later", value: "later", role: "cancel" },
-        { label: "Open download page", value: "download", role: "primary" },
-      ],
+      { label: "Open download page", value: "download", role: "primary" },
     );
     if (r.button === "download") await openLink(releasePageUrl(update.version));
   }
@@ -55,13 +53,10 @@ class Updates {
     const dirty = app.dirtyDocs().length;
     const notes = releaseNotes(update);
     const saveNote = dirty ? `\n\nYour unsaved changes will be saved first.` : "";
-    const r = await app.choose(
-      `HttpDesk ${update.version} is available`,
+    const r = await ask(
+      update,
       `You have version ${update.currentVersion}. HttpDesk will restart to finish the update.${saveNote}${notes}`,
-      [
-        { label: "Later", value: "later", role: "cancel" },
-        { label: dirty ? "Save, install and restart" : "Install and restart", value: "install", role: "primary" },
-      ],
+      { label: dirty ? "Save, install and restart" : "Install and restart", value: "install", role: "primary" },
     );
     if (r.button !== "install") return;
 
@@ -93,6 +88,24 @@ class Updates {
       this.progress = null;
     }
   }
+}
+
+/**
+ * Whether this is the Standalone build. If the shell can't say, it counts as one:
+ * its offer only opens the release page, so it can never install a second copy.
+ */
+async function isStandalone(): Promise<boolean> {
+  try {
+    return (await appInfo()).standalone;
+  } catch (e) {
+    console.warn("couldn't tell which build this is", e);
+    return true;
+  }
+}
+
+/** The update dialog: "HttpDesk 0.5.0 is available", with Later and `primary`. */
+function ask(update: Update, message: string, primary: DialogButton) {
+  return app.choose(`HttpDesk ${update.version} is available`, message, [{ label: "Later", value: "later", role: "cancel" }, primary]);
 }
 
 function releaseNotes(update: Update): string {
