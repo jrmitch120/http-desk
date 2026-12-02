@@ -10,6 +10,11 @@ const REPO = "https://github.com/jrmitch120/http-desk";
 export const DOCUMENTATION_URL = `${REPO}#readme`;
 export const RELEASE_NOTES_URL = `${REPO}/releases`;
 
+/** The GitHub release page of `version` ("0.5.0"), where its downloads are. */
+export function releasePageUrl(version: string): string {
+  return `${REPO}/releases/tag/v${version}`;
+}
+
 let info: Promise<AppInfo> | null = null;
 
 /** This HttpDesk's version, OS and architecture (asked of the shell once). */

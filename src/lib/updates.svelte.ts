@@ -1,10 +1,13 @@
 // In-app updates via tauri-plugin-updater. Releases publish a signed
 // `latest.json` (see .github/workflows/release.yml); the app checks it on
-// startup (if enabled) and from Settings → Check now.
+// startup (if enabled) and from Settings → Check now. The Standalone build
+// (GLOSSARY.md) only offers the new version's release page: it never
+// downloads, installs or restarts.
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { app } from "./store.svelte";
 import { errorMessage } from "./api";
+import { appInfo, openLink, releasePageUrl } from "./about";
 
 class Updates {
   checking = $state(false);
@@ -16,8 +19,10 @@ class Updates {
     if (this.checking || this.progress !== null) return;
     this.checking = true;
     let update: Update | null = null;
+    let standalone = false;
     try {
       update = await check();
+      if (update) standalone = (await appInfo()).standalone;
     } catch (e) {
       if (manual) app.toast("error", `Couldn't check for updates: ${errorMessage(e)}`);
       else console.warn("update check failed", e);
@@ -29,12 +34,26 @@ class Updates {
       if (manual) app.toast("success", "HttpDesk is up to date.");
       return;
     }
-    await this.offer(update);
+    if (standalone) await this.offerDownload(update);
+    else await this.offer(update);
+  }
+
+  /** The Standalone build's offer: the release page, opened in the browser. */
+  private async offerDownload(update: Update) {
+    const r = await app.choose(
+      `HttpDesk ${update.version} is available`,
+      `You have version ${update.currentVersion}. You can download the new version from its release page.${releaseNotes(update)}`,
+      [
+        { label: "Later", value: "later", role: "cancel" },
+        { label: "Open download page", value: "download", role: "primary" },
+      ],
+    );
+    if (r.button === "download") await openLink(releasePageUrl(update.version));
   }
 
   private async offer(update: Update) {
     const dirty = app.dirtyDocs().length;
-    const notes = update.body?.trim() ? `\n\n${update.body.trim()}` : "";
+    const notes = releaseNotes(update);
     const saveNote = dirty ? `\n\nYour unsaved changes will be saved first.` : "";
     const r = await app.choose(
       `HttpDesk ${update.version} is available`,
@@ -74,6 +93,10 @@ class Updates {
       this.progress = null;
     }
   }
+}
+
+function releaseNotes(update: Update): string {
+  return update.body?.trim() ? `\n\n${update.body.trim()}` : "";
 }
 
 export const updates = new Updates();
