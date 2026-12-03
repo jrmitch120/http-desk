@@ -276,10 +276,10 @@ function openTree(): Node & { truncated?: boolean } {
   const view = (n: Node): Node => {
     const path = openRoot + n.path.slice(ROOT.length);
     if (n.kind === "file") return { ...n, path, fileKind: fileKindOf(n.path), ...(fileKindOf(n.path) === "other" && { runsAsProgram: runsAsProgram(n.path) }) };
-    let listed = n.children!.filter((c) => c.kind === "dir" || allFiles || fileKindOf(c.path) === "request");
-    if (allFiles) listed = [...listed.filter((c) => c.kind === "dir"), ...listed.filter((c) => c.kind !== "dir")];
+    let shown = n.children!.filter((c) => c.kind === "dir" || allFiles || fileKindOf(c.path) === "request");
+    if (allFiles) shown = [...shown.filter((c) => c.kind === "dir"), ...shown.filter((c) => c.kind !== "dir")];
     const children: Node[] = [];
-    for (const c of listed) {
+    for (const c of shown) {
       if (c.kind === "file" && fileKindOf(c.path) !== "request" && otherRoom-- <= 0) truncated = true;
       else children.push(view(c));
     }
