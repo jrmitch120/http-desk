@@ -61,9 +61,9 @@ pub struct TreeNode {
     /// Set on file nodes only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_kind: Option<FileKind>,
-    /// On other files only: whether the operating system would run the file ([`system_runs`]).
+    /// On other files only: whether the operating system would run the file ([`runs_as_program`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system_runs: Option<bool>,
+    pub runs_as_program: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<TreeNode>>,
     /// Set on the root only: some files were left out of the tree because it hit a cap.
@@ -78,7 +78,7 @@ const RUN_EXTENSIONS: &[&str] = &["command", "sh", "bat", "cmd", "ps1", "exe", "
 /// Whether the operating system would run `path` if asked to open it in its
 /// default app: an executable extension ([`RUN_EXTENSIONS`]) or, on Unix, any
 /// executable permission bit. The Explorer never offers Open in default app on such a file.
-pub fn system_runs(path: &Path) -> bool {
+pub fn runs_as_program(path: &Path) -> bool {
     if path.extension().and_then(|e| e.to_str()).is_some_and(|e| RUN_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e))) {
         return true;
     }
@@ -123,7 +123,7 @@ pub fn tree(root: &Path, options: TreeOptions) -> std::io::Result<TreeNode> {
         path: root.to_path_buf(),
         kind: NodeKind::Dir,
         file_kind: None,
-        system_runs: None,
+        runs_as_program: None,
         children: Some(children),
         truncated: budget.truncated,
     })
@@ -158,7 +158,7 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
             }
             budget.entries -= 1;
             let children = list_dir(&path, options, budget, depth + 1).unwrap_or_default();
-            nodes.push(TreeNode { name, path, kind: NodeKind::Dir, file_kind: None, system_runs: None, children: Some(children), truncated: false });
+            nodes.push(TreeNode { name, path, kind: NodeKind::Dir, file_kind: None, runs_as_program: None, children: Some(children), truncated: false });
             continue;
         }
         let file_kind = FileKind::of(&path);
@@ -178,8 +178,8 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
             }
             budget.other_files -= 1;
         }
-        let system_runs = (file_kind == FileKind::Other).then(|| system_runs(&path));
-        nodes.push(TreeNode { name, path, kind: NodeKind::File, file_kind: Some(file_kind), system_runs, children: None, truncated: false });
+        let runs_as_program = (file_kind == FileKind::Other).then(|| runs_as_program(&path));
+        nodes.push(TreeNode { name, path, kind: NodeKind::File, file_kind: Some(file_kind), runs_as_program, children: None, truncated: false });
     }
     nodes.sort_by_key(|n| n.kind != NodeKind::Dir);
     Ok(nodes)
@@ -1011,38 +1011,38 @@ mod run_check_tests {
     }
 
     #[test]
-    fn the_system_runs_files_with_an_executable_extension_in_any_case() {
+    fn files_with_an_executable_extension_in_any_case_run_as_programs() {
         let dir = tempfile::tempdir().unwrap();
         for name in ["a.command", "a.sh", "a.bat", "a.cmd", "a.ps1", "a.exe", "a.app", "a.desktop", "a.lnk", "B.SH", "c.Exe"] {
-            assert!(system_runs(&file(dir.path(), name)), "{name}");
+            assert!(runs_as_program(&file(dir.path(), name)), "{name}");
         }
     }
 
     #[test]
-    fn the_system_doesnt_run_ordinary_files() {
+    fn ordinary_files_dont_run_as_programs() {
         let dir = tempfile::tempdir().unwrap();
         for name in ["body.json", "pre.js", ".env", "notes.md", "users.http", "http-client.env.json", "sh", "a.sh.txt", "Makefile"] {
-            assert!(!system_runs(&file(dir.path(), name)), "{name}");
+            assert!(!runs_as_program(&file(dir.path(), name)), "{name}");
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn the_system_runs_a_file_with_the_executable_bit() {
+    fn a_file_with_the_executable_bit_runs_as_a_program() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         for mode in [0o700, 0o744, 0o654, 0o645] {
             let path = file(dir.path(), "tool");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
-            assert!(system_runs(&path), "{mode:o}");
+            assert!(runs_as_program(&path), "{mode:o}");
         }
         let plain = file(dir.path(), "data.json");
         std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(!system_runs(&plain));
+        assert!(!runs_as_program(&plain));
     }
 
     #[test]
-    fn the_all_files_tree_says_which_other_files_the_system_would_run() {
+    fn the_all_files_tree_says_which_other_files_run_as_programs() {
         let dir = tempfile::tempdir().unwrap();
         file(dir.path(), "deploy.sh");
         file(dir.path(), "body.json");
@@ -1054,7 +1054,7 @@ mod run_check_tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|n| (n["name"].as_str().unwrap().to_string(), n.get("systemRuns").cloned()))
+            .map(|n| (n["name"].as_str().unwrap().to_string(), n.get("runsAsProgram").cloned()))
             .collect();
         assert_eq!(
             runs,

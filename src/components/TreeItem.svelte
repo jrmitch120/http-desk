@@ -84,9 +84,9 @@
     { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
   ];
   /** Open in default app: the shell opens the file in the app the OS opens it with. Offered
-   *  only on an other file the tree says the OS wouldn't run (`systemRuns: false`). */
+   *  only on an other file the tree says the OS wouldn't run (`runsAsProgram: false`). */
   const openInDefaultApp = (): MenuItem[] =>
-    node.systemRuns === false
+    node.runsAsProgram === false
       ? [{ label: "Open in default app", icon: "reveal", action: () => api.openInDefaultApp(node.path).catch((e) => app.toast("error", errorMessage(e))) }]
       : [];
   /** The menu of a file that's only listed (Show all files): an environment file or other file. */
