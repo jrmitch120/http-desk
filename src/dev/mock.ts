@@ -1056,7 +1056,7 @@ const findNode = (n: Node, path: string): Node | undefined =>
 function addNode(path: string, kind: "dir" | "file") {
   findNode(tree, parentOf(path))?.children?.push({ name: nameOf(path), path, kind, ...(kind === "dir" ? { children: [] } : {}) });
 }
-/** Re-points a node and everything below it, plus any file contents, to a new path. */
+/** Re-points a node and everything below it, plus any file contents (body and script files too), to a new path. */
 function moveNode(from: string, to: string) {
   const node = findNode(tree, from);
   const parent = findNode(tree, parentOf(from));
@@ -1073,13 +1073,23 @@ function moveNode(from: string, to: string) {
     files[to + p.slice(from.length)] = files[p];
     delete files[p];
   }
+  for (const p of Object.keys(scriptFiles).filter((p) => p === from || p.startsWith(from + "/"))) {
+    scriptFiles[to + p.slice(from.length)] = scriptFiles[p];
+    delete scriptFiles[p];
+  }
+  for (const p of [...bodyFiles].filter((p) => p === from || p.startsWith(from + "/"))) {
+    bodyFiles.delete(p);
+    bodyFiles.add(to + p.slice(from.length));
+  }
 }
 
-/** Drops a node, everything below it, and any file contents. */
+/** Drops a node, everything below it, and any file contents (body and script files too). */
 function removeNode(path: string) {
   const parent = findNode(tree, parentOf(path));
   if (parent?.children) parent.children = parent.children.filter((c) => c.path !== path);
   for (const p of Object.keys(files).filter((p) => p === path || p.startsWith(path + "/"))) delete files[p];
+  for (const p of Object.keys(scriptFiles).filter((p) => p === path || p.startsWith(path + "/"))) delete scriptFiles[p];
+  for (const p of [...bodyFiles].filter((p) => p === path || p.startsWith(path + "/"))) bodyFiles.delete(p);
 }
 // `?trash=unavailable` simulates a volume without a trash: `delete_path` refuses.
 const trashUnavailable = new URLSearchParams(location.search).get("trash") === "unavailable";
