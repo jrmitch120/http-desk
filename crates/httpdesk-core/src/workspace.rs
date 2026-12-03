@@ -88,18 +88,39 @@ fn list_dir(dir: &Path, budget: &mut usize, depth: usize) -> std::io::Result<Vec
     Ok(nodes)
 }
 
-/// All `.http` files under `root` (same filtering as [`tree`]).
+/// Every Request file under `root`, in Explorer order: a walk of its own with the
+/// folder ignore rule of [`tree`], so whatever else the Explorer lists never reaches
+/// Search, Problems, Run or usages.
 pub fn http_files(root: &Path) -> Vec<PathBuf> {
-    fn walk(node: &TreeNode, out: &mut Vec<PathBuf>) {
-        match node.kind {
-            NodeKind::File => out.push(node.path.clone()),
-            NodeKind::Dir => node.children.iter().flatten().for_each(|c| walk(c, out)),
+    fn walk(dir: &Path, budget: &mut usize, depth: usize, out: &mut Vec<PathBuf>) {
+        if depth > 16 {
+            return;
         }
+        let Ok(read) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = read.filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
+        let mut files = Vec::new();
+        for entry in entries {
+            if *budget == 0 {
+                break;
+            }
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if is_ignored_dir(&entry.file_name().to_string_lossy()) {
+                    continue;
+                }
+                *budget -= 1;
+                walk(&path, budget, depth + 1, out);
+            } else if is_http_file(&path) {
+                *budget -= 1;
+                files.push(path);
+            }
+        }
+        out.append(&mut files);
     }
-    let mut out = Vec::new();
-    if let Ok(t) = tree(root) {
-        walk(&t, &mut out);
-    }
+    let (mut out, mut budget) = (Vec::new(), MAX_ENTRIES);
+    walk(root, &mut budget, 0, &mut out);
     out
 }
 
@@ -481,6 +502,29 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!((hits[0].name.as_str(), hits[0].index), ("Create user", 1));
         assert_eq!(search(root, "users.http").len(), 2);
+    }
+
+    #[test]
+    fn http_files_lists_only_request_files_beside_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (name, text) in [
+            ("users.http", "GET https://x/users\n"),
+            ("users.body.json", "{}"),
+            (".env", "TOKEN=1"),
+            ("http-client.env.json", "{}"),
+            ("api/Orders.REST", "GET https://x/orders\n"),
+            ("api/pre.js", "client.log(1)"),
+            ("api/assets/logo.png", ""),
+            ("node_modules/x/a.http", "GET https://ignored\n"),
+            (".git/b.http", "GET https://ignored\n"),
+        ] {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        assert_eq!(http_files(root), [root.join("api/Orders.REST"), root.join("users.http")]);
     }
 }
 
