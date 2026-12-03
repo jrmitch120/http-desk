@@ -7,7 +7,7 @@
 // `http-client.env.json` and `http-client.private.env.json` at its root,
 // `api/check-status.js` and `samples/request-form-data.json`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, mockState, openApp, searchBox, searchResults, showAllFiles, showAllFilesButton, showSettingsPage, treeItem } from "./helpers";
+import { dialog, fileText, menuClick, mockState, openApp, searchBox, searchResults, showAllFiles, showAllFilesButton, showSettingsPage, treeItem, treeMenu } from "./helpers";
 
 const tabs = (page: Page) => page.getByRole("tablist", { name: "Open requests" }).getByRole("tab");
 /** The labels of the Explorer's top-level rows, in order. */
@@ -145,4 +145,76 @@ test("double-click or Enter on an environment file opens the Environment editor 
   await expect(environmentsModal(page)).toBeVisible();
   await expect(envFolderPicker(page)).toHaveText("api/");
   await expect(tabs(page)).toHaveCount(0);
+});
+
+// #291: Rename, move by drag and Move to Trash work on other files as on Request files.
+// A File line that reads the file is left as written, and Problems reports it missing.
+const problemsGroup = (page: Page, file: string) => page.getByRole("region", { name: "Problems" }).getByRole("group", { name: file });
+/** samples/jetbrains.http's File line that reads samples/request-form-data.json, as a Problems entry. */
+const formDataMissing = (page: Page) => problemsGroup(page, "samples/jetbrains.http").getByRole("listitem").filter({ hasText: "./request-form-data.json" });
+const JETBRAINS = "/demo/samples/jetbrains.http";
+
+test("renaming an other file leaves the File line that reads it as written, and Problems reports it missing", async ({ page }) => {
+  // `?problems=1`: problems/upload.http's missing body file is listed once Problems has looked.
+  await openApp(page, "?problems=1");
+  await showAllFiles(page);
+  await treeItem(page, "samples").click();
+  await menuClick(page, "toggle-problems");
+  await expect(problemsGroup(page, "problems/upload.http")).toBeVisible();
+  await expect(formDataMissing(page)).toHaveCount(0);
+  const before = await fileText(page, JETBRAINS);
+
+  // The same validation as a Request file's name.
+  await treeMenu(page, "request-form-data.json", "Rename…");
+  await dialog(page, "Rename").getByRole("textbox").fill("bad/name.json");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".toast", { hasText: "Names can't contain /" })).toBeVisible();
+  await expect(treeItem(page, "request-form-data.json")).toBeVisible();
+
+  await treeMenu(page, "request-form-data.json", "Rename…");
+  await dialog(page, "Rename").getByRole("textbox").fill("form.json");
+  await page.keyboard.press("Enter");
+  await expect(treeItem(page, "form.json")).toBeVisible();
+  await expect(treeItem(page, "request-form-data.json")).toHaveCount(0);
+
+  expect(await fileText(page, JETBRAINS)).toBe(before);
+  await expect(formDataMissing(page)).toContainText("Line");
+});
+
+test("dragging an other file onto a folder moves it there", async ({ page }) => {
+  // `?problems=1`: problems/upload.http's missing body file is listed once Problems has looked.
+  await openApp(page, "?problems=1");
+  await showAllFiles(page);
+  await treeItem(page, "samples").click();
+  await menuClick(page, "toggle-problems");
+  await expect(problemsGroup(page, "problems/upload.http")).toBeVisible();
+  await expect(formDataMissing(page)).toHaveCount(0);
+  const before = await fileText(page, JETBRAINS);
+
+  await treeItem(page, "request-form-data.json").dragTo(treeItem(page, "api"));
+  await expect(page.locator('.sidebar [data-path="/demo/samples/request-form-data.json"]')).toHaveCount(0);
+  await treeItem(page, "api").click();
+  await expect(page.locator('.sidebar [data-path="/demo/api/request-form-data.json"]')).toBeVisible();
+
+  expect(await fileText(page, JETBRAINS)).toBe(before);
+  await expect(formDataMissing(page)).toContainText("Line");
+});
+
+test("Move to Trash removes an other file after one confirmation", async ({ page }) => {
+  // `?problems=1`: problems/upload.http's missing body file is listed once Problems has looked.
+  await openApp(page, "?problems=1");
+  await showAllFiles(page);
+  await treeItem(page, "samples").click();
+  await menuClick(page, "toggle-problems");
+  await expect(problemsGroup(page, "problems/upload.http")).toBeVisible();
+  await expect(formDataMissing(page)).toHaveCount(0);
+  const before = await fileText(page, JETBRAINS);
+
+  await treeMenu(page, "request-form-data.json", "Move to Trash");
+  await dialog(page, "Move to Trash").getByRole("button", { name: "Move to Trash" }).click();
+  await expect(treeItem(page, "request-form-data.json")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  expect(await fileText(page, JETBRAINS)).toBe(before);
+  await expect(formDataMissing(page)).toContainText("Line");
 });
