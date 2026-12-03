@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrangeDialogButtons, detectOS, editorKey, formatShortcut, keyCaps, matchesShortcut, wording, type KeyPress } from "./platform";
+import { arrangeDialogButtons, detectOS, editorKey, formatShortcut, joinShortcut, keyCaps, matchesShortcut, wording, type KeyPress } from "./platform";
 
 describe("detectOS", () => {
   it("reads the OS from the webview's navigator.platform", () => {
@@ -112,6 +112,16 @@ describe("keyCaps", () => {
     expect(keyCaps({ mod: true, alt: true, shift: true, key: "w" }, os)).toEqual(["Ctrl", "Alt", "Shift", "W"]);
     expect(keyCaps({ mod: true, key: "Enter" }, os)).toEqual(["Ctrl", "Enter"]);
     expect(keyCaps({ ctrl: true, key: " " }, os)).toEqual(["Ctrl", "Space"]);
+  });
+});
+
+describe("joinShortcut", () => {
+  it("names the primary modifier as asked, then Alt and Shift, then the key, as the caps off macOS name it", () => {
+    expect(joinShortcut({ mod: true, shift: true, key: "s" }, "Cmd")).toBe("Cmd+Shift+S");
+    expect(joinShortcut({ mod: true, alt: true, key: "e" }, "Ctrl")).toBe("Ctrl+Alt+E");
+    expect(joinShortcut({ mod: true, key: "Enter" }, "Cmd")).toBe("Cmd+Enter");
+    expect(joinShortcut({ ctrl: true, shift: true, key: "`" }, "Cmd")).toBe("Ctrl+Shift+`");
+    expect(joinShortcut({ ctrl: true, key: " " }, "Cmd")).toBe("Ctrl+Space");
   });
 });
 

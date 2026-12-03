@@ -57,19 +57,24 @@ export function formatShortcut(s: Shortcut, os: OS = currentOS()): string {
  * joins them.
  */
 export function keyCaps(s: Shortcut, os: OS = currentOS()): string[] {
-  const key = keyLabel(s.key, os);
-  if (os === "mac") return [s.ctrl && "⌃", s.alt && "⌥", s.shift && "⇧", s.mod && "⌘", key].filter((k): k is string => !!k);
-  return [s.ctrl && "Ctrl", s.mod && "Ctrl", s.alt && "Alt", s.shift && "Shift", key].filter((k): k is string => !!k);
+  if (os !== "mac") return wordCaps(s, "Ctrl");
+  const key = MAC_KEYS[s.key] ?? keyName(s.key);
+  return [s.ctrl && "⌃", s.alt && "⌥", s.shift && "⇧", s.mod && "⌘", key].filter((k): k is string => !!k);
+}
+
+/** A shortcut's keys as words, the primary modifier named `mod`: ["Ctrl", "Alt", "Shift", "S"]. */
+function wordCaps(s: Shortcut, mod: string): string[] {
+  return [s.ctrl && "Ctrl", s.mod && mod, s.alt && "Alt", s.shift && "Shift", keyName(s.key)].filter((k): k is string => !!k);
 }
 
 /**
  * A shortcut as words joined with "+", the primary modifier named `mod`:
  * "Ctrl+Shift+S" for hints off macOS, "Cmd+Shift+S" for the shell's macOS key
- * equivalents (src/lib/menuLayout.ts).
+ * equivalents (src/lib/menuLayout.ts). The caps `keyCaps` gives off macOS,
+ * with `mod` for the primary modifier, so the two can't name a key differently.
  */
 export function joinShortcut(s: Shortcut, mod: string): string {
-  const key = s.key.length === 1 ? s.key.toUpperCase() : s.key;
-  return [s.ctrl && "Ctrl", s.mod && mod, s.alt && "Alt", s.shift && "Shift", key].filter(Boolean).join("+");
+  return wordCaps(s, mod).join("+");
 }
 
 /**
@@ -106,9 +111,9 @@ export function matchesShortcut(e: KeyPress, s: Shortcut, os: OS = currentOS()):
   return os === "mac" && !!s.alt && /^[a-z]$/i.test(s.key) && e.code === `Key${s.key.toUpperCase()}`;
 }
 
-function keyLabel(key: string, os: OS): string {
+/** A key as a word or a character, the same on every OS: "Space", "S", "Enter", "?". muda reads these too. */
+function keyName(key: string): string {
   if (key === " ") return "Space";
-  if (os === "mac" && MAC_KEYS[key]) return MAC_KEYS[key];
   return key.length === 1 ? key.toUpperCase() : key;
 }
 

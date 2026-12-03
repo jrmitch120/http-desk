@@ -155,6 +155,10 @@ describe("filtering the Keyboard Shortcuts window", () => {
     expect(filtered("⌘↩", "mac")).toEqual(["Request", "  Send ⌘↩"]);
   });
 
+  it.each<OS>(["mac", "windows", "linux"])("on %s, Ctrl+Space finds Show completions (Ctrl on every OS)", (os) => {
+    expect(filtered("ctrl+space", os)).toEqual(["In the editor", `  Show completions ${os === "mac" ? "⌃Space" : "Ctrl+Space"}`]);
+  });
+
   it("finds nothing for text in no label or key, and everything for an empty or blank filter", () => {
     expect(filtered("zzz", "mac")).toEqual([]);
     for (const os of ["mac", "windows", "linux"] as OS[]) {
