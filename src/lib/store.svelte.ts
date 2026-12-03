@@ -25,7 +25,7 @@ import { SessionStore, type SessionHost, type TestMark } from "./session.svelte"
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
 import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
-import { fileKindOf, requestFiles } from "./tree";
+import { fileKindOf, findNode, requestFiles } from "./tree";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
@@ -521,6 +521,7 @@ class AppStore {
     this.applyTheme();
     this.applyZoom();
     const saved = this.saveSettings();
+    if (hadAllFiles && !this.showAllFiles) this.leaveListedFile();
     // The shell lists the tree by the saved switch, so the tree reloads once it has it.
     if (hadAllFiles !== this.showAllFiles) {
       await saved;
@@ -2007,6 +2008,17 @@ class AppStore {
     this.treeSelection = [];
     this.selectionAnchor = null;
     this.pathSelection = { path, tab: this.activeTabId };
+  }
+
+  /** Show all files turned off: a selected file that's only listed (not a Request file)
+   *  gives the selection to its folder, or to nothing at the workspace's root. */
+  private leaveListedFile() {
+    const path = this.selectedPath;
+    const node = path !== null && this.tree ? findNode(this.tree, path) : undefined;
+    if (!node || node.kind !== "file" || fileKindOf(node) === "request") return;
+    const dir = dirname(node.path);
+    if (dir === this.root) this.clearTreeSelection();
+    else this.selectPath(dir);
   }
 
   /** The requests selected in the explorer: those picked, else the active request (in a file view, the one under its cursor).
