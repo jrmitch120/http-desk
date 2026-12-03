@@ -104,6 +104,33 @@ test("keyboard navigation and type-ahead reach other files", async ({ page }) =>
   await expect(tabs(page)).toHaveCount(0);
 });
 
+test("when other files are left out of a large workspace, a muted note says so at the end of the tree", async ({ page }) => {
+  const note = (p: Page) => p.locator(".sidebar .tree").getByText("Some files aren't shown");
+  // `?otherFilesCap=2`: the mock lists at most two other files, as the core caps them.
+  await openApp(page, "?otherFilesCap=2");
+  await expect(note(page)).toHaveCount(0);
+  await showAllFilesButton(page).click();
+  await expect(note(page)).toBeVisible();
+  await expect(page.locator(".sidebar .tree > :last-child")).toHaveText("Some files aren't shown");
+  expect(await note(page).evaluate((el) => getComputedStyle(el).color)).not.toBe(await labelColor(treeItem(page, "api")));
+  // The third other file, `.env`, is left out; the environment files and every Request file are listed.
+  expect(await rootRows(page)).toEqual(["api", "samples", "http-client.env.json", "http-client.private.env.json"]);
+  await treeItem(page, "api").click();
+  await treeItem(page, "samples").click();
+  for (const name of ["check-status.js", "pets.http", "request-form-data.json", "jetbrains.http"]) await expect(treeItem(page, name)).toBeVisible();
+
+  await showAllFilesButton(page).click();
+  await expect(treeItem(page, "check-status.js")).toHaveCount(0);
+  await expect(note(page)).toHaveCount(0);
+
+  // With every file listed, there's no note.
+  await showAllFilesButton(page).click();
+  await expect.poll(async () => (await mockState(page, "settings")).showAllFiles).toBe(true);
+  await openApp(page);
+  await expect(treeItem(page, ".env")).toBeVisible();
+  await expect(note(page)).toHaveCount(0);
+});
+
 test("Search still lists only requests while Show all files is on", async ({ page }) => {
   await openApp(page);
   await showAllFiles(page);
