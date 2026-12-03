@@ -79,20 +79,18 @@ const RUN_EXTENSIONS: &[&str] = &["command", "sh", "bat", "cmd", "ps1", "exe", "
 /// default app: an executable extension ([`RUN_EXTENSIONS`]) or, on Unix, any
 /// executable permission bit. The Explorer never offers Open in default app on such a file.
 pub fn runs_as_program(path: &Path) -> bool {
-    if path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| RUN_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
-    {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
-            return true;
-        }
-    }
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| RUN_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+        || has_executable_bit(path)
+}
+
+#[cfg(unix)]
+fn has_executable_bit(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn has_executable_bit(_path: &Path) -> bool {
     false
 }
 
