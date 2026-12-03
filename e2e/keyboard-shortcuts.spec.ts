@@ -93,7 +93,7 @@ test.describe("the Keyboard Shortcuts window", () => {
     const window = shortcuts(page);
 
     await expect(window.getByRole("heading", { level: 2 }).locator("kbd")).toHaveText(["⇧", "⌘", "?"]);
-    expect(await groupTitles(window)).toEqual(["General", "HttpDesk", "File", "View", "Request", "Help"]);
+    expect(await groupTitles(window)).toEqual(["General", "HttpDesk", "File", "View", "Request", "Help", "In the editor"]);
     expect(await shortcutRow(window, "Search Requests")).toEqual({ caps: ["⌘", "P"], note: null });
     expect(await shortcutRow(window, "Settings…")).toEqual({ caps: ["⌘", ","], note: null });
     expect(await shortcutRow(window, "Save All")).toEqual({ caps: ["⇧", "⌘", "S"], note: null });
@@ -110,7 +110,7 @@ test.describe("the Keyboard Shortcuts window", () => {
     const window = shortcuts(page);
 
     await expect(window.getByRole("heading", { level: 2 }).locator("kbd")).toHaveText(["Ctrl", "Shift", "?"]);
-    expect(await groupTitles(window)).toEqual(["General", "File", "View", "Request", "Help"]);
+    expect(await groupTitles(window)).toEqual(["General", "File", "View", "Request", "Help", "In the editor"]);
     expect(await shortcutRow(window, "Settings…")).toEqual({ caps: ["Ctrl", ","], note: null });
     expect(await shortcutRow(window, "Save All")).toEqual({ caps: ["Ctrl", "Shift", "S"], note: null });
     expect(await shortcutRow(window, "Choose Environment")).toEqual({ caps: ["Ctrl", "Alt", "E"], note: null });
@@ -124,7 +124,89 @@ test.describe("the Keyboard Shortcuts window", () => {
     await page.keyboard.press(OTHER_KEY);
     const window = shortcuts(page);
 
-    expect(await groupTitles(window)).toEqual(["General", "File", "View", "Request", "Help"]);
+    expect(await groupTitles(window)).toEqual(["General", "File", "View", "Request", "Help", "In the editor"]);
     expect(await shortcutRow(window, "Quit")).toEqual({ caps: ["Ctrl", "Q"], note: null });
   });
+});
+
+test.describe("In the editor", () => {
+  /** The group's rows as "label caps note", a row's keys joined by " or ". */
+  async function editorRows(window: Locator): Promise<string[]> {
+    const group = window.locator("section", { has: window.page().getByRole("heading", { level: 3, name: "In the editor" }) });
+    return group.getByRole("listitem").evaluateAll((items) =>
+      items.map((li) =>
+        [
+          li.querySelector(".label")!.textContent,
+          [...li.querySelectorAll(".keys kbd, .keys .or")].map((el) => (el.classList.contains("or") ? " or " : el.textContent)).join(""),
+          li.querySelector(".note")?.textContent ?? "",
+        ]
+          .join(" ")
+          .trim(),
+      ),
+    );
+  }
+
+  test("on macOS: the last group, HttpDesk's editor keys as ⌘ caps, two keys joined by or", async ({ page }) => {
+    await openApp(page);
+    await page.keyboard.press(MAC_KEY);
+    const window = shortcuts(page);
+
+    expect((await groupTitles(window)).at(-1)).toBe("In the editor");
+    expect(await editorRows(window)).toEqual([
+      "Find ⌘F",
+      "Find next / previous ⌘G or F3 Shift for previous",
+      "Next / previous problem F8 Shift for previous",
+      "Extract variable ⌥⌘V",
+      "Show completions ⌃Space",
+      "Fold all ⌃⌥[",
+      "Toggle comment ⌘/",
+    ]);
+  });
+
+  test("on Windows and Linux: Ctrl, Alt and Shift caps", async ({ page }) => {
+    for (const platform of ["windows", "linux"]) {
+      await openApp(page, `?platform=${platform}`);
+      await page.keyboard.press(OTHER_KEY);
+      const window = shortcuts(page);
+
+      expect((await groupTitles(window)).at(-1), platform).toBe("In the editor");
+      expect(await editorRows(window), platform).toEqual([
+        "Find CtrlF",
+        "Find next / previous CtrlG or F3 Shift for previous",
+        "Next / previous problem F8 Shift for previous",
+        "Extract variable CtrlAltV",
+        "Show completions CtrlSpace",
+        "Fold all CtrlAlt[",
+        "Toggle comment Ctrl/",
+      ]);
+    }
+  });
+});
+
+test.describe("⌘/ · Ctrl+/ stays Toggle comment", () => {
+  const fileView = (page: Page) => page.locator(".file-view .file-code");
+  const line = (page: Page, text: string) => fileView(page).locator(".cm-line", { hasText: new RegExp(`^${text}$`) });
+
+  for (const { platform, navigatorPlatform, key } of [
+    { platform: "mac", navigatorPlatform: "MacIntel", key: "Meta+Slash" },
+    { platform: "windows", navigatorPlatform: "Win32", key: "Control+Slash" },
+    { platform: "linux", navigatorPlatform: "Linux x86_64", key: "Control+Slash" },
+  ]) {
+    test(`on ${platform}, ${key} in a request editor comments the line with # and back, without opening the window`, async ({ page }) => {
+      // CodeMirror's Mod follows the machine's navigator.platform, not ?platform=.
+      await page.addInitScript((p) => Object.defineProperty(Navigator.prototype, "platform", { get: () => p }), navigatorPlatform);
+      await openApp(page, `?platform=${platform}`);
+      await openRequest(page, ["api", "pets.http"], "Create pet");
+      await page.getByRole("button", { name: "View file as text" }).click();
+
+      await line(page, "Content-Type: application/json").click();
+      await page.keyboard.press(key);
+      await expect(line(page, "# Content-Type: application/json")).toBeVisible();
+      await expect(shortcuts(page)).toBeHidden();
+
+      await page.keyboard.press(key);
+      await expect(line(page, "Content-Type: application/json")).toBeVisible();
+      await expect(shortcuts(page)).toBeHidden();
+    });
+  }
 });

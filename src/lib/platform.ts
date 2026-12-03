@@ -107,6 +107,7 @@ export function matchesShortcut(e: KeyPress, s: Shortcut, os: OS = currentOS()):
 }
 
 function keyLabel(key: string, os: OS): string {
+  if (key === " ") return "Space";
   if (os === "mac" && MAC_KEYS[key]) return MAC_KEYS[key];
   return key.length === 1 ? key.toUpperCase() : key;
 }

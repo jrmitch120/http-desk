@@ -104,12 +104,14 @@ describe("keyCaps", () => {
     expect(keyCaps({ mod: true, alt: true, key: "e" }, "mac")).toEqual(["⌥", "⌘", "E"]);
     expect(keyCaps({ ctrl: true, shift: true, key: "`" }, "mac")).toEqual(["⌃", "⇧", "`"]);
     expect(keyCaps({ mod: true, key: "Enter" }, "mac")).toEqual(["⌘", "↩"]);
+    expect(keyCaps({ ctrl: true, key: " " }, "mac")).toEqual(["⌃", "Space"]);
   });
 
   it.each(["windows", "linux"] as const)("on %s: Ctrl, Alt, Shift, then the key, as words", (os) => {
     expect(keyCaps({ mod: true, shift: true, key: "?" }, os)).toEqual(["Ctrl", "Shift", "?"]);
     expect(keyCaps({ mod: true, alt: true, shift: true, key: "w" }, os)).toEqual(["Ctrl", "Alt", "Shift", "W"]);
     expect(keyCaps({ mod: true, key: "Enter" }, os)).toEqual(["Ctrl", "Enter"]);
+    expect(keyCaps({ ctrl: true, key: " " }, os)).toEqual(["Ctrl", "Space"]);
   });
 });
 
