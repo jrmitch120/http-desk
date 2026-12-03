@@ -1,9 +1,16 @@
 // The workspace tree the explorer shows (`TreeNode`, from the shell).
 import type { TreeNode } from "./types";
 
-/** The files under `node` (itself, if it's a file), in the order the explorer shows them. */
-export function treeFiles(node: TreeNode): string[] {
-  return node.kind === "file" ? [node.path] : (node.children ?? []).flatMap(treeFiles);
+/** Whether `path` is a Request file (`.http` / `.rest`). */
+export function isRequestFile(path: string): boolean {
+  return /\.(http|rest)$/i.test(path);
+}
+
+/** The Request files under `node` (itself, if it is one), in the order the Explorer
+ *  shows them. Any other file the Explorer lists is left out. */
+export function requestFiles(node: TreeNode): string[] {
+  if (node.kind === "file") return isRequestFile(node.path) ? [node.path] : [];
+  return (node.children ?? []).flatMap(requestFiles);
 }
 
 /** The node at `path` under `node` (itself included). */

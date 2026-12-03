@@ -25,7 +25,7 @@ import { SessionStore, type SessionHost, type TestMark } from "./session.svelte"
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
 import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
-import { treeFiles } from "./tree";
+import { requestFiles } from "./tree";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
@@ -1007,7 +1007,7 @@ class AppStore {
       });
     }
     // Explorer order, as the backend returns them; files not in the tree go last.
-    const order = new Map((this.tree ? treeFiles(this.tree) : []).map((path, i) => [path, i]));
+    const order = new Map((this.tree ? requestFiles(this.tree) : []).map((path, i) => [path, i]));
     const rank = (h: SearchHit) => order.get(h.path) ?? order.size;
     return hits.sort((a, b) => rank(a) - rank(b) || (a.path === b.path ? a.index - b.index : 0));
   }

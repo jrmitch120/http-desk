@@ -11,7 +11,7 @@ import { basename, displayName, fileVariables, joinAnd, promptMasked, requestNam
 import type { SessionStore } from "./session.svelte";
 import { toSendError } from "./sendError";
 import type { Doc, RequestRef, Tab } from "./store.svelte";
-import { findNode, treeFiles } from "./tree";
+import { findNode, requestFiles } from "./tree";
 import type { Trust } from "./trust.svelte";
 import type { AppSettings, HttpResponse, Request, RunnerOptions, RunProgress, RunRequestReport, SendError, TreeNode } from "./types";
 
@@ -124,7 +124,7 @@ export class RunnerStore {
     const { tree } = this.host;
     const folder = tree && findNode(tree, path);
     if (!folder) return;
-    await this.run(basename(path), await this.entriesOf(treeFiles(folder)));
+    await this.run(basename(path), await this.entriesOf(requestFiles(folder)));
   }
 
   /**
@@ -133,7 +133,7 @@ export class RunnerStore {
    */
   async runSelection() {
     const { tree, selectedRequests: picked } = this.host;
-    const order = new Map((tree ? treeFiles(tree) : []).map((path, i) => [path, i]));
+    const order = new Map((tree ? requestFiles(tree) : []).map((path, i) => [path, i]));
     const rank = (path: string) => order.get(path) ?? order.size;
     const paths = [...new Set(picked.map((r) => r.path))].sort((a, b) => rank(a) - rank(b));
     const entries = await this.entriesOf(paths, (path, key) => picked.some((r) => r.path === path && r.key === key));
