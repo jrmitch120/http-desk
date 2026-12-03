@@ -11,7 +11,7 @@
   import { runCommand, shortcutHint } from "../lib/commands";
   import { plainEnter } from "../lib/platform";
   import { errorMessage } from "../lib/api";
-  import { basename, dirname, joinPath } from "../lib/http";
+  import { basename, joinPath } from "../lib/http";
   import type { SearchHit } from "../lib/types";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
@@ -22,6 +22,7 @@
   import WorkspaceHistory from "./WorkspaceHistory.svelte";
   import type { SidebarView } from "../lib/store.svelte";
   import { textFieldAttrs } from "../lib/textField";
+  import { handFocusOver } from "../lib/modal.svelte";
 
   // Each hints the command that shows it and focuses its list.
   const VIEWS: SegmentedOption<SidebarView>[] = [
@@ -154,26 +155,31 @@
     return () => observer.disconnect();
   });
 
-  // Show all files turned off: a file that's only listed, focused or last focused, is about
-  // to go, so its folder takes its place in the Tab order and for Focus Explorer (at the
+  // Show all files turned off: a file shown only under it, focused or last focused, is
+  // about to go, so the folder the store names (`folderReplacingShownFile`) takes its place
+  // in the Tab order, for Focus Explorer and for a modal opened from it (at the
   // workspace's root, the usual Tab stop does).
   let hadAllFiles = app.showAllFiles;
   $effect(() => {
     const on = app.showAllFiles;
-    if (hadAllFiles && !on) untrack(leaveListedRow);
+    if (hadAllFiles && !on) untrack(leaveShownFileRow);
     hadAllFiles = on;
   });
 
-  const listed = (row: HTMLElement) => row.dataset.kind === "environment" || row.dataset.kind === "other";
+  /** Where the row would go with Show all files off (`folderReplacingShownFile`); undefined when it stays. */
+  const replacingFolder = (row: HTMLElement) => (row.dataset.key || !row.dataset.path ? undefined : app.folderReplacingShownFile(row.dataset.path));
 
-  function leaveListedRow() {
+  function leaveShownFileRow() {
     const all = rows();
     const row = all.find((r) => rowId(r) === lastRow);
-    if (!row?.dataset.path || !listed(row)) return;
-    const folder = all.find((r) => r.dataset.path === dirname(row.dataset.path!));
+    const folderPath = row && replacingFolder(row);
+    if (!row || folderPath === undefined) return;
+    const folder = folderPath === null ? undefined : all.find((r) => r.dataset.path === folderPath);
     lastRow = folder ? rowId(folder) : null;
-    if (folder) makeCurrent(folder);
-    if (document.activeElement === row) (folder ?? all.find((r) => !listed(r)))?.focus();
+    const standIn = folder ?? all.find((r) => replacingFolder(r) === undefined);
+    if (standIn) makeCurrent(standIn);
+    handFocusOver(row, () => app.focusSidebar("explorer"));
+    if (document.activeElement === row) standIn?.focus();
   }
 
   /** The request a row shows, if it's a request row. */

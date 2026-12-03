@@ -25,7 +25,7 @@ import { SessionStore, type SessionHost, type TestMark } from "./session.svelte"
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
 import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
-import { fileKindOf, findNode, requestFiles } from "./tree";
+import { fileKindOf, findNode, isRequestFile, requestFiles } from "./tree";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
@@ -521,7 +521,7 @@ class AppStore {
     this.applyTheme();
     this.applyZoom();
     const saved = this.saveSettings();
-    if (hadAllFiles && !this.showAllFiles) this.leaveListedFile();
+    if (hadAllFiles && !this.showAllFiles) this.leaveShownFile();
     // The shell lists the tree by the saved switch, so the tree reloads once it has it.
     if (hadAllFiles !== this.showAllFiles) {
       await saved;
@@ -1647,12 +1647,12 @@ class AppStore {
   /** Of the paths the app moved or deleted, those a File line may read: anything but a
    *  Request file (an other file, or a folder holding some). Problems looks again for them. */
   private fileLineTargets(...paths: string[]): string[] {
-    return paths.some((p) => /\.(http|rest)$/i.test(p)) ? [] : paths;
+    return paths.some(isRequestFile) ? [] : paths;
   }
 
   /** After the app moved or deleted `path` (no watcher event follows): a folder may have held env files. */
   private async reloadFolderEnvironments(path: string) {
-    if (!/\.(http|rest)$/i.test(path)) await this.loadEnvironments();
+    if (!isRequestFile(path)) await this.loadEnvironments();
   }
 
   async deletePath(path: string) {
@@ -2010,15 +2010,26 @@ class AppStore {
     this.pathSelection = { path, tab: this.activeTabId };
   }
 
-  /** Show all files turned off: a selected file that's only listed (not a Request file)
-   *  gives the selection to its folder, or to nothing at the workspace's root. */
-  private leaveListedFile() {
-    const path = this.selectedPath;
-    const node = path !== null && this.tree ? findNode(this.tree, path) : undefined;
-    if (!node || node.kind !== "file" || fileKindOf(node) === "request") return;
+  /**
+   * Show all files turned off: the folder whose row takes the place of the row at `path`,
+   * if that row is a file shown only under Show all files (an environment file or other
+   * file), or null when it sits at the workspace's root. Undefined when the row stays.
+   * Both the selection (here) and keyboard focus (the Explorer) follow it.
+   */
+  folderReplacingShownFile(path: string): string | null | undefined {
+    const node = this.tree ? findNode(this.tree, path) : undefined;
+    if (!node || node.kind !== "file" || fileKindOf(node) === "request") return undefined;
     const dir = dirname(node.path);
-    if (dir === this.root) this.clearTreeSelection();
-    else this.selectPath(dir);
+    return dir === this.root ? null : dir;
+  }
+
+  /** Show all files turned off: a selected file that's shown only under it gives the
+   *  selection to its folder, or to nothing at the workspace's root. */
+  private leaveShownFile() {
+    const path = this.selectedPath;
+    const folder = path === null ? undefined : this.folderReplacingShownFile(path);
+    if (folder === null) this.clearTreeSelection();
+    else if (folder !== undefined) this.selectPath(folder);
   }
 
   /** The requests selected in the explorer: those picked, else the active request (in a file view, the one under its cursor).
