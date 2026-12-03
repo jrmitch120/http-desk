@@ -25,7 +25,7 @@ import { SessionStore, type SessionHost, type TestMark } from "./session.svelte"
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
 import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
-import { treeFiles } from "./tree";
+import { fileKindOf, findNode, isRequestFile, requestFiles } from "./tree";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
@@ -266,6 +266,13 @@ class AppStore {
   setPreviewTabs(on: boolean): Promise<boolean> {
     return this.updateSettings({ previewTabs: on });
   }
+  /** The Show all files switch: off unless a saved `showAllFiles: true` turns it on (as lib.rs reads it). */
+  showAllFiles = $derived(this.settings?.showAllFiles === true);
+  /** Turns Show all files on or off, for every workspace, keeps the choice in settings and
+   *  reloads the Explorer's tree. */
+  setShowAllFiles(on: boolean): Promise<boolean> {
+    return this.updateSettings({ showAllFiles: on });
+  }
   /** Whether the sidebar is open (else collapsed to its rail, SidebarRail.svelte). Only a
    *  saved `sidebarHidden: true` collapses it; anything else in a hand-edited settings
    *  file opens it (as lib.rs reads it). */
@@ -291,6 +298,10 @@ class AppStore {
   /** The requests picked in the explorer with ⌘/Ctrl- or Shift-click, Space or
    *  Shift+arrows; none means the explorer's selection is the active request. */
   treeSelection = $state<RequestRef[]>([]);
+  /** A row selected in the Explorer that isn't a request (an other file, with Show all
+   *  files on), with the tab that was active then: it is the selection until a request is
+   *  selected or another tab becomes active. Read it with `selectedPath`. */
+  private pathSelection = $state<{ path: string; tab: string | null } | null>(null);
   /** Where a Shift-click range starts: the request last clicked or toggled. */
   private selectionAnchor: RequestRef | null = null;
   modal = $state<ModalKind>(null);
@@ -503,12 +514,20 @@ class AppStore {
   async updateSettings(patch: Partial<AppSettings>): Promise<boolean> {
     if (!this.settings) return false;
     const hadPreviewTabs = this.previewTabs;
+    const hadAllFiles = this.showAllFiles;
     Object.assign(this.settings, patch);
     // Turning the Preview tabs switch off (here or in the Settings window) keeps the open Preview tab.
     if (hadPreviewTabs && !this.previewTabs && this.previewTab) this.keepTab(this.previewTab.id);
     this.applyTheme();
     this.applyZoom();
-    return this.saveSettings();
+    const saved = this.saveSettings();
+    if (hadAllFiles && !this.showAllFiles) this.leaveShownFile();
+    // The shell lists the tree by the saved switch, so the tree reloads once it has it.
+    if (hadAllFiles !== this.showAllFiles) {
+      await saved;
+      await this.refreshTree();
+    }
+    return saved;
   }
 
   private settingsSave: Promise<boolean> | null = null;
@@ -1007,7 +1026,7 @@ class AppStore {
       });
     }
     // Explorer order, as the backend returns them; files not in the tree go last.
-    const order = new Map((this.tree ? treeFiles(this.tree) : []).map((path, i) => [path, i]));
+    const order = new Map((this.tree ? requestFiles(this.tree) : []).map((path, i) => [path, i]));
     const rank = (h: SearchHit) => order.get(h.path) ?? order.size;
     return hits.sort((a, b) => rank(a) - rank(b) || (a.path === b.path ? a.index - b.index : 0));
   }
@@ -1620,13 +1639,20 @@ class AppStore {
     if (this.expanded[from]) this.expanded[to] = true;
     // No watcher event follows the app's own change: the Problems panel is told here.
     this.problems.moved(from, to);
+    this.problems.changed(this.fileLineTargets(from, to));
     await this.refreshTree();
     await this.reloadFolderEnvironments(from);
   }
 
+  /** Of the paths the app moved or deleted, those a File line may read: anything but a
+   *  Request file (an other file, or a folder holding some). Problems looks again for them. */
+  private fileLineTargets(...paths: string[]): string[] {
+    return paths.some(isRequestFile) ? [] : paths;
+  }
+
   /** After the app moved or deleted `path` (no watcher event follows): a folder may have held env files. */
   private async reloadFolderEnvironments(path: string) {
-    if (!/\.(http|rest)$/i.test(path)) await this.loadEnvironments();
+    if (!isRequestFile(path)) await this.loadEnvironments();
   }
 
   async deletePath(path: string) {
@@ -1655,6 +1681,7 @@ class AppStore {
     for (const p of Object.keys(this.expanded).filter(under)) delete this.expanded[p];
     for (const p of Object.keys(this.docs).filter(under)) delete this.docs[p];
     this.problems.removed(path);
+    this.problems.changed(this.fileLineTargets(path));
     await this.refreshTree();
     await this.reloadFolderEnvironments(path);
   }
@@ -1969,9 +1996,47 @@ class AppStore {
 
   // ---------------------------------------------------------------- explorer selection
 
-  /** The requests selected in the explorer: those picked, else the active request (in a file view, the one under its cursor). */
+  /** The Explorer row selected that isn't a request (see `selectPath`), if any. */
+  get selectedPath(): string | null {
+    const s = this.pathSelection;
+    return s && s.tab === this.activeTabId ? s.path : null;
+  }
+
+  /** Selects a row that isn't a request (an other file): the Explorer's selection is then
+   *  that row alone, until a request is selected or another tab becomes active. */
+  selectPath(path: string) {
+    this.treeSelection = [];
+    this.selectionAnchor = null;
+    this.pathSelection = { path, tab: this.activeTabId };
+  }
+
+  /**
+   * Show all files turned off: the folder whose row takes the place of the row at `path`,
+   * if that row is a file shown only under Show all files (an environment file or other
+   * file), or null when it sits at the workspace's root. Undefined when the row stays.
+   * Both the selection (here) and keyboard focus (the Explorer) follow it.
+   */
+  folderReplacingShownFile(path: string): string | null | undefined {
+    const node = this.tree ? findNode(this.tree, path) : undefined;
+    if (!node || node.kind !== "file" || fileKindOf(node) === "request") return undefined;
+    const dir = dirname(node.path);
+    return dir === this.root ? null : dir;
+  }
+
+  /** Show all files turned off: a selected file that's shown only under it gives the
+   *  selection to its folder, or to nothing at the workspace's root. */
+  private leaveShownFile() {
+    const path = this.selectedPath;
+    const folder = path === null ? undefined : this.folderReplacingShownFile(path);
+    if (folder === null) this.clearTreeSelection();
+    else if (folder !== undefined) this.selectPath(folder);
+  }
+
+  /** The requests selected in the explorer: those picked, else the active request (in a file view, the one under its cursor).
+   *  None while another row is selected (`selectedPath`). */
   get selectedRequests(): RequestRef[] {
     if (this.treeSelection.length) return this.treeSelection;
+    if (this.selectedPath !== null) return [];
     const tab = this.activeTab;
     if (tab?.kind === "file") {
       const key = this.requestUnderCursor(tab);
@@ -1994,6 +2059,7 @@ class AppStore {
    */
   selectRequest(path: string, key: string, how: "only" | "toggle" | "range", start?: RequestRef) {
     const ref = { path, key };
+    this.pathSelection = null;
     if (how === "only") {
       this.treeSelection = [];
     } else if (how === "range") {
@@ -2016,6 +2082,7 @@ class AppStore {
     const walk = (n: TreeNode): RequestRef[] => {
       if (!this.expanded[n.path]) return [];
       if (n.kind === "dir") return (n.children ?? []).flatMap(walk);
+      if (fileKindOf(n) !== "request") return [];
       return (this.docs[n.path]?.file.requests ?? []).map((r) => ({ path: n.path, key: r._key! }));
     };
     return (this.tree?.children ?? []).flatMap(walk);
@@ -2025,6 +2092,7 @@ class AppStore {
   clearTreeSelection() {
     this.treeSelection = [];
     this.selectionAnchor = null;
+    this.pathSelection = null;
   }
 
   // ---------------------------------------------------------------- Session, trust and runs
@@ -2485,6 +2553,13 @@ class AppStore {
    *  where to add the one a `{{$auth.…}}` reference names in vain. */
   openAuthConfigurations(env: string, dir?: string) {
     this.definitionWanted = { kind: "env", env, name: "", ...(dir !== undefined ? { dir } : {}), auth: true };
+    this.modal = "env";
+  }
+
+  /** Opens the Environments modal on the pair of env files of the folder holding the
+   *  environment file at `path` (an Explorer row's double-click or Enter). */
+  openEnvironmentFile(path: string) {
+    this.definitionWanted = { kind: "env", env: "", name: "", dir: this.folderOf(path) };
     this.modal = "env";
   }
 

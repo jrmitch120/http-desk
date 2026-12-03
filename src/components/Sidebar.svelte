@@ -22,6 +22,7 @@
   import WorkspaceHistory from "./WorkspaceHistory.svelte";
   import type { SidebarView } from "../lib/store.svelte";
   import { textFieldAttrs } from "../lib/textField";
+  import { handFocusOver } from "../lib/modal.svelte";
 
   // Each hints the command that shows it and focuses its list.
   const VIEWS: SegmentedOption<SidebarView>[] = [
@@ -154,14 +155,66 @@
     return () => observer.disconnect();
   });
 
+  // Show all files turned off: a file shown only under it, focused or last focused, is
+  // about to go, so the folder the store names (`folderReplacingShownFile`) takes its place
+  // in the Tab order, for Focus Explorer and for a modal opened from it (at the
+  // workspace's root, the usual Tab stop does).
+  let hadAllFiles = app.showAllFiles;
+  $effect(() => {
+    const on = app.showAllFiles;
+    if (hadAllFiles && !on) untrack(leaveShownFileRow);
+    hadAllFiles = on;
+  });
+
+  /** Where the row would go with Show all files off (`folderReplacingShownFile`); undefined when it stays. */
+  const replacingFolder = (row: HTMLElement) => (row.dataset.key || !row.dataset.path ? undefined : app.folderReplacingShownFile(row.dataset.path));
+
+  function leaveShownFileRow() {
+    const all = rows();
+    const row = all.find((r) => rowId(r) === lastRow);
+    const folderPath = row && replacingFolder(row);
+    if (!row || folderPath === undefined) return;
+    const folder = folderPath === null ? undefined : all.find((r) => r.dataset.path === folderPath);
+    lastRow = folder ? rowId(folder) : null;
+    const standIn = folder ?? all.find((r) => replacingFolder(r) === undefined);
+    if (standIn) makeCurrent(standIn);
+    handFocusOver(row, () => app.focusSidebar("explorer"));
+    if (document.activeElement === row) standIn?.focus();
+  }
+
   /** The request a row shows, if it's a request row. */
   const requestOf = (row: HTMLElement | undefined) =>
     row?.dataset.file && row.dataset.key ? { path: row.dataset.file, key: row.dataset.key } : undefined;
 
+  /** What was typed for type-ahead, and when it was last typed to. */
+  let typed = "";
+  let typedAt = 0;
+  /** How long a pause starts type-ahead afresh, in ms. */
+  const TYPE_AHEAD_PAUSE = 700;
+
+  /** A printable key with no modifier other than Shift; a Space only once something was typed. */
+  const typeAheadKey = (e: KeyboardEvent) =>
+    e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key !== " " || (typed !== "" && Date.now() - typedAt < TYPE_AHEAD_PAUSE));
+
+  /**
+   * Type-ahead: the row whose name starts with what was typed (case-insensitive),
+   * from the focused row on (it included, so typing more of its name keeps it), wrapping
+   * around. A pause starts afresh, and then the search starts below the focused row.
+   */
+  function typeAhead(all: HTMLElement[], i: number, key: string): HTMLElement | undefined {
+    const now = Date.now();
+    const fresh = now - typedAt >= TYPE_AHEAD_PAUSE;
+    typed = (fresh ? "" : typed) + key.toLowerCase();
+    typedAt = now;
+    const start = fresh ? i + 1 : i;
+    const order = [...all.slice(start), ...all.slice(0, start)];
+    return order.find((r) => (r.querySelector(".label")?.textContent ?? "").trim().toLowerCase().startsWith(typed));
+  }
+
   /**
    * Up/Down/Home/End move; Right expands, then enters; Left collapses, then goes to the
    * parent. On requests, Space toggles one in the selection, Shift+Up/Down extend it,
-   * and Escape goes back to just the open request.
+   * and Escape goes back to just the open request. Typing a name moves to it (type-ahead).
    */
   function onTreeKey(e: KeyboardEvent) {
     const row = e.target;
@@ -174,7 +227,7 @@
     let to: HTMLElement | undefined;
     if (e.key === " " && request) {
       app.selectRequest(request.path, request.key, "toggle");
-    } else if (e.key === "Escape" && app.treeSelection.length) {
+    } else if (e.key === "Escape" && (app.treeSelection.length || app.selectedPath !== null)) {
       app.clearTreeSelection();
     } else if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       to = all[i + (e.key === "ArrowDown" ? 1 : -1)];
@@ -190,6 +243,8 @@
     } else if (e.key === "ArrowLeft") {
       if (expanded === "true" && path) app.expanded[path] = false;
       else to = all.slice(0, i).reverse().find((r) => level(r) === level(row) - 1);
+    } else if (typeAheadKey(e)) {
+      to = typeAhead(all, i, e.key);
     } else return;
     e.preventDefault();
     to?.focus();
@@ -210,6 +265,14 @@
           <button class="icon-btn small" aria-label="Import OpenAPI" use:tooltip onclick={() => (app.modal = "openapi")}><Icon name="import" /></button>
           <button class="icon-btn small" aria-label="Refresh" use:tooltip onclick={() => app.refreshTree()}><Icon name="refresh" /></button>
           <button class="icon-btn small" aria-label="Collapse all" use:tooltip onclick={collapseAll}><Icon name="fold" /></button>
+          <button
+            class="icon-btn small"
+            class:active={app.showAllFiles}
+            aria-label="Show all files"
+            aria-pressed={app.showAllFiles}
+            use:tooltip
+            onclick={() => void app.setShowAllFiles(!app.showAllFiles)}><Icon name="explorer" /></button
+          >
         </div>
       {/if}
       <span class="divider" aria-hidden="true"></span>
@@ -325,6 +388,9 @@
         {#each app.tree.children ?? [] as node (node.path)}
           <TreeItem {node} depth={0} />
         {/each}
+        {#if app.tree.truncated}
+          <div class="left-out muted">Some files aren't shown</div>
+        {/if}
         {#if !app.tree.children?.length}
           <div class="none muted">
             No .http files yet.<br />
@@ -357,7 +423,7 @@
     flex: none;
   }
   .views :global(.segmented button) {
-    padding: 0 var(--space-2);
+    padding: 0 var(--space-1);
   }
   /* At the row's end, or wrapped whole onto the next row, still at the end. As tall
      as the view switch, so it centres on the switch's row. */
@@ -371,7 +437,7 @@
   .actions {
     display: flex;
   }
-  /* A notch under .small, so the five fit beside the switch at 280 px; square, so a
+  /* A notch under .small, so the six fit beside the switch at 280 px; square, so a
      hover's background sits evenly around the icon. (Collapse sidebar stays .small:
      History's Clear button lines up under it.) */
   .actions .icon-btn {
@@ -420,6 +486,10 @@
   }
   .tree.drop {
     background: var(--accent-soft);
+  }
+  .left-out {
+    padding: var(--space-1) var(--space-3);
+    font-size: 12px;
   }
   .none {
     padding: 16px;

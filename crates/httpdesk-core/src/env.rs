@@ -331,7 +331,8 @@ pub fn folders(root: &Path) -> Result<Vec<PathBuf>, EnvError> {
             dirs(child, out);
         }
     }
-    let tree = crate::workspace::tree(root).map_err(|source| EnvError::Io { path: root.into(), source })?;
+    let tree = crate::workspace::tree(root, crate::workspace::TreeOptions::default())
+        .map_err(|source| EnvError::Io { path: root.into(), source })?;
     let mut all = Vec::new();
     dirs(&tree, &mut all);
     all.retain(|d| d.join(ENV_FILE).is_file() || d.join(PRIVATE_ENV_FILE).is_file());

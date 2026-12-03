@@ -64,6 +64,37 @@ fn churn_in_ignored_folders_and_unlisted_files_emits_no_events() {
     }
 }
 
+/// #288: a change to an other file (not a Request file, environment file or folder)
+/// counts only while Show all files is on. Ignored folders stay ignored either way.
+#[test]
+fn other_files_count_as_changes_only_while_show_all_files_is_on() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    std::fs::create_dir_all(root.join("node_modules")).unwrap();
+    std::fs::write(root.join("a.http"), "GET https://a\n").unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+    let rx = events(&h, "workspace-changed");
+    changed_paths(&rx, Duration::from_millis(600));
+
+    std::fs::write(root.join("body.json"), "{}").unwrap();
+    let off = changed_paths(&rx, Duration::from_secs(2));
+    assert!(off.is_empty(), "an other file counted while the switch was off: {off:?}");
+
+    let mut settings = h.ok("get_settings", json!({}));
+    settings["showAllFiles"] = json!(true);
+    h.ok("save_settings", json!({ "settings": settings }));
+
+    std::fs::write(root.join("body.json"), "{\"a\":1}").unwrap();
+    std::fs::write(root.join(".env"), "X=1").unwrap();
+    std::fs::write(root.join("node_modules/pkg.json"), "{}").unwrap();
+    let on = changed_paths(&rx, Duration::from_secs(2));
+    for p in ["body.json", ".env"] {
+        assert!(on.contains(&s(&root.join(p))), "{p} not reported: {on:?}");
+    }
+    assert!(!on.contains(&s(&root.join("node_modules/pkg.json"))), "an ignored folder's file was reported: {on:?}");
+}
+
 /// Reading isn't changing: Linux's inotify reports every open of a file, and the app
 /// reads env files all the time (each send and preview), as do the user's tools.
 #[test]

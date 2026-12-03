@@ -196,11 +196,22 @@ export interface FileProblems {
 /** A document as the app has it, for the Problems panel: its file view's text, or else its file. */
 export type OpenText = { path: string; text: string } | { path: string; file: HttpFile };
 
+/** What a file in the Explorer is to HttpDesk (the core's `workspace::FileKind`):
+ *  a Request file, an environment file (`http-client(.private).env.json`), or any other
+ *  file, listed only while Show all files is on. */
+export type FileKind = "request" | "environment" | "other";
+
 export interface TreeNode {
   name: string;
   path: string;
   kind: "dir" | "file";
+  /** Set on file nodes. Read it with `fileKindOf` (src/lib/tree.ts). */
+  fileKind?: FileKind;
+  /** On other files only: whether the OS would run the file, so Open in default app isn't offered. */
+  runsAsProgram?: boolean;
   children?: TreeNode[];
+  /** Set on the root only: the tree hit a cap and some files were left out. */
+  truncated?: boolean;
 }
 
 export interface WorkspaceInfo {
@@ -758,6 +769,9 @@ export interface AppSettings {
   showDescriptions: boolean;
   /** The Preview tabs switch (Settings → General): while off, every navigation opens a kept tab. On by default. */
   previewTabs: boolean;
+  /** The Show all files switch (Settings → General, the Explorer's toolbar): while on, the
+   *  Explorer lists every file outside ignored folders, not only Request files. Off unless `true`. */
+  showAllFiles?: boolean;
   /** Sidebar width in px, kept while the sidebar is hidden. */
   sidebarWidth: number;
   /** The sidebar is hidden (View → Show Sidebar, ⌘B / Ctrl+B). */

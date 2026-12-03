@@ -8,6 +8,7 @@ mod auth_sign_in;
 mod bodies;
 mod confinement;
 mod copying;
+mod default_app;
 mod deleting;
 mod fetch;
 mod folder_envs;
@@ -692,6 +693,46 @@ fn the_preview_tabs_switch_is_on_unless_saved_off() {
     settings["previewTabs"] = json!(false);
     h.ok("save_settings", json!({ "settings": settings }));
     assert_eq!(h.ok("get_settings", json!({}))["previewTabs"], false);
+}
+
+/// #288: Show all files is off unless saved `true`, and the tree follows it: off, only
+/// folders and Request files; on, every file outside ignored folders, each with its kind.
+#[test]
+fn show_all_files_is_off_unless_saved_on_and_the_tree_follows_it() {
+    let read = |json: &str| {
+        serde_json::to_value(serde_json::from_str::<super::AppSettings>(json).unwrap()).unwrap()["showAllFiles"].clone()
+    };
+    assert_eq!(serde_json::to_value(super::AppSettings::default()).unwrap()["showAllFiles"], false);
+    assert_eq!(read(r#"{"theme":"light"}"#), false);
+    assert_eq!(read(r#"{"showAllFiles":"yes"}"#), false);
+    assert_eq!(read(r#"{"showAllFiles":true}"#), true);
+
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    for (name, text) in
+        [("a.http", "GET https://a\n"), ("body.json", "{}"), (".env", "X=1"), ("http-client.env.json", "{}")]
+    {
+        std::fs::write(ws.path().join(name), text).unwrap();
+    }
+    let rows = |tree: &Value| -> Vec<(String, Value)> {
+        tree["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["name"].as_str().unwrap().to_string(), n["fileKind"].clone()))
+            .collect()
+    };
+    let info = h.ok("open_workspace", json!({ "path": ws.path() }));
+    assert_eq!(rows(&info["tree"]), [("a.http".to_string(), json!("request"))]);
+
+    let mut settings = h.ok("get_settings", json!({}));
+    settings["showAllFiles"] = json!(true);
+    h.ok("save_settings", json!({ "settings": settings }));
+    assert_eq!(h.ok("get_settings", json!({}))["showAllFiles"], true);
+    let listed = rows(&h.ok("get_tree", json!({})));
+    let expected =
+        [(".env", "other"), ("a.http", "request"), ("body.json", "other"), ("http-client.env.json", "environment")];
+    assert_eq!(listed, expected.map(|(n, k)| (n.to_string(), json!(k))));
 }
 
 /// A theme chosen by an older version loads unchanged; a settings file without one follows the OS.

@@ -1,6 +1,7 @@
 //! Workspace file watcher. Emits to the UI:
 //! - `workspace-changed` `{ paths }`: external changes the app shows (`.http`/`.rest`
-//!   and environment files, and folders), minus the ones our own file operations caused.
+//!   and environment files, and folders; while Show all files is on, any file outside
+//!   ignored folders), minus the ones our own file operations caused.
 //! - `workspace-missing` `{ root }`: the workspace folder was deleted or moved (once).
 //! - `workspace-watch-error` `{ message }`: the watcher itself reported an error.
 
@@ -9,12 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use httpdesk_core::{env, workspace};
+use httpdesk_core::workspace;
 use notify_debouncer_mini::notify::event::{AccessKind, AccessMode};
 use notify_debouncer_mini::notify::{self, EventHandler, EventKind, RecommendedWatcher, RecursiveMode, WatcherKind};
 use notify_debouncer_mini::{new_debouncer_opt, Config, DebounceEventResult, Debouncer};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::self_writes::SelfWrites;
 
@@ -80,7 +81,8 @@ struct WatchErrorEvent {
 
 /// Whether an event at `path` can change anything the app shows. Uses the
 /// explorer's ignore rule, and reads nothing from disk except the entry's type.
-fn is_relevant(root: &Path, path: &Path) -> bool {
+/// With `all_files` (the Show all files switch), any file outside ignored folders counts.
+fn is_relevant(root: &Path, path: &Path, all_files: bool) -> bool {
     if path == root {
         return true;
     }
@@ -88,12 +90,17 @@ fn is_relevant(root: &Path, path: &Path) -> bool {
     if name.ends_with(".httpdesk-tmp") || workspace::inside_ignored_dir(root, path) {
         return false;
     }
-    if workspace::is_http_file(path) || name == env::ENV_FILE || name == env::PRIVATE_ENV_FILE {
+    // Request and environment files always count.
+    if workspace::FileKind::of(path) != workspace::FileKind::Other {
         return true;
     }
-    // Anything else only matters as a folder the explorer lists, or one that just went away.
-    let folder_or_gone = std::fs::symlink_metadata(path).map_or(true, |m| m.is_dir());
-    folder_or_gone && !workspace::is_ignored_dir(&name)
+    // Anything else only matters as a folder the explorer lists, or one that just went away,
+    // or, while Show all files is on, as a file the explorer lists.
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => !workspace::is_ignored_dir(&name),
+        Ok(_) => all_files,
+        Err(_) => all_files || !workspace::is_ignored_dir(&name),
+    }
 }
 
 /// A running watch. Dropping it stops both the watcher and the root check.
@@ -142,9 +149,10 @@ pub fn start<R: tauri::Runtime>(app: &AppHandle<R>, self_writes: SelfWrites, roo
         };
         // Before the changes, so the UI knows why the tree can't refresh.
         check.check();
+        let all_files = app.try_state::<crate::AppState>().is_some_and(|s| s.tree_options().all_files);
         let mut paths: Vec<PathBuf> = Vec::new();
         for ev in events {
-            if paths.contains(&ev.path) || !is_relevant(&watched, &ev.path) || self_writes.is_own(&ev.path) {
+            if paths.contains(&ev.path) || !is_relevant(&watched, &ev.path, all_files) || self_writes.is_own(&ev.path) {
                 continue;
             }
             paths.push(ev.path);
