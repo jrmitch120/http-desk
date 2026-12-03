@@ -79,7 +79,11 @@ const RUN_EXTENSIONS: &[&str] = &["command", "sh", "bat", "cmd", "ps1", "exe", "
 /// default app: an executable extension ([`RUN_EXTENSIONS`]) or, on Unix, any
 /// executable permission bit. The Explorer never offers Open in default app on such a file.
 pub fn runs_as_program(path: &Path) -> bool {
-    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| RUN_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e))) {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| RUN_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+    {
         return true;
     }
     #[cfg(unix)]
@@ -158,7 +162,15 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
             }
             budget.entries -= 1;
             let children = list_dir(&path, options, budget, depth + 1).unwrap_or_default();
-            nodes.push(TreeNode { name, path, kind: NodeKind::Dir, file_kind: None, runs_as_program: None, children: Some(children), truncated: false });
+            nodes.push(TreeNode {
+                name,
+                path,
+                kind: NodeKind::Dir,
+                file_kind: None,
+                runs_as_program: None,
+                children: Some(children),
+                truncated: false,
+            });
             continue;
         }
         let file_kind = FileKind::of(&path);
@@ -179,7 +191,15 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
             budget.other_files -= 1;
         }
         let runs_as_program = (file_kind == FileKind::Other).then(|| runs_as_program(&path));
-        nodes.push(TreeNode { name, path, kind: NodeKind::File, file_kind: Some(file_kind), runs_as_program, children: None, truncated: false });
+        nodes.push(TreeNode {
+            name,
+            path,
+            kind: NodeKind::File,
+            file_kind: Some(file_kind),
+            runs_as_program,
+            children: None,
+            truncated: false,
+        });
     }
     nodes.sort_by_key(|n| n.kind != NodeKind::Dir);
     Ok(nodes)
@@ -1013,7 +1033,9 @@ mod run_check_tests {
     #[test]
     fn files_with_an_executable_extension_in_any_case_run_as_programs() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["a.command", "a.sh", "a.bat", "a.cmd", "a.ps1", "a.exe", "a.app", "a.desktop", "a.lnk", "B.SH", "c.Exe"] {
+        for name in
+            ["a.command", "a.sh", "a.bat", "a.cmd", "a.ps1", "a.exe", "a.app", "a.desktop", "a.lnk", "B.SH", "c.Exe"]
+        {
             assert!(runs_as_program(&file(dir.path(), name)), "{name}");
         }
     }
@@ -1021,7 +1043,17 @@ mod run_check_tests {
     #[test]
     fn ordinary_files_dont_run_as_programs() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["body.json", "pre.js", ".env", "notes.md", "users.http", "http-client.env.json", "sh", "a.sh.txt", "Makefile"] {
+        for name in [
+            "body.json",
+            "pre.js",
+            ".env",
+            "notes.md",
+            "users.http",
+            "http-client.env.json",
+            "sh",
+            "a.sh.txt",
+            "Makefile",
+        ] {
             assert!(!runs_as_program(&file(dir.path(), name)), "{name}");
         }
     }
