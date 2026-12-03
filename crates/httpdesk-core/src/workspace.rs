@@ -185,39 +185,22 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
     Ok(nodes)
 }
 
-/// Every Request file under `root`, in Explorer order: a walk of its own with the
-/// folder ignore rule of [`tree`], so whatever else the Explorer lists never reaches
-/// Search, Problems, Run or usages.
+/// Every Request file under `root`, in Explorer order: the walk of [`tree`] with
+/// its default options, whatever the Explorer is set to list, so other files never
+/// reach Search, Problems, Run or usages.
 pub fn http_files(root: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, budget: &mut usize, depth: usize, out: &mut Vec<PathBuf>) {
-        if depth > 16 {
-            return;
-        }
-        let Ok(read) = std::fs::read_dir(dir) else { return };
-        let mut entries: Vec<_> = read.filter_map(Result::ok).collect();
-        entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
-        let mut files = Vec::new();
-        for entry in entries {
-            if *budget == 0 {
-                break;
-            }
-            let path = entry.path();
-            let Ok(ft) = entry.file_type() else { continue };
-            if ft.is_dir() {
-                if is_ignored_dir(&entry.file_name().to_string_lossy()) {
-                    continue;
-                }
-                *budget -= 1;
-                walk(&path, budget, depth + 1, out);
-            } else if is_http_file(&path) {
-                *budget -= 1;
-                files.push(path);
+    fn collect(nodes: Vec<TreeNode>, out: &mut Vec<PathBuf>) {
+        for node in nodes {
+            match node.children {
+                Some(children) => collect(children, out),
+                None => out.push(node.path),
             }
         }
-        out.append(&mut files);
     }
-    let (mut out, mut budget) = (Vec::new(), MAX_ENTRIES);
-    walk(root, &mut budget, 0, &mut out);
+    let mut out = Vec::new();
+    if let Ok(TreeNode { children: Some(children), .. }) = tree(root, TreeOptions::default()) {
+        collect(children, &mut out);
+    }
     out
 }
 
