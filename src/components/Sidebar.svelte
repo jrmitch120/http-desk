@@ -11,7 +11,7 @@
   import { runCommand, shortcutHint } from "../lib/commands";
   import { plainEnter } from "../lib/platform";
   import { errorMessage } from "../lib/api";
-  import { basename, joinPath } from "../lib/http";
+  import { basename, dirname, joinPath } from "../lib/http";
   import type { SearchHit } from "../lib/types";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
@@ -153,6 +153,28 @@
     observer.observe(el, { childList: true, subtree: true });
     return () => observer.disconnect();
   });
+
+  // Show all files turned off: a file that's only listed, focused or last focused, is about
+  // to go, so its folder takes its place in the Tab order and for Focus Explorer (at the
+  // workspace's root, the usual Tab stop does).
+  let hadAllFiles = app.showAllFiles;
+  $effect(() => {
+    const on = app.showAllFiles;
+    if (hadAllFiles && !on) untrack(leaveListedRow);
+    hadAllFiles = on;
+  });
+
+  const listed = (row: HTMLElement) => row.dataset.kind === "environment" || row.dataset.kind === "other";
+
+  function leaveListedRow() {
+    const all = rows();
+    const row = all.find((r) => rowId(r) === lastRow);
+    if (!row?.dataset.path || !listed(row)) return;
+    const folder = all.find((r) => r.dataset.path === dirname(row.dataset.path!));
+    lastRow = folder ? rowId(folder) : null;
+    if (folder) makeCurrent(folder);
+    if (document.activeElement === row) (folder ?? all.find((r) => !listed(r)))?.focus();
+  }
 
   /** The request a row shows, if it's a request row. */
   const requestOf = (row: HTMLElement | undefined) =>

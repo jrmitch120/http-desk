@@ -114,6 +114,66 @@ test("Search still lists only requests while Show all files is on", async ({ pag
   for (const text of await searchResults(page).allTextContents()) expect(text).toContain("pets.http");
 });
 
+// #293: turning the switch off never leaves you on a row that's gone.
+test("turning Show all files off with an other file selected selects its folder", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "api").click();
+  await treeItem(page, "check-status.js").click();
+  await expect(treeItem(page, "check-status.js")).toHaveAttribute("aria-selected", "true");
+
+  await showAllFilesButton(page).click();
+  await expect(treeItem(page, "check-status.js")).toHaveCount(0);
+  await expect(treeItem(page, "api")).toHaveAttribute("aria-selected", "true");
+  // Focus Explorer goes back to the folder, not to a row that's gone.
+  await page.keyboard.press("Meta+Shift+E");
+  await expect(treeItem(page, "api")).toBeFocused();
+});
+
+test("turning Show all files off in Settings moves keyboard focus from an other file to its folder", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "samples").click();
+  await page.keyboard.press("ArrowDown");
+  await expect(treeItem(page, "jetbrains.http")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(treeItem(page, "request-form-data.json")).toBeFocused();
+
+  await (await generalSwitch(page)).click();
+  await dialog(page, "Settings").getByRole("button", { name: "Done" }).click();
+  await expect(treeItem(page, "request-form-data.json")).toHaveCount(0);
+  await expect(treeItem(page, "samples")).toBeFocused();
+});
+
+test("turning Show all files off with a root-level other file selected leaves nothing selected", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, ".env").click();
+  await expect(treeItem(page, ".env")).toBeFocused();
+
+  await showAllFilesButton(page).click();
+  await expect(treeItem(page, ".env")).toHaveCount(0);
+  await expect(page.locator('.sidebar [role="treeitem"][aria-selected="true"]')).toHaveCount(0);
+  await page.keyboard.press("Meta+Shift+E");
+  await expect(treeItem(page, "api")).toBeFocused();
+});
+
+test("turning Show all files off leaves a selected request alone", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "api").click();
+  await treeItem(page, "pets.http").click();
+  await treeItem(page, "List pets").click();
+  await expect(treeItem(page, "List pets")).toHaveAttribute("aria-selected", "true");
+
+  await showAllFilesButton(page).click();
+  await expect(treeItem(page, ".env")).toHaveCount(0);
+  await expect(treeItem(page, "List pets")).toHaveAttribute("aria-selected", "true");
+  await expect(treeItem(page, "api")).toHaveAttribute("aria-selected", "false");
+  await page.keyboard.press("Meta+Shift+E");
+  await expect(treeItem(page, "List pets")).toBeFocused();
+});
+
 // #289: the environment files show the globe that environments have elsewhere (the top
 // bar's environment control), and activating one opens the Environment editor on its folder.
 const environmentsModal = (page: Page) => dialog(page, "Environments");
