@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use httpdesk_core::{env, workspace};
+use httpdesk_core::workspace;
 use notify_debouncer_mini::notify::event::{AccessKind, AccessMode};
 use notify_debouncer_mini::notify::{self, EventHandler, EventKind, RecommendedWatcher, RecursiveMode, WatcherKind};
 use notify_debouncer_mini::{new_debouncer_opt, Config, DebounceEventResult, Debouncer};
@@ -90,7 +90,8 @@ fn is_relevant(root: &Path, path: &Path, all_files: bool) -> bool {
     if name.ends_with(".httpdesk-tmp") || workspace::inside_ignored_dir(root, path) {
         return false;
     }
-    if workspace::is_http_file(path) || name == env::ENV_FILE || name == env::PRIVATE_ENV_FILE {
+    // Request and environment files always count.
+    if workspace::FileKind::of(path) != workspace::FileKind::Other {
         return true;
     }
     // Anything else only matters as a folder the explorer lists, or one that just went away,
