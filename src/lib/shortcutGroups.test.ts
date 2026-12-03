@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { allCommands } from "./commands";
 import { formatShortcut, type OS } from "./platform";
-import { shortcutGroups, type ShortcutGroup } from "./shortcutGroups";
+import { filterShortcutGroups, shortcutGroups, type ShortcutGroup } from "./shortcutGroups";
 
 /** One line per row, each group headed by its title: "File", "  Save ⌘S", "  Clear Terminal ⌘K (Terminal focused)". */
 function outline(groups: ShortcutGroup[], os: OS): string[] {
@@ -105,5 +105,35 @@ describe("the Keyboard Shortcuts window's groups", () => {
 
   it("has a note for every command whose keys depend on focus", () => {
     for (const c of allCommands().filter((c) => c.keysWhen)) expect(c.keysNote, c.id).toBeTruthy();
+  });
+});
+
+describe("filtering the Keyboard Shortcuts window", () => {
+  const filtered = (query: string, os: OS) => outline(filterShortcutGroups(shortcutGroups(os), query, os), os);
+
+  it("by name, case-insensitively, keeping only the matching rows and the groups that still have one", () => {
+    expect(filtered("terminal", "mac")).toEqual(["View", "  Toggle Terminal Panel ⌃`", "  New Terminal ⌃⇧`", "  Clear Terminal ⌘K (Terminal focused)"]);
+    expect(filtered("TERMINAL", "windows")).toEqual(["View", "  Toggle Terminal Panel Ctrl+`", "  New Terminal Ctrl+Shift+`"]);
+  });
+
+  it("by key text, as the OS writes it and as joined words, case-insensitively (⌘S, Ctrl+S and cmd+s all find Save on macOS)", () => {
+    expect(filtered("⌘S", "mac")).toEqual(["File", "  Save ⌘S", "  Save All ⇧⌘S"]);
+    // A substring: "Ctrl+S" is also the start of every Ctrl+Shift+… key.
+    for (const query of ["Ctrl+S", "ctrl+s", "cmd+s"]) {
+      expect(filtered(query, "mac"), query).toContain("  Save ⌘S");
+      expect(filtered(query, "mac"), query).toContain("  Reopen Closed Tab ⇧⌘T");
+      expect(filtered(query, "mac"), query).not.toContain("  Show Sidebar ⌘B");
+    }
+    expect(filtered("ctrl+shift+s", "windows")).toEqual(["File", "  Save All Ctrl+Shift+S"]);
+    expect(filtered("ctrl+enter", "linux")).toEqual(["Request", "  Send Ctrl+Enter"]);
+    expect(filtered("⌘↩", "mac")).toEqual(["Request", "  Send ⌘↩"]);
+  });
+
+  it("finds nothing for text in no label or key, and everything for an empty or blank filter", () => {
+    expect(filtered("zzz", "mac")).toEqual([]);
+    for (const os of ["mac", "windows", "linux"] as OS[]) {
+      expect(filtered("", os)).toEqual(outline(shortcutGroups(os), os));
+      expect(filtered("  ", os)).toEqual(outline(shortcutGroups(os), os));
+    }
   });
 });

@@ -1,22 +1,26 @@
 <script lang="ts">
   // The Keyboard Shortcuts window (GLOSSARY "Keyboard Shortcuts"): every command
   // with a shortcut, grouped as the menu bar groups them (src/lib/shortcutGroups.ts),
-  // keys as key caps the way the OS writes them. Read-only. HttpDesk's own modal
-  // (ADR-0002); its key is the page's (ADR-0005).
+  // keys as key caps the way the OS writes them, narrowed by a filter field.
+  // Read-only. HttpDesk's own modal (ADR-0002); its key is the page's (ADR-0005).
   import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
   import { command } from "../lib/commands";
   import { currentOS, keyCaps, matchesShortcut, type Shortcut } from "../lib/platform";
-  import { shortcutGroups } from "../lib/shortcutGroups";
+  import { filterShortcutGroups, shortcutGroups } from "../lib/shortcutGroups";
+  import { textFieldAttrs } from "../lib/textField";
   import Modal from "./Modal.svelte";
 
   const os = currentOS();
   const ownKey = command("keyboard-shortcuts").shortcut!;
-  const groups = shortcutGroups(os);
+  const allGroups = shortcutGroups(os);
 
-  let list: HTMLDivElement | undefined = $state();
-  // Focus moves into the window, so its keys (and scrolling) are its own.
-  onMount(() => list?.focus());
+  let query = $state("");
+  const groups = $derived(filterShortcutGroups(allGroups, query, os));
+
+  let filter: HTMLInputElement | undefined = $state();
+  // Focus moves into the window, to the filter, so typing filters straight away.
+  onMount(() => filter?.focus());
 
   const close = () => (app.modal = null);
 
@@ -38,8 +42,20 @@
   {#snippet heading()}
     <span class="title">Keyboard Shortcuts {@render caps(ownKey)}</span>
   {/snippet}
+  <div class="filter">
+    <input
+      {...textFieldAttrs}
+      class="input"
+      bind:this={filter}
+      bind:value={query}
+      role="searchbox"
+      aria-label="Filter shortcuts"
+      aria-controls="shortcut-groups"
+      placeholder="Filter by name or key"
+    />
+  </div>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex: the list scrolls with the keyboard -->
-  <div class="groups" bind:this={list} tabindex="0" role="region" aria-label="Shortcuts">
+  <div class="groups" id="shortcut-groups" tabindex="0" role="region" aria-label="Shortcuts">
     {#each groups as group (group.title)}
       <section aria-labelledby="shortcuts-{group.title}">
         <h3 id="shortcuts-{group.title}">{group.title}</h3>
@@ -58,6 +74,8 @@
           {/each}
         </ul>
       </section>
+    {:else}
+      <p class="none">No shortcuts match</p>
     {/each}
   </div>
 </Modal>
@@ -71,6 +89,17 @@
   .caps {
     display: inline-flex;
     gap: 2px;
+  }
+  .filter {
+    padding: var(--space-3) var(--space-4) 0;
+  }
+  .filter .input {
+    width: 100%;
+  }
+  .none {
+    margin: var(--space-4) 0;
+    text-align: center;
+    color: var(--muted);
   }
   .groups {
     max-height: min(60vh, 560px);

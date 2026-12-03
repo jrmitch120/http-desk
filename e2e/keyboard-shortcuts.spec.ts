@@ -128,3 +128,59 @@ test.describe("the Keyboard Shortcuts window", () => {
     expect(await shortcutRow(window, "Quit")).toEqual({ caps: ["Ctrl", "Q"], note: null });
   });
 });
+
+test.describe("the Keyboard Shortcuts window's filter", () => {
+  const filter = (window: Locator) => window.getByRole("searchbox", { name: "Filter shortcuts" });
+  const rowLabels = (window: Locator) => window.locator("li .label").allTextContents();
+
+  for (const { platform, key, saveQueries } of [
+    { platform: "mac", key: MAC_KEY, saveQueries: ["⌘s", "CTRL+S"] },
+    { platform: "windows", key: OTHER_KEY, saveQueries: ["ctrl+s", "Ctrl+S"] },
+    { platform: "linux", key: OTHER_KEY, saveQueries: ["Ctrl+S", "ctrl+s"] },
+  ]) {
+    test(`on ${platform}: focused on open, it filters by name and by key text as typed, and clearing it brings everything back`, async ({ page }) => {
+      await openApp(page, `?platform=${platform}`);
+      await page.keyboard.press(key);
+      const window = shortcuts(page);
+      const all = await groupTitles(window);
+      const allRows = await rowLabels(window);
+      await expect(filter(window)).toBeFocused();
+
+      // By name, typed straight away: only matching rows, and only the groups that still have one.
+      await page.keyboard.type("terminal");
+      await expect(window.getByRole("heading", { level: 3 })).toHaveText(["View"]);
+      expect(await rowLabels(window)).toEqual(
+        platform === "mac" ? ["Toggle Terminal Panel", "New Terminal", "Clear Terminal"] : ["Toggle Terminal Panel", "New Terminal"],
+      );
+
+      // By key text, in either form, any case.
+      for (const query of saveQueries) {
+        await filter(window).fill(query);
+        await expect(window.getByRole("heading", { level: 3 }).first(), query).toHaveText("File");
+        expect(await rowLabels(window), query).toContain("Save");
+        expect(await rowLabels(window), query).not.toContain("Show Sidebar");
+      }
+
+      // Nothing matches.
+      await filter(window).fill("no such shortcut");
+      await expect(window.getByText("No shortcuts match")).toBeVisible();
+      await expect(window.getByRole("heading", { level: 3 })).toHaveCount(0);
+
+      // Cleared: every group and row again.
+      await filter(window).fill("");
+      await expect(window.getByText("No shortcuts match")).toHaveCount(0);
+      expect(await groupTitles(window)).toEqual(all);
+      expect(await rowLabels(window)).toEqual(allRows);
+    });
+
+    test(`on ${platform}: Esc closes it while the filter has focus`, async ({ page }) => {
+      await openApp(page, `?platform=${platform}`);
+      await page.keyboard.press(key);
+      const window = shortcuts(page);
+      await page.keyboard.type("save");
+      await expect(filter(window)).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(window).toBeHidden();
+    });
+  }
+});

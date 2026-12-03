@@ -4,7 +4,7 @@
 // can't disagree with the menus about a command's keys.
 import { allCommands, command, type Command, type CommandId } from "./commands";
 import { menuLayout, type MenuEntry, type TopMenu } from "./menuLayout";
-import type { OS, Shortcut } from "./platform";
+import { formatShortcut, joinShortcut, type OS, type Shortcut } from "./platform";
 
 /** One line in the window: a command (or an editor key) and its keys. */
 export interface ShortcutRow {
@@ -62,4 +62,19 @@ export function shortcutGroups(os: OS): ShortcutGroup[] {
     ...menus.filter((m) => !isOwnedByOS(m)).map((m) => group(m.label, commandIds(m.items))),
   ];
   return groups.filter((g) => g.rows.length > 0);
+}
+
+/**
+ * `groups` narrowed to the rows that `query` finds, a case-insensitive
+ * substring of the row's label or of a key's text: as `os` writes it ("⌘S",
+ * "Ctrl+S") or as joined words with either primary modifier ("Cmd+S",
+ * "Ctrl+S"), so "Ctrl+S" finds Save on macOS too. Groups with no rows left are
+ * left out.
+ */
+export function filterShortcutGroups(groups: ShortcutGroup[], query: string, os: OS): ShortcutGroup[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return groups;
+  const texts = (k: Shortcut) => [formatShortcut(k, os), joinShortcut(k, "Cmd"), joinShortcut(k, "Ctrl")];
+  const matches = (r: ShortcutRow) => [r.label, ...r.keys.flatMap(texts)].some((t) => t.toLowerCase().includes(q));
+  return groups.map((g) => ({ ...g, rows: g.rows.filter(matches) })).filter((g) => g.rows.length > 0);
 }
