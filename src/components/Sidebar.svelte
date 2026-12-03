@@ -158,10 +158,35 @@
   const requestOf = (row: HTMLElement | undefined) =>
     row?.dataset.file && row.dataset.key ? { path: row.dataset.file, key: row.dataset.key } : undefined;
 
+  /** What was typed for type-ahead, and when it was last typed to. */
+  let typed = "";
+  let typedAt = 0;
+  /** How long a pause starts type-ahead afresh, in ms. */
+  const TYPE_AHEAD_PAUSE = 700;
+
+  /** A printable key with no modifier other than Shift; a Space only once something was typed. */
+  const typeAheadKey = (e: KeyboardEvent) =>
+    e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key !== " " || (typed !== "" && Date.now() - typedAt < TYPE_AHEAD_PAUSE));
+
+  /**
+   * Type-ahead: the row whose name starts with what was typed (case-insensitive),
+   * from the focused row on (it included, so typing more of its name keeps it), wrapping
+   * around. A pause starts afresh, and then the search starts below the focused row.
+   */
+  function typeAhead(all: HTMLElement[], i: number, key: string): HTMLElement | undefined {
+    const now = Date.now();
+    const fresh = now - typedAt >= TYPE_AHEAD_PAUSE;
+    typed = (fresh ? "" : typed) + key.toLowerCase();
+    typedAt = now;
+    const start = fresh ? i + 1 : i;
+    const order = [...all.slice(start), ...all.slice(0, start)];
+    return order.find((r) => (r.querySelector(".label")?.textContent ?? "").trim().toLowerCase().startsWith(typed));
+  }
+
   /**
    * Up/Down/Home/End move; Right expands, then enters; Left collapses, then goes to the
    * parent. On requests, Space toggles one in the selection, Shift+Up/Down extend it,
-   * and Escape goes back to just the open request.
+   * and Escape goes back to just the open request. Typing a name moves to it (type-ahead).
    */
   function onTreeKey(e: KeyboardEvent) {
     const row = e.target;
@@ -174,7 +199,7 @@
     let to: HTMLElement | undefined;
     if (e.key === " " && request) {
       app.selectRequest(request.path, request.key, "toggle");
-    } else if (e.key === "Escape" && app.treeSelection.length) {
+    } else if (e.key === "Escape" && (app.treeSelection.length || app.selectedPath !== null)) {
       app.clearTreeSelection();
     } else if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       to = all[i + (e.key === "ArrowDown" ? 1 : -1)];
@@ -190,6 +215,8 @@
     } else if (e.key === "ArrowLeft") {
       if (expanded === "true" && path) app.expanded[path] = false;
       else to = all.slice(0, i).reverse().find((r) => level(r) === level(row) - 1);
+    } else if (typeAheadKey(e)) {
+      to = typeAhead(all, i, e.key);
     } else return;
     e.preventDefault();
     to?.focus();
@@ -210,6 +237,14 @@
           <button class="icon-btn small" aria-label="Import OpenAPI" use:tooltip onclick={() => (app.modal = "openapi")}><Icon name="import" /></button>
           <button class="icon-btn small" aria-label="Refresh" use:tooltip onclick={() => app.refreshTree()}><Icon name="refresh" /></button>
           <button class="icon-btn small" aria-label="Collapse all" use:tooltip onclick={collapseAll}><Icon name="fold" /></button>
+          <button
+            class="icon-btn small quiet"
+            class:active={app.showAllFiles}
+            aria-label="Show all files"
+            aria-pressed={app.showAllFiles}
+            use:tooltip
+            onclick={() => void app.setShowAllFiles(!app.showAllFiles)}><Icon name="explorer" /></button
+          >
         </div>
       {/if}
       <span class="divider" aria-hidden="true"></span>
@@ -357,7 +392,7 @@
     flex: none;
   }
   .views :global(.segmented button) {
-    padding: 0 var(--space-2);
+    padding: 0 6px;
   }
   /* At the row's end, or wrapped whole onto the next row, still at the end. As tall
      as the view switch, so it centres on the switch's row. */
@@ -371,12 +406,12 @@
   .actions {
     display: flex;
   }
-  /* A notch under .small, so the five fit beside the switch at 280 px; square, so a
+  /* Two notches under .small, so the six fit beside the switch at 280 px; square, so a
      hover's background sits evenly around the icon. (Collapse sidebar stays .small:
      History's Clear button lines up under it.) */
   .actions .icon-btn {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
   }
   .divider {
     width: 1px;

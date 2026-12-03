@@ -182,13 +182,35 @@ const redirectNotes = (r: Request) =>
     const [, bang, path] = /^>>(!?)\s*(.*)$/.exec(line)!;
     return redirectNotRun(bang, path.trim());
   });
+// Every file "on disk", Request files and others alike (as the core's tree does, other
+// files come after folders, by name). `openTree` lists the other files only while Show all
+// files is on.
 const tree = {
   name: "demo",
   path: ROOT,
   kind: "dir",
   children: [
-    { name: "api", path: `${ROOT}/api`, kind: "dir", children: [{ name: "pets.http", path: `${ROOT}/api/pets.http`, kind: "file" }] },
-    { name: "samples", path: `${ROOT}/samples`, kind: "dir", children: [{ name: "jetbrains.http", path: `${ROOT}/samples/jetbrains.http`, kind: "file" }] },
+    {
+      name: "api",
+      path: `${ROOT}/api`,
+      kind: "dir",
+      children: [
+        { name: "check-status.js", path: `${ROOT}/api/check-status.js`, kind: "file" },
+        { name: "pets.http", path: `${ROOT}/api/pets.http`, kind: "file" },
+      ],
+    },
+    {
+      name: "samples",
+      path: `${ROOT}/samples`,
+      kind: "dir",
+      children: [
+        { name: "jetbrains.http", path: `${ROOT}/samples/jetbrains.http`, kind: "file" },
+        { name: "request-form-data.json", path: `${ROOT}/samples/request-form-data.json`, kind: "file" },
+      ],
+    },
+    { name: ".env", path: `${ROOT}/.env`, kind: "file" },
+    { name: "http-client.env.json", path: `${ROOT}/http-client.env.json`, kind: "file" },
+    { name: "http-client.private.env.json", path: `${ROOT}/http-client.private.env.json`, kind: "file" },
   ],
 };
 // `?subfolder=1` adds api/v2/orders.http (List orders, Create order: pets.http's first
@@ -197,7 +219,7 @@ if (new URLSearchParams(location.search).get("subfolder") === "1") {
   const orders = structuredClone(pets);
   const requests = orders.requests.slice(0, 2).map((r, i) => ({ ...r, name: ["List orders", "Create order"][i], url: "{{baseUrl}}/orders", raw: null }));
   files[`${ROOT}/api/v2/orders.http`] = { ...orders, requests };
-  tree.children[0].children.unshift({ name: "v2", path: `${ROOT}/api/v2`, kind: "dir", children: [{ name: "orders.http", path: `${ROOT}/api/v2/orders.http`, kind: "file" }] } as never);
+  tree.children[0].children!.unshift({ name: "v2", path: `${ROOT}/api/v2`, kind: "dir", children: [{ name: "orders.http", path: `${ROOT}/api/v2/orders.http`, kind: "file" }] } as never);
 }
 // `?problems=1` adds problems/broken.http (a request line with a space in its URL) and
 // problems/upload.http (a body read from ./missing.json, which isn't there), for the
@@ -207,7 +229,7 @@ if (new URLSearchParams(location.search).get("problems") === "1") {
   const upload = "### Upload\nPOST {{baseUrl}}/pets/upload\nContent-Type: application/json\n\n< ./missing.json\n";
   files[`${ROOT}/problems/broken.http`] = invokeCore("parse_file", { text: broken });
   files[`${ROOT}/problems/upload.http`] = invokeCore("parse_file", { text: upload });
-  tree.children.push({
+  tree.children.splice(2, 0, {
     name: "problems",
     path: `${ROOT}/problems`,
     kind: "dir",
@@ -232,11 +254,24 @@ function writeDiskFile(path: string, file: unknown) {
 // (a copy of the demo one, with its own paths), not the demo workspace again.
 const otherRoots = new URLSearchParams(location.search).get("roots")?.split(",") ?? [];
 let openRoot = ROOT;
-/** The open workspace's tree: the demo tree, moved under `openRoot`. */
+/** What a file is to HttpDesk, as the core's `workspace::FileKind::of` says. */
+function fileKindOf(path: string): "request" | "environment" | "other" {
+  if (/\.(http|rest)$/i.test(path)) return "request";
+  return /^http-client(\.private)?\.env\.json$/.test(nameOf(path)) ? "environment" : "other";
+}
+/** The open workspace's tree as the shell's `tree` lists it: the demo tree, moved under
+ *  `openRoot`, each file with its kind. Other files only while Show all files is on
+ *  (then folders first in each folder, as the core sorts them). */
 function openTree(): Node {
-  if (openRoot === ROOT) return tree;
-  const moved = (n: Node): Node => ({ ...n, path: openRoot + n.path.slice(ROOT.length), children: n.children?.map(moved) });
-  return { ...moved(tree), name: nameOf(openRoot) };
+  const allFiles = settings.showAllFiles === true;
+  const view = (n: Node): Node => {
+    const path = openRoot + n.path.slice(ROOT.length);
+    if (n.kind === "file") return { ...n, path, fileKind: fileKindOf(n.path) };
+    let children = n.children!.filter((c) => c.kind === "dir" || allFiles || fileKindOf(c.path) === "request").map(view);
+    if (allFiles) children = [...children.filter((c) => c.kind === "dir"), ...children.filter((c) => c.kind !== "dir")];
+    return { ...n, path, children };
+  };
+  return { ...view(tree), name: openRoot === ROOT ? tree.name : nameOf(openRoot) };
 }
 /** The file at `path`, in the open workspace (an other root's files are the demo ones). */
 const fileAt = (path: string) =>
@@ -589,6 +624,8 @@ let settings = {
   checkUpdates: true,
   showDescriptions: true,
   previewTabs: true,
+  // `?allFiles=1` starts with Show all files on, as if the user had turned it on.
+  showAllFiles: new URLSearchParams(location.search).get("allFiles") === "1",
   sidebarWidth: 280,
   sidebarHidden: false,
   panelHeight: 260,
@@ -1011,7 +1048,7 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   },
 };
 
-type Node = { name: string; path: string; kind: string; children?: Node[] };
+type Node = { name: string; path: string; kind: string; fileKind?: string; children?: Node[] };
 const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const findNode = (n: Node, path: string): Node | undefined =>

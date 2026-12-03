@@ -1,0 +1,115 @@
+// Show all files (#285): one app setting, off by default, in Settings → General and on
+// the Explorer's toolbar. While it's on, the Explorer also lists every other file in the
+// workspace, muted with a generic icon; selecting one works, activating one opens nothing.
+// Search, Problems, Run and usages still see only Request files.
+//
+// The mock workspace (src/dev/mock.ts) has, besides its Request files, `.env`,
+// `http-client.env.json` and `http-client.private.env.json` at its root,
+// `api/check-status.js` and `samples/request-form-data.json`.
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { dialog, mockState, openApp, searchBox, searchResults, showAllFiles, showAllFilesButton, showSettingsPage, treeItem } from "./helpers";
+
+const tabs = (page: Page) => page.getByRole("tablist", { name: "Open requests" }).getByRole("tab");
+/** The labels of the Explorer's top-level rows, in order. */
+const rootRows = (page: Page) => page.locator('.sidebar [role="treeitem"][aria-level="1"] .label').allTextContents();
+const labelColor = (row: Locator) => row.locator(".label").evaluate((el) => getComputedStyle(el).color);
+
+async function generalSwitch(page: Page): Promise<Locator> {
+  await page.keyboard.press("Meta+Comma");
+  const general = await showSettingsPage(page, "General");
+  return general.getByRole("switch", { name: "Show all files" });
+}
+
+test("Show all files is off by default, and the toolbar toggle and Settings → General stay in sync", async ({ page }) => {
+  await openApp(page);
+  await expect(showAllFilesButton(page)).toHaveAttribute("aria-pressed", "false");
+  expect(await rootRows(page)).toEqual(["api", "samples"]);
+
+  await showAllFiles(page);
+  await expect.poll(async () => (await mockState(page, "settings")).showAllFiles).toBe(true);
+  expect(await rootRows(page)).toEqual(["api", "samples", ".env", "http-client.env.json", "http-client.private.env.json"]);
+  const toggle = await generalSwitch(page);
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+
+  // Off from Settings: the toolbar follows, and the tree is back to what it was.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect.poll(async () => (await mockState(page, "settings")).showAllFiles).toBe(false);
+  await dialog(page, "Settings").getByRole("button", { name: "Done" }).click();
+  await expect(showAllFilesButton(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(treeItem(page, ".env")).toHaveCount(0);
+  expect(await rootRows(page)).toEqual(["api", "samples"]);
+
+  // On from Settings: the toolbar follows.
+  await (await generalSwitch(page)).click();
+  await dialog(page, "Settings").getByRole("button", { name: "Done" }).click();
+  await expect(showAllFilesButton(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(treeItem(page, ".env")).toBeVisible();
+});
+
+test("other files are listed in their folders, muted, with a generic file icon", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "api").click();
+  await treeItem(page, "samples").click();
+  for (const name of ["check-status.js", "request-form-data.json", "pets.http", "jetbrains.http"]) await expect(treeItem(page, name)).toBeVisible();
+
+  const other = treeItem(page, "check-status.js");
+  expect(await labelColor(other)).not.toBe(await labelColor(treeItem(page, "pets.http")));
+  // Not a Request file's row: no chevron to expand, no New request button.
+  await expect(other).not.toHaveAttribute("aria-expanded");
+  await expect(other.getByRole("button", { name: "New request in this file" })).toHaveCount(0);
+});
+
+test("clicking an other file selects it; double-click and Enter open no tab", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  const env = treeItem(page, ".env");
+
+  await env.click();
+  await expect(env).toHaveAttribute("aria-selected", "true");
+  await expect(env).toBeFocused();
+  await env.dblclick();
+  await page.keyboard.press("Enter");
+  await expect(tabs(page)).toHaveCount(0);
+  await expect(env).toHaveAttribute("aria-selected", "true");
+
+  // Selecting a request takes the selection back.
+  await treeItem(page, "api").click();
+  await treeItem(page, "pets.http").click();
+  await treeItem(page, "List pets").click();
+  await expect(env).toHaveAttribute("aria-selected", "false");
+  await expect(tabs(page)).toHaveCount(1);
+  await expect(treeItem(page, "List pets")).toHaveAttribute("aria-selected", "true");
+});
+
+test("keyboard navigation and type-ahead reach other files", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "samples").focus();
+
+  await page.keyboard.press("ArrowDown");
+  await expect(treeItem(page, ".env")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(treeItem(page, "http-client.env.json")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(treeItem(page, ".env")).toBeFocused();
+
+  // Type-ahead: the next row whose name starts with what was typed.
+  await page.keyboard.type("http-client.p");
+  await expect(treeItem(page, "http-client.private.env.json")).toBeFocused();
+  await page.waitForTimeout(800);
+  await page.keyboard.type("a");
+  await expect(treeItem(page, "api")).toBeFocused();
+  await expect(tabs(page)).toHaveCount(0);
+});
+
+test("Search still lists only requests while Show all files is on", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await searchBox(page).fill("check-status");
+  await expect(page.getByText("No requests match “check-status”.")).toBeVisible();
+  await searchBox(page).fill("pets");
+  await expect(searchResults(page).first()).toBeVisible();
+  for (const text of await searchResults(page).allTextContents()) expect(text).toContain("pets.http");
+});
