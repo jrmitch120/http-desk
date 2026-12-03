@@ -18,12 +18,46 @@ pub enum NodeKind {
     File,
 }
 
+/// What a file node in the tree is to HttpDesk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileKind {
+    /// A Request file (`.http` / `.rest`).
+    Request,
+    /// `http-client.env.json` or `http-client.private.env.json`.
+    Environment,
+    /// Any other file, listed only while Show all files is on.
+    Other,
+}
+
+impl FileKind {
+    pub fn of(path: &Path) -> Self {
+        if is_http_file(path) {
+            return Self::Request;
+        }
+        match path.file_name().and_then(|n| n.to_str()) {
+            Some(crate::env::ENV_FILE | crate::env::PRIVATE_ENV_FILE) => Self::Environment,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// How [`tree`] lists a workspace.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TreeOptions {
+    /// Show all files: list every file outside ignored folders, not only Request files.
+    pub all_files: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeNode {
     pub name: String,
     pub path: PathBuf,
     pub kind: NodeKind,
+    /// Set on file nodes only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_kind: Option<FileKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<TreeNode>>,
 }
@@ -46,19 +80,22 @@ pub fn inside_ignored_dir(root: &Path, path: &Path) -> bool {
     dirs.components().any(|c| is_ignored_dir(&c.as_os_str().to_string_lossy()))
 }
 
-/// Lists directories and `.http`/`.rest` files under `root`, directories first.
-pub fn tree(root: &Path) -> std::io::Result<TreeNode> {
+/// Lists folders and Request files under `root`, folders first. With
+/// [`TreeOptions::all_files`] it lists every file, dot-files included, outside
+/// ignored folders. `.gitignore` is never read.
+pub fn tree(root: &Path, options: TreeOptions) -> std::io::Result<TreeNode> {
     let mut budget = MAX_ENTRIES;
-    let children = list_dir(root, &mut budget, 0)?;
+    let children = list_dir(root, options, &mut budget, 0)?;
     Ok(TreeNode {
         name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string()),
         path: root.to_path_buf(),
         kind: NodeKind::Dir,
+        file_kind: None,
         children: Some(children),
     })
 }
 
-fn list_dir(dir: &Path, budget: &mut usize, depth: usize) -> std::io::Result<Vec<TreeNode>> {
+fn list_dir(dir: &Path, options: TreeOptions, budget: &mut usize, depth: usize) -> std::io::Result<Vec<TreeNode>> {
     let mut nodes = Vec::new();
     if depth > 16 {
         return Ok(nodes);
@@ -77,11 +114,15 @@ fn list_dir(dir: &Path, budget: &mut usize, depth: usize) -> std::io::Result<Vec
                 continue;
             }
             *budget -= 1;
-            let children = list_dir(&path, budget, depth + 1).unwrap_or_default();
-            nodes.push(TreeNode { name, path, kind: NodeKind::Dir, children: Some(children) });
-        } else if is_http_file(&path) {
+            let children = list_dir(&path, options, budget, depth + 1).unwrap_or_default();
+            nodes.push(TreeNode { name, path, kind: NodeKind::Dir, file_kind: None, children: Some(children) });
+        } else {
+            let file_kind = FileKind::of(&path);
+            if file_kind != FileKind::Request && !options.all_files {
+                continue;
+            }
             *budget -= 1;
-            nodes.push(TreeNode { name, path, kind: NodeKind::File, children: None });
+            nodes.push(TreeNode { name, path, kind: NodeKind::File, file_kind: Some(file_kind), children: None });
         }
     }
     nodes.sort_by_key(|n| n.kind != NodeKind::Dir);
@@ -493,7 +534,7 @@ mod tests {
         std::fs::write(root.join("readme.md"), "").unwrap();
         write_atomic(&root.join("a.rest"), b"GET https://x/a\n").unwrap();
 
-        let t = tree(root).unwrap();
+        let t = tree(root, TreeOptions::default()).unwrap();
         let names: Vec<_> = t.children.as_ref().unwrap().iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, ["api", "a.rest"]);
         assert_eq!(http_files(root).len(), 2);
@@ -525,6 +566,113 @@ mod tests {
         }
 
         assert_eq!(http_files(root), [root.join("api/Orders.REST"), root.join("users.http")]);
+    }
+
+    /// A workspace with Request files, environment files, dot-files, other files and
+    /// files inside ignored folders.
+    fn mixed_workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in [
+            ("users.http", "GET https://x/users\n"),
+            ("users.body.json", "{}"),
+            (".env", "TOKEN=1"),
+            ("http-client.env.json", "{}"),
+            ("http-client.private.env.json", "{}"),
+            ("api/Orders.REST", "GET https://x/orders\n"),
+            ("api/pre.js", "client.log(1)"),
+            ("assets/logo.png", ""),
+            ("node_modules/x/a.json", "{}"),
+            (".git/config", ""),
+            ("target/out.txt", ""),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    /// (name, file kind) of each node, depth first, folders as `name/`.
+    fn listing(node: &TreeNode) -> Vec<(String, Option<FileKind>)> {
+        let mut out = Vec::new();
+        for child in node.children.as_deref().unwrap_or_default() {
+            match child.kind {
+                NodeKind::Dir => {
+                    out.push((format!("{}/", child.name), child.file_kind));
+                    out.extend(listing(child).into_iter().map(|(n, k)| (format!("{}/{n}", child.name), k)));
+                }
+                NodeKind::File => out.push((child.name.clone(), child.file_kind)),
+            }
+        }
+        out
+    }
+
+    fn owned(rows: &[(&str, Option<FileKind>)]) -> Vec<(String, Option<FileKind>)> {
+        rows.iter().map(|(n, k)| (n.to_string(), *k)).collect()
+    }
+
+    #[test]
+    fn the_default_tree_lists_only_folders_and_request_files() {
+        let dir = mixed_workspace();
+        let t = tree(dir.path(), TreeOptions::default()).unwrap();
+        assert_eq!(
+            listing(&t),
+            owned(&[
+                ("api/", None),
+                ("api/Orders.REST", Some(FileKind::Request)),
+                ("assets/", None),
+                ("users.http", Some(FileKind::Request)),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_all_files_tree_lists_every_file_outside_ignored_folders_with_its_kind() {
+        let dir = mixed_workspace();
+        let t = tree(dir.path(), TreeOptions { all_files: true }).unwrap();
+        assert_eq!(
+            listing(&t),
+            owned(&[
+                ("api/", None),
+                ("api/Orders.REST", Some(FileKind::Request)),
+                ("api/pre.js", Some(FileKind::Other)),
+                ("assets/", None),
+                ("assets/logo.png", Some(FileKind::Other)),
+                (".env", Some(FileKind::Other)),
+                ("http-client.env.json", Some(FileKind::Environment)),
+                ("http-client.private.env.json", Some(FileKind::Environment)),
+                ("users.body.json", Some(FileKind::Other)),
+                ("users.http", Some(FileKind::Request)),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_all_files_tree_ignores_gitignore() {
+        let dir = mixed_workspace();
+        std::fs::write(dir.path().join(".gitignore"), ".env\n*.json\nassets/\n").unwrap();
+        let t = tree(dir.path(), TreeOptions { all_files: true }).unwrap();
+        let names: Vec<_> = listing(&t).into_iter().map(|(n, _)| n).collect();
+        for name in [".env", ".gitignore", "users.body.json", "http-client.private.env.json", "assets/logo.png"] {
+            assert!(names.contains(&name.to_string()), "{name} missing from {names:?}");
+        }
+    }
+
+    #[test]
+    fn file_kinds_serialize_in_camel_case_on_file_nodes_only() {
+        let dir = mixed_workspace();
+        let t = tree(dir.path(), TreeOptions { all_files: true }).unwrap();
+        let json = serde_json::to_value(&t).unwrap();
+        let kinds: Vec<_> = json["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["name"].as_str().unwrap().to_string(), n.get("fileKind").cloned()))
+            .collect();
+        assert_eq!(kinds[0], ("api".to_string(), None));
+        assert!(kinds.contains(&("http-client.env.json".to_string(), Some("environment".into()))));
+        assert!(kinds.contains(&(".env".to_string(), Some("other".into()))));
+        assert!(kinds.contains(&("users.http".to_string(), Some("request".into()))));
     }
 }
 

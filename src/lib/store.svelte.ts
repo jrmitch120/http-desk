@@ -25,7 +25,7 @@ import { SessionStore, type SessionHost, type TestMark } from "./session.svelte"
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
 import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
-import { requestFiles } from "./tree";
+import { fileKindOf, requestFiles } from "./tree";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
@@ -266,6 +266,13 @@ class AppStore {
   setPreviewTabs(on: boolean): Promise<boolean> {
     return this.updateSettings({ previewTabs: on });
   }
+  /** The Show all files switch: off unless a saved `showAllFiles: true` turns it on (as lib.rs reads it). */
+  showAllFiles = $derived(this.settings?.showAllFiles === true);
+  /** Turns Show all files on or off, for every workspace, keeps the choice in settings and
+   *  reloads the Explorer's tree. */
+  setShowAllFiles(on: boolean): Promise<boolean> {
+    return this.updateSettings({ showAllFiles: on });
+  }
   /** Whether the sidebar is open (else collapsed to its rail, SidebarRail.svelte). Only a
    *  saved `sidebarHidden: true` collapses it; anything else in a hand-edited settings
    *  file opens it (as lib.rs reads it). */
@@ -291,6 +298,10 @@ class AppStore {
   /** The requests picked in the explorer with ⌘/Ctrl- or Shift-click, Space or
    *  Shift+arrows; none means the explorer's selection is the active request. */
   treeSelection = $state<RequestRef[]>([]);
+  /** A row selected in the Explorer that isn't a request (an other file, with Show all
+   *  files on), with the tab that was active then: it is the selection until a request is
+   *  selected or another tab becomes active. Read it with `selectedPath`. */
+  private pathSelection = $state<{ path: string; tab: string | null } | null>(null);
   /** Where a Shift-click range starts: the request last clicked or toggled. */
   private selectionAnchor: RequestRef | null = null;
   modal = $state<ModalKind>(null);
@@ -503,12 +514,19 @@ class AppStore {
   async updateSettings(patch: Partial<AppSettings>): Promise<boolean> {
     if (!this.settings) return false;
     const hadPreviewTabs = this.previewTabs;
+    const hadAllFiles = this.showAllFiles;
     Object.assign(this.settings, patch);
     // Turning the Preview tabs switch off (here or in the Settings window) keeps the open Preview tab.
     if (hadPreviewTabs && !this.previewTabs && this.previewTab) this.keepTab(this.previewTab.id);
     this.applyTheme();
     this.applyZoom();
-    return this.saveSettings();
+    const saved = this.saveSettings();
+    // The shell lists the tree by the saved switch, so the tree reloads once it has it.
+    if (hadAllFiles !== this.showAllFiles) {
+      await saved;
+      await this.refreshTree();
+    }
+    return saved;
   }
 
   private settingsSave: Promise<boolean> | null = null;
@@ -1969,9 +1987,25 @@ class AppStore {
 
   // ---------------------------------------------------------------- explorer selection
 
-  /** The requests selected in the explorer: those picked, else the active request (in a file view, the one under its cursor). */
+  /** The Explorer row selected that isn't a request (see `selectPath`), if any. */
+  get selectedPath(): string | null {
+    const s = this.pathSelection;
+    return s && s.tab === this.activeTabId ? s.path : null;
+  }
+
+  /** Selects a row that isn't a request (an other file): the Explorer's selection is then
+   *  that row alone, until a request is selected or another tab becomes active. */
+  selectPath(path: string) {
+    this.treeSelection = [];
+    this.selectionAnchor = null;
+    this.pathSelection = { path, tab: this.activeTabId };
+  }
+
+  /** The requests selected in the explorer: those picked, else the active request (in a file view, the one under its cursor).
+   *  None while another row is selected (`selectedPath`). */
   get selectedRequests(): RequestRef[] {
     if (this.treeSelection.length) return this.treeSelection;
+    if (this.selectedPath !== null) return [];
     const tab = this.activeTab;
     if (tab?.kind === "file") {
       const key = this.requestUnderCursor(tab);
@@ -1994,6 +2028,7 @@ class AppStore {
    */
   selectRequest(path: string, key: string, how: "only" | "toggle" | "range", start?: RequestRef) {
     const ref = { path, key };
+    this.pathSelection = null;
     if (how === "only") {
       this.treeSelection = [];
     } else if (how === "range") {
@@ -2016,6 +2051,7 @@ class AppStore {
     const walk = (n: TreeNode): RequestRef[] => {
       if (!this.expanded[n.path]) return [];
       if (n.kind === "dir") return (n.children ?? []).flatMap(walk);
+      if (fileKindOf(n) !== "request") return [];
       return (this.docs[n.path]?.file.requests ?? []).map((r) => ({ path: n.path, key: r._key! }));
     };
     return (this.tree?.children ?? []).flatMap(walk);
@@ -2025,6 +2061,7 @@ class AppStore {
   clearTreeSelection() {
     this.treeSelection = [];
     this.selectionAnchor = null;
+    this.pathSelection = null;
   }
 
   // ---------------------------------------------------------------- Session, trust and runs

@@ -88,6 +88,11 @@ struct AppSettings {
     /// The sidebar is collapsed to its rail (View → Show Sidebar). Its width is kept meanwhile.
     #[serde(deserialize_with = "or_default")]
     sidebar_hidden: bool,
+    /// The Show all files switch (Settings → General, and the Explorer's toolbar): while on,
+    /// the Explorer lists every file outside ignored folders, not only Request files. Off
+    /// unless saved `true`; for every workspace.
+    #[serde(deserialize_with = "or_default")]
+    show_all_files: bool,
     /// The zoom of the whole interface, `1.0` being 100% (View → Zoom In / Zoom Out / Actual Size).
     /// Applied before the first paint (theme.rs). Out of range, or not a number: 100%.
     #[serde(deserialize_with = "zoom_or_default")]
@@ -281,6 +286,7 @@ impl Default for AppSettings {
             preview_tabs: true,
             sidebar_width: 280.0,
             sidebar_hidden: false,
+            show_all_files: false,
             zoom: 1.0,
             split_ratio: SplitRatio::default(),
             panel_height: 260.0,
@@ -343,6 +349,11 @@ struct AppState {
 impl AppState {
     fn root(&self) -> CmdResult<PathBuf> {
         self.root.lock().unwrap().clone().ok_or_else(|| "No workspace is open".to_string())
+    }
+
+    /// How the Explorer's tree lists the workspace, from the Show all files switch.
+    fn tree_options(&self) -> workspace::TreeOptions {
+        workspace::TreeOptions { all_files: self.settings.lock().unwrap().show_all_files }
     }
 
     /// The open workspace's Session. A send keeps the one it started with, so it can't
@@ -446,7 +457,7 @@ fn open_workspace_blocking<R: tauri::Runtime>(
     if !root.is_dir() {
         return Err(format!("{} is not a directory", root.display()));
     }
-    let tree = workspace::tree(&root).map_err(err)?;
+    let tree = workspace::tree(&root, state.tree_options()).map_err(err)?;
     let watcher = watcher::start(app, state.self_writes.clone(), &root)?;
     *state.watcher.lock().unwrap() = Some(watcher);
     *state.root.lock().unwrap() = Some(root.clone());
@@ -468,7 +479,7 @@ fn open_workspace_blocking<R: tauri::Runtime>(
 
 #[tauri::command]
 async fn get_tree<R: tauri::Runtime>(app: AppHandle<R>) -> CmdResult<TreeNode> {
-    off_main(app, |state| workspace::tree(&state.root()?).map_err(err)).await
+    off_main(app, |state| workspace::tree(&state.root()?, state.tree_options()).map_err(err)).await
 }
 
 #[tauri::command]

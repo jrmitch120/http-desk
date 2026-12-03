@@ -133,6 +133,7 @@ export interface MockState {
     exec: Record<string, unknown>;
     showResolved: boolean;
     showSource: boolean;
+    showAllFiles: boolean;
     portabilityEditors: { vscode: boolean; rider: boolean };
     portabilityWarnings: boolean;
     envView: "matrix" | "list";
@@ -387,4 +388,16 @@ export function selectedText(input: Locator): Promise<string> {
 
 function escape(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The Explorer toolbar's Show all files toggle. */
+export function showAllFilesButton(page: Page): Locator {
+  return page.locator(".sidebar .head").getByRole("button", { name: "Show all files", exact: true });
+}
+
+/** Turns Show all files on from the Explorer toolbar and waits for the other files to be listed. */
+export async function showAllFiles(page: Page): Promise<void> {
+  await showAllFilesButton(page).click();
+  await expect(showAllFilesButton(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(treeItem(page, ".env")).toBeVisible();
 }

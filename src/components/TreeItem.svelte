@@ -6,7 +6,8 @@
   import { basename, dirname, displayName, joinPath, workspaceRelativePath } from "../lib/http";
   import { writeClipboard } from "../lib/clipboard";
   import { errorMessage } from "../lib/api";
-  import type { TreeNode } from "../lib/types";
+  import type { FileKind, TreeNode } from "../lib/types";
+  import { fileKindOf } from "../lib/tree";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
   import Icon from "./Icon.svelte";
@@ -17,18 +18,20 @@
   let { node, depth }: { node: TreeNode; depth: number } = $props();
 
   const isDir = $derived(node.kind === "dir");
+  /** What the row is: a folder, or a file of one of the `FileKind`s. */
+  const rowKind = $derived<"dir" | FileKind>(isDir ? "dir" : fileKindOf(node)!);
   const open = $derived(!!app.expanded[node.path]);
   const doc = $derived(app.docs[node.path]);
-  const dirty = $derived(!isDir && app.isDocDirty(node.path));
+  const dirty = $derived(rowKind === "request" && app.isDocDirty(node.path));
   let dropping = $state(false);
 
   function toggle() {
     app.expanded[node.path] = !open;
   }
 
-  // Load requests whenever a file is expanded (by click, import, new request, …).
+  // Load requests whenever a Request file is expanded (by click, import, new request, …).
   $effect(() => {
-    if (open && !isDir && !app.docs[node.path]) app.loadDoc(node.path);
+    if (open && rowKind === "request" && !app.docs[node.path]) app.loadDoc(node.path);
   });
 
   const reveal = () => revealItemInDir(node.path).catch((e) => app.toast("error", String(e)));
@@ -53,37 +56,69 @@
   /** Open in Terminal: a new Terminal in this folder, or in this file's folder. */
   const openInTerminal = () => app.newTerminal(isDir ? node.path : dirname(node.path));
 
+  const dirMenu = (): MenuItem[] => [
+    { label: "New .http file", icon: "plus", action: () => app.createFile(node.path) },
+    { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
+    { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
+    { separator: true },
+    { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
+    { label: wording().reveal, icon: "reveal", action: reveal },
+    { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
+    { separator: true },
+    ...copyItems(),
+    { separator: true },
+    { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
+  ];
+  const requestFileMenu = (): MenuItem[] => [
+    { label: "New request", icon: "plus", action: () => app.addRequest(node.path) },
+    { label: "Run file", icon: "send", disabled: app.running, action: () => app.runFile(node.path) },
+    { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
+    { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
+    { separator: true },
+    { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
+    { label: wording().reveal, icon: "reveal", action: reveal },
+    { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
+    { separator: true },
+    ...copyItems(),
+    { separator: true },
+    { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
+  ];
+  /** The menu of a file that's only listed (Show all files): an environment file or other file. */
+  const listedFileMenu = (): MenuItem[] => [
+    { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
+    { label: wording().reveal, icon: "reveal", action: reveal },
+    { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
+    { separator: true },
+    ...copyItems(),
+    { separator: true },
+    { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
+  ];
+
+  /**
+   * What each kind of row looks like and does: the one place a kind's icon, context menu
+   * and activation (a double-click or Enter) are decided. A click expands an `expandable`
+   * row and selects any other. `muted` rows are files that are only listed (Show all
+   * files), not part of the collection.
+   */
+  type RowBehaviour = { icon: () => string; expandable: boolean; muted: boolean; menu: () => MenuItem[]; activate: () => void };
+  const BEHAVIOUR: Record<"dir" | FileKind, RowBehaviour> = {
+    dir: { icon: () => (open ? "folder-open" : "folder"), expandable: true, muted: false, menu: dirMenu, activate: toggle },
+    request: { icon: () => "file", expandable: true, muted: false, menu: requestFileMenu, activate: toggle },
+    // Neither opens anything: no tab, not even a Preview tab.
+    environment: { icon: () => "file", expandable: false, muted: true, menu: listedFileMenu, activate: () => {} },
+    other: { icon: () => "file", expandable: false, muted: true, menu: listedFileMenu, activate: () => {} },
+  };
+  const behaviour = $derived(BEHAVIOUR[rowKind]);
+  const selected = $derived(app.selectedPath === node.path);
+
+  /** A click expands or collapses an expandable row, and selects any other. */
+  function click() {
+    if (behaviour.expandable) toggle();
+    else app.selectPath(node.path);
+  }
+
   function contextMenu(e: MouseEvent) {
-    if (isDir) {
-      menu.show(e, [
-        { label: "New .http file", icon: "plus", action: () => app.createFile(node.path) },
-        { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
-        { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
-        { separator: true },
-        { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
-        { label: wording().reveal, icon: "reveal", action: reveal },
-        { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
-        { separator: true },
-        ...copyItems(),
-        { separator: true },
-        { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
-      ]);
-    } else {
-      menu.show(e, [
-        { label: "New request", icon: "plus", action: () => app.addRequest(node.path) },
-        { label: "Run file", icon: "send", disabled: app.running, action: () => app.runFile(node.path) },
-        { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
-        { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
-        { separator: true },
-        { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
-        { label: wording().reveal, icon: "reveal", action: reveal },
-        { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
-        { separator: true },
-        ...copyItems(),
-        { separator: true },
-        { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
-      ]);
-    }
+    menu.show(e, behaviour.menu());
   }
 
   /**
@@ -151,15 +186,19 @@
   class:dropping
   style:padding-left="{pad}px"
   draggable="true"
+  class:selected
+  class:muted={behaviour.muted}
   role="treeitem"
-  aria-selected="false"
-  aria-expanded={open}
+  aria-selected={selected}
+  aria-expanded={behaviour.expandable ? open : undefined}
   aria-level={depth + 1}
   data-path={node.path}
+  data-kind={rowKind}
   tabindex="-1"
   use:tooltip={{ text: node.path, slow: true }}
-  onclick={toggle}
-  onkeydown={(e) => plainEnter(e) && toggle()}
+  onclick={click}
+  ondblclick={() => !behaviour.expandable && behaviour.activate()}
+  onkeydown={(e) => plainEnter(e) && behaviour.activate()}
   oncontextmenu={contextMenu}
   ondragstart={(e) => e.dataTransfer?.setData("text/x-httpdesk-path", node.path)}
   ondragover={(e) => {
@@ -171,10 +210,10 @@
   ondragleave={() => (dropping = false)}
   ondrop={onDrop}
 >
-  <span class="chev"><Icon name={open ? "chevron-down" : "chevron-right"} size={12} /></span>
-  <span class="ico" class:file={!isDir}><Icon name={isDir ? (open ? "folder-open" : "folder") : "file"} size={14} /></span>
+  <span class="chev">{#if behaviour.expandable}<Icon name={open ? "chevron-down" : "chevron-right"} size={12} />{/if}</span>
+  <span class="ico" class:file={rowKind === "request"}><Icon name={behaviour.icon()} size={14} /></span>
   <span class="label ellipsis">{node.name}</span>
-  {#if !isDir}
+  {#if rowKind === "request"}
     <!-- The dot and the + share one slot, as a tab's dot and close button do (TabBar),
          the dot at its right edge (in line with the request rows' dots); hovering the
          row swaps the dot for the +, so the dot has no tooltip: it could never show. -->
@@ -187,7 +226,7 @@
   {/if}
 </div>
 
-{#if open}
+{#if open && behaviour.expandable}
   {#if isDir}
     {#each node.children ?? [] as child (child.path)}
       <TreeItem node={child} depth={depth + 1} />
@@ -259,6 +298,11 @@
   :global(:root[data-focus-marks]) .row-item.active:focus {
     outline: none;
     box-shadow: var(--focus-ring-row-inside);
+  }
+  /* A file that's only listed (Show all files): quieter than the collection's rows. */
+  .row-item.muted,
+  .row-item.muted:hover {
+    color: var(--muted);
   }
   .row-item.dropping {
     background: var(--accent-soft);

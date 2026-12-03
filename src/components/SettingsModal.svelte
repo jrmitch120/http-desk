@@ -151,6 +151,10 @@
             <Toggle ariaLabel="Preview tabs" checked={app.previewTabs} onchange={(v) => void app.setPreviewTabs(v)} />
           </div>
           <div class="setting">
+            <div class="label"><span>Show all files</span><small class="muted">The Explorer also lists files that aren't requests, such as bodies, scripts and .env; they don't open as requests</small></div>
+            <Toggle ariaLabel="Show all files" checked={app.showAllFiles} onchange={(v) => void app.setShowAllFiles(v)} />
+          </div>
+          <div class="setting">
             <div class="label"><span>Show parameter descriptions</span><small class="muted">Under each query param and header; click one to edit it</small></div>
             <Toggle ariaLabel="Show parameter descriptions" checked={settings.showDescriptions} onchange={(v) => set({ showDescriptions: v })} />
           </div>

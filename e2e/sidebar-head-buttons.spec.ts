@@ -14,7 +14,7 @@ test("the sidebar header's icons are centred on whole pixels, the Explorer's act
       return { label: b.getAttribute("aria-label")!, w: r.width, h: r.height, inset: [s.x - r.x, r.right - s.right, s.y - r.y, r.bottom - s.bottom] };
     }),
   );
-  expect(buttons.map((b) => b.label)).toEqual(["New .http file", "New folder", "Import OpenAPI", "Refresh", "Collapse all", "Collapse sidebar"]);
+  expect(buttons.map((b) => b.label)).toEqual(["New .http file", "New folder", "Import OpenAPI", "Refresh", "Collapse all", "Show all files", "Collapse sidebar"]);
   for (const b of buttons) {
     if (b.label !== "Collapse sidebar") expect(b.w, b.label).toBe(b.h);
     const [l, r, t, btm] = b.inset;
