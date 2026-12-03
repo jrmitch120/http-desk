@@ -3,6 +3,7 @@
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import { trackModal } from "../lib/modal.svelte";
+  import { app } from "../lib/store.svelte";
 
   interface Props {
     title: string;
@@ -19,10 +20,13 @@
   // App commands don't run, and are greyed out in the native menu, while it's open.
   $effect(trackModal);
 
-  // Focus goes back to where it was when the modal opened.
+  // Focus goes back to where it was when the modal opened. An Explorer row that has gone
+  // meanwhile (Show all files turned off) hands it to the Explorer instead.
   const returnTo = document.activeElement;
+  const fromExplorer = returnTo instanceof HTMLElement && returnTo.matches('[role="tree"][aria-label="Explorer"] [role="treeitem"]');
   onDestroy(() => {
     if (returnTo instanceof HTMLElement && returnTo.isConnected) returnTo.focus();
+    else if (fromExplorer) app.focusSidebar("explorer");
   });
 
   /**
