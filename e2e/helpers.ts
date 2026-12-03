@@ -183,6 +183,10 @@ export interface MockState {
   openedUrls: string[];
   /** The script files "Open in default editor" opened, in order. */
   openedPaths: string[];
+  /** The files Open in default app opened, in order. */
+  openedInDefaultApp: string[];
+  /** The paths Reveal showed in the OS file manager, in order. */
+  revealedPaths: string[];
   /** The OS clipboard the clipboard plugin reads and writes. */
   clipboard: string;
   /** The texts the clipboard plugin wrote, in order. */

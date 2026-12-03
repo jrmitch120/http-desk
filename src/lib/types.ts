@@ -207,6 +207,8 @@ export interface TreeNode {
   kind: "dir" | "file";
   /** Set on file nodes. Read it with `fileKindOf` (src/lib/tree.ts). */
   fileKind?: FileKind;
+  /** On other files only: whether the OS would run the file, so Open in default app isn't offered. */
+  systemRuns?: boolean;
   children?: TreeNode[];
 }
 

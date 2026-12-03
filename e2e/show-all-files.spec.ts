@@ -113,3 +113,31 @@ test("Search still lists only requests while Show all files is on", async ({ pag
   await expect(searchResults(page).first()).toBeVisible();
   for (const text of await searchResults(page).allTextContents()) expect(text).toContain("pets.http");
 });
+
+test("an other file's menu offers Reveal and Open in default app, which open it in the OS", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "samples").click();
+  const body = treeItem(page, "request-form-data.json");
+  const menuItem = (name: string) => page.getByRole("menuitem", { name, exact: true });
+
+  await body.click({ button: "right" });
+  await expect(menuItem("Reveal in Finder")).toBeVisible();
+  await menuItem("Open in default app").click();
+  await expect.poll(() => mockState(page, "openedInDefaultApp")).toEqual(["/demo/samples/request-form-data.json"]);
+
+  await body.click({ button: "right" });
+  await menuItem("Reveal in Finder").click();
+  await expect.poll(() => mockState(page, "revealedPaths")).toEqual(["/demo/samples/request-form-data.json"]);
+  await expect(tabs(page)).toHaveCount(0);
+});
+
+test("a file the system would run offers Reveal but not Open in default app", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "api").click();
+
+  await treeItem(page, "deploy.sh").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Reveal in Finder", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Open in default app" })).toHaveCount(0);
+});
