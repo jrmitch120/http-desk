@@ -153,6 +153,13 @@ The bottom panel that holds the workspace's Terminals, one tab each.
 Hiding it leaves its Terminals running.
 _Avoid_: terminal drawer, console
 
+### Help
+
+**Keyboard Shortcuts**:
+The window that lists every app command that has a shortcut, with its keys on the user's OS, grouped by the menu the command is in, plus HttpDesk's own keys in the request editors.
+It only shows keys; it doesn't change them, and commands without a shortcut aren't in it.
+_Avoid_: hotkey menu, cheat sheet, keymap
+
 ### Distribution
 
 **Standalone build**:
