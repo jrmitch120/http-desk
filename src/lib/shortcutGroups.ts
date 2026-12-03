@@ -11,8 +11,10 @@ export interface ShortcutRow {
   label: string;
   /** Each a way to press it, shown joined by "or". */
   keys: Shortcut[];
-  /** When the keys do this, if only sometimes ("Terminal focused"). */
+  /** When the keys do this, if only sometimes ("Terminal focused"), or how Shift changes it. */
   note?: string;
+  /** Each key with Shift added does the reverse ("Shift for previous"), so the filter finds that form too. */
+  shiftReverses?: boolean;
 }
 
 export interface ShortcutGroup {
@@ -30,10 +32,13 @@ const isOwnedByOS = (m: TopMenu) => m.label === "Edit" || m.role === "window";
  * selection, undo, indent or list keys. ⌘/ · Ctrl+/ is CodeMirror's toggle
  * comment, so no command may take it.
  */
+/** A row whose keys with Shift go the other way: Find previous, Previous problem. */
+const SHIFT_FOR_PREVIOUS = { note: "Shift for previous", shiftReverses: true } as const;
+
 const EDITOR_ROWS: ShortcutRow[] = [
   { label: "Find", keys: [{ mod: true, key: "f" }] },
-  { label: "Find next / previous", keys: [{ mod: true, key: "g" }, { key: "F3" }], note: "Shift for previous" },
-  { label: "Next / previous problem", keys: [{ key: "F8" }], note: "Shift for previous" },
+  { label: "Find next / previous", keys: [{ mod: true, key: "g" }, { key: "F3" }], ...SHIFT_FOR_PREVIOUS },
+  { label: "Next / previous problem", keys: [{ key: "F8" }], ...SHIFT_FOR_PREVIOUS },
   { label: "Extract variable", keys: [{ mod: true, alt: true, key: "v" }] },
   // CodeMirror's Ctrl-Space is Ctrl on every OS, macOS included.
   { label: "Show completions", keys: [{ ctrl: true, key: " " }] },
@@ -81,20 +86,43 @@ export function shortcutGroups(os: OS): ShortcutGroup[] {
     ...menus.filter((m) => !isOwnedByOS(m)).map((m) => group(m.label, commandIds(m.items))),
     { title: "In the editor", rows: EDITOR_ROWS },
   ];
+  return withRows(groups);
+}
+
+/** `groups` without the ones that have no rows. */
+function withRows(groups: ShortcutGroup[]): ShortcutGroup[] {
   return groups.filter((g) => g.rows.length > 0);
+}
+
+/** A character Shift makes on a US keyboard ("?" is Shift+/), named as such in a key: Ctrl+Shift+?. */
+const isShiftedCharacter = (key: string) => key.length === 1 && '~!@#$%^&*()_+{}|:"<>?'.includes(key);
+
+/**
+ * The ways a row's keys can be pressed, for the filter: each key; with Shift
+ * too, if Shift reverses the row; and, for a shifted character, without the
+ * Shift the character already implies ("Ctrl+?" for Ctrl+Shift+?).
+ */
+function keyForms(r: ShortcutRow): Shortcut[] {
+  return r.keys.flatMap((k) => [
+    k,
+    ...(r.shiftReverses && !k.shift ? [{ ...k, shift: true }] : []),
+    ...(k.shift && isShiftedCharacter(k.key) ? [{ ...k, shift: false }] : []),
+  ]);
 }
 
 /**
  * `groups` narrowed to the rows that `query` finds, a case-insensitive
  * substring of the row's label or of a key's text: as `os` writes it ("⌘S",
  * "Ctrl+S") or as joined words with either primary modifier ("Cmd+S",
- * "Ctrl+S"), so "Ctrl+S" finds Save on macOS too. Groups with no rows left are
- * left out.
+ * "Ctrl+S"), so "Ctrl+S" finds Save on macOS too. A row whose keys Shift
+ * reverses is found by their Shift forms too ("Shift+F8", "⇧⌘G"), and a
+ * shifted character without its Shift ("Ctrl+?" for Ctrl+Shift+?). Groups with
+ * no rows left are left out.
  */
 export function filterShortcutGroups(groups: ShortcutGroup[], query: string, os: OS): ShortcutGroup[] {
   const q = query.trim().toLowerCase();
   if (!q) return groups;
   const texts = (k: Shortcut) => [formatShortcut(k, os), joinShortcut(k, "Cmd"), joinShortcut(k, "Ctrl")];
-  const matches = (r: ShortcutRow) => [r.label, ...r.keys.flatMap(texts)].some((t) => t.toLowerCase().includes(q));
-  return groups.map((g) => ({ ...g, rows: g.rows.filter(matches) })).filter((g) => g.rows.length > 0);
+  const matches = (r: ShortcutRow) => [r.label, ...keyForms(r).flatMap(texts)].some((t) => t.toLowerCase().includes(q));
+  return withRows(groups.map((g) => ({ ...g, rows: g.rows.filter(matches) })));
 }

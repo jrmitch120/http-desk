@@ -1,6 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { allCommands } from "./commands";
-import { formatShortcut, type OS } from "./platform";
+import { EditorState } from "@codemirror/state";
+import { keymap } from "@codemirror/view";
+import { extractExtension } from "./codemirror/extract";
+import { editorExtensions, type VarProvider } from "./codemirror/setup";
+import { underlines } from "./codemirror/underlines";
+import { formatShortcut, type OS, type Shortcut } from "./platform";
+
+// The editors' tooltips go to the page's popup layer, and these tests have no page.
+vi.mock("./popup/layer", () => ({ popupLayer: () => ({}) }));
 import { filterShortcutGroups, shortcutGroups, type ShortcutGroup } from "./shortcutGroups";
 
 /** One line per row, each group headed by its title: "File", "  Save ⌘S", "  Clear Terminal ⌘K (Terminal focused)". */
@@ -129,6 +137,30 @@ describe("the Keyboard Shortcuts window's groups", () => {
     for (const os of ["mac", "windows", "linux"] as OS[]) for (const g of shortcutGroups(os)) expect(g.rows.length, `${os} ${g.title}`).toBeGreaterThan(0);
   });
 
+  it("lists only keys the code editors really bind, and says Shift reverses a row only where its bindings have a Shift command", () => {
+    // The editors' keymaps as an editable editor with underlines and Extract variable builds them.
+    const state = EditorState.create({
+      extensions: [editorExtensions({ readonly: false, wrap: false }), underlines(), extractExtension({ extract: () => null } as unknown as VarProvider)],
+    });
+    const bindings = state.facet(keymap).flat();
+    /** A CodeMirror key name with its modifiers in one order: "Mod-Alt-v" and "Alt-Mod-v" are the same key. */
+    const normal = (name: string) => {
+      const parts = name.split(/-(?!$)/);
+      return [...parts.slice(0, -1).sort(), parts.at(-1)!.toLowerCase()].join("-");
+    };
+    const binding = (k: Shortcut) =>
+      bindings.find((b) => b.key && normal(b.key) === normal([k.mod && "Mod", k.ctrl && "Ctrl", k.alt && "Alt", k.shift && "Shift", k.key === " " ? "Space" : k.key].filter(Boolean).join("-")));
+
+    const editorRows = shortcutGroups("linux").at(-1)!.rows;
+    for (const r of editorRows) {
+      for (const k of r.keys) {
+        const b = binding(k);
+        expect(b, `${r.label}: ${formatShortcut(k, "linux")}`).toBeDefined();
+        expect(!!b!.shift, `${r.label}: ${formatShortcut(k, "linux")} with Shift`).toBe(!!r.shiftReverses);
+      }
+    }
+  });
+
   it("has a note for every command whose keys depend on focus", () => {
     for (const c of allCommands().filter((c) => c.keysWhen)) expect(c.keysNote, c.id).toBeTruthy();
   });
@@ -153,6 +185,28 @@ describe("filtering the Keyboard Shortcuts window", () => {
     expect(filtered("ctrl+shift+s", "windows")).toEqual(["File", "  Save All Ctrl+Shift+S"]);
     expect(filtered("ctrl+enter", "linux")).toEqual(["Request", "  Send Ctrl+Enter"]);
     expect(filtered("⌘↩", "mac")).toEqual(["Request", "  Send ⌘↩"]);
+  });
+
+  it("finds a row whose note says Shift does the reverse by its Shift form too (Shift+F8, ⇧⌘G)", () => {
+    const problem = ["In the editor", "  Next / previous problem F8 (Shift for previous)"];
+    const findNextMac = ["In the editor", "  Find next / previous ⌘G or F3 (Shift for previous)"];
+    const findNextOther = ["In the editor", "  Find next / previous Ctrl+G or F3 (Shift for previous)"];
+    expect(filtered("Shift+F8", "windows")).toEqual(problem);
+    expect(filtered("⇧F8", "mac")).toEqual(problem);
+    expect(filtered("shift+f8", "mac")).toEqual(problem);
+    expect(filtered("⇧⌘G", "mac")).toEqual(findNextMac);
+    expect(filtered("Shift+F3", "mac")).toEqual(findNextMac);
+    expect(filtered("Ctrl+Shift+G", "linux")).toEqual(findNextOther);
+    expect(filtered("Cmd+Shift+G", "mac")).toEqual(findNextMac);
+  });
+
+  it("finds a key that is a shifted character by its form without Shift too (Ctrl+?, ⌘?)", () => {
+    expect(filtered("Ctrl+?", "windows")).toEqual(["Help", "  Keyboard Shortcuts Ctrl+Shift+?"]);
+    expect(filtered("ctrl+?", "linux")).toEqual(["Help", "  Keyboard Shortcuts Ctrl+Shift+?"]);
+    expect(filtered("⌘?", "mac")).toEqual(["Help", "  Keyboard Shortcuts ⇧⌘?"]);
+    expect(filtered("Cmd+?", "mac")).toEqual(["Help", "  Keyboard Shortcuts ⇧⌘?"]);
+    // Not for a key Shift doesn't make: Ctrl+T doesn't find Reopen Closed Tab's Ctrl+Shift+T.
+    expect(filtered("Ctrl+T", "windows")).toEqual(["File", "  New Request Ctrl+T"]);
   });
 
   it.each<OS>(["mac", "windows", "linux"])("on %s, Ctrl+Space finds Show completions (Ctrl on every OS)", (os) => {
