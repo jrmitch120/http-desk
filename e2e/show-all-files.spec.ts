@@ -113,3 +113,36 @@ test("Search still lists only requests while Show all files is on", async ({ pag
   await expect(searchResults(page).first()).toBeVisible();
   for (const text of await searchResults(page).allTextContents()) expect(text).toContain("pets.http");
 });
+
+// #289: the environment files show the globe that environments have elsewhere (the top
+// bar's environment control), and activating one opens the Environment editor on its folder.
+const environmentsModal = (page: Page) => dialog(page, "Environments");
+const envFolderPicker = (page: Page) => environmentsModal(page).getByRole("combobox", { name: "Folder" });
+const iconOf = (where: Locator) => where.locator("svg").first().evaluate((el) => el.innerHTML);
+
+test("environment files show the environments' globe icon", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  const globe = await iconOf(page.locator(".topbar .env"));
+  for (const name of ["http-client.env.json", "http-client.private.env.json"]) expect(await iconOf(treeItem(page, name).locator(".ico"))).toBe(globe);
+  expect(await iconOf(treeItem(page, ".env").locator(".ico"))).not.toBe(globe);
+});
+
+test("double-click or Enter on an environment file opens the Environment editor on its folder", async ({ page }) => {
+  await openApp(page, "?folderEnvs=1");
+  await showAllFiles(page);
+
+  await treeItem(page, "http-client.env.json").dblclick();
+  await expect(environmentsModal(page)).toBeVisible();
+  await expect(envFolderPicker(page)).toHaveText("Workspace root");
+  await page.keyboard.press("Escape");
+  await expect(environmentsModal(page)).toBeHidden();
+
+  // api/ has its own pair of env files: the editor opens on api/.
+  await treeItem(page, "api").click();
+  await page.locator('[role="treeitem"][data-path="/demo/api/http-client.private.env.json"]').focus();
+  await page.keyboard.press("Enter");
+  await expect(environmentsModal(page)).toBeVisible();
+  await expect(envFolderPicker(page)).toHaveText("api/");
+  await expect(tabs(page)).toHaveCount(0);
+});
