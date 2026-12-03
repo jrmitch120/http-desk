@@ -5,7 +5,7 @@
 //
 // The mock workspace (src/dev/mock.ts) has, besides its Request files, `.env`,
 // `http-client.env.json` and `http-client.private.env.json` at its root,
-// `api/check-status.js` and `samples/request-form-data.json`.
+// `api/check-status.js`, `api/deploy.sh` and `samples/request-form-data.json`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, fileText, menuClick, mockState, openApp, searchBox, searchResults, showAllFiles, showAllFilesButton, showSettingsPage, treeItem, treeMenu } from "./helpers";
 
@@ -106,14 +106,14 @@ test("keyboard navigation and type-ahead reach other files", async ({ page }) =>
 
 test("when other files are left out of a large workspace, a muted note says so at the end of the tree", async ({ page }) => {
   const note = (p: Page) => p.locator(".sidebar .tree").getByText("Some files aren't shown");
-  // `?otherFilesCap=2`: the mock lists at most two other files, as the core caps them.
-  await openApp(page, "?otherFilesCap=2");
+  // `?otherFilesCap=3`: the mock lists at most three other files, as the core caps them.
+  await openApp(page, "?otherFilesCap=3");
   await expect(note(page)).toHaveCount(0);
   await showAllFilesButton(page).click();
   await expect(note(page)).toBeVisible();
   await expect(page.locator(".sidebar .tree > :last-child")).toHaveText("Some files aren't shown");
   expect(await note(page).evaluate((el) => getComputedStyle(el).color)).not.toBe(await labelColor(treeItem(page, "api")));
-  // The third other file, `.env`, is left out; the environment files and every Request file are listed.
+  // The fourth other file, `.env`, is left out; the environment files and every Request file are listed.
   expect(await rootRows(page)).toEqual(["api", "samples", "http-client.env.json", "http-client.private.env.json"]);
   await treeItem(page, "api").click();
   await treeItem(page, "samples").click();
@@ -139,6 +139,34 @@ test("Search still lists only requests while Show all files is on", async ({ pag
   await searchBox(page).fill("pets");
   await expect(searchResults(page).first()).toBeVisible();
   for (const text of await searchResults(page).allTextContents()) expect(text).toContain("pets.http");
+});
+
+test("an other file's menu offers Reveal and Open in default app, which open it in the OS", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "samples").click();
+  const body = treeItem(page, "request-form-data.json");
+  const menuItem = (name: string) => page.getByRole("menuitem", { name, exact: true });
+
+  await body.click({ button: "right" });
+  await expect(menuItem("Reveal in Finder")).toBeVisible();
+  await menuItem("Open in default app").click();
+  await expect.poll(() => mockState(page, "openedInDefaultApp")).toEqual(["/demo/samples/request-form-data.json"]);
+
+  await body.click({ button: "right" });
+  await menuItem("Reveal in Finder").click();
+  await expect.poll(() => mockState(page, "revealedPaths")).toEqual(["/demo/samples/request-form-data.json"]);
+  await expect(tabs(page)).toHaveCount(0);
+});
+
+test("a file the system would run offers Reveal but not Open in default app", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "api").click();
+
+  await treeItem(page, "deploy.sh").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Reveal in Finder", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Open in default app" })).toHaveCount(0);
 });
 
 // #293: turning the switch off never leaves you on a row that's gone.

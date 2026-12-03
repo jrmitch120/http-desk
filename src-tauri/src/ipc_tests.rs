@@ -8,6 +8,7 @@ mod auth_sign_in;
 mod bodies;
 mod confinement;
 mod copying;
+mod default_app;
 mod deleting;
 mod fetch;
 mod folder_envs;

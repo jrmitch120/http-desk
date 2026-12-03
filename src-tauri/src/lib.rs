@@ -1043,6 +1043,26 @@ async fn open_terminal_link<R: tauri::Runtime>(app: AppHandle<R>, url: String) -
     off_main(app, move |state| state.browser.open(&handle, &url)).await
 }
 
+/// Open in default app (#290) for a file the Explorer lists: only an existing file
+/// inside the workspace, and never one the OS would run (`workspace::system_runs`),
+/// whatever the page asks. The webview itself can't open paths.
+#[tauri::command]
+async fn open_in_default_app<R: tauri::Runtime>(app: AppHandle<R>, path: PathBuf) -> CmdResult<()> {
+    let handle = app.clone();
+    off_main(app, move |state| {
+        let path = state.confine_entry(&path)?;
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if !path.is_file() {
+            return Err(format!("{name} isn't a file"));
+        }
+        if workspace::system_runs(&path) {
+            return Err(format!("{name} would run as a program, so HttpDesk doesn't open it"));
+        }
+        state.opener.open_in_default_app(&handle, &paths::simplified(&path))
+    })
+    .await
+}
+
 /// "Open in default editor" for a script file reference, checked like
 /// `check_script_file`. Only a `.js` file is opened: the default app for other
 /// kinds (`.command`, `.app`, …) may run them.
@@ -1710,6 +1730,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             export_run,
             check_script_file,
             open_script_file,
+            open_in_default_app,
             open_terminal_link,
             preview_request,
             cancel_request,
