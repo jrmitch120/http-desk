@@ -170,6 +170,23 @@ test("a file the system would run offers Reveal but not Open in default app", as
   await expect(page.getByRole("menuitem", { name: "Open in default app" })).toHaveCount(0);
 });
 
+test("an other file's and an environment file's menus hold only the file actions", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "api").click();
+  const menuOf = async (name: string) => {
+    await treeItem(page, name).click({ button: "right" });
+    const items = await page.getByRole("menuitem").allTextContents();
+    await page.keyboard.press("Escape");
+    return items.map((t) => t.trim());
+  };
+  const fileActions = ["Rename…", "Reveal in Finder", "Copy path", "Copy relative path", "Move to Trash"];
+
+  expect(await menuOf("check-status.js")).toEqual(["Open in default app", ...fileActions]);
+  expect(await menuOf("deploy.sh")).toEqual(fileActions);
+  expect(await menuOf("http-client.env.json")).toEqual(fileActions);
+});
+
 // #293: turning the switch off never leaves you on a row that's gone.
 test("turning Show all files off with an other file selected selects its folder", async ({ page }) => {
   await openApp(page);
