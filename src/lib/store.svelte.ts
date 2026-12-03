@@ -2537,6 +2537,13 @@ class AppStore {
     this.modal = "env";
   }
 
+  /** Opens the Environments modal on the pair of env files of the folder holding the
+   *  environment file at `path` (an Explorer row's double-click or Enter). */
+  openEnvironmentFile(path: string) {
+    this.definitionWanted = { kind: "env", env: "", name: "", dir: this.folderOf(path) };
+    this.modal = "env";
+  }
+
   /** `openAuthConfigurations` for the request of tab `tabId`: in the folder whose
    *  shared env file supplies `env` to it (a send error's "Open Environments"). */
   openAuthConfigurationsFor(tabId: string, env: string) {
