@@ -266,7 +266,7 @@
           <button class="icon-btn small" aria-label="Refresh" use:tooltip onclick={() => app.refreshTree()}><Icon name="refresh" /></button>
           <button class="icon-btn small" aria-label="Collapse all" use:tooltip onclick={collapseAll}><Icon name="fold" /></button>
           <button
-            class="icon-btn small quiet"
+            class="icon-btn small"
             class:active={app.showAllFiles}
             aria-label="Show all files"
             aria-pressed={app.showAllFiles}
@@ -423,7 +423,7 @@
     flex: none;
   }
   .views :global(.segmented button) {
-    padding: 0 6px;
+    padding: 0 var(--space-1);
   }
   /* At the row's end, or wrapped whole onto the next row, still at the end. As tall
      as the view switch, so it centres on the switch's row. */
@@ -437,12 +437,12 @@
   .actions {
     display: flex;
   }
-  /* Two notches under .small, so the six fit beside the switch at 280 px; square, so a
+  /* A notch under .small, so the six fit beside the switch at 280 px; square, so a
      hover's background sits evenly around the icon. (Collapse sidebar stays .small:
      History's Clear button lines up under it.) */
   .actions .icon-btn {
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
   }
   .divider {
     width: 1px;
@@ -488,7 +488,7 @@
     background: var(--accent-soft);
   }
   .left-out {
-    padding: 6px 12px;
+    padding: var(--space-1) var(--space-3);
     font-size: 12px;
   }
   .none {
