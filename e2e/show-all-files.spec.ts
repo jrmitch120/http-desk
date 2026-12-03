@@ -106,15 +106,16 @@ test("keyboard navigation and type-ahead reach other files", async ({ page }) =>
 
 test("when other files are left out of a large workspace, a muted note says so at the end of the tree", async ({ page }) => {
   const note = (p: Page) => p.locator(".sidebar .tree").getByText("Some files aren't shown");
-  // `?otherFilesCap=3`: the mock lists at most three other files, as the core caps them.
-  await openApp(page, "?otherFilesCap=3");
+  // `?otherFilesCap=4`: the mock lists at most four files beyond folders and Request files
+  // (environment and other files), as the core caps them.
+  await openApp(page, "?otherFilesCap=4");
   await expect(note(page)).toHaveCount(0);
   await showAllFilesButton(page).click();
   await expect(note(page)).toBeVisible();
   await expect(page.locator(".sidebar .tree > :last-child")).toHaveText("Some files aren't shown");
   expect(await note(page).evaluate((el) => getComputedStyle(el).color)).not.toBe(await labelColor(treeItem(page, "api")));
-  // The fourth other file, `.env`, is left out; the environment files and every Request file are listed.
-  expect(await rootRows(page)).toEqual(["api", "samples", "http-client.env.json", "http-client.private.env.json"]);
+  // Past the fourth, `.env`, the environment files are left out; every Request file is listed.
+  expect(await rootRows(page)).toEqual(["api", "samples", ".env"]);
   await treeItem(page, "api").click();
   await treeItem(page, "samples").click();
   for (const name of ["check-status.js", "pets.http", "request-form-data.json", "jetbrains.http"]) await expect(treeItem(page, name)).toBeVisible();

@@ -112,8 +112,9 @@ pub fn inside_ignored_dir(root: &Path, path: &Path) -> bool {
 
 /// Lists folders and Request files under `root`, folders first. With
 /// [`TreeOptions::all_files`] it lists every file, dot-files included, outside
-/// ignored folders. `.gitignore` is never read. Other files have a cap of their
-/// own; the root's `truncated` says whether any file was left out.
+/// ignored folders. `.gitignore` is never read. Files listed only under Show all
+/// files have a cap of their own; the root's `truncated` says whether that cap left
+/// any out.
 pub fn tree(root: &Path, options: TreeOptions) -> std::io::Result<TreeNode> {
     let mut budget = Budget { entries: MAX_ENTRIES, other_files: MAX_OTHER_FILES, truncated: false };
     let children = list_dir(root, options, &mut budget, 0)?;
@@ -128,8 +129,9 @@ pub fn tree(root: &Path, options: TreeOptions) -> std::io::Result<TreeNode> {
     })
 }
 
-/// What [`list_dir`] may still list: folders and Request files share `entries`,
-/// other files have `other_files`.
+/// What [`list_dir`] may still list: folders and Request files share `entries`;
+/// environment and other files, listed only under Show all files, share `other_files`.
+/// `truncated` is set only when `other_files` runs out.
 struct Budget {
     entries: usize,
     other_files: usize,
@@ -144,37 +146,40 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(Result::ok).collect();
     entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
     for entry in entries {
-        if budget.entries == 0 {
-            budget.truncated = true;
-            break;
-        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
+            if budget.entries == 0 {
+                break;
+            }
             if is_ignored_dir(&name) {
                 continue;
             }
             budget.entries -= 1;
             let children = list_dir(&path, options, budget, depth + 1).unwrap_or_default();
             nodes.push(TreeNode { name, path, kind: NodeKind::Dir, file_kind: None, system_runs: None, children: Some(children), truncated: false });
+            continue;
+        }
+        let file_kind = FileKind::of(&path);
+        if file_kind == FileKind::Request {
+            // The cap the tree has always had: hitting it is not reported.
+            if budget.entries == 0 {
+                break;
+            }
+            budget.entries -= 1;
+        } else if !options.all_files {
+            continue;
         } else {
-            let file_kind = FileKind::of(&path);
-            if file_kind != FileKind::Request && !options.all_files {
+            // Environment and other files, listed only under Show all files.
+            if budget.other_files == 0 {
+                budget.truncated = true;
                 continue;
             }
-            if file_kind == FileKind::Other {
-                if budget.other_files == 0 {
-                    budget.truncated = true;
-                    continue;
-                }
-                budget.other_files -= 1;
-            } else {
-                budget.entries -= 1;
-            }
-            let system_runs = (file_kind == FileKind::Other).then(|| system_runs(&path));
-            nodes.push(TreeNode { name, path, kind: NodeKind::File, file_kind: Some(file_kind), system_runs, children: None, truncated: false });
+            budget.other_files -= 1;
         }
+        let system_runs = (file_kind == FileKind::Other).then(|| system_runs(&path));
+        nodes.push(TreeNode { name, path, kind: NodeKind::File, file_kind: Some(file_kind), system_runs, children: None, truncated: false });
     }
     nodes.sort_by_key(|n| n.kind != NodeKind::Dir);
     Ok(nodes)
@@ -727,6 +732,41 @@ mod tests {
         let others = rows.iter().filter(|(_, k)| *k == Some(FileKind::Other)).count();
         assert_eq!(others, MAX_OTHER_FILES);
         assert!(t.truncated);
+    }
+
+    /// A workspace whose folders and Request files fill [`MAX_ENTRIES`] exactly:
+    /// folder `a/` holding both environment files, then `MAX_ENTRIES - 1` Request files.
+    fn full_workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        for name in [crate::env::ENV_FILE, crate::env::PRIVATE_ENV_FILE] {
+            std::fs::write(dir.path().join("a").join(name), "{}").unwrap();
+        }
+        for i in 0..MAX_ENTRIES - 1 {
+            std::fs::write(dir.path().join(format!("r{i:05}.http")), "").unwrap();
+        }
+        dir
+    }
+
+    fn request_count(node: &TreeNode) -> usize {
+        listing(node).iter().filter(|(_, k)| *k == Some(FileKind::Request)).count()
+    }
+
+    #[test]
+    fn environment_files_never_push_out_request_files() {
+        let dir = full_workspace();
+        let t = tree(dir.path(), TreeOptions { all_files: true }).unwrap();
+        assert_eq!(request_count(&t), MAX_ENTRIES - 1);
+        assert!(!t.truncated);
+    }
+
+    #[test]
+    fn hitting_the_folder_and_request_file_cap_does_not_report_files_left_out() {
+        let dir = full_workspace();
+        std::fs::write(dir.path().join("zz.http"), "").unwrap();
+        let t = tree(dir.path(), TreeOptions::default()).unwrap();
+        assert_eq!(request_count(&t), MAX_ENTRIES - 1);
+        assert!(!t.truncated);
     }
 
     #[test]

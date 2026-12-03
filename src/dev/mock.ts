@@ -268,8 +268,9 @@ const systemRuns = (path: string) => /\.(command|sh|bat|cmd|ps1|exe|app|desktop|
  *  (then folders first in each folder, as the core sorts them). */
 function openTree(): Node & { truncated?: boolean } {
   const allFiles = settings.showAllFiles === true;
-  // `?otherFilesCap=N`: the core's cap on other files, lowered to N; past it other files
-  // are left out (in tree order) and the root says the tree is truncated.
+  // `?otherFilesCap=N`: the core's cap on files listed only under Show all files (environment
+  // and other files), lowered to N; past it they are left out (in tree order) and the root
+  // says the tree is truncated.
   let otherRoom = Number(new URLSearchParams(location.search).get("otherFilesCap") ?? Infinity);
   let truncated = false;
   const view = (n: Node): Node => {
@@ -279,7 +280,7 @@ function openTree(): Node & { truncated?: boolean } {
     if (allFiles) listed = [...listed.filter((c) => c.kind === "dir"), ...listed.filter((c) => c.kind !== "dir")];
     const children: Node[] = [];
     for (const c of listed) {
-      if (c.kind === "file" && fileKindOf(c.path) === "other" && otherRoom-- <= 0) truncated = true;
+      if (c.kind === "file" && fileKindOf(c.path) !== "request" && otherRoom-- <= 0) truncated = true;
       else children.push(view(c));
     }
     return { ...n, path, children };
