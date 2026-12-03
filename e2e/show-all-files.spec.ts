@@ -1,13 +1,15 @@
 // Show all files (#285): one app setting, off by default, in Settings → General and on
 // the Explorer's toolbar. While it's on, the Explorer also lists every other file in the
-// workspace, muted with a generic icon; selecting one works, activating one opens nothing.
-// Search, Problems, Run and usages still see only Request files.
+// workspace, muted with a generic icon. Selecting one works; activating an environment file
+// opens the Environment editor on its folder, and activating any other file opens nothing.
+// Search, Problems, Run and usages still see only Request files. Every Explorer row has
+// Copy path and Copy relative path (the mock's workspace folder is /demo).
 //
 // The mock workspace (src/dev/mock.ts) has, besides its Request files, `.env`,
 // `http-client.env.json` and `http-client.private.env.json` at its root,
 // `api/check-status.js`, `api/deploy.sh` and `samples/request-form-data.json`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, menuClick, mockState, openApp, searchBox, searchResults, showAllFiles, showAllFilesButton, showSettingsPage, treeItem, treeMenu } from "./helpers";
+import { clipboard, dialog, fileText, menuClick, mockState, openApp, searchBox, searchResults, showAllFiles, showAllFilesButton, showSettingsPage, treeItem, treeMenu } from "./helpers";
 
 const tabs = (page: Page) => page.getByRole("tablist", { name: "Open requests" }).getByRole("tab");
 /** The labels of the Explorer's top-level rows, in order. */
@@ -350,4 +352,43 @@ test("Move to Trash removes an other file after one confirmation", async ({ page
 
   expect(await fileText(page, JETBRAINS)).toBe(before);
   await expect(formDataMissing(page)).toContainText("Line");
+});
+
+// #287: Copy path and Copy relative path on every Explorer row.
+test("Copy path and Copy relative path on a folder", async ({ page }) => {
+  await openApp(page);
+
+  await treeMenu(page, "api", "Copy path");
+  await expect.poll(() => clipboard(page)).toBe("/demo/api");
+  await expect(page.locator(".toast", { hasText: "Copied /demo/api" })).toBeVisible();
+
+  await treeMenu(page, "api", "Copy relative path");
+  await expect.poll(() => clipboard(page)).toBe("api");
+  await expect(page.locator(".toast", { hasText: "Copied api" })).toBeVisible();
+});
+
+test("Copy path and Copy relative path on a Request file", async ({ page }) => {
+  await openApp(page);
+  await treeItem(page, "api").click();
+
+  await treeMenu(page, "pets.http", "Copy path");
+  await expect.poll(() => clipboard(page)).toBe("/demo/api/pets.http");
+  await expect(page.locator(".toast", { hasText: "Copied /demo/api/pets.http" })).toBeVisible();
+
+  await treeMenu(page, "pets.http", "Copy relative path");
+  await expect.poll(() => clipboard(page)).toBe("api/pets.http");
+  await expect(page.locator(".toast", { hasText: "Copied api/pets.http" })).toBeVisible();
+});
+
+test("a request row's copy items copy its file's path", async ({ page }) => {
+  await openApp(page);
+  await treeItem(page, "api").click();
+  await treeItem(page, "pets.http").click();
+
+  await treeMenu(page, "List pets", "Copy path");
+  await expect.poll(() => clipboard(page)).toBe("/demo/api/pets.http");
+
+  await treeMenu(page, "List pets", "Copy relative path");
+  await expect.poll(() => clipboard(page)).toBe("api/pets.http");
+  await expect(page.locator(".toast", { hasText: "Copied api/pets.http" })).toBeVisible();
 });
