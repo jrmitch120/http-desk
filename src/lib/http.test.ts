@@ -12,6 +12,7 @@ import {
   parseForm,
   parseMultipart,
   relativePath,
+  workspaceRelativePath,
   setBodyMode,
   setDirective,
   getDirective,
@@ -494,5 +495,17 @@ describe("hasScripts (the core's script::has_scripts)", () => {
     [null, false],
   ])("pre-request %s → %s", (preScript, expected) => {
     expect(hasScripts({ ...newRequest("r"), preScript })).toBe(expected);
+  });
+});
+
+describe("workspaceRelativePath (Copy relative path)", () => {
+  it("is the path below the workspace folder, with the path's own separator", () => {
+    expect(workspaceRelativePath("/demo", "/demo/api/pets.http")).toBe("api/pets.http");
+    expect(workspaceRelativePath("/demo/", "/demo/api")).toBe("api");
+    expect(workspaceRelativePath("C:\\Users\\me\\ws", "C:\\Users\\me\\ws\\api\\pets.http")).toBe("api\\pets.http");
+  });
+
+  it("doesn't match a sibling folder that shares the workspace folder's name as a prefix", () => {
+    expect(workspaceRelativePath("/demo", "/demo2/a.http")).toBe("/demo2/a.http");
   });
 });
