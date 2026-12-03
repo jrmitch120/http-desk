@@ -2059,7 +2059,7 @@ mockIPC(
       case "workspace_problems": {
         const open = (args.open ?? []) as OpenText[];
         const paths: string[] = [];
-        const walk = (n: Node) => (n.kind === "file" ? paths.push(n.path) : n.children?.forEach(walk));
+        const walk = (n: Node) => (n.kind === "file" ? /\.(http|rest)$/i.test(n.path) && paths.push(n.path) : n.children?.forEach(walk));
         walk(openTree());
         const all: FileProblems[] = [];
         for (const path of paths) {
