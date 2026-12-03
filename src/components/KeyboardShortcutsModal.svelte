@@ -8,7 +8,7 @@
   import { command } from "../lib/commands";
   import { currentOS, keyCaps, matchesShortcut, type Shortcut } from "../lib/platform";
   import { filterShortcutGroups, shortcutGroups } from "../lib/shortcutGroups";
-  import { textFieldAttrs } from "../lib/textField";
+  import FilterField from "./FilterField.svelte";
   import Modal from "./Modal.svelte";
 
   const os = currentOS();
@@ -18,13 +18,18 @@
   let query = $state("");
   const groups = $derived(filterShortcutGroups(allGroups, query, os));
 
-  let filter: HTMLInputElement | undefined = $state();
+  let filterBox: HTMLDivElement | undefined;
   // Focus moves into the window, to the filter, so typing filters straight away.
-  onMount(() => filter?.focus());
+  onMount(() => filterBox?.querySelector("input")?.focus());
+
+  /** A group's heading id, its title as a slug: "In the editor" → "shortcuts-in-the-editor". */
+  const headingId = (title: string) => `shortcuts-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
 
   const close = () => (app.modal = null);
 
-  /** Its own key closes it: under a modal no command runs, so the registry's command can't. */
+  // Its own key closes it here, outside the command registry (ADR-0005): the
+  // registry runs no command while a modal is open, so the "keyboard-shortcuts"
+  // command never sees the second ⌘? / Ctrl+?.
   function onKey(e: KeyboardEvent) {
     if (!matchesShortcut(e, ownKey, os)) return;
     e.preventDefault();
@@ -42,23 +47,13 @@
   {#snippet heading()}
     <span class="title">Keyboard Shortcuts {@render caps(ownKey)}</span>
   {/snippet}
-  <div class="filter">
-    <input
-      {...textFieldAttrs}
-      class="input"
-      bind:this={filter}
-      bind:value={query}
-      role="searchbox"
-      aria-label="Filter shortcuts"
-      aria-controls="shortcut-groups"
-      placeholder="Filter by name or key"
-    />
+  <div class="filter" bind:this={filterBox}>
+    <FilterField value={query} oninput={(v) => (query = v)} label="Filter shortcuts" placeholder="Filter by name or key" />
   </div>
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex: the list scrolls with the keyboard -->
-  <div class="groups" id="shortcut-groups" tabindex="0" role="region" aria-label="Shortcuts">
+  <div class="groups" role="region" aria-label="Shortcuts">
     {#each groups as group (group.title)}
-      <section aria-labelledby="shortcuts-{group.title}">
-        <h3 id="shortcuts-{group.title}">{group.title}</h3>
+      <section aria-labelledby={headingId(group.title)}>
+        <h3 id={headingId(group.title)}>{group.title}</h3>
         <ul>
           {#each group.rows as row (row.label)}
             <li>
@@ -91,10 +86,8 @@
     gap: 2px;
   }
   .filter {
+    display: flex;
     padding: var(--space-3) var(--space-4) 0;
-  }
-  .filter .input {
-    width: 100%;
   }
   .none {
     margin: var(--space-4) 0;
@@ -105,7 +98,6 @@
     max-height: min(60vh, 560px);
     overflow: auto;
     padding: var(--space-2) var(--space-4) var(--space-4);
-    outline: none;
   }
   h3 {
     margin: var(--space-3) 0 var(--space-1);

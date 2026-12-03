@@ -21,10 +21,37 @@ async function shortcutRow(window: Locator, label: string): Promise<{ caps: stri
 }
 
 test.describe("the Keyboard Shortcuts window", () => {
-  test("Help → Keyboard Shortcuts opens it", async ({ page }) => {
+  for (const { platform, key } of [
+    { platform: "mac", key: MAC_KEY },
+    { platform: "windows", key: OTHER_KEY },
+    { platform: "linux", key: OTHER_KEY },
+  ]) {
+    test(`on ${platform}: Help → Keyboard Shortcuts opens it, and closing it with Esc or its key puts focus back`, async ({ page }) => {
+      await openApp(page, `?platform=${platform}`);
+      await openRequest(page, ["api", "pets.http"], "List pets");
+      await urlBar(page).click();
+
+      await menuClick(page, "keyboard-shortcuts");
+      await expect(shortcuts(page)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(shortcuts(page)).toBeHidden();
+      await expect(urlBar(page)).toBeFocused();
+
+      await menuClick(page, "keyboard-shortcuts");
+      await expect(shortcuts(page)).toBeVisible();
+      await page.keyboard.press(key);
+      await expect(shortcuts(page)).toBeHidden();
+      await expect(urlBar(page)).toBeFocused();
+    });
+  }
+
+  test("each group is a section named by its title", async ({ page }) => {
     await openApp(page);
-    await menuClick(page, "keyboard-shortcuts");
-    await expect(shortcuts(page)).toBeVisible();
+    await page.keyboard.press(MAC_KEY);
+    const window = shortcuts(page);
+    const titles = await groupTitles(window);
+    expect(titles).toContain("In the editor");
+    for (const title of titles) await expect(window.getByRole("region", { name: title, exact: true }), title).toHaveCount(1);
   });
 
   test("⌘? opens it from the request editor, the sidebar and the response, and Esc or ⌘? again closes it, focus going back", async ({ page }) => {
@@ -130,7 +157,7 @@ test.describe("the Keyboard Shortcuts window", () => {
 });
 
 test.describe("the Keyboard Shortcuts window's filter", () => {
-  const filter = (window: Locator) => window.getByRole("searchbox", { name: "Filter shortcuts" });
+  const filter = (window: Locator) => window.getByRole("textbox", { name: "Filter shortcuts" });
   const rowLabels = (window: Locator) => window.locator("li .label").allTextContents();
 
   for (const { platform, key, saveQueries } of [
@@ -181,6 +208,28 @@ test.describe("the Keyboard Shortcuts window's filter", () => {
       await expect(filter(window)).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(window).toBeHidden();
+    });
+
+    test(`on ${platform}: a Shift form finds the row whose note says Shift reverses it, its own key is found without Shift, and Ctrl+Space finds Show completions`, async ({ page }) => {
+      await openApp(page, `?platform=${platform}`);
+      await page.keyboard.press(key);
+      const window = shortcuts(page);
+      const mac = platform === "mac";
+
+      for (const query of mac ? ["⇧F8", "Shift+F8"] : ["Shift+F8"]) {
+        await filter(window).fill(query);
+        await expect(window.locator("li .label"), query).toHaveText(["Next / previous problem"]);
+      }
+      for (const query of mac ? ["⇧⌘G", "Shift+F3"] : ["Ctrl+Shift+G", "Shift+F3"]) {
+        await filter(window).fill(query);
+        await expect(window.locator("li .label"), query).toHaveText(["Find next / previous"]);
+      }
+
+      await filter(window).fill(mac ? "⌘?" : "Ctrl+?");
+      await expect(window.locator("li .label")).toHaveText(["Keyboard Shortcuts"]);
+
+      await filter(window).fill("Ctrl+Space");
+      await expect(window.locator("li .label")).toHaveText(["Show completions"]);
     });
 
     test(`on ${platform}: it filters the editor keys too`, async ({ page }) => {
