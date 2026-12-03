@@ -10,6 +10,9 @@ use crate::portability::{PortabilityMark, Support};
 pub const HTTP_EXTENSIONS: &[&str] = &["http", "rest"];
 const IGNORED_DIRS: &[&str] = &["node_modules", "target", "dist", "build", "__pycache__", "venv"];
 const MAX_ENTRIES: usize = 20_000;
+/// Other files (Show all files) count toward this cap instead of [`MAX_ENTRIES`],
+/// so they can never push folders or Request files out of the tree.
+const MAX_OTHER_FILES: usize = 5_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +66,9 @@ pub struct TreeNode {
     pub system_runs: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<TreeNode>>,
+    /// Set on the root only: some files were left out of the tree because it hit a cap.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 /// Extensions of files the operating system runs, rather than opens in an app,
@@ -106,9 +112,10 @@ pub fn inside_ignored_dir(root: &Path, path: &Path) -> bool {
 
 /// Lists folders and Request files under `root`, folders first. With
 /// [`TreeOptions::all_files`] it lists every file, dot-files included, outside
-/// ignored folders. `.gitignore` is never read.
+/// ignored folders. `.gitignore` is never read. Other files have a cap of their
+/// own; the root's `truncated` says whether any file was left out.
 pub fn tree(root: &Path, options: TreeOptions) -> std::io::Result<TreeNode> {
-    let mut budget = MAX_ENTRIES;
+    let mut budget = Budget { entries: MAX_ENTRIES, other_files: MAX_OTHER_FILES, truncated: false };
     let children = list_dir(root, options, &mut budget, 0)?;
     Ok(TreeNode {
         name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string()),
@@ -117,10 +124,19 @@ pub fn tree(root: &Path, options: TreeOptions) -> std::io::Result<TreeNode> {
         file_kind: None,
         system_runs: None,
         children: Some(children),
+        truncated: budget.truncated,
     })
 }
 
-fn list_dir(dir: &Path, options: TreeOptions, budget: &mut usize, depth: usize) -> std::io::Result<Vec<TreeNode>> {
+/// What [`list_dir`] may still list: folders and Request files share `entries`,
+/// other files have `other_files`.
+struct Budget {
+    entries: usize,
+    other_files: usize,
+    truncated: bool,
+}
+
+fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize) -> std::io::Result<Vec<TreeNode>> {
     let mut nodes = Vec::new();
     if depth > 16 {
         return Ok(nodes);
@@ -128,7 +144,8 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut usize, depth: usize) 
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(Result::ok).collect();
     entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
     for entry in entries {
-        if *budget == 0 {
+        if budget.entries == 0 {
+            budget.truncated = true;
             break;
         }
         let path = entry.path();
@@ -138,17 +155,25 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut usize, depth: usize) 
             if is_ignored_dir(&name) {
                 continue;
             }
-            *budget -= 1;
+            budget.entries -= 1;
             let children = list_dir(&path, options, budget, depth + 1).unwrap_or_default();
-            nodes.push(TreeNode { name, path, kind: NodeKind::Dir, file_kind: None, system_runs: None, children: Some(children) });
+            nodes.push(TreeNode { name, path, kind: NodeKind::Dir, file_kind: None, system_runs: None, children: Some(children), truncated: false });
         } else {
             let file_kind = FileKind::of(&path);
             if file_kind != FileKind::Request && !options.all_files {
                 continue;
             }
-            *budget -= 1;
+            if file_kind == FileKind::Other {
+                if budget.other_files == 0 {
+                    budget.truncated = true;
+                    continue;
+                }
+                budget.other_files -= 1;
+            } else {
+                budget.entries -= 1;
+            }
             let system_runs = (file_kind == FileKind::Other).then(|| system_runs(&path));
-            nodes.push(TreeNode { name, path, kind: NodeKind::File, file_kind: Some(file_kind), system_runs, children: None });
+            nodes.push(TreeNode { name, path, kind: NodeKind::File, file_kind: Some(file_kind), system_runs, children: None, truncated: false });
         }
     }
     nodes.sort_by_key(|n| n.kind != NodeKind::Dir);
@@ -682,6 +707,35 @@ mod tests {
         for name in [".env", ".gitignore", "users.body.json", "http-client.private.env.json", "assets/logo.png"] {
             assert!(names.contains(&name.to_string()), "{name} missing from {names:?}");
         }
+    }
+
+    #[test]
+    fn other_files_past_their_cap_are_left_out_but_never_push_out_request_files() {
+        let dir = mixed_workspace();
+        let many = dir.path().join("a-many");
+        std::fs::create_dir(&many).unwrap();
+        for i in 0..=MAX_OTHER_FILES {
+            std::fs::write(many.join(format!("{i:05}.json")), "").unwrap();
+        }
+        std::fs::write(dir.path().join("zz.http"), "GET https://x/zz\n").unwrap();
+
+        let t = tree(dir.path(), TreeOptions { all_files: true }).unwrap();
+        let rows = listing(&t);
+        let requests: Vec<_> =
+            rows.iter().filter(|(_, k)| *k == Some(FileKind::Request)).map(|(n, _)| n.as_str()).collect();
+        assert_eq!(requests, ["api/Orders.REST", "users.http", "zz.http"]);
+        let others = rows.iter().filter(|(_, k)| *k == Some(FileKind::Other)).count();
+        assert_eq!(others, MAX_OTHER_FILES);
+        assert!(t.truncated);
+    }
+
+    #[test]
+    fn a_tree_with_nothing_left_out_is_not_truncated() {
+        let dir = mixed_workspace();
+        assert!(!tree(dir.path(), TreeOptions { all_files: true }).unwrap().truncated);
+        assert!(!tree(dir.path(), TreeOptions::default()).unwrap().truncated);
+        let json = serde_json::to_value(tree(dir.path(), TreeOptions::default()).unwrap()).unwrap();
+        assert!(json.get("truncated").is_none());
     }
 
     #[test]

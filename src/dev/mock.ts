@@ -266,16 +266,26 @@ const systemRuns = (path: string) => /\.(command|sh|bat|cmd|ps1|exe|app|desktop|
 /** The open workspace's tree as the shell's `tree` lists it: the demo tree, moved under
  *  `openRoot`, each file with its kind. Other files only while Show all files is on
  *  (then folders first in each folder, as the core sorts them). */
-function openTree(): Node {
+function openTree(): Node & { truncated?: boolean } {
   const allFiles = settings.showAllFiles === true;
+  // `?otherFilesCap=N`: the core's cap on other files, lowered to N; past it other files
+  // are left out (in tree order) and the root says the tree is truncated.
+  let otherRoom = Number(new URLSearchParams(location.search).get("otherFilesCap") ?? Infinity);
+  let truncated = false;
   const view = (n: Node): Node => {
     const path = openRoot + n.path.slice(ROOT.length);
     if (n.kind === "file") return { ...n, path, fileKind: fileKindOf(n.path), ...(fileKindOf(n.path) === "other" && { systemRuns: systemRuns(n.path) }) };
-    let children = n.children!.filter((c) => c.kind === "dir" || allFiles || fileKindOf(c.path) === "request").map(view);
-    if (allFiles) children = [...children.filter((c) => c.kind === "dir"), ...children.filter((c) => c.kind !== "dir")];
+    let listed = n.children!.filter((c) => c.kind === "dir" || allFiles || fileKindOf(c.path) === "request");
+    if (allFiles) listed = [...listed.filter((c) => c.kind === "dir"), ...listed.filter((c) => c.kind !== "dir")];
+    const children: Node[] = [];
+    for (const c of listed) {
+      if (c.kind === "file" && fileKindOf(c.path) === "other" && otherRoom-- <= 0) truncated = true;
+      else children.push(view(c));
+    }
     return { ...n, path, children };
   };
-  return { ...view(tree), name: openRoot === ROOT ? tree.name : nameOf(openRoot) };
+  const root = { ...view(tree), name: openRoot === ROOT ? tree.name : nameOf(openRoot) };
+  return truncated ? { ...root, truncated } : root;
 }
 /** The file at `path`, in the open workspace (an other root's files are the demo ones). */
 const fileAt = (path: string) =>

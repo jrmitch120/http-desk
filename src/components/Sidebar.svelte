@@ -382,6 +382,9 @@
         {#each app.tree.children ?? [] as node (node.path)}
           <TreeItem {node} depth={0} />
         {/each}
+        {#if app.tree.truncated}
+          <div class="left-out muted">Some files aren't shown</div>
+        {/if}
         {#if !app.tree.children?.length}
           <div class="none muted">
             No .http files yet.<br />
@@ -477,6 +480,10 @@
   }
   .tree.drop {
     background: var(--accent-soft);
+  }
+  .left-out {
+    padding: 6px 12px;
+    font-size: 12px;
   }
   .none {
     padding: 16px;

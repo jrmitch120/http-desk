@@ -210,6 +210,8 @@ export interface TreeNode {
   /** On other files only: whether the OS would run the file, so Open in default app isn't offered. */
   systemRuns?: boolean;
   children?: TreeNode[];
+  /** Set on the root only: the tree hit a cap and some files were left out. */
+  truncated?: boolean;
 }
 
 export interface WorkspaceInfo {
