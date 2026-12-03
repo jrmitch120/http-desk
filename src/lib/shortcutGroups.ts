@@ -23,6 +23,24 @@ export interface ShortcutGroup {
 /** Menus whose keys are the OS's own (Edit's copy and paste, Window's), not HttpDesk's. */
 const isOwnedByOS = (m: TopMenu) => m.label === "Edit" || m.role === "window";
 
+/**
+ * HttpDesk's own editor keys, kept by hand: each must be a binding the code
+ * editors really have (src/lib/codemirror/: CodeMirror's search, fold, comment
+ * and completion keymaps, and extract.ts, underlines.ts). Not cursor movement,
+ * selection, undo, indent or list keys. ⌘/ · Ctrl+/ is CodeMirror's toggle
+ * comment, so no command may take it.
+ */
+const EDITOR_ROWS: ShortcutRow[] = [
+  { label: "Find", keys: [{ mod: true, key: "f" }] },
+  { label: "Find next / previous", keys: [{ mod: true, key: "g" }, { key: "F3" }], note: "Shift for previous" },
+  { label: "Next / previous problem", keys: [{ key: "F8" }], note: "Shift for previous" },
+  { label: "Extract variable", keys: [{ mod: true, alt: true, key: "v" }] },
+  // CodeMirror's Ctrl-Space is Ctrl on every OS, macOS included.
+  { label: "Show completions", keys: [{ ctrl: true, key: " " }] },
+  { label: "Fold all", keys: [{ ctrl: true, alt: true, key: "[" }] },
+  { label: "Toggle comment", keys: [{ mod: true, key: "/" }] },
+];
+
 /** The commands in `items`, submenus included, in menu order. */
 function commandIds(items: MenuEntry[]): CommandId[] {
   return items.flatMap((e) => (e.kind === "command" ? [e.id] : e.kind === "submenu" ? commandIds(e.items) : []));
@@ -37,7 +55,8 @@ function row(c: Command, os: OS): ShortcutRow | null {
 /**
  * The window's groups on `os`, in order: General (commands in no menu), then
  * each menu in menu-bar order without Edit and Window, each command under the
- * first menu it's in. Groups with no rows are left out.
+ * first menu it's in, and last, In the editor (HttpDesk's own editor keys).
+ * Groups with no rows are left out.
  */
 export function shortcutGroups(os: OS): ShortcutGroup[] {
   const menus = menuLayout(os);
@@ -60,6 +79,7 @@ export function shortcutGroups(os: OS): ShortcutGroup[] {
         .filter((id) => !inMenus.has(id)),
     ),
     ...menus.filter((m) => !isOwnedByOS(m)).map((m) => group(m.label, commandIds(m.items))),
+    { title: "In the editor", rows: EDITOR_ROWS },
   ];
   return groups.filter((g) => g.rows.length > 0);
 }
