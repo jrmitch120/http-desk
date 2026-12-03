@@ -431,7 +431,8 @@ paths), File variable values and environment values.
 ### FilterField
 
 `FilterField.svelte`. A text field with a filter icon inside it, for narrowing what a
-panel shows: the Headers tab's name filter and the Body tab's JSONPath filter bar. With
+panel shows: the Headers tab's name filter, the Body tab's JSONPath filter bar and the
+Keyboard Shortcuts window's filter. With
 `icon="search"` it is the Find field of the editors' find bar
 (`src/lib/codemirror/FindBar.svelte`), which replaces CodeMirror's default search panel
 because that one builds native checkboxes at runtime. An invalid regular expression there
@@ -713,9 +714,10 @@ request/response split.
 
 ### Modal and Dialog
 
-`Modal.svelte` is the window for Settings, Environments, OpenAPI import and About: props
-`title` (also its accessible name), `onclose`, `width?`, `height?`, `children`,
-`footer?`. Escape closes it (unless a field inside it took the key, e.g. to close its
+`Modal.svelte` is the window for Settings, Environments, OpenAPI import, About and
+Keyboard Shortcuts: props `title` (also its accessible name), `heading?` (a snippet the
+header shows in place of `title`, which still names the dialog: Keyboard Shortcuts'
+title with its key caps), `onclose`, `width?`, `height?`, `children`, `footer?`. Escape closes it (unless a field inside it took the key, e.g. to close its
 `{{` list), Tab stays inside it, and focus returns to where it was.
 Closing it (Escape, the backdrop, the close button) blurs the focused field first, so a
 field that applies on blur keeps what was typed.
