@@ -1638,8 +1638,15 @@ class AppStore {
     if (this.expanded[from]) this.expanded[to] = true;
     // No watcher event follows the app's own change: the Problems panel is told here.
     this.problems.moved(from, to);
+    this.problems.changed(this.fileLineTargets(from, to));
     await this.refreshTree();
     await this.reloadFolderEnvironments(from);
+  }
+
+  /** Of the paths the app moved or deleted, those a File line may read: anything but a
+   *  Request file (an other file, or a folder holding some). Problems looks again for them. */
+  private fileLineTargets(...paths: string[]): string[] {
+    return paths.some((p) => /\.(http|rest)$/i.test(p)) ? [] : paths;
   }
 
   /** After the app moved or deleted `path` (no watcher event follows): a folder may have held env files. */
@@ -1673,6 +1680,7 @@ class AppStore {
     for (const p of Object.keys(this.expanded).filter(under)) delete this.expanded[p];
     for (const p of Object.keys(this.docs).filter(under)) delete this.docs[p];
     this.problems.removed(path);
+    this.problems.changed(this.fileLineTargets(path));
     await this.refreshTree();
     await this.reloadFolderEnvironments(path);
   }
@@ -2522,6 +2530,13 @@ class AppStore {
    *  where to add the one a `{{$auth.…}}` reference names in vain. */
   openAuthConfigurations(env: string, dir?: string) {
     this.definitionWanted = { kind: "env", env, name: "", ...(dir !== undefined ? { dir } : {}), auth: true };
+    this.modal = "env";
+  }
+
+  /** Opens the Environments modal on the pair of env files of the folder holding the
+   *  environment file at `path` (an Explorer row's double-click or Enter). */
+  openEnvironmentFile(path: string) {
+    this.definitionWanted = { kind: "env", env: "", name: "", dir: this.folderOf(path) };
     this.modal = "env";
   }
 
