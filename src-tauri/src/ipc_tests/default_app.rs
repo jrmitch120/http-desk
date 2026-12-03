@@ -32,7 +32,7 @@ fn workspace(h: &Harness, files: &[&str]) -> (tempfile::TempDir, PathBuf) {
         std::fs::write(path, "").unwrap();
     }
     h.ok("open_workspace", json!({ "path": root }));
-    let root = root.canonicalize().unwrap();
+    let root = crate::paths::canonicalize(&root).unwrap();
     (outer, root)
 }
 
