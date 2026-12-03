@@ -41,7 +41,7 @@ impl Opener {
     }
 
     /// Opens `path` in the app the OS opens it with (Open in default app, #290).
-    /// The caller has checked that the OS wouldn't run it (`workspace::system_runs`).
+    /// The caller has checked that the OS wouldn't run it (`workspace::runs_as_program`).
     pub fn open_in_default_app<R: Runtime>(&self, app: &AppHandle<R>, path: &Path) -> Result<(), String> {
         if let Some(f) = self.0.read().unwrap().clone() {
             return f(path);

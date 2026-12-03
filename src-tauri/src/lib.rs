@@ -1044,7 +1044,7 @@ async fn open_terminal_link<R: tauri::Runtime>(app: AppHandle<R>, url: String) -
 }
 
 /// Open in default app (#290) for a file the Explorer lists: only an existing file
-/// inside the workspace, and never one the OS would run (`workspace::system_runs`),
+/// inside the workspace, and never one the OS would run (`workspace::runs_as_program`),
 /// whatever the page asks. The webview itself can't open paths.
 #[tauri::command]
 async fn open_in_default_app<R: tauri::Runtime>(app: AppHandle<R>, path: PathBuf) -> CmdResult<()> {
@@ -1055,7 +1055,7 @@ async fn open_in_default_app<R: tauri::Runtime>(app: AppHandle<R>, path: PathBuf
         if !path.is_file() {
             return Err(format!("{name} isn't a file"));
         }
-        if workspace::system_runs(&path) {
+        if workspace::runs_as_program(&path) {
             return Err(format!("{name} would run as a program, so HttpDesk doesn't open it"));
         }
         state.opener.open_in_default_app(&handle, &paths::simplified(&path))

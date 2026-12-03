@@ -260,26 +260,27 @@ function fileKindOf(path: string): "request" | "environment" | "other" {
   if (/\.(http|rest)$/i.test(path)) return "request";
   return /^http-client(\.private)?\.env\.json$/.test(nameOf(path)) ? "environment" : "other";
 }
-/** Whether the OS would run the file, as the core's `workspace::system_runs` says (the
+/** Whether the OS would run the file, as the core's `workspace::runs_as_program` says (the
  *  mock has no executable bits: only the extensions count). */
-const systemRuns = (path: string) => /\.(command|sh|bat|cmd|ps1|exe|app|desktop|lnk)$/i.test(path);
+const runsAsProgram = (path: string) => /\.(command|sh|bat|cmd|ps1|exe|app|desktop|lnk)$/i.test(path);
 /** The open workspace's tree as the shell's `tree` lists it: the demo tree, moved under
  *  `openRoot`, each file with its kind. Other files only while Show all files is on
  *  (then folders first in each folder, as the core sorts them). */
 function openTree(): Node & { truncated?: boolean } {
   const allFiles = settings.showAllFiles === true;
-  // `?otherFilesCap=N`: the core's cap on other files, lowered to N; past it other files
-  // are left out (in tree order) and the root says the tree is truncated.
+  // `?otherFilesCap=N`: the core's cap on files listed only under Show all files (environment
+  // and other files), lowered to N; past it they are left out (in tree order) and the root
+  // says the tree is truncated.
   let otherRoom = Number(new URLSearchParams(location.search).get("otherFilesCap") ?? Infinity);
   let truncated = false;
   const view = (n: Node): Node => {
     const path = openRoot + n.path.slice(ROOT.length);
-    if (n.kind === "file") return { ...n, path, fileKind: fileKindOf(n.path), ...(fileKindOf(n.path) === "other" && { systemRuns: systemRuns(n.path) }) };
-    let listed = n.children!.filter((c) => c.kind === "dir" || allFiles || fileKindOf(c.path) === "request");
-    if (allFiles) listed = [...listed.filter((c) => c.kind === "dir"), ...listed.filter((c) => c.kind !== "dir")];
+    if (n.kind === "file") return { ...n, path, fileKind: fileKindOf(n.path), ...(fileKindOf(n.path) === "other" && { runsAsProgram: runsAsProgram(n.path) }) };
+    let shown = n.children!.filter((c) => c.kind === "dir" || allFiles || fileKindOf(c.path) === "request");
+    if (allFiles) shown = [...shown.filter((c) => c.kind === "dir"), ...shown.filter((c) => c.kind !== "dir")];
     const children: Node[] = [];
-    for (const c of listed) {
-      if (c.kind === "file" && fileKindOf(c.path) === "other" && otherRoom-- <= 0) truncated = true;
+    for (const c of shown) {
+      if (c.kind === "file" && fileKindOf(c.path) !== "request" && otherRoom-- <= 0) truncated = true;
       else children.push(view(c));
     }
     return { ...n, path, children };
@@ -1080,7 +1081,7 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   },
 };
 
-type Node = { name: string; path: string; kind: string; fileKind?: string; systemRuns?: boolean; children?: Node[] };
+type Node = { name: string; path: string; kind: string; fileKind?: string; runsAsProgram?: boolean; children?: Node[] };
 const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const findNode = (n: Node, path: string): Node | undefined =>
@@ -2246,7 +2247,7 @@ mockIPC(
         openedPaths.push(locateScriptFile(args.filePath, args.path));
         return null;
       case "open_in_default_app":
-        if (systemRuns(args.path)) throw `${nameOf(args.path)} would run as a program, so HttpDesk doesn't open it`;
+        if (runsAsProgram(args.path)) throw `${nameOf(args.path)} would run as a program, so HttpDesk doesn't open it`;
         openedInDefaultApp.push(args.path);
         return null;
       case "send_request":

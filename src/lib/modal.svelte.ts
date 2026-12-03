@@ -25,3 +25,21 @@ export function trackModal(): () => void {
     untrack(() => open--);
   };
 }
+
+/** Who takes focus in place of an element that has left the page (`handFocusOver`). */
+const focusStandIns = new WeakMap<Element, () => void>();
+
+/**
+ * Says that `focus` takes focus in place of `el`, which is about to leave the page: a
+ * modal that opened from `el` calls it on closing instead of focusing `el`.
+ */
+export function handFocusOver(el: Element, focus: () => void) {
+  focusStandIns.set(el, focus);
+}
+
+/** Gives focus back to `el` (Modal.svelte, on closing), or to its stand-in if `el` has left the page. */
+export function returnFocus(el: Element | null) {
+  if (!(el instanceof HTMLElement)) return;
+  if (el.isConnected) el.focus();
+  else focusStandIns.get(el)?.();
+}

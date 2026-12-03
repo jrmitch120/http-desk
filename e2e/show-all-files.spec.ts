@@ -1,13 +1,15 @@
 // Show all files (#285): one app setting, off by default, in Settings → General and on
 // the Explorer's toolbar. While it's on, the Explorer also lists every other file in the
-// workspace, muted with a generic icon; selecting one works, activating one opens nothing.
-// Search, Problems, Run and usages still see only Request files.
+// workspace, muted with a generic icon. Selecting one works; activating an environment file
+// opens the Environment editor on its folder, and activating any other file opens nothing.
+// Search, Problems, Run and usages still see only Request files. Every Explorer row has
+// Copy path and Copy relative path (the mock's workspace folder is /demo).
 //
 // The mock workspace (src/dev/mock.ts) has, besides its Request files, `.env`,
 // `http-client.env.json` and `http-client.private.env.json` at its root,
 // `api/check-status.js`, `api/deploy.sh` and `samples/request-form-data.json`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, menuClick, mockState, openApp, searchBox, searchResults, showAllFiles, showAllFilesButton, showSettingsPage, treeItem, treeMenu } from "./helpers";
+import { clipboard, dialog, fileText, menuClick, mockState, openApp, searchBox, searchResults, showAllFiles, showAllFilesButton, showSettingsPage, treeItem, treeMenu } from "./helpers";
 
 const tabs = (page: Page) => page.getByRole("tablist", { name: "Open requests" }).getByRole("tab");
 /** The labels of the Explorer's top-level rows, in order. */
@@ -106,15 +108,16 @@ test("keyboard navigation and type-ahead reach other files", async ({ page }) =>
 
 test("when other files are left out of a large workspace, a muted note says so at the end of the tree", async ({ page }) => {
   const note = (p: Page) => p.locator(".sidebar .tree").getByText("Some files aren't shown");
-  // `?otherFilesCap=3`: the mock lists at most three other files, as the core caps them.
-  await openApp(page, "?otherFilesCap=3");
+  // `?otherFilesCap=4`: the mock lists at most four files beyond folders and Request files
+  // (environment and other files), as the core caps them.
+  await openApp(page, "?otherFilesCap=4");
   await expect(note(page)).toHaveCount(0);
   await showAllFilesButton(page).click();
   await expect(note(page)).toBeVisible();
   await expect(page.locator(".sidebar .tree > :last-child")).toHaveText("Some files aren't shown");
   expect(await note(page).evaluate((el) => getComputedStyle(el).color)).not.toBe(await labelColor(treeItem(page, "api")));
-  // The fourth other file, `.env`, is left out; the environment files and every Request file are listed.
-  expect(await rootRows(page)).toEqual(["api", "samples", "http-client.env.json", "http-client.private.env.json"]);
+  // Past the fourth, `.env`, the environment files are left out; every Request file is listed.
+  expect(await rootRows(page)).toEqual(["api", "samples", ".env"]);
   await treeItem(page, "api").click();
   await treeItem(page, "samples").click();
   for (const name of ["check-status.js", "pets.http", "request-form-data.json", "jetbrains.http"]) await expect(treeItem(page, name)).toBeVisible();
@@ -167,6 +170,23 @@ test("a file the system would run offers Reveal but not Open in default app", as
   await treeItem(page, "deploy.sh").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Reveal in Finder", exact: true })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Open in default app" })).toHaveCount(0);
+});
+
+test("an other file's and an environment file's menus hold only the file actions", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "api").click();
+  const menuOf = async (name: string) => {
+    await treeItem(page, name).click({ button: "right" });
+    const items = await page.getByRole("menuitem").allTextContents();
+    await page.keyboard.press("Escape");
+    return items.map((t) => t.trim());
+  };
+  const fileActions = ["Rename…", "Reveal in Finder", "Copy path", "Copy relative path", "Move to Trash"];
+
+  expect(await menuOf("check-status.js")).toEqual(["Open in default app", ...fileActions]);
+  expect(await menuOf("deploy.sh")).toEqual(fileActions);
+  expect(await menuOf("http-client.env.json")).toEqual(fileActions);
 });
 
 // #293: turning the switch off never leaves you on a row that's gone.
@@ -332,4 +352,43 @@ test("Move to Trash removes an other file after one confirmation", async ({ page
 
   expect(await fileText(page, JETBRAINS)).toBe(before);
   await expect(formDataMissing(page)).toContainText("Line");
+});
+
+// #287: Copy path and Copy relative path on every Explorer row.
+test("Copy path and Copy relative path on a folder", async ({ page }) => {
+  await openApp(page);
+
+  await treeMenu(page, "api", "Copy path");
+  await expect.poll(() => clipboard(page)).toBe("/demo/api");
+  await expect(page.locator(".toast", { hasText: "Copied /demo/api" })).toBeVisible();
+
+  await treeMenu(page, "api", "Copy relative path");
+  await expect.poll(() => clipboard(page)).toBe("api");
+  await expect(page.locator(".toast", { hasText: "Copied api" })).toBeVisible();
+});
+
+test("Copy path and Copy relative path on a Request file", async ({ page }) => {
+  await openApp(page);
+  await treeItem(page, "api").click();
+
+  await treeMenu(page, "pets.http", "Copy path");
+  await expect.poll(() => clipboard(page)).toBe("/demo/api/pets.http");
+  await expect(page.locator(".toast", { hasText: "Copied /demo/api/pets.http" })).toBeVisible();
+
+  await treeMenu(page, "pets.http", "Copy relative path");
+  await expect.poll(() => clipboard(page)).toBe("api/pets.http");
+  await expect(page.locator(".toast", { hasText: "Copied api/pets.http" })).toBeVisible();
+});
+
+test("a request row's copy items copy its file's path", async ({ page }) => {
+  await openApp(page);
+  await treeItem(page, "api").click();
+  await treeItem(page, "pets.http").click();
+
+  await treeMenu(page, "List pets", "Copy path");
+  await expect.poll(() => clipboard(page)).toBe("/demo/api/pets.http");
+
+  await treeMenu(page, "List pets", "Copy relative path");
+  await expect.poll(() => clipboard(page)).toBe("api/pets.http");
+  await expect(page.locator(".toast", { hasText: "Copied api/pets.http" })).toBeVisible();
 });

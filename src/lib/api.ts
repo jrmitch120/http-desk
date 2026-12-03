@@ -165,7 +165,7 @@ export const api = {
   /** Opens a script file reference in the default editor (a `.js` file inside the workspace only). */
   openScriptFile: (filePath: string | null, path: string) => invoke<void>("open_script_file", { filePath, path }),
   /** Open in default app: opens a file inside the workspace in the app the OS opens it
-   *  with. Rejects for a file the OS would run (`TreeNode.systemRuns`). */
+   *  with. Rejects for a file the OS would run (`TreeNode.runsAsProgram`). */
   openInDefaultApp: (path: string) => invoke<void>("open_in_default_app", { path }),
   /** Sends the selection's requests in order, the way `sendRequest` sends each, reporting
    *  them as `run-progress` events (`RunProgress`). Resolves when the run ends. */

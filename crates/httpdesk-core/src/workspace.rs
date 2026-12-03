@@ -61,9 +61,9 @@ pub struct TreeNode {
     /// Set on file nodes only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_kind: Option<FileKind>,
-    /// On other files only: whether the operating system would run the file ([`system_runs`]).
+    /// On other files only: whether the operating system would run the file ([`runs_as_program`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system_runs: Option<bool>,
+    pub runs_as_program: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<TreeNode>>,
     /// Set on the root only: some files were left out of the tree because it hit a cap.
@@ -78,8 +78,12 @@ const RUN_EXTENSIONS: &[&str] = &["command", "sh", "bat", "cmd", "ps1", "exe", "
 /// Whether the operating system would run `path` if asked to open it in its
 /// default app: an executable extension ([`RUN_EXTENSIONS`]) or, on Unix, any
 /// executable permission bit. The Explorer never offers Open in default app on such a file.
-pub fn system_runs(path: &Path) -> bool {
-    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| RUN_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e))) {
+pub fn runs_as_program(path: &Path) -> bool {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| RUN_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+    {
         return true;
     }
     #[cfg(unix)]
@@ -112,8 +116,9 @@ pub fn inside_ignored_dir(root: &Path, path: &Path) -> bool {
 
 /// Lists folders and Request files under `root`, folders first. With
 /// [`TreeOptions::all_files`] it lists every file, dot-files included, outside
-/// ignored folders. `.gitignore` is never read. Other files have a cap of their
-/// own; the root's `truncated` says whether any file was left out.
+/// ignored folders. `.gitignore` is never read. Files listed only under Show all
+/// files have a cap of their own; the root's `truncated` says whether that cap left
+/// any out.
 pub fn tree(root: &Path, options: TreeOptions) -> std::io::Result<TreeNode> {
     let mut budget = Budget { entries: MAX_ENTRIES, other_files: MAX_OTHER_FILES, truncated: false };
     let children = list_dir(root, options, &mut budget, 0)?;
@@ -122,14 +127,15 @@ pub fn tree(root: &Path, options: TreeOptions) -> std::io::Result<TreeNode> {
         path: root.to_path_buf(),
         kind: NodeKind::Dir,
         file_kind: None,
-        system_runs: None,
+        runs_as_program: None,
         children: Some(children),
         truncated: budget.truncated,
     })
 }
 
-/// What [`list_dir`] may still list: folders and Request files share `entries`,
-/// other files have `other_files`.
+/// What [`list_dir`] may still list: folders and Request files share `entries`;
+/// environment and other files, listed only under Show all files, share `other_files`.
+/// `truncated` is set only when `other_files` runs out.
 struct Budget {
     entries: usize,
     other_files: usize,
@@ -144,75 +150,77 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(Result::ok).collect();
     entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
     for entry in entries {
-        if budget.entries == 0 {
-            budget.truncated = true;
-            break;
-        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
+            if budget.entries == 0 {
+                break;
+            }
             if is_ignored_dir(&name) {
                 continue;
             }
             budget.entries -= 1;
             let children = list_dir(&path, options, budget, depth + 1).unwrap_or_default();
-            nodes.push(TreeNode { name, path, kind: NodeKind::Dir, file_kind: None, system_runs: None, children: Some(children), truncated: false });
+            nodes.push(TreeNode {
+                name,
+                path,
+                kind: NodeKind::Dir,
+                file_kind: None,
+                runs_as_program: None,
+                children: Some(children),
+                truncated: false,
+            });
+            continue;
+        }
+        let file_kind = FileKind::of(&path);
+        if file_kind == FileKind::Request {
+            // The cap the tree has always had: hitting it is not reported.
+            if budget.entries == 0 {
+                break;
+            }
+            budget.entries -= 1;
+        } else if !options.all_files {
+            continue;
         } else {
-            let file_kind = FileKind::of(&path);
-            if file_kind != FileKind::Request && !options.all_files {
+            // Environment and other files, listed only under Show all files.
+            if budget.other_files == 0 {
+                budget.truncated = true;
                 continue;
             }
-            if file_kind == FileKind::Other {
-                if budget.other_files == 0 {
-                    budget.truncated = true;
-                    continue;
-                }
-                budget.other_files -= 1;
-            } else {
-                budget.entries -= 1;
-            }
-            let system_runs = (file_kind == FileKind::Other).then(|| system_runs(&path));
-            nodes.push(TreeNode { name, path, kind: NodeKind::File, file_kind: Some(file_kind), system_runs, children: None, truncated: false });
+            budget.other_files -= 1;
         }
+        let runs_as_program = (file_kind == FileKind::Other).then(|| runs_as_program(&path));
+        nodes.push(TreeNode {
+            name,
+            path,
+            kind: NodeKind::File,
+            file_kind: Some(file_kind),
+            runs_as_program,
+            children: None,
+            truncated: false,
+        });
     }
     nodes.sort_by_key(|n| n.kind != NodeKind::Dir);
     Ok(nodes)
 }
 
-/// Every Request file under `root`, in Explorer order: a walk of its own with the
-/// folder ignore rule of [`tree`], so whatever else the Explorer lists never reaches
-/// Search, Problems, Run or usages.
+/// Every Request file under `root`, in Explorer order: the walk of [`tree`] with
+/// its default options, whatever the Explorer is set to list, so other files never
+/// reach Search, Problems, Run or usages.
 pub fn http_files(root: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, budget: &mut usize, depth: usize, out: &mut Vec<PathBuf>) {
-        if depth > 16 {
-            return;
-        }
-        let Ok(read) = std::fs::read_dir(dir) else { return };
-        let mut entries: Vec<_> = read.filter_map(Result::ok).collect();
-        entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
-        let mut files = Vec::new();
-        for entry in entries {
-            if *budget == 0 {
-                break;
-            }
-            let path = entry.path();
-            let Ok(ft) = entry.file_type() else { continue };
-            if ft.is_dir() {
-                if is_ignored_dir(&entry.file_name().to_string_lossy()) {
-                    continue;
-                }
-                *budget -= 1;
-                walk(&path, budget, depth + 1, out);
-            } else if is_http_file(&path) {
-                *budget -= 1;
-                files.push(path);
+    fn collect(nodes: Vec<TreeNode>, out: &mut Vec<PathBuf>) {
+        for node in nodes {
+            match node.children {
+                Some(children) => collect(children, out),
+                None => out.push(node.path),
             }
         }
-        out.append(&mut files);
     }
-    let (mut out, mut budget) = (Vec::new(), MAX_ENTRIES);
-    walk(root, &mut budget, 0, &mut out);
+    let mut out = Vec::new();
+    if let Ok(TreeNode { children: Some(children), .. }) = tree(root, TreeOptions::default()) {
+        collect(children, &mut out);
+    }
     out
 }
 
@@ -729,6 +737,41 @@ mod tests {
         assert!(t.truncated);
     }
 
+    /// A workspace whose folders and Request files fill [`MAX_ENTRIES`] exactly:
+    /// folder `a/` holding both environment files, then `MAX_ENTRIES - 1` Request files.
+    fn full_workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        for name in [crate::env::ENV_FILE, crate::env::PRIVATE_ENV_FILE] {
+            std::fs::write(dir.path().join("a").join(name), "{}").unwrap();
+        }
+        for i in 0..MAX_ENTRIES - 1 {
+            std::fs::write(dir.path().join(format!("r{i:05}.http")), "").unwrap();
+        }
+        dir
+    }
+
+    fn request_count(node: &TreeNode) -> usize {
+        listing(node).iter().filter(|(_, k)| *k == Some(FileKind::Request)).count()
+    }
+
+    #[test]
+    fn environment_files_never_push_out_request_files() {
+        let dir = full_workspace();
+        let t = tree(dir.path(), TreeOptions { all_files: true }).unwrap();
+        assert_eq!(request_count(&t), MAX_ENTRIES - 1);
+        assert!(!t.truncated);
+    }
+
+    #[test]
+    fn hitting_the_folder_and_request_file_cap_does_not_report_files_left_out() {
+        let dir = full_workspace();
+        std::fs::write(dir.path().join("zz.http"), "").unwrap();
+        let t = tree(dir.path(), TreeOptions::default()).unwrap();
+        assert_eq!(request_count(&t), MAX_ENTRIES - 1);
+        assert!(!t.truncated);
+    }
+
     #[test]
     fn a_tree_with_nothing_left_out_is_not_truncated() {
         let dir = mixed_workspace();
@@ -988,38 +1031,50 @@ mod run_check_tests {
     }
 
     #[test]
-    fn the_system_runs_files_with_an_executable_extension_in_any_case() {
+    fn files_with_an_executable_extension_in_any_case_run_as_programs() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["a.command", "a.sh", "a.bat", "a.cmd", "a.ps1", "a.exe", "a.app", "a.desktop", "a.lnk", "B.SH", "c.Exe"] {
-            assert!(system_runs(&file(dir.path(), name)), "{name}");
+        for name in
+            ["a.command", "a.sh", "a.bat", "a.cmd", "a.ps1", "a.exe", "a.app", "a.desktop", "a.lnk", "B.SH", "c.Exe"]
+        {
+            assert!(runs_as_program(&file(dir.path(), name)), "{name}");
         }
     }
 
     #[test]
-    fn the_system_doesnt_run_ordinary_files() {
+    fn ordinary_files_dont_run_as_programs() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["body.json", "pre.js", ".env", "notes.md", "users.http", "http-client.env.json", "sh", "a.sh.txt", "Makefile"] {
-            assert!(!system_runs(&file(dir.path(), name)), "{name}");
+        for name in [
+            "body.json",
+            "pre.js",
+            ".env",
+            "notes.md",
+            "users.http",
+            "http-client.env.json",
+            "sh",
+            "a.sh.txt",
+            "Makefile",
+        ] {
+            assert!(!runs_as_program(&file(dir.path(), name)), "{name}");
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn the_system_runs_a_file_with_the_executable_bit() {
+    fn a_file_with_the_executable_bit_runs_as_a_program() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         for mode in [0o700, 0o744, 0o654, 0o645] {
             let path = file(dir.path(), "tool");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
-            assert!(system_runs(&path), "{mode:o}");
+            assert!(runs_as_program(&path), "{mode:o}");
         }
         let plain = file(dir.path(), "data.json");
         std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(!system_runs(&plain));
+        assert!(!runs_as_program(&plain));
     }
 
     #[test]
-    fn the_all_files_tree_says_which_other_files_the_system_would_run() {
+    fn the_all_files_tree_says_which_other_files_run_as_programs() {
         let dir = tempfile::tempdir().unwrap();
         file(dir.path(), "deploy.sh");
         file(dir.path(), "body.json");
@@ -1031,7 +1086,7 @@ mod run_check_tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|n| (n["name"].as_str().unwrap().to_string(), n.get("systemRuns").cloned()))
+            .map(|n| (n["name"].as_str().unwrap().to_string(), n.get("runsAsProgram").cloned()))
             .collect();
         assert_eq!(
             runs,
