@@ -48,9 +48,18 @@ const MAC_KEYS: Record<string, string> = { Enter: "↩" };
 
 /** How a shortcut reads on `os`: "⇧⌘S" on macOS, "Ctrl+Shift+S" elsewhere. */
 export function formatShortcut(s: Shortcut, os: OS = currentOS()): string {
+  return keyCaps(s, os).join(os === "mac" ? "" : "+");
+}
+
+/**
+ * A shortcut's keys, one per key cap, as `os` writes them: ["⇧", "⌘", "S"] on
+ * macOS, ["Ctrl", "Shift", "S"] elsewhere. In `formatShortcut`'s order, which
+ * joins them.
+ */
+export function keyCaps(s: Shortcut, os: OS = currentOS()): string[] {
   const key = keyLabel(s.key, os);
-  if (os === "mac") return (s.ctrl ? "⌃" : "") + (s.alt ? "⌥" : "") + (s.shift ? "⇧" : "") + (s.mod ? "⌘" : "") + key;
-  return joinShortcut(s, "Ctrl");
+  if (os === "mac") return [s.ctrl && "⌃", s.alt && "⌥", s.shift && "⇧", s.mod && "⌘", key].filter((k): k is string => !!k);
+  return [s.ctrl && "Ctrl", s.mod && "Ctrl", s.alt && "Alt", s.shift && "Shift", key].filter((k): k is string => !!k);
 }
 
 /**

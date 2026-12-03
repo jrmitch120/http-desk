@@ -36,7 +36,7 @@ describe("the menu layout", () => {
       "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, new-terminal, close-terminal, next-terminal, previous-terminal, clear-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
       "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, clear-session",
       "Window: (minimize), (zoom), -, (bringAllToFront)",
-      "Help: documentation, release-notes, -, report-issue",
+      "Help: keyboard-shortcuts, -, documentation, release-notes, -, report-issue",
     ]);
   });
 
@@ -46,7 +46,7 @@ describe("the menu layout", () => {
       "Edit: (undo), (redo), -, (cut), (copy), (paste), (selectAll)",
       "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, new-terminal, close-terminal, next-terminal, previous-terminal, clear-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
       "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, clear-session",
-      "Help: documentation, release-notes, -, report-issue, -, check-updates, -, about",
+      "Help: keyboard-shortcuts, -, documentation, release-notes, -, report-issue, -, check-updates, -, about",
     ]);
   });
 
@@ -56,7 +56,7 @@ describe("the menu layout", () => {
       "Edit: undo, redo, -, cut, copy, paste, select-all",
       "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, new-terminal, close-terminal, next-terminal, previous-terminal, clear-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
       "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, clear-session",
-      "Help: documentation, release-notes, -, report-issue, -, check-updates, -, about",
+      "Help: keyboard-shortcuts, -, documentation, release-notes, -, report-issue, -, check-updates, -, about",
     ]);
   });
 
@@ -73,6 +73,13 @@ describe("the menu layout", () => {
         .flatMap((m) => m.items)
         .find((e) => e.kind === "item" && e.id === "about");
       expect(about, os).toMatchObject({ label: "About HttpDesk" });
+    }
+  });
+
+  it("starts Help with Keyboard Shortcuts on every OS", () => {
+    for (const os of ["mac", "windows", "linux"] as OS[]) {
+      const help = menuLayout(os).find((m) => m.label === "Help")!;
+      expect(help.items.slice(0, 2), os).toEqual([{ kind: "command", id: "keyboard-shortcuts" }, { kind: "separator" }]);
     }
   });
 
@@ -119,6 +126,8 @@ describe("the menu the shell builds", () => {
     expect(item(mac, "next-terminal")).toMatchObject({ label: "Next Terminal", accelerator: null });
     expect(item(mac, "previous-terminal")).toMatchObject({ label: "Previous Terminal", accelerator: null });
     expect(item(mac, "clear-terminal")).toMatchObject({ label: "Clear Terminal", accelerator: "Cmd+K" });
+    // ⌘? is ⇧⌘/ on the keyboard: muda takes the key, not the character.
+    expect(item(mac, "keyboard-shortcuts")).toMatchObject({ label: "Keyboard Shortcuts", accelerator: "Cmd+Shift+/" });
   });
 
   it("shows shortcuts in the label on Windows, binding nothing", () => {
@@ -138,6 +147,7 @@ describe("the menu the shell builds", () => {
     expect(item(win, "close-terminal")).toMatchObject({ label: "Close Terminal", accelerator: null });
     // ⌘K clears on macOS only: Ctrl+K is the shell's.
     expect(item(win, "clear-terminal")).toMatchObject({ label: "Clear Terminal", accelerator: null });
+    expect(item(win, "keyboard-shortcuts")).toMatchObject({ label: "Keyboard Shortcuts\tCtrl+Shift+?", accelerator: null });
   });
 
   it("shows no shortcuts for app commands on Linux", () => {

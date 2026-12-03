@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrangeDialogButtons, detectOS, editorKey, formatShortcut, matchesShortcut, wording, type KeyPress } from "./platform";
+import { arrangeDialogButtons, detectOS, editorKey, formatShortcut, keyCaps, matchesShortcut, wording, type KeyPress } from "./platform";
 
 describe("detectOS", () => {
   it("reads the OS from the webview's navigator.platform", () => {
@@ -95,6 +95,21 @@ describe("formatShortcut", () => {
     expect(formatShortcut({ mod: true, key: "Enter" }, os)).toBe("Ctrl+Enter");
     expect(formatShortcut({ mod: true, key: "," }, os)).toBe("Ctrl+,");
     expect(formatShortcut({ alt: true, key: "F4" }, os)).toBe("Alt+F4");
+  });
+});
+
+describe("keyCaps", () => {
+  it("on macOS: one cap per glyph in the order ⌃⌥⇧⌘, then the key", () => {
+    expect(keyCaps({ mod: true, shift: true, key: "?" }, "mac")).toEqual(["⇧", "⌘", "?"]);
+    expect(keyCaps({ mod: true, alt: true, key: "e" }, "mac")).toEqual(["⌥", "⌘", "E"]);
+    expect(keyCaps({ ctrl: true, shift: true, key: "`" }, "mac")).toEqual(["⌃", "⇧", "`"]);
+    expect(keyCaps({ mod: true, key: "Enter" }, "mac")).toEqual(["⌘", "↩"]);
+  });
+
+  it.each(["windows", "linux"] as const)("on %s: Ctrl, Alt, Shift, then the key, as words", (os) => {
+    expect(keyCaps({ mod: true, shift: true, key: "?" }, os)).toEqual(["Ctrl", "Shift", "?"]);
+    expect(keyCaps({ mod: true, alt: true, shift: true, key: "w" }, os)).toEqual(["Ctrl", "Alt", "Shift", "W"]);
+    expect(keyCaps({ mod: true, key: "Enter" }, os)).toEqual(["Ctrl", "Enter"]);
   });
 });
 

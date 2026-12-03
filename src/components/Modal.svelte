@@ -6,13 +6,15 @@
 
   interface Props {
     title: string;
+    /** What the header shows in place of `title`, which still names the dialog. */
+    heading?: Snippet;
     onclose: () => void;
     width?: string;
     height?: string;
     children: Snippet;
     footer?: Snippet;
   }
-  let { title, onclose, width = "560px", height, children, footer }: Props = $props();
+  let { title, heading, onclose, width = "560px", height, children, footer }: Props = $props();
 
   let box: HTMLDivElement | undefined = $state();
 
@@ -73,7 +75,7 @@
 <div class="backdrop" onmousedown={(e) => e.target === e.currentTarget && close()}>
   <div class="modal" bind:this={box} style:width style:height role="dialog" aria-modal="true" aria-label={title}>
     <header>
-      <h2>{title}</h2>
+      <h2>{#if heading}{@render heading()}{:else}{title}{/if}</h2>
       <button class="icon-btn" onclick={close} aria-label="Close" use:tooltip><Icon name="x" /></button>
     </header>
     <div class="content">{@render children()}</div>

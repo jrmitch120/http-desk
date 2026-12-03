@@ -177,7 +177,7 @@ class PendingForm<S, C> {
   }
 }
 
-export type ModalKind = "env" | "openapi" | "settings" | "about" | null;
+export type ModalKind = "env" | "openapi" | "settings" | "about" | "shortcuts" | null;
 /** A panel in the panel area below the requests (`PanelArea.svelte`). */
 export type PanelId = "session" | "runner" | "problems" | "terminal";
 /** What the sidebar shows (`Sidebar.svelte`): the Explorer, or the workspace's History. */

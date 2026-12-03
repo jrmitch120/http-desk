@@ -70,6 +70,7 @@ export type CommandId =
   | "copy"
   | "paste"
   | "select-all"
+  | "keyboard-shortcuts"
   | "about"
   | "documentation"
   | "release-notes"
@@ -90,6 +91,8 @@ export interface Command {
    * from anywhere else). Always, if not given.
    */
   keysWhen?(): boolean;
+  /** When `keysWhen` holds, in a few words ("Terminal focused"), for the Keyboard Shortcuts window. */
+  keysNote?: string;
   /** Whether the command applies now. A disabled command's keys are still swallowed. */
   enabled(): boolean;
   /** Runs even while a modal or dialog is open, like the window's close button (Quit). */
@@ -417,6 +420,7 @@ const COMMANDS: Command[] = [
     shortcut: { mod: true, key: "k" },
     keysOn: ["mac"],
     keysWhen: () => app.terminals.focused,
+    keysNote: "Terminal focused",
     enabled: withTerminal,
     run: () => app.terminals.active?.clear(),
   },
@@ -483,6 +487,16 @@ const COMMANDS: Command[] = [
   editCommand("copy", "Copy"),
   editCommand("paste", "Paste"),
   editCommand("select-all", "Select All"),
+  {
+    // ⌘? / Ctrl+?: Shift+/ on a US keyboard, matched by the character. ⌘/ stays the
+    // editors' Toggle comment. While the window is open its own key closes it
+    // (KeyboardShortcutsModal.svelte): no command runs under a modal.
+    id: "keyboard-shortcuts",
+    label: "Keyboard Shortcuts",
+    shortcut: { mod: true, shift: true, key: "?" },
+    enabled: always,
+    run: () => (app.modal = "shortcuts"),
+  },
   { id: "about", label: "About HttpDesk", enabled: always, run: () => (app.modal = "about") },
   { id: "documentation", label: "Documentation", enabled: always, run: () => void openLink(DOCUMENTATION_URL) },
   { id: "release-notes", label: "Release Notes", enabled: always, run: () => void openLink(RELEASE_NOTES_URL) },

@@ -18,6 +18,7 @@
   import OpenApiImport from "./components/OpenApiImport.svelte";
   import SettingsModal from "./components/SettingsModal.svelte";
   import AboutModal from "./components/AboutModal.svelte";
+  import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal.svelte";
   import RenameVariable from "./components/RenameVariable.svelte";
   import ExtractVariable from "./components/ExtractVariable.svelte";
   import ExchangeView from "./components/ExchangeView.svelte";
@@ -169,6 +170,7 @@
 {#if app.modal === "openapi"}<OpenApiImport />{/if}
 {#if app.modal === "settings"}<SettingsModal />{/if}
 {#if app.modal === "about"}<AboutModal />{/if}
+{#if app.modal === "shortcuts"}<KeyboardShortcutsModal />{/if}
 {#if app.renaming}<RenameVariable />{/if}
 {#if app.extraction}<ExtractVariable />{/if}
 {#if app.shownExchange}
