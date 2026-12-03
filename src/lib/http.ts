@@ -734,6 +734,17 @@ export function relativePath(from: string, target: string): string {
   return up.length ? rel : `./${rel}`;
 }
 
+/**
+ * `path` relative to workspace folder `root`, keeping the path's own (the OS's)
+ * separators, as Copy relative path puts it on the clipboard. A path outside
+ * `root` comes back unchanged.
+ */
+export function workspaceRelativePath(root: string, path: string): string {
+  const base = root.replace(/[\\/]+$/, "");
+  if (!path.startsWith(base) || !/^[\\/]/.test(path.slice(base.length))) return path;
+  return path.slice(base.length).replace(/^[\\/]+/, "");
+}
+
 export function slugify(s: string): string {
   return s
     .toLowerCase()
