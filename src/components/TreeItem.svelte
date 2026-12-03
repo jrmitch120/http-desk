@@ -104,8 +104,9 @@
   const BEHAVIOUR: Record<"dir" | FileKind, RowBehaviour> = {
     dir: { icon: () => (open ? "folder-open" : "folder"), expandable: true, muted: false, menu: dirMenu, activate: toggle },
     request: { icon: () => "file", expandable: true, muted: false, menu: requestFileMenu, activate: toggle },
-    // Neither opens anything: no tab, not even a Preview tab.
-    environment: { icon: () => "file", expandable: false, muted: true, menu: listedFileMenu, activate: () => {} },
+    // Opens the Environment editor on the file's folder, as environments' globe says.
+    environment: { icon: () => "globe", expandable: false, muted: true, menu: listedFileMenu, activate: () => app.openEnvironmentFile(node.path) },
+    // Opens nothing: no tab, not even a Preview tab.
     other: { icon: () => "file", expandable: false, muted: true, menu: listedFileMenu, activate: () => {} },
   };
   const behaviour = $derived(BEHAVIOUR[rowKind]);

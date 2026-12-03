@@ -372,6 +372,13 @@ const folderPairs: Record<string, MockSet> = folderEnvs
       },
     }
   : {};
+// ...and the tree lists api/'s pair of files (shown while Show all files is on).
+if (folderEnvs) {
+  tree.children[0].children!.push(
+    { name: "http-client.env.json", path: `${ROOT}/api/http-client.env.json`, kind: "file" },
+    { name: "http-client.private.env.json", path: `${ROOT}/api/http-client.private.env.json`, kind: "file" },
+  );
+}
 const pairOf = (dir: string): MockSet | undefined => (dir ? folderPairs[dir] : envSet);
 /**
  * A rough `env::load_for`: for each environment (and `$shared`) the nearest folder of
