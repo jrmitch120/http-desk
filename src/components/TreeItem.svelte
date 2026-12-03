@@ -3,7 +3,9 @@
   import { app } from "../lib/store.svelte";
   import { menu, type MenuItem } from "../lib/menu.svelte";
   import { currentOS, plainEnter } from "../lib/platform";
-  import { basename, dirname, displayName, joinPath } from "../lib/http";
+  import { basename, dirname, displayName, joinPath, workspaceRelativePath } from "../lib/http";
+  import { writeClipboard } from "../lib/clipboard";
+  import { errorMessage } from "../lib/api";
   import type { TreeNode } from "../lib/types";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
@@ -31,6 +33,23 @@
 
   const reveal = () => revealItemInDir(node.path).catch((e) => app.toast("error", String(e)));
 
+  /** Copy path / Copy relative path: the row's path (a request's is its file's), absolute
+   *  or relative to the workspace folder. Through the clipboard plugin: a native menu
+   *  click doesn't reach the page as a click, so the webview's clipboard may refuse it. */
+  async function copyPath(relative: boolean) {
+    const path = relative && app.root ? workspaceRelativePath(app.root, node.path) : node.path;
+    try {
+      await writeClipboard(path);
+      app.toast("success", `Copied ${path}`);
+    } catch (e) {
+      app.toast("error", `Couldn't copy the path: ${errorMessage(e)}`);
+    }
+  }
+  const copyItems = (): MenuItem[] => [
+    { label: "Copy path", icon: "copy", action: () => void copyPath(false) },
+    { label: "Copy relative path", icon: "copy", action: () => void copyPath(true) },
+  ];
+
   /** Open in Terminal: a new Terminal in this folder, or in this file's folder. */
   const openInTerminal = () => app.newTerminal(isDir ? node.path : dirname(node.path));
 
@@ -45,6 +64,8 @@
         { label: wording().reveal, icon: "reveal", action: reveal },
         { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
         { separator: true },
+        ...copyItems(),
+        { separator: true },
         { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
       ]);
     } else {
@@ -57,6 +78,8 @@
         { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
         { label: wording().reveal, icon: "reveal", action: reveal },
         { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
+        { separator: true },
+        ...copyItems(),
         { separator: true },
         { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
       ]);
@@ -101,6 +124,8 @@
       ...runSelection,
       { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) },
       { label: "Duplicate", icon: "copy", action: () => app.duplicateRequest(node.path, key) },
+      { separator: true },
+      ...copyItems(),
       { separator: true },
       { label: "Delete", icon: "trash", danger: true, action: () => app.deleteRequest(node.path, key) },
     ]);
