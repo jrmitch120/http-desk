@@ -3556,8 +3556,8 @@ describe("editing a request's source (#163)", () => {
     app.requestFor(list)!.headers.items.push({ enabled: true, name: "X-Trace", value: "on" });
 
     expect(app.texts.typed(PATH, sourceView(list.key))).toBeNull();
-    // Rendered afresh: the serializer's own spacing and comment marker.
-    expect(await app.texts.textFor(PATH, sourceView(list.key))).toBe("### List\n# hand formatted\nGET {{host}}/books\nAccept: application/json\nX-Trace: on\n");
+    // Written from the request: a header-only edit adds just its line to the text as typed (#303).
+    expect(await app.texts.textFor(PATH, sourceView(list.key))).toBe("### List\n// hand formatted\nGET  {{host}}/books\nAccept: application/json\nX-Trace: on\n\n");
   });
 
   it("keeps the last valid request while the text doesn't parse, and reads dirty", async () => {
@@ -3848,7 +3848,8 @@ describe("viewing a whole file as text (#166)", () => {
 
     expect(app.texts.typed(PATH, fileView)).toBeNull();
     expect(await app.texts.textFor(PATH, fileView)).toBe(
-      "@host = https://example.com\n\n### List\n# hand formatted\nGET {{host}}/books\nAccept: application/json\nX-Trace: on\n\n### Create it\nPOST {{host}}/books\n",
+      // A header-only edit adds just its line (#303).
+      "@host = https://example.com\n\n### List\n// hand formatted\nGET   {{host}}/books\nAccept: application/json\nX-Trace: on\n\n### Create it\nPOST {{host}}/books\n",
     );
   });
 
