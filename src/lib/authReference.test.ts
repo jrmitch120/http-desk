@@ -29,8 +29,15 @@ describe("a reference to an Auth configuration's ID token", () => {
     ]);
   });
 
-  it("is not what the Auth editor shows as a Bearer token using a configuration", () => {
-    expect(wholeAuthReference(`{{$auth.idToken("api")}}`)).toBeNull();
+  it("is, when whole, a Bearer token that is an Auth configuration's, like one to its token", () => {
+    expect(wholeAuthReference(`{{$auth.idToken("api")}}`)).toEqual({ name: "api", member: "idToken" });
+    expect(wholeAuthReference(` {{ $auth.idToken('my api') }} `)).toEqual({ name: "my api", member: "idToken" });
+  });
+
+  it("is written by the Send choice ID token, and Access token writes one to the token", () => {
+    expect(authReferenceText("api", "idToken")).toBe(`{{$auth.idToken("api")}}`);
+    expect(authReferenceText("api", "token")).toBe(`{{$auth.token("api")}}`);
+    expect(wholeAuthReference(authReferenceText("api", "idToken"))).toEqual({ name: "api", member: "idToken" });
   });
 });
 
@@ -41,7 +48,7 @@ describe("wholeAuthReference (a Bearer token that is an Auth configuration's)", 
     expect(wholeAuthReference(`  {{ $auth.token("my api") }} `)).toEqual({ name: "my api", member: "token" });
   });
 
-  it.each([`x{{$auth.token("api")}}`, `{{$auth.token("api")}}{{$auth.token("b")}}`, "{{token}}", "abc", ""])("%s is not one", (text) => {
+  it.each([`x{{$auth.token("api")}}`, `{{$auth.token("api")}}{{$auth.token("b")}}`, `x{{$auth.idToken("api")}}`, `{{$auth.idToken("a")}}{{$auth.token("b")}}`, "{{token}}", "abc", ""])("%s is not one", (text) => {
     expect(wholeAuthReference(text)).toBeNull();
   });
 });
@@ -140,11 +147,11 @@ describe("the characters a configuration's name can't contain", () => {
 describe("authType (the Auth editor's type: OAuth 2.0 is a Bearer token that is one whole reference)", () => {
   const auth = (kind: AuthKind, token = "") => ({ ...newRequest().auth, kind, token });
 
-  it.each([`{{$auth.token("api")}}`, `{{$auth.token('api')}}`, `{{$auth.token(api)}}`, ` {{ $auth.token("api") }} `])("a Bearer token %s is OAuth 2.0", (token) => {
+  it.each([`{{$auth.token("api")}}`, `{{$auth.token('api')}}`, `{{$auth.token(api)}}`, ` {{ $auth.token("api") }} `, `{{$auth.idToken("api")}}`, ` {{ $auth.idToken(api) }} `])("a Bearer token %s is OAuth 2.0", (token) => {
     expect(authType(auth("bearer", token))).toBe("oauth2");
   });
 
-  it.each([`x{{$auth.token("api")}}`, `{{$auth.token("api")}} x`, `{{$auth.token("a")}}{{$auth.token("b")}}`, "{{token}}", "abc", "", `{{$auth.token("")}}`])(
+  it.each([`x{{$auth.token("api")}}`, `{{$auth.token("api")}} x`, `{{$auth.token("a")}}{{$auth.token("b")}}`, `{{$auth.idToken("api")}} x`, "{{token}}", "abc", "", `{{$auth.token("")}}`, `{{$auth.idToken("")}}`])(
     "a Bearer token %s is a Bearer token",
     (token) => {
       expect(authType(auth("bearer", token))).toBe("bearer");

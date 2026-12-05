@@ -1,5 +1,6 @@
-// The Auth editor and an Auth configuration (#270, #301). A Bearer token that is
-// exactly `{{$auth.token("name")}}` has the type OAuth 2.0, however it was written,
+// The Auth editor and an Auth configuration (#270, #301, #302). A Bearer token that is
+// exactly `{{$auth.token("name")}}` or `{{$auth.idToken("name")}}` has the type OAuth
+// 2.0, however it was written, its Send choice Access token or ID token by the member,
 // though the file still says Bearer: its pane picks the configuration, says where the
 // reference works, shows whether an Acquired token is held for the selected environment
 // and when it expires, offers "Acquire or refresh" and "Force acquire", shows the last
@@ -198,6 +199,77 @@ test("a reference to an Auth configuration the selected environment lacks shows 
   await expect(type(page)).toHaveText("OAuth 2.0");
   await expect(configuration(page)).toHaveText("gone");
   await expect(status(page)).toHaveText('Environment "local" has no Auth configuration `gone`.');
+});
+
+const ID_REFERENCE = '{{$auth.idToken("api")}}';
+const send = (page: Page) => page.getByRole("radiogroup", { name: "Send" });
+
+test("the OAuth 2.0 pane's Send choice is Access token by default; ID token rewrites the reference to the configuration's ID token, and back", async ({ page }) => {
+  await authorizationUsingApi(page);
+
+  await expect(send(page).getByRole("radio")).toHaveText(["Access token", "ID token"]);
+  await expect(send(page).getByRole("radio", { name: "Access token" })).toBeChecked();
+
+  await send(page).getByRole("radio", { name: "ID token" }).click();
+  await expect(send(page).getByRole("radio", { name: "ID token" })).toBeChecked();
+  await expect(inFile(page)).toHaveText(`Authorization: Bearer ${ID_REFERENCE}`);
+  await expect(type(page)).toHaveText("OAuth 2.0");
+  await expect(configuration(page)).toHaveText("api");
+  await expect(page.locator(".auth .help")).toContainText("The token is the ID token of Auth configuration api");
+  await expect(token(page)).toBeVisible();
+  await page.keyboard.press("Meta+s");
+  await expect.poll(() => fileText(page, PETS)).toContain(`Authorization: Bearer ${ID_REFERENCE}\n`);
+
+  await send(page).getByRole("radio", { name: "Access token" }).click();
+  await expect(inFile(page)).toHaveText(`Authorization: Bearer ${REFERENCE}`);
+});
+
+test("a Bearer token that is exactly one $auth.idToken reference opens as OAuth 2.0 with ID token chosen", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, (await fileText(page, PETS)).replace("Bearer {{token}}", "Bearer {{ $auth.idToken('api') }}"));
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+
+  await expect(type(page)).toHaveText("OAuth 2.0");
+  await expect(page.locator(".subtab", { hasText: "Authorization" })).toContainText("OAuth 2.0");
+  await expect(configuration(page)).toHaveText("api");
+  await expect(send(page).getByRole("radio", { name: "ID token" })).toBeChecked();
+  await expect(token(page)).toBeVisible();
+});
+
+test("picking another Auth configuration keeps the Send choice; ID token chosen before one is picked writes its ID token", async ({ page }) => {
+  // `?signIn=` adds configuration `user` to `local`, beside `api`.
+  await authorization(page, "?signIn=never");
+  await chooseOAuth(page);
+  await expect(send(page).getByRole("radio", { name: "Access token" })).toBeChecked();
+
+  await send(page).getByRole("radio", { name: "ID token" }).click();
+  await expect(inFile(page)).toHaveText("Authorization: Bearer {{token}}");
+  await pick(page, configuration(page), "user");
+  await expect(inFile(page)).toHaveText('Authorization: Bearer {{$auth.idToken("user")}}');
+
+  await pick(page, configuration(page), "api");
+  await expect(inFile(page)).toHaveText(`Authorization: Bearer ${ID_REFERENCE}`);
+  await expect(send(page).getByRole("radio", { name: "ID token" })).toBeChecked();
+});
+
+test("switching from OAuth 2.0 with ID token to Bearer Token keeps the $auth.idToken reference as the token text", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, (await fileText(page, PETS)).replace("Bearer {{token}}", `Bearer ${ID_REFERENCE}`));
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+
+  await pick(page, type(page), "Bearer Token");
+
+  await expect(type(page)).toHaveText("Bearer Token");
+  await expect(tokenField(page)).toHaveText(ID_REFERENCE);
+  await expect(send(page)).toHaveCount(0);
+  await expect(inFile(page)).toHaveText(`Authorization: Bearer ${ID_REFERENCE}`);
+
+  // And back: OAuth 2.0 shows the reference as written, ID token still chosen.
+  await chooseOAuth(page);
+  await expect(send(page).getByRole("radio", { name: "ID token" })).toBeChecked();
+  await expect(inFile(page)).toHaveText(`Authorization: Bearer ${ID_REFERENCE}`);
 });
 
 test("the editor shows whether an Acquired token is held and when it expires; Acquire or refresh obtains one only when none is valid, Force acquire always", async ({ page }) => {

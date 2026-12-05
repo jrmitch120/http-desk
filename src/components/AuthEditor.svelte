@@ -1,17 +1,20 @@
 <script lang="ts">
   // The request tab's Authorization section. Its type OAuth 2.0 is no kind of the
   // model or the file: it is a Bearer token that is exactly one reference to an Auth
-  // configuration, `{{$auth.token("name")}}` (`authType`), however it was written. Its
-  // pane picks the configuration and shows its Acquired token and the Acquire actions
-  // (`AuthConfigurationStatus.svelte`, #270); the Bearer Token pane is only the token.
+  // configuration, `{{$auth.token("name")}}` or `{{$auth.idToken("name")}}` (`authType`),
+  // however it was written. Its pane picks the configuration and which of its tokens to
+  // send (the Send choice, #302: Access token or ID token, the reference's member), and
+  // shows its Acquired token and the Acquire actions (`AuthConfigurationStatus.svelte`,
+  // #270); the Bearer Token pane is only the token.
   import type { ApiKeyLocation, Auth } from "../lib/types";
-  import { authReferenceText, authType, wholeAuthReference, type AuthType } from "../lib/authReference";
+  import { authReferenceText, authType, wholeAuthReference, type AuthMember, type AuthType } from "../lib/authReference";
   import { app } from "../lib/store.svelte";
   import AuthConfigurationStatus from "./AuthConfigurationStatus.svelte";
   import { basicUsernameError, headerNameError } from "../lib/http";
   import SectionBar from "./SectionBar.svelte";
   import Icon from "./Icon.svelte";
   import Select, { type SelectOption } from "./Select.svelte";
+  import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import VarField from "../lib/codemirror/VarField.svelte";
   import type { VarProvider } from "../lib/codemirror/setup";
@@ -43,6 +46,10 @@
   // Each holds for the auth it was chosen on: another request's resets it.
   let choosingConfiguration = $state.raw<Auth | null>(null);
   let keptAsBearer = $state.raw<{ auth: Auth; token: string } | null>(null);
+  // The Send choice made before a configuration is picked, for the reference picking one writes.
+  let sendBeforePick = $state.raw<{ auth: Auth; member: AuthMember } | null>(null);
+  /** The Send choice: the reference's member, as written; before there is one, what was chosen (Access token by default). */
+  const member: AuthMember = $derived(reference?.member ?? (sendBeforePick?.auth === auth ? sendBeforePick.member : "token"));
   const type: AuthType = $derived.by(() => {
     const written = authType(auth);
     if (choosingConfiguration === auth && written !== "oauth2") return "oauth2";
@@ -56,6 +63,8 @@
     keptAsBearer = null;
     choosingConfiguration = null;
     if (next === "oauth2") {
+      // A reference kept as a Bearer token is shown as it is written.
+      if (reference) return;
       if (configurations.length === 1) useConfiguration(configurations[0]);
       else choosingConfiguration = auth;
       return;
@@ -67,9 +76,16 @@
   /** Makes the request a Bearer token that is a reference to configuration `name`. */
   function useConfiguration(name: string) {
     auth.kind = "bearer";
-    auth.token = authReferenceText(name);
+    auth.token = authReferenceText(name, member);
     choosingConfiguration = null;
     keptAsBearer = null;
+    sendBeforePick = null;
+  }
+
+  /** The Send choice: rewrites the reference to the configuration's other token, or, with none picked yet, is what picking one writes. */
+  function chooseSend(next: AuthMember) {
+    if (reference) auth.token = authReferenceText(reference.name, next);
+    else sendBeforePick = { auth, member: next };
   }
 
   /** The empty state's link: the Environments modal on the selected environment's Auth configurations, where the request's folder gets it. */
@@ -94,6 +110,10 @@
     { value: "bearer", label: "Bearer Token" },
     { value: "oauth2", label: "OAuth 2.0" },
     { value: "apiKey", label: "API Key" },
+  ];
+  const sendOptions: SegmentedOption<AuthMember>[] = [
+    { value: "token", label: "Access token" },
+    { value: "idToken", label: "ID token" },
   ];
   const locations: SelectOption<ApiKeyLocation>[] = [
     { value: "header", label: "Header" },
@@ -131,7 +151,7 @@
         The token is sent in the Authorization header. Use <code>{"{{variables}}"}</code> to keep secrets in an environment.
       {:else if type === "oauth2"}
         {#if reference}
-          The token is the Acquired token of Auth configuration <code>{reference.name}</code>: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.
+          The token is the {reference.member === "idToken" ? "ID token" : "Acquired token"} of Auth configuration <code>{reference.name}</code>: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.
         {:else}
           An Auth configuration of the environment says how to obtain a token: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.
         {/if}
@@ -175,9 +195,13 @@
           <span>Auth configuration</span>
           <Select class="auth-select" options={configurationOptions} value={reference?.name ?? ""} onchange={useConfiguration} label="Auth configuration" placeholder="Choose…" />
           <span class="note">
-            Choosing one writes <code>{authReferenceText("name")}</code> as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
+            Choosing one writes <code>{authReferenceText("name", member)}</code> as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
             <button class="link" onclick={() => (app.modal = "env")}>Open Environments</button>
           </span>
+        </div>
+        <div class="field">
+          <span>Send</span>
+          <SegmentedControl label="Send" options={sendOptions} value={member} onchange={chooseSend} />
         </div>
       {:else}
         <div class="empty">
