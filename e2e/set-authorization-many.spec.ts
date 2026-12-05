@@ -102,7 +102,8 @@ test("a folder: ticking the warned requests writes the reference to them too, a 
   await choose(page, configuration(form), "api");
   await warning(form, "api/billing/").getByRole("checkbox", { name: "Set anyway" }).click();
   await expect(total(form)).toHaveText("5 requests in 2 files will change.");
-  await expect(files(form)).toHaveText([/api\/billing\/invoices\.http\s*2 requests/, /api\/pets\.http\s*3 requests/]);
+  // No list of files below the rows: their counts open to the requests' names, by file.
+  await expect(files(form)).toHaveCount(0);
 
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText("Set authorization on 5 requests in 2 files.");
@@ -151,10 +152,10 @@ test("a selection: exactly the selected requests, across files; a clean file sav
   await page.keyboard.type("{{user}}");
   await form.getByRole("textbox", { name: "Password" }).click();
   await page.keyboard.type("{{password}}");
-  // One group, and a row for the file with unsaved edits; the files below.
-  await expect(rows(form)).toHaveText(["2 requests have no authorization, and get it.", "pets.http has unsaved edits: it gets the change and stays unsaved."]);
+  // One group, its count naming the files (no total, no list of files), and a row for the file with unsaved edits.
+  await expect(rows(form)).toHaveText(["2 requests in 2 files have no authorization, and get it.", "pets.http has unsaved edits: it gets the change and stays unsaved."]);
   await expect(total(form)).toHaveCount(0);
-  await expect(files(form)).toHaveText([/api\/pets\.http\s*1 request$/, /samples\/jetbrains\.http\s*1 request$/]);
+  await expect(files(form)).toHaveCount(0);
 
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText("Set authorization on 2 requests in 2 files. pets.http had unsaved edits, so it was left unsaved.");
@@ -188,10 +189,9 @@ test("picking a configuration moves nothing above or beside it: the window keeps
   await expect(warning(form, "the workspace root")).toBeVisible();
   expect(await boxes()).toEqual(api);
   const before = (await summary.boundingBox())!.height;
-  // A list of files appears below the rows: the Summary, and the window, grow downward.
+  // A total appears above the rows: the Summary, and the window, grow downward.
   await warning(form, "the workspace root").getByRole("checkbox", { name: "Set anyway" }).click();
   await expect(total(form)).toHaveText("5 requests in 2 files will change.");
-  await expect(files(form)).toHaveCount(2);
   expect(await boxes()).toEqual(api);
   expect((await summary.boundingBox())!.height).toBeGreaterThan(before);
 });

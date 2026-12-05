@@ -131,18 +131,31 @@ export interface Scope {
    * request (a value in the Environments modal): no names are offered there.
    */
   authConfigurations?: string[];
+  /**
+   * Where the value is written into requests of several files (`filesScope`): the names
+   * some of the files define and others don't, each with the files that don't. Such a
+   * name is not undefined, but its hover card says where it is.
+   */
+  partly?: Record<string, string[]>;
 }
 
 /**
  * The Scope of a value written into requests of several files (a Multi-request edit's
  * dialog): every file's variables, its environment `envName` as its folder gets it
  * (`envSet`, `envVariables`) and its File variables, so autocomplete offers what any of
- * them can use. Where files differ on a name, the first file's value is shown.
+ * them can use. Where files differ on a name, the first file's value is shown. A name is
+ * an Undefined variable only where no file defines it; one that only some define is
+ * `partly` defined, with the files (by `label`) that don't.
  */
-export function filesScope(files: readonly { envSet: EnvironmentSet | null; file: HttpFile | null }[], envName: string | null, authConfigurations: string[]): Scope {
+export function filesScope(
+  files: readonly { label?: string; envSet: EnvironmentSet | null; file: HttpFile | null }[],
+  envName: string | null,
+  authConfigurations: string[],
+): Scope {
   const env: EnvVarMap = {};
   const fileVars: Variable[] = [];
   const headerVars: Variable[] = [];
+  const defines = files.map(({ envSet, file }) => new Set([...Object.keys(envVariables(envSet, envName)), ...(file ? fileVariables(file).map((v) => v.name) : [])]));
   // Later wins in a Scope: the first file goes last.
   for (const { envSet, file } of [...files].reverse()) {
     Object.assign(env, envVariables(envSet, envName));
@@ -150,7 +163,12 @@ export function filesScope(files: readonly { envSet: EnvironmentSet | null; file
     fileVars.push(...fileVariables(file));
     headerVars.push(...file.header.variables);
   }
-  return { env, fileVars, headerVars, requestVars: [], envName, authConfigurations };
+  const partly: Record<string, string[]> = {};
+  for (const name of new Set(defines.flatMap((d) => [...d]))) {
+    const without = files.flatMap((f, i) => (defines[i].has(name) ? [] : [f.label ?? `file ${i + 1}`]));
+    if (without.length) partly[name] = without;
+  }
+  return { env, fileVars, headerVars, requestVars: [], envName, authConfigurations, partly };
 }
 
 interface Entry {
@@ -163,7 +181,7 @@ interface Entry {
   definition?: Definition;
 }
 
-export function makeVarProvider({ env, fileVars, requestVars, globals = {}, preRequestVars = {}, headerVars = [], envName, prompts = [], answers = {}, requestNames = [], exchange, authConfigurations }: Scope): VarProvider {
+export function makeVarProvider({ env, fileVars, requestVars, globals = {}, preRequestVars = {}, headerVars = [], envName, prompts = [], answers = {}, requestNames = [], exchange, authConfigurations, partly = {} }: Scope): VarProvider {
   // Answered prompts are used as typed, over everything else; unanswered ones are asked when sent.
   const prompted = new Map<string, { value: string; masked: boolean } | null>();
   for (const p of prompts) prompted.set(p.name, Object.hasOwn(answers, p.name) ? { value: answers[p.name], masked: promptMasked(p.name) } : null);
@@ -249,7 +267,8 @@ export function makeVarProvider({ env, fileVars, requestVars, globals = {}, preR
     if (!entry) return { state: "bad", source: envName ? undefined : "no environment selected" };
     const r = resolve(`{{${name}}}`);
     if (r.circular.length) return { state: "circular", chain: r.circular[0], source: entry.source, definition: entry.definition };
-    return { state: "ok", value: r.value, secret: r.secret, source: entry.source, definition: entry.definition };
+    const missing = Object.hasOwn(partly, name) ? { missing: partly[name] } : {};
+    return { state: "ok", value: r.value, secret: r.secret, source: entry.source, definition: entry.definition, ...missing };
   }
 
   function completions(): VarCompletion[] {
@@ -306,7 +325,7 @@ const shorten = (value: string) => (value.length > PREVIEW_LENGTH ? value.slice(
 
 /** The classes of a `{{name}}` mark: `cm-var cm-var-<state>`, plus `cm-var-secret` when a Secret went into its value. */
 export function varClass(info: VarInfo): string {
-  return `cm-var cm-var-${info.state}${info.secret ? " cm-var-secret" : ""}`;
+  return `cm-var cm-var-${info.state}${info.secret ? " cm-var-secret" : ""}${info.missing?.length ? " cm-var-partial" : ""}`;
 }
 
 /** A run of a variable-aware field's text: plain, or a `{{name}}` reference with its name and mark classes. */

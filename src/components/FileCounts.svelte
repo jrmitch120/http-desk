@@ -27,7 +27,7 @@
 <ul class="file-counts" class:flush aria-label={label}>
   {#each files as row, i (row.path)}
     {@const shown = !!row.items?.length && open.includes(row.path)}
-    <li><div class="line">{#if row.items?.length}<DisclosureButton expanded={shown} controls="files-{uid}-{i}" ontoggle={(on) => (open = on ? [...open, row.path] : open.filter((p) => p !== row.path))}><span class="mono ellipsis">{where(row.path)}</span></DisclosureButton>{:else}<span class="mono ellipsis">{where(row.path)}</span>{/if}<span class="count">{row.detail}</span></div>{#if shown}<NameList id="files-{uid}-{i}" groups={[{ path: row.path, names: row.items ?? [] }]} label={`In ${where(row.path)}`} />{/if}</li>
+    <li><div class="line" class:disclosure-row={!!row.items?.length}>{#if row.items?.length}<DisclosureButton expanded={shown} controls="files-{uid}-{i}" ontoggle={(on) => (open = on ? [...open, row.path] : open.filter((p) => p !== row.path))}><span class="mono ellipsis">{where(row.path)}</span></DisclosureButton>{:else}<span class="mono ellipsis">{where(row.path)}</span>{/if}<span class="count">{row.detail}</span></div>{#if shown}<NameList id="files-{uid}-{i}" groups={[{ path: row.path, names: row.items ?? [] }]} label={`In ${where(row.path)}`} />{/if}</li>
   {/each}
 </ul>
 
@@ -48,14 +48,13 @@
     border: none;
     border-radius: 0;
   }
-  li {
-    padding: 0 var(--space-3);
-  }
+  /* Each line runs the list's full width, so a line's hover fill does. */
   .line {
     display: flex;
     align-items: center;
     gap: var(--space-3);
     min-height: var(--row);
+    padding: 0 var(--space-3);
   }
   .line > .mono,
   .line > :global(.disclosure) {
@@ -64,7 +63,8 @@
     justify-content: flex-start;
   }
   li :global(.names) {
-    margin-left: calc(12px + var(--space-1));
+    padding-right: var(--space-3);
+    padding-left: calc(var(--space-3) + 12px + var(--space-1));
   }
   .count {
     flex: none;
