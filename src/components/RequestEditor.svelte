@@ -459,8 +459,10 @@
             {#if req.auth.kind !== "none" && req.auth.enabled}
               <p class="hint muted">An authorization {req.auth.kind === "apiKey" && req.auth.keyLocation === "query" ? "query parameter" : "header"} is added from the Authorization tab.</p>
             {/if}
+            {#if app.prefilledSections(tab).includes("headers")}<p class="hint muted taken" role="note">Taken from the other requests in this file</p>{/if}
           {:else if section === "auth"}
             <AuthEditor bind:auth={req.auth} {variables} filePath={tab.path} envName={app.envName} configurations={authConfigurationNames(envSet, app.envName)} />
+            {#if app.prefilledSections(tab).includes("auth")}<p class="hint muted taken" role="note">Taken from the other requests in this file</p>{/if}
           {:else if section === "body"}
             <BodyEditor {req} filePath={tab.path} {variables} onsend={() => app.send(tab.id)} />
           {:else}

@@ -648,6 +648,7 @@ let settings = {
   previewTabs: true,
   // `?allFiles=1` starts with Show all files on, as if the user had turned it on.
   showAllFiles: new URLSearchParams(location.search).get("allFiles") === "1",
+  newRequestsTakeShared: true,
   sidebarWidth: 280,
   sidebarHidden: false,
   panelHeight: 260,

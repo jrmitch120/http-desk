@@ -45,7 +45,7 @@ test("every setting sits under its new category", async ({ page }) => {
   await page.keyboard.press("Meta+Comma");
   const expected: Record<string, string[]> = {
     General: ["Theme", "Response position", "Preview tabs", "Show all files", "Show parameter descriptions", "Check for updates on startup", "Check now"],
-    Requests: ["Idle timeout", "Connection timeout", "Follow redirects", "Maximum redirects", "Maximum body size"],
+    Requests: ["Idle timeout", "Connection timeout", "Follow redirects", "Maximum redirects", "Maximum body size", "New requests take the file's shared authorization and headers"],
     TLS: ["Verify server certificates", "CA certificate", "Client certificate", "Client key"],
     Portability: ["VS Code", "Rider", "Show portability notes as warnings"],
     History: ["Record History", "Entries per request", "Keep for", "Total size", "Location", "Clear all history"],
