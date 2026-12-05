@@ -10,7 +10,7 @@ import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
 import { toSendError } from "./sendError";
-import { requestAuthReferences } from "./authReference";
+import { anyAuthConfigurationNames, requestAuthReferences } from "./authReference";
 import { dropDocs } from "./responseDocs";
 import { definesVariable, renameInEnvironments, renameInFile, renameScope, type RenamePreviewRow } from "./rename";
 import { authRenamePreview, governsAuthConfiguration, renameAuthInEnvironments, renameAuthInFile } from "./authRename";
@@ -143,15 +143,23 @@ export interface Renaming {
   dir: string;
 }
 
-/** A Set authorization… form, for the requests of the Request file at `path`. */
+/**
+ * What a Multi-request edit is aimed at: every request of a Request file, every request
+ * in a folder and the folders below it (files not open included), or the requests
+ * selected in the Explorer, which may span files.
+ */
+export type MultiEditScope = { kind: "file"; path: string } | { kind: "folder"; path: string } | { kind: "selection"; requests: RequestRef[] };
+
+/** A Set authorization… form, for the requests of `scope`. */
 export interface SettingAuthorization {
-  path: string;
+  scope: MultiEditScope;
 }
 
-/** The user's answer to the Set authorization… form: the authorization, and whether it replaces another one. */
+/** The user's answer to the Set authorization… form: the authorization, whether it replaces another one, and whether it goes to the requests warned about too. */
 export interface AuthorizationChoice {
   auth: Auth;
   replace: boolean;
+  warned: boolean;
 }
 
 /** A Rename Auth configuration form, for configuration `name` of folder `dir`'s env file,
@@ -2775,40 +2783,81 @@ class AppStore {
 
   // ---------------------------------------------------------------- multi-request edits
 
-  /** The requests a Multi-request edit on the Request file at `path` is aimed at: every request in it (an Orphaned tab's is in no file). */
-  multiEditTargets(path: string): Target[] {
-    return (this.docs[path]?.file.requests ?? []).map((request) => ({ path, request }));
-  }
-
-  /** Whether a Multi-request edit is refused from changing the file at `path`: a view of it holds text that doesn't parse (`refused`). */
-  private multiEditRefused(path: string): boolean {
-    return this.refused(path, this.multiEditTargets(path).map((t) => t.request._key!));
+  /** The Request files of a Multi-request edit's `scope`, in Explorer order. */
+  multiEditFiles(scope: MultiEditScope): string[] {
+    if (scope.kind === "file") return [scope.path];
+    if (scope.kind === "folder") {
+      const folder = this.tree && findNode(this.tree, scope.path);
+      return folder ? requestFiles(folder) : [];
+    }
+    const order = new Map((this.tree ? requestFiles(this.tree) : []).map((path, i) => [path, i]));
+    const rank = (path: string) => order.get(path) ?? order.size;
+    return [...new Set(scope.requests.map((r) => r.path))].sort((a, b) => rank(a) - rank(b));
   }
 
   /**
-   * Set authorization… on the Request file at `path` (GLOSSARY "Multi-request edit"):
-   * asks for the authorization and whether to replace other ones (`SetAuthorization.svelte`,
-   * which shows the plan), then writes it into each request the plan applies to
-   * (`planAuthorization`), as a change made elsewhere: a Preview tab stays one. As Rename
-   * variable: refused with nothing changed while a view of the file holds text that
-   * doesn't parse; a file without unsaved edits is saved at once, one with unsaved
-   * edits is changed and left unsaved. False if refused, cancelled or nothing changed.
+   * The requests a Multi-request edit on `scope` is aimed at, as loaded (`multiEditLoad`),
+   * each with where its Auth configurations come from: the nearest env file's folder and
+   * the configurations any of its environments has. Requests in files only: an Orphaned
+   * tab's request is in none, so it is never a target.
    */
-  async setAuthorization(path: string): Promise<boolean> {
-    const doc = await this.loadDoc(path);
-    if (!doc || doc.missing || this.multiEditRefused(path)) return false;
-    const choice = await this.setAuthorizationForm.ask({ path });
-    if (!choice || this.multiEditRefused(path)) return false;
-    const chosen = applied(planAuthorization(this.multiEditTargets(path), choice.auth), choice.replace);
-    if (!chosen.length) return false;
-    const wasClean = !this.isDocDirty(path);
-    this.fromElsewhere(() => chosen.forEach((t) => setAuthorization(t.request, choice.auth)));
-    if (wasClean) await this.save(path); // a failure is reported; the change stays on screen, unsaved
+  multiEditTargets(scope: MultiEditScope): Target[] {
+    return this.multiEditFiles(scope).flatMap((path) => {
+      const doc = this.docs[path];
+      if (!doc || doc.missing) return [];
+      const picked = scope.kind === "selection" ? new Set(scope.requests.filter((r) => r.path === path).map((r) => r.key)) : null;
+      const env = { folder: this.envFolderFor(path), configurations: anyAuthConfigurationNames(this.envSetFor(path)) };
+      return doc.file.requests.filter((r) => !picked || picked.has(r._key!)).map((request) => ({ path, request, env }));
+    });
+  }
 
-    const name = basename(path);
-    const requests = `${chosen.length} request${chosen.length === 1 ? "" : "s"} in ${name}`;
+  /** Loads the Request files of `scope` that aren't yet, so their requests can be planned and changed. */
+  private async multiEditLoad(scope: MultiEditScope) {
+    for (const path of this.multiEditFiles(scope)) await this.loadDoc(path);
+  }
+
+  /** Whether a Multi-request edit on `scope` is refused: a view of one of its files holds text that doesn't parse (`refused`); nothing changes then. */
+  private multiEditRefused(scope: MultiEditScope): boolean {
+    const keys = new Map<string, string[]>();
+    for (const t of this.multiEditTargets(scope)) keys.set(t.path, [...(keys.get(t.path) ?? []), t.request._key!]);
+    return [...keys].some(([path, k]) => this.refused(path, k));
+  }
+
+  /**
+   * Set authorization… on `scope` (GLOSSARY "Multi-request edit"): loads its files, asks
+   * for the authorization, whether to replace other ones and whether to write to requests warned about (`SetAuthorization.svelte`, which
+   * shows the plan), then writes it into each request the plan applies to
+   * (`planAuthorization`), as a change made elsewhere: a Preview tab stays one. As Rename
+   * variable: refused with nothing changed while a view of any of its files holds text
+   * that doesn't parse; file by file, one without unsaved edits is saved at once, one with
+   * unsaved edits is changed and left unsaved. False if refused, cancelled or nothing changed.
+   */
+  async setAuthorization(scope: MultiEditScope): Promise<boolean> {
+    await this.multiEditLoad(scope);
+    if (!this.multiEditTargets(scope).length) {
+      if (scope.kind === "folder") this.toast("info", `There are no requests in ${basename(scope.path)}.`);
+      return false;
+    }
+    if (this.multiEditRefused(scope)) return false;
+    const choice = await this.setAuthorizationForm.ask({ scope });
+    if (!choice || this.multiEditRefused(scope)) return false;
+    const chosen = applied(planAuthorization(this.multiEditTargets(scope), choice.auth), choice.replace, choice.warned);
+    if (!chosen.length) return false;
+
+    const byFile = new Map<string, Target[]>();
+    for (const t of chosen) byFile.set(t.path, [...(byFile.get(t.path) ?? []), t]);
+    const unsaved: string[] = [];
+    for (const [path, targets] of byFile) {
+      const wasClean = !this.isDocDirty(path);
+      this.fromElsewhere(() => targets.forEach((t) => setAuthorization(t.request, choice.auth)));
+      if (!wasClean) unsaved.push(basename(path));
+      else await this.save(path); // a failure is reported; the change stays on screen, unsaved
+    }
+
+    const where = byFile.size === 1 ? basename([...byFile.keys()][0]) : `${byFile.size} files`;
+    const requests = `${chosen.length} request${chosen.length === 1 ? "" : "s"} in ${where}`;
     let message = choice.auth.kind === "none" ? `Removed authorization from ${requests}.` : `Set authorization on ${requests}.`;
-    if (!wasClean) message += ` ${name} had unsaved edits, so it was left unsaved.`;
+    if (unsaved.length) message += ` ${joinAnd(unsaved)} had unsaved edits, so ${unsaved.length === 1 ? "it was" : "they were"} left unsaved.`;
     this.toast("success", message);
     return true;
   }

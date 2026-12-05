@@ -1036,6 +1036,19 @@ Decisions made during implementation, beyond the plan above:
   file, so untouched); a clean file is saved at once, one with unsaved edits left
   unsaved; a toast gives the count. The serializer's in-place path (#304) writes only
   the authorization lines.
+  #307 widens the target to a `MultiEditScope`: a Request file, a folder (the Explorer's
+  folder menu; `requestFiles` under it, folders with their own env file included) or the
+  Explorer's selection of several requests (the request menu, across files).
+  `app.multiEditTargets(scope)` gives each request with its `TargetEnv`: the nearest env
+  file's folder and the Auth configurations any environment of `envSetFor(path)` has
+  (`anyAuthConfigurationNames`). Files not yet loaded are loaded (`loadDoc`) before the
+  form. `planAuthorization` adds `warned`: requests to change whose env file has no
+  configuration of the chosen OAuth 2.0 name in any environment; `applied(plan, replace,
+  warned)` writes them only when ticked (those with another authorization only under
+  Replace too), and `warningGroups` groups them by env folder for the form. The form
+  offers the union of the files' configurations and lists the files that will change with
+  their request counts. Refusal covers every file of the scope before anything changes;
+  then file by file, a clean file is saved and one with unsaved edits left unsaved.
 * <a id="rename-auth-configuration"></a>**Rename Auth configuration** (the Rename button
   of the Environments modal's Auth configurations, #305) follows Rename variable's
   contract (`app.renameAuthConfiguration(name, dir, environment)`, the form

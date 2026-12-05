@@ -401,6 +401,34 @@ if (folderEnvs) {
     { name: "http-client.private.env.json", path: `${ROOT}/api/http-client.private.env.json`, kind: "file" },
   );
 }
+// `?billing=1`: api/billing/ has env files of its own and a Request file, invoices.http
+// (List invoices, Create invoice), shown first in api/ (folders go first). Its `local`
+// has no Auth configurations and its `qa` has one, `billing`, so its requests get no
+// `api` in any environment (`staging` comes from the root's file, which has none).
+if (new URLSearchParams(location.search).get("billing") === "1") {
+  folderPairs["api/billing"] = {
+    shared: [],
+    environments: [
+      { name: "local", variables: [{ name: "baseUrl", value: "http://127.0.0.1:9002", secret: false }] },
+      {
+        name: "qa",
+        variables: [{ name: "baseUrl", value: "https://billing.qa.example.com", secret: false }],
+        authConfigurations: [{ name: "billing", value: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "https://billing.qa.example.com/token", "Client ID": "billing" } }],
+      } as Environment,
+    ],
+    privateFileIgnored: true,
+  } as MockSet;
+  files[`${ROOT}/api/billing/invoices.http`] = invokeCore<HttpFile>("parse_file", { text: "### List invoices\nGET {{baseUrl}}/invoices\n\n### Create invoice\nPOST {{baseUrl}}/invoices\n" });
+  tree.children[0].children!.unshift({
+    name: "billing",
+    path: `${ROOT}/api/billing`,
+    kind: "dir",
+    children: [
+      { name: "http-client.env.json", path: `${ROOT}/api/billing/http-client.env.json`, kind: "file" },
+      { name: "invoices.http", path: `${ROOT}/api/billing/invoices.http`, kind: "file" },
+    ],
+  } as never);
+}
 const pairOf = (dir: string): MockSet | undefined => (dir ? folderPairs[dir] : envSet);
 /**
  * A rough `env::load_for`: for each environment (and `$shared`) the nearest folder of

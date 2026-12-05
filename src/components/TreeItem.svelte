@@ -72,6 +72,8 @@
     { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
     { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
     { separator: true },
+    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "folder", path: node.path }) },
+    { separator: true },
     ...pathItems(openInTerminal()),
   ];
   const requestFileMenu = (): MenuItem[] => [
@@ -80,7 +82,7 @@
     { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
     { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
     { separator: true },
-    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization(node.path) },
+    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "file", path: node.path }) },
     { separator: true },
     ...pathItems(openInTerminal()),
   ];
@@ -155,12 +157,17 @@
     const runSelection: MenuItem[] = app.isTreeSelected(node.path, key)
       ? [{ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() }]
       : [];
+    // A selection of several requests can take a Multi-request edit; it is the selection as the menu opened.
+    const picked = app.isTreeSelected(node.path, key) ? app.selectedRequests : [];
+    const selectionEdits: MenuItem[] =
+      picked.length > 1 ? [{ label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "selection", requests: [...picked] }) }, { separator: true }] : [];
     menu.show(e, [
       { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) },
       ...runSelection,
       { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) },
       { label: "Duplicate", icon: "copy", action: () => app.duplicateRequest(node.path, key) },
       { separator: true },
+      ...selectionEdits,
       ...copyItems(),
       { separator: true },
       { label: "Delete", icon: "trash", danger: true, action: () => app.deleteRequest(node.path, key) },

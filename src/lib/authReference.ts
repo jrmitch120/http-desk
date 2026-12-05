@@ -124,3 +124,8 @@ export function authConfigurationNames(set: EnvironmentSet | null, envName: stri
   const environment = envName === null ? undefined : set?.environments.find((e) => e.name === envName);
   return (environment?.authConfigurations ?? []).map((c) => c.name);
 }
+
+/** The names of the Auth configurations any environment of `set` has (a folder's environments, `app.envSetFor`), each once, in file order. */
+export function anyAuthConfigurationNames(set: EnvironmentSet | null): string[] {
+  return [...new Set((set?.environments ?? []).flatMap((e) => (e.authConfigurations ?? []).map((c) => c.name)))];
+}
