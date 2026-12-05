@@ -20,6 +20,7 @@
   import AboutModal from "./components/AboutModal.svelte";
   import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal.svelte";
   import RenameVariable from "./components/RenameVariable.svelte";
+  import RenameAuthConfiguration from "./components/RenameAuthConfiguration.svelte";
   import ExtractVariable from "./components/ExtractVariable.svelte";
   import SetAuthorization from "./components/SetAuthorization.svelte";
   import ExchangeView from "./components/ExchangeView.svelte";
@@ -173,6 +174,7 @@
 {#if app.modal === "about"}<AboutModal />{/if}
 {#if app.modal === "shortcuts"}<KeyboardShortcutsModal />{/if}
 {#if app.renaming}<RenameVariable />{/if}
+{#if app.authRenaming}<RenameAuthConfiguration />{/if}
 {#if app.extraction}<ExtractVariable />{/if}
 {#if app.settingAuthorization}<SetAuthorization />{/if}
 {#if app.shownExchange}
