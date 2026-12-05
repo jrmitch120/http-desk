@@ -1056,10 +1056,12 @@ Decisions made during implementation, beyond the plan above:
   authorization only under Replace too). The form offers the union of the files'
   configurations, completes `{{` from every file's variables (`filesScope` in
   `src/lib/vars.ts`), and lists the files that will change with their request counts
-  (`MultiEditPlan.svelte`, shared with Set header…, and its `FileCounts` list). Its
-  parts keep their places as the choice changes (docs/controls.md "Stable layout"):
-  while OAuth 2.0 is shown, each env folder that could be warned about keeps its group's
-  room. A link to the Environments window (`AuthEditor`'s `onleave`) closes the form
+  (`MultiEditPlan.svelte`, shared with Set header…: a `Summary` with a row per group that
+  isn't empty, each warned env folder a row with its "Set anyway" tick, and the
+  `FileCounts` list when the targets span several files). The form's Modal is anchored
+  at the top (`anchor="top"`) and the Summary keeps room for three rows and every file,
+  so a choice moves nothing above or around it (docs/controls.md "Stable layout"); the
+  Auth editor is `compact` there (no section bar, no empty pane for No Auth). A link to the Environments window (`AuthEditor`'s `onleave`) closes the form
   first. A request's menu offers both Multi-request edits for the selection it is in, or
   for itself alone. Refusal covers every file of the scope before anything changes;
   then file by file (`editFiles`, shared with both renames), a clean file is saved, one
@@ -1070,8 +1072,8 @@ Decisions made during implementation, beyond the plan above:
   `src/lib/multiEdit.ts` matches names in any case: for Set, `unchanged` is exactly one
   line of it, turned on, with the value; `set` none; `replace` a different value, a
   turned-off line, more than one line, or a turned-off Headers section (it isn't sent).
-  For Remove, requests with any line of it (on or off) are `replace`, under the Replace
-  checkbox too. `setHeader` changes the first line in place (its casing and description
+  For Remove, requests with any line of it (on or off) are `set`: Remove has no Replace,
+  so each one loses it. `setHeader` changes the first line in place (its casing and description
   kept, turned on) and drops the others, adds a missing one after the last header, or
   removes every line; Set turns the Headers section on (a full render then: every header
   line's marker changes). `headerChangeError` refuses an empty or malformed name and

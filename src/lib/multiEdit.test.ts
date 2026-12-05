@@ -175,9 +175,11 @@ describe("planHeader (Set header…: what happens to each request)", () => {
     expect(planned(requests, set("X-Tenant", "{{tenant}}"))).toEqual({ unchanged: [], set: [], replace: ["Other", "Off", "Twice", "Twice, one off"] });
   });
 
-  it("with Remove, takes requests that have it, turned on or off, and leaves those without it", () => {
+  it("with Remove, takes every request that has it, turned on or off, with no Replace to untick, and leaves those without it", () => {
     const requests = [request("Without", none, [header("Accept", "*/*")]), request("On", none, [header("accept-language", "en")]), request("Off", none, [header("Accept-Language", "en", false)])];
-    expect(planned(requests, remove("Accept-Language"))).toEqual({ unchanged: ["Without"], set: [], replace: ["On", "Off"] });
+    const change = remove("Accept-Language");
+    expect(planned(requests, change)).toEqual({ unchanged: ["Without"], set: ["On", "Off"], replace: [] });
+    expect(names(applied(planHeader(requests.map(target), change), false))).toEqual(["On", "Off"]);
   });
 
   it("counts a request whose Headers section is turned off as not sending it: Set means set", () => {
@@ -185,7 +187,7 @@ describe("planHeader (Set header…: what happens to each request)", () => {
     const requests = [off(request("Same, section off", none, [header("X-Tenant", "{{tenant}}")])), off(request("Missing, section off", none, [header("Accept", "*/*")]))];
     expect(planned(requests, set("X-Tenant", "{{tenant}}"))).toEqual({ unchanged: [], set: ["Missing, section off"], replace: ["Same, section off"] });
     // Remove goes by the lines, whatever the section.
-    expect(planned(requests, remove("X-Tenant"))).toEqual({ unchanged: ["Missing, section off"], set: [], replace: ["Same, section off"] });
+    expect(planned(requests, remove("X-Tenant"))).toEqual({ unchanged: ["Missing, section off"], set: ["Same, section off"], replace: [] });
   });
 
   it("never warns", () => {

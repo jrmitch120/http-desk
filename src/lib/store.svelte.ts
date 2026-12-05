@@ -166,7 +166,7 @@ export interface AuthorizationChoice {
   warned: string[];
 }
 
-/** The user's answer to the Set header… form: the change, and whether it replaces what requests have (another value; for Remove, the header). */
+/** The user's answer to the Set header… form: the change, and for Set whether it replaces another value (Remove has no Replace: it takes the header from every request that has it). */
 export interface HeaderChoice {
   change: HeaderChange;
   replace: boolean;
