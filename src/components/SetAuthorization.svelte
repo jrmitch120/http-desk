@@ -4,7 +4,8 @@
   // selection. It is the request's own Authorization editor, every type, bound to a
   // scratch authorization, with the plan (`planAuthorization`, `MultiEditPlan`) shown
   // before anything is written: the requests that get it, those that already have it
-  // (left alone), those with another one, under Replace, and those whose env file has no
+  // (left alone), those with another one, under Replace (No Auth has no Replace: like Set
+  // header…'s Remove, every request with any authorization loses it), and those whose env file has no
   // Auth configuration of the chosen name in any environment, warned about by env file,
   // each group unticked until the user ticks it: one row each in its Summary, empty
   // groups left out. There is no undo beyond version control.
@@ -55,17 +56,21 @@
   const rows = $derived.by((): SummaryRow[] => {
     const rows: SummaryRow[] = [];
     const n = (list: readonly unknown[]) => counted(list.length, "request");
-    if (plan.set.length) rows.push({ key: "set", count: n(plan.set), text: verb(plan.set.length, "has no authorization, and gets it.", "have no authorization, and get it.") });
+    if (plan.set.length)
+      rows.push(
+        removing
+          ? { key: "set", count: n(plan.set), text: verb(plan.set.length, "has authorization, and loses it.", "have authorization, and lose it."), detail: "Turned on or off, hand-written (such as Digest …) included." }
+          : { key: "set", count: n(plan.set), text: verb(plan.set.length, "has no authorization, and gets it.", "have no authorization, and get it.") },
+      );
     if (plan.replace.length) {
       const k = plan.replace.length;
-      const has = removing ? verb(k, "has authorization", "have authorization") : verb(k, "has another authorization", "have another authorization");
-      const fate = !replace ? verb(k, "is left as it is", "are left as they are") : removing ? verb(k, "loses it", "lose it") : verb(k, "is replaced with this one", "are replaced with this one");
+      const fate = replace ? verb(k, "is replaced with this one", "are replaced with this one") : verb(k, "is left as it is", "are left as they are");
       rows.push({
         key: "replace",
         count: n(plan.replace),
-        text: `${has}, and ${fate}.`,
+        text: `${verb(k, "has another authorization", "have another authorization")}, and ${fate}.`,
         detail: "Turned off, hand-written (such as Digest …) or different. Each request ends with exactly one authorization.",
-        option: { label: removing ? "Remove" : "Replace", checked: replace, onchange: (on) => (replace = on) },
+        option: { label: "Replace", checked: replace, onchange: (on) => (replace = on) },
       });
     }
     for (const group of groups) {

@@ -47,9 +47,17 @@ describe("planAuthorization (Set authorization…: what happens to each request)
     expect(plan([request("Both", bearer("{{token}}"), [header("Authorization", "Digest abc")])], bearer("{{token}}"))).toEqual({ unchanged: [], set: [], replace: ["Both"] });
   });
 
-  it("with No Auth, replaces every authorization and leaves the requests without one", () => {
-    const requests = [request("Public"), request("Bearer", bearer("{{token}}")), request("Off", bearer("{{token}}", false)), request("Digest", none, [header("Authorization", "Digest abc")])];
-    expect(plan(requests, none)).toEqual({ unchanged: ["Public"], set: [], replace: ["Bearer", "Off", "Digest"] });
+  it("with No Auth, removes every authorization without asking (no Replace) and leaves the requests without one", () => {
+    const requests = [
+      request("Public"),
+      request("Bearer", bearer("{{token}}")),
+      request("Off", bearer("{{token}}", false)),
+      request("Digest", none, [header("Authorization", "Digest abc")]),
+      request("Digest off", none, [header("authorization", "Digest abc", false)]),
+    ];
+    expect(plan(requests, none)).toEqual({ unchanged: ["Public"], set: ["Bearer", "Off", "Digest", "Digest off"], replace: [] });
+    // Unticking Replace (as a stale choice could) changes nothing for No Auth.
+    expect(names(applied(planAuthorization(requests.map(target), none), false))).toEqual(["Bearer", "Off", "Digest", "Digest off"]);
   });
 
   it("writes the requests to set, and those to replace only with Replace", () => {

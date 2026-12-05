@@ -119,8 +119,10 @@ test("No Auth removes every authorization and leaves requests without one alone"
   await writeFileText(page, PETS, MIXED);
   const form = await openSetAuthorization(page);
   await expect(authType(form)).toHaveText("No Auth");
-  await expect(rows(form)).toHaveText([/3 requests have authorization, and lose it\.\s*Remove$/, "1 request has none, and is left as it is."]);
-  await expect(form.getByRole("checkbox", { name: "Remove" })).toBeChecked();
+  // No Remove checkbox: like Set header…'s Remove, every request with authorization loses it,
+  // turned off and hand-written ones included.
+  await expect(rows(form)).toHaveText(["3 requests have authorization, and lose it.", "1 request has none, and is left as it is."]);
+  await expect(form.getByRole("checkbox")).toHaveCount(0);
   await expect(total(form)).toHaveText("3 requests in pets.http will change.");
   await expect(apply(form)).toHaveAccessibleName("Remove from 3 requests");
   await apply(form).click();
@@ -131,6 +133,31 @@ test("No Auth removes every authorization and leaves requests without one alone"
       .replace('Authorization: Digest username="u"\n', "")
       .replace('#~ Authorization: Bearer {{$auth.token("api")}}\n', ""),
   );
+});
+
+test("Replace is ticked whenever the dialog opens, and No Auth removes even after Replace was unticked", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, MIXED);
+  let form = await openSetAuthorization(page);
+  await chooseType(page, form, "OAuth 2.0");
+  const replace = form.getByRole("checkbox", { name: "Replace" });
+  await expect(replace).toBeChecked();
+  await replace.click();
+  await expect(replace).not.toBeChecked();
+
+  // Switching to No Auth: Replace's choice doesn't carry over, every authorization goes.
+  await chooseType(page, form, "No Auth");
+  await expect(form.getByRole("checkbox")).toHaveCount(0);
+  await expect(apply(form)).toHaveAccessibleName("Remove from 3 requests");
+
+  // A new opening starts afresh: No Auth, and Replace ticked again for the other types.
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toHaveCount(0);
+  form = await openSetAuthorization(page);
+  await expect(authType(form)).toHaveText("No Auth");
+  await expect(apply(form)).toHaveAccessibleName("Remove from 3 requests");
+  await chooseType(page, form, "OAuth 2.0");
+  await expect(form.getByRole("checkbox", { name: "Replace" })).toBeChecked();
 });
 
 test("Basic Auth with variables; a file with unsaved edits is changed and left unsaved, and open tabs show it at once", async ({ page }) => {
