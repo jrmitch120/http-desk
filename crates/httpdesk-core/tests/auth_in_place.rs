@@ -177,10 +177,56 @@ fn an_authorization_edit_alongside_another_edit_rewrites_the_request() {
     assert_eq!(parse(&out).requests[0].auth.token, "t2");
 }
 
+/// A request with a one-line request line, which a full render would restyle elsewhere.
+const ONE_LINE: &str = "### Search
+// finds things
+GET https://example.com/search?q=cats
+Accept:application/json
+# the token
+Authorization:  Bearer {{token}}
+
+{\"a\":1}
+";
+
+fn in_query(name: &str, value: &str) -> Auth {
+    Auth { key_location: ApiKeyLocation::Query, ..api_key(name, value) }
+}
+
 #[test]
-fn api_key_in_the_query_is_rendered_as_today() {
-    // Its value is on the request line, which isn't one of the lines this path writes.
-    let out = saved(WITH_AUTH, |r| r.auth = Auth { key_location: ApiKeyLocation::Query, ..api_key("key", "k") });
+fn api_key_in_the_query_changes_only_its_lines() {
+    // Set: its `# @httpdesk-auth` line goes after the comments above the request line, its
+    // param onto the request line, where its value is; the replaced Authorization line goes.
+    let out = saved(ONE_LINE, |r| r.auth = in_query("key", "{{k}}"));
+    assert_eq!(
+        out,
+        ONE_LINE
+            .replace("// finds things\n", "// finds things\n# @httpdesk-auth apikey query key\n")
+            .replace("?q=cats\n", "?q=cats&key={{k}}\n")
+            .replace("# the token\nAuthorization:  Bearer {{token}}\n", "# the token\n")
+    );
+
+    // Changed: only the request line, where the value is.
+    let out2 = saved(&out, |r| r.auth.key_value = "{{other}}".into());
+    assert_eq!(out2, out.replace("&key={{k}}", "&key={{other}}"));
+
+    // Removed: its `# @httpdesk-auth` line and its param on the request line.
+    let out3 = saved(&out, |r| r.auth = Auth::default());
+    assert_eq!(out3, out.replace("# @httpdesk-auth apikey query key\n", "").replace("&key={{k}}", ""));
+
+    // From the query to a header: the request line loses it, the header area gains it.
+    let out4 = saved(&out, |r| r.auth = api_key("X-Key", "{{k}}"));
+    assert_eq!(
+        out4,
+        out.replace("# @httpdesk-auth apikey query key", "# @httpdesk-auth apikey header X-Key")
+            .replace("&key={{k}}", "")
+            .replace("GET https://example.com/search?q=cats\n", "GET https://example.com/search?q=cats\nX-Key: {{k}}\n")
+    );
+}
+
+#[test]
+fn api_key_in_a_multi_line_query_is_rendered_as_today() {
+    // The request line spans continuation lines, which only a full render rewrites.
+    let out = saved(WITH_AUTH, |r| r.auth = in_query("key", "k"));
     assert!(out.contains("GET https://example.com/search?q=cats&key=k\n"), "{out}");
     assert!(out.contains("# @httpdesk-auth apikey query key\n"), "{out}");
 }

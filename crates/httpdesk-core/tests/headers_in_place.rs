@@ -44,6 +44,28 @@ fn a_removed_header_takes_only_its_line() {
 }
 
 #[test]
+fn a_removed_header_takes_its_description_lines_with_it() {
+    // `# @header` lines are the header's own: they go with it, every other line stays.
+    let text = "// finds things\n# @header X-Tenant: who we are\n# @header X-Tenant: in two lines\n# @header accept: the format\nGET https://x\n    ?q=cats\nAccept:application/json\nx-tenant: acme\n";
+    let mut f = parse(text);
+    assert_eq!(f.requests[0].headers.items[1].description, "who we are\nin two lines");
+    f.requests[0].headers.items.retain(|h| h.name != "x-tenant");
+    assert_eq!(
+        try_serialize(&f).unwrap(),
+        text.replace("# @header X-Tenant: who we are\n# @header X-Tenant: in two lines\n", "").replace("x-tenant: acme\n", "")
+    );
+}
+
+#[test]
+fn a_described_header_repeated_keeps_its_description_while_one_stays() {
+    // The description reads onto the first of the name: removing a later one leaves it.
+    let text = "# @header X-Tenant: who we are\nGET https://x\n    ?q=cats\nX-Tenant: acme\nX-Tenant: globex\n";
+    let mut f = parse(text);
+    f.requests[0].headers.items.truncate(1);
+    assert_eq!(try_serialize(&f).unwrap(), text.replace("X-Tenant: globex\n", ""));
+}
+
+#[test]
 fn turning_a_header_off_or_on_changes_only_its_line() {
     let mut f = parse(HAND_WRITTEN);
     f.requests[0].headers.items[0].enabled = false;

@@ -503,6 +503,9 @@ pub(crate) struct Layout {
     pub api_key_lines: Vec<usize>,
     /// The last comment (or directive) line above the request line.
     pub last_comment: Option<usize>,
+    /// The `# @header Name: description` lines above the request line, each with its
+    /// header's name as written there.
+    pub header_doc_lines: Vec<(usize, String)>,
 }
 
 /// [`parse_block`], and where its parts are.
@@ -528,6 +531,7 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
     let mut api_key_lines: Vec<usize> = Vec::new();
     let mut last_comment: Option<usize> = None;
     let mut docs: Vec<Directive> = Vec::new();
+    let mut header_doc_lines: Vec<(usize, String)> = Vec::new();
 
     // ---- preamble ----
     let request_line = loop {
@@ -571,6 +575,11 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
                     if d.name.eq_ignore_ascii_case(PARAM_DOC_DIRECTIVE)
                         || d.name.eq_ignore_ascii_case(HEADER_DOC_DIRECTIVE) =>
                 {
+                    if d.name.eq_ignore_ascii_case(HEADER_DOC_DIRECTIVE) {
+                        if let Some((name, _)) = d.value.split_once(':') {
+                            header_doc_lines.push((idx - 1, name.trim().to_string()));
+                        }
+                    }
                     docs.push(d)
                 }
                 Some(d) => {
@@ -846,6 +855,7 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
         auth_line,
         api_key_lines,
         last_comment,
+        header_doc_lines,
     };
     Some((req, layout))
 }

@@ -165,12 +165,16 @@ Only requests the user actually edited are re-emitted in canonical form. Effects
   first, with none). Switching between a header-borne type and API key rewrites the auth line
   in place and adds or removes the `# @httpdesk-auth` line. Repeated headers are matched by
   position. A header-area comment stays above the line it was above, and stays put when that
-  line is removed. New lines take the request's own line ending, and in a file with mixed
-  endings every other line keeps its own. The path is chosen by what changed: an edit
-  alongside any other edit, or one the text can't hold without changing another line
-  (removing a header with a `# @header` description, a stale `@httpdesk-disabled headers`,
-  API key auth sent in the query, which is on the request line, two `# @httpdesk-auth`
-  lines, or text that wouldn't read back as the request), is rendered as below. The parser
+  line is removed; a removed header's own `# @header` description lines go with it. API key
+  auth sent in the query is a param of the request line: setting, changing or removing it
+  rewrites that line (and its `# @httpdesk-auth` line), when the request line is one line
+  written as a full render writes it. New lines take the request's own line ending, and in
+  a file with mixed endings every other line keeps its own. The path is chosen by what
+  changed: an edit alongside any other edit, or one the text can't hold without changing
+  another line (turning the Headers section on or off, which marks every header line, a
+  stale `@httpdesk-disabled headers`, a query API key on a multi-line or restyled request
+  line or turned off, two `# @httpdesk-auth` lines, or text that wouldn't read back as the
+  request), is rendered as below. The parser
   reports where the header, authorization and preamble comment lines are (`parser::Layout`).
 * Diffs in source control stay small.
 
