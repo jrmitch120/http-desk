@@ -104,7 +104,7 @@ export function menuLayout(os: OS): TopMenu[] {
     { kind: "submenu", label: "Response Position", items: [cmd("response-right"), cmd("response-below")] },
     { kind: "submenu", label: "Theme", items: [cmd("theme-system"), cmd("theme-light"), cmd("theme-dark")] },
   ];
-  const help: MenuEntry[] = [cmd("documentation"), cmd("release-notes"), SEP, cmd("report-issue")];
+  const help: MenuEntry[] = [cmd("keyboard-shortcuts"), SEP, cmd("documentation"), cmd("release-notes"), SEP, cmd("report-issue")];
   const request: MenuEntry[] = [cmd("send"), cmd("cancel"), SEP, cmd("run-file"), cmd("stop-run"), SEP, cmd("save"), cmd("duplicate-request"), cmd("rename-request"), SEP, cmd("show-source"), cmd("view-file-as-text"), SEP, cmd("clear-session")];
 
   if (mac) {
@@ -213,7 +213,7 @@ export function nativeMenu(layout: TopMenu[], opts: { os: OS; recents: string[];
   return layout.map((m) => ({ label: m.label, ...(m.role ? { role: m.role } : {}), items: m.items.flatMap(render) }));
 }
 
-/** A shortcut as a macOS key equivalent the shell (muda) parses: "Cmd+Shift+S", "Cmd+Enter", "Cmd+,". */
+/** A shortcut as a macOS key equivalent the shell (muda) parses: "Cmd+Shift+S", "Cmd+Enter", "Cmd+,", "Cmd+Alt+/". */
 function accelerator(s: Shortcut): string {
   return joinShortcut(s, "Cmd");
 }

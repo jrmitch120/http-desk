@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrangeDialogButtons, detectOS, editorKey, formatShortcut, matchesShortcut, wording, type KeyPress } from "./platform";
+import { arrangeDialogButtons, detectOS, editorKey, formatShortcut, joinShortcut, keyCaps, matchesShortcut, wording, type KeyPress } from "./platform";
 
 describe("detectOS", () => {
   it("reads the OS from the webview's navigator.platform", () => {
@@ -45,6 +45,14 @@ describe("matchesShortcut on macOS", () => {
     expect(matchesShortcut(press("Dead", { metaKey: true, altKey: true, code: "KeyE" }), pick, "mac")).toBe(true);
     expect(matchesShortcut(press("´", { metaKey: true, altKey: true, code: "KeyE" }), pick, "mac")).toBe(true);
     expect(matchesShortcut(press("e", { ctrlKey: true, altKey: true }), pick, "mac")).toBe(false);
+  });
+
+  it("⌥/ types ÷, so ⌥⌘/ (Keyboard Shortcuts) matches on the physical / key", () => {
+    const help = { mod: true, alt: true, key: "/" };
+    expect(matchesShortcut(press("÷", { metaKey: true, altKey: true, code: "Slash" }), help, "mac")).toBe(true);
+    expect(matchesShortcut(press("/", { metaKey: true, altKey: true, code: "Slash" }), help, "mac")).toBe(true);
+    expect(matchesShortcut(press("÷", { metaKey: true, altKey: true, code: "Period" }), help, "mac")).toBe(false);
+    expect(matchesShortcut(press("/", { metaKey: true, code: "Slash" }), help, "mac")).toBe(false);
   });
 });
 
@@ -95,6 +103,33 @@ describe("formatShortcut", () => {
     expect(formatShortcut({ mod: true, key: "Enter" }, os)).toBe("Ctrl+Enter");
     expect(formatShortcut({ mod: true, key: "," }, os)).toBe("Ctrl+,");
     expect(formatShortcut({ alt: true, key: "F4" }, os)).toBe("Alt+F4");
+  });
+});
+
+describe("keyCaps", () => {
+  it("on macOS: one cap per glyph in the order ⌃⌥⇧⌘, then the key", () => {
+    expect(keyCaps({ mod: true, alt: true, key: "/" }, "mac")).toEqual(["⌥", "⌘", "/"]);
+    expect(keyCaps({ mod: true, alt: true, key: "e" }, "mac")).toEqual(["⌥", "⌘", "E"]);
+    expect(keyCaps({ ctrl: true, shift: true, key: "`" }, "mac")).toEqual(["⌃", "⇧", "`"]);
+    expect(keyCaps({ mod: true, key: "Enter" }, "mac")).toEqual(["⌘", "↩"]);
+    expect(keyCaps({ ctrl: true, key: " " }, "mac")).toEqual(["⌃", "Space"]);
+  });
+
+  it.each(["windows", "linux"] as const)("on %s: Ctrl, Alt, Shift, then the key, as words", (os) => {
+    expect(keyCaps({ mod: true, alt: true, key: "/" }, os)).toEqual(["Ctrl", "Alt", "/"]);
+    expect(keyCaps({ mod: true, alt: true, shift: true, key: "w" }, os)).toEqual(["Ctrl", "Alt", "Shift", "W"]);
+    expect(keyCaps({ mod: true, key: "Enter" }, os)).toEqual(["Ctrl", "Enter"]);
+    expect(keyCaps({ ctrl: true, key: " " }, os)).toEqual(["Ctrl", "Space"]);
+  });
+});
+
+describe("joinShortcut", () => {
+  it("names the primary modifier as asked, then Alt and Shift, then the key, as the caps off macOS name it", () => {
+    expect(joinShortcut({ mod: true, shift: true, key: "s" }, "Cmd")).toBe("Cmd+Shift+S");
+    expect(joinShortcut({ mod: true, alt: true, key: "e" }, "Ctrl")).toBe("Ctrl+Alt+E");
+    expect(joinShortcut({ mod: true, key: "Enter" }, "Cmd")).toBe("Cmd+Enter");
+    expect(joinShortcut({ ctrl: true, shift: true, key: "`" }, "Cmd")).toBe("Ctrl+Shift+`");
+    expect(joinShortcut({ ctrl: true, key: " " }, "Cmd")).toBe("Ctrl+Space");
   });
 });
 

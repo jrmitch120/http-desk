@@ -48,19 +48,33 @@ const MAC_KEYS: Record<string, string> = { Enter: "↩" };
 
 /** How a shortcut reads on `os`: "⇧⌘S" on macOS, "Ctrl+Shift+S" elsewhere. */
 export function formatShortcut(s: Shortcut, os: OS = currentOS()): string {
-  const key = keyLabel(s.key, os);
-  if (os === "mac") return (s.ctrl ? "⌃" : "") + (s.alt ? "⌥" : "") + (s.shift ? "⇧" : "") + (s.mod ? "⌘" : "") + key;
-  return joinShortcut(s, "Ctrl");
+  return keyCaps(s, os).join(os === "mac" ? "" : "+");
+}
+
+/**
+ * A shortcut's keys, one per key cap, as `os` writes them: ["⇧", "⌘", "S"] on
+ * macOS, ["Ctrl", "Shift", "S"] elsewhere. In `formatShortcut`'s order, which
+ * joins them.
+ */
+export function keyCaps(s: Shortcut, os: OS = currentOS()): string[] {
+  if (os !== "mac") return wordCaps(s, "Ctrl");
+  const key = MAC_KEYS[s.key] ?? keyName(s.key);
+  return [s.ctrl && "⌃", s.alt && "⌥", s.shift && "⇧", s.mod && "⌘", key].filter((k): k is string => !!k);
+}
+
+/** A shortcut's keys as words, the primary modifier named `mod`: ["Ctrl", "Alt", "Shift", "S"]. */
+function wordCaps(s: Shortcut, mod: string): string[] {
+  return [s.ctrl && "Ctrl", s.mod && mod, s.alt && "Alt", s.shift && "Shift", keyName(s.key)].filter((k): k is string => !!k);
 }
 
 /**
  * A shortcut as words joined with "+", the primary modifier named `mod`:
  * "Ctrl+Shift+S" for hints off macOS, "Cmd+Shift+S" for the shell's macOS key
- * equivalents (src/lib/menuLayout.ts).
+ * equivalents (src/lib/menuLayout.ts). The caps `keyCaps` gives off macOS,
+ * with `mod` for the primary modifier, so the two can't name a key differently.
  */
 export function joinShortcut(s: Shortcut, mod: string): string {
-  const key = s.key.length === 1 ? s.key.toUpperCase() : s.key;
-  return [s.ctrl && "Ctrl", s.mod && mod, s.alt && "Alt", s.shift && "Shift", key].filter(Boolean).join("+");
+  return wordCaps(s, mod).join("+");
 }
 
 /**
@@ -92,13 +106,20 @@ export function matchesShortcut(e: KeyPress, s: Shortcut, os: OS = currentOS()):
   // Ctrl (and Shift, and some layouts) make another character of the backquote
   // key, so it counts as the physical key, as in VS Code.
   if (s.key === "`") return e.code === "Backquote";
-  // ⌥ turns a letter into another character or a dead key on macOS (⌥E is
-  // the acute accent), so there the physical key counts.
-  return os === "mac" && !!s.alt && /^[a-z]$/i.test(s.key) && e.code === `Key${s.key.toUpperCase()}`;
+  // ⌥ turns a key into another character or a dead key on macOS (⌥E is the
+  // acute accent, ⌥/ is ÷), so there the physical key counts.
+  return os === "mac" && !!s.alt && e.code === physicalCode(s.key);
 }
 
-function keyLabel(key: string, os: OS): string {
-  if (os === "mac" && MAC_KEYS[key]) return MAC_KEYS[key];
+/** The `KeyboardEvent.code` of the key that types `key` on a US keyboard, for the keys ⌥ shortcuts use. */
+const PUNCTUATION_CODES: Record<string, string> = { "/": "Slash" };
+function physicalCode(key: string): string | undefined {
+  return /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : PUNCTUATION_CODES[key];
+}
+
+/** A key as a word or a character, the same on every OS: "Space", "S", "Enter", "/". muda reads these too. */
+function keyName(key: string): string {
+  if (key === " ") return "Space";
   return key.length === 1 ? key.toUpperCase() : key;
 }
 
