@@ -496,6 +496,13 @@ pub(crate) struct Layout {
     /// The header-area lines a comment above them is attached to: header, auth
     /// and turned-off query param lines.
     pub anchors: Vec<usize>,
+    /// The line of the request's `auth` in the header area: its `Authorization` line,
+    /// or its API key header line.
+    pub auth_line: Option<usize>,
+    /// The `# @httpdesk-auth apikey …` lines above the request line (the last one counts).
+    pub api_key_lines: Vec<usize>,
+    /// The last comment (or directive) line above the request line.
+    pub last_comment: Option<usize>,
 }
 
 /// [`parse_block`], and where its parts are.
@@ -518,6 +525,8 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
     let mut query_marked_disabled = false;
     let mut headers_marked_disabled = false;
     let mut api_key: Option<(ApiKeyLocation, String)> = None;
+    let mut api_key_lines: Vec<usize> = Vec::new();
+    let mut last_comment: Option<usize> = None;
     let mut docs: Vec<Directive> = Vec::new();
 
     // ---- preamble ----
@@ -529,6 +538,7 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
             continue;
         }
         if let Some(c) = comment_body(t) {
+            last_comment = Some(idx - 1);
             match preamble_directive(c) {
                 Some(d) if d.name == SECTION_DIRECTIVE => {
                     let mut unknown = Vec::new();
@@ -552,6 +562,7 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
                             _ => ApiKeyLocation::Header,
                         };
                         api_key = Some((loc, parts.get(2).unwrap_or(&"").to_string()));
+                        api_key_lines.push(idx - 1);
                     } else {
                         req.directives.push(d);
                     }
@@ -740,6 +751,7 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
     }
 
     // ---- auth extraction (before section logic, auth is independent) ----
+    let mut auth_line = None;
     if let Some((loc, key_name)) = api_key {
         let items = match loc {
             ApiKeyLocation::Header => &mut header_items,
@@ -749,7 +761,7 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
         let (enabled, name, value) = match found {
             Some(pos) => {
                 if loc == ApiKeyLocation::Header {
-                    header_lines.remove(pos);
+                    auth_line = Some(header_lines.remove(pos));
                 }
                 let (depth, kv) = items.remove(pos);
                 (depth == 0, kv.name, kv.value)
@@ -774,7 +786,7 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
         };
         if let Some(pos) = candidate(true).or_else(|| candidate(false)) {
             let (depth, kv) = header_items.remove(pos);
-            header_lines.remove(pos);
+            auth_line = Some(header_lines.remove(pos));
             let mut auth = parse_authorization(&kv.value).unwrap();
             auth.enabled = depth == 0;
             auth.raw = Some(kv.value);
@@ -826,7 +838,15 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
         files.push(BodyFile { path: path.to_string(), missing });
     }
 
-    let layout = Layout { request_line: request_line_at, area: area_start..area_end, header_lines, anchors };
+    let layout = Layout {
+        request_line: request_line_at,
+        area: area_start..area_end,
+        header_lines,
+        anchors,
+        auth_line,
+        api_key_lines,
+        last_comment,
+    };
     Some((req, layout))
 }
 

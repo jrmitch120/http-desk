@@ -3560,6 +3560,15 @@ describe("editing a request's source (#163)", () => {
     expect(await app.texts.textFor(PATH, sourceView(list.key))).toBe("### List\n// hand formatted\nGET  {{host}}/books\nAccept: application/json\nX-Trace: on\n\n");
   });
 
+  it("an authorization edit in the structured editors changes only its line (#304)", async () => {
+    const [list] = await openAll(parsed());
+    const req = app.requestFor(list)!;
+    req.auth = { ...req.auth, kind: "bearer", token: "{{token}}" };
+
+    // First in the header area; the rest as written.
+    expect(await app.texts.textFor(PATH, sourceView(list.key))).toBe("### List\n// hand formatted\nGET   {{host}}/books\nAuthorization: Bearer {{token}}\nAccept: application/json\n\n");
+  });
+
   it("keeps the last valid request while the text doesn't parse, and reads dirty", async () => {
     const [list] = await openAll(parsed());
     const before = JSON.parse(JSON.stringify(app.requestFor(list)));
