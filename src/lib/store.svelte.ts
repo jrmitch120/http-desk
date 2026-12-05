@@ -34,6 +34,7 @@ import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type 
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
 import type { FileFact } from "./fileFacts";
+import { sharedAuthorization } from "./sharedLines";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
   AppSettings,
@@ -265,6 +266,13 @@ class AppStore {
   /** Turns the Preview tabs switch on or off, for every workspace, and keeps the choice in settings. */
   setPreviewTabs(on: boolean): Promise<boolean> {
     return this.updateSettings({ previewTabs: on });
+  }
+  /** The switch "New requests take the file's shared authorization and headers": on unless a
+   *  saved `newRequestsTakeShared: false` turns it off (as lib.rs reads it). */
+  newRequestsTakeShared = $derived(this.settings?.newRequestsTakeShared !== false);
+  /** Turns that switch on or off, for every workspace, and keeps the choice in settings. */
+  setNewRequestsTakeShared(on: boolean): Promise<boolean> {
+    return this.updateSettings({ newRequestsTakeShared: on });
   }
   /** The Show all files switch: off unless a saved `showAllFiles: true` turns it on (as lib.rs reads it). */
   showAllFiles = $derived(this.settings?.showAllFiles === true);
@@ -824,6 +832,7 @@ class AppStore {
       fresh.requests.forEach((r, i) => (r._key = keys[i] ?? uid()));
       const orphans = doc.orphans.filter((r) => !back.includes(r));
       this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, fresh, orphans, doc.saved)));
+      for (const t of this.tabs) if (t.path === path) delete this.prefills[t.id];
       return true;
     } catch (e) {
       this.toast("error", `Save failed: ${errorMessage(e)}`);
@@ -1180,6 +1189,9 @@ class AppStore {
    * other than from elsewhere, the change was made in it: it becomes a kept tab.
    */
   noteTabEdits(tabId: string) {
+    const prefill = this.prefills[tabId];
+    const req = prefill && this.requestFor(this.tabs.find((t) => t.id === tabId) ?? null);
+    if (prefill && (!req || docSnapshot(req) !== prefill.shot)) delete this.prefills[tabId];
     const shown = this.previewRequest();
     if (shown?.tab.id === tabId && docSnapshot(shown.req) !== this.previewShot) this.keepTab(tabId);
   }
@@ -1222,6 +1234,7 @@ class AppStore {
     this.unshown.delete(id);
     delete this.fileCursors[id];
     delete this.fileCarets[id];
+    delete this.prefills[id];
     this.releaseResponse(this.runs[id]?.response);
     delete this.runs[id];
     this.history.forget(id);
@@ -1509,16 +1522,40 @@ class AppStore {
     return !!why;
   }
 
-  /** Adds a request to a file and opens it. Saves immediately if the file was clean. */
-  async addRequest(path: string, req: Request = newRequest()) {
+  /**
+   * Per request tab (by id), in memory only: the sections its new request took from the
+   * other requests of its file, and the request as it was then. Each section says so
+   * (`prefilledSections`) until the request is first edited (`noteTabEdits`) or saved.
+   */
+  private prefills = $state<Record<string, { sections: RequestSection[]; shot: string }>>({});
+
+  /** The sections of tab `tab`'s request that were taken from the other requests of its file, while not yet edited or saved. */
+  prefilledSections(tab: Tab): RequestSection[] {
+    const prefill = this.prefills[tab.id];
+    const req = prefill && this.requestFor(tab);
+    return req && docSnapshot(req) === prefill.shot ? prefill.sections : [];
+  }
+
+  /**
+   * Adds a request to a file and opens it. Saves immediately if the file was clean. A
+   * blank one (no `given`) starts with the file's Shared authorization, written into it
+   * (ADR 0015), unless Settings turns that off.
+   */
+  async addRequest(path: string, given?: Request) {
     const doc = await this.loadDoc(path);
     if (!doc || this.refused(path)) return;
+    const req = given ?? newRequest();
+    const shared = given || !this.newRequestsTakeShared ? null : sharedAuthorization(doc.file.requests);
+    if (shared) req.auth = shared;
     const wasClean = !this.isDocDirty(path);
     ensureKey(req);
     doc.file.requests.push(req);
     if (wasClean) await this.save(path);
     await this.openRequest(path, { key: req._key });
     this.expanded[path] = true;
+    const tab = this.activeTab;
+    const added = isRequestTab(tab) && tab.key === req._key ? this.requestFor(tab) : undefined;
+    if (shared && tab && added) this.prefills[tab.id] = { sections: ["auth"], shot: docSnapshot(added) };
   }
 
   async duplicateRequest(path: string, key: string) {

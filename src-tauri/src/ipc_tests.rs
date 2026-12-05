@@ -695,6 +695,27 @@ fn the_preview_tabs_switch_is_on_unless_saved_off() {
     assert_eq!(h.ok("get_settings", json!({}))["previewTabs"], false);
 }
 
+/// #309: "New requests take the file's shared authorization and headers" is on by default,
+/// in settings saved before it existed too, and only a saved `false` turns it off.
+#[test]
+fn new_requests_take_the_files_shared_lines_unless_saved_off() {
+    let read = |json: &str| {
+        serde_json::to_value(serde_json::from_str::<super::AppSettings>(json).unwrap()).unwrap()
+            ["newRequestsTakeShared"]
+            .clone()
+    };
+    assert_eq!(serde_json::to_value(super::AppSettings::default()).unwrap()["newRequestsTakeShared"], true);
+    assert_eq!(read(r#"{"theme":"light"}"#), true);
+    assert_eq!(read(r#"{"newRequestsTakeShared":"no"}"#), true);
+    assert_eq!(read(r#"{"newRequestsTakeShared":false}"#), false);
+
+    let h = Harness::new();
+    let mut settings = h.ok("get_settings", json!({}));
+    settings["newRequestsTakeShared"] = json!(false);
+    h.ok("save_settings", json!({ "settings": settings }));
+    assert_eq!(h.ok("get_settings", json!({}))["newRequestsTakeShared"], false);
+}
+
 /// #288: Show all files is off unless saved `true`, and the tree follows it: off, only
 /// folders and Request files; on, every file outside ignored folders, each with its kind.
 #[test]

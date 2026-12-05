@@ -196,6 +196,13 @@
               onchange={(v) => setExec({ maxBodyBytes: v * 1024 * 1024 })}
             />
           </div>
+          <div class="setting">
+            <div class="label">
+              <span>New requests take the file's shared authorization and headers</span>
+              <small class="muted">A request added to a file starts with the authorization its other requests agree on, written into it; off, it starts blank</small>
+            </div>
+            <Toggle ariaLabel="New requests take the file's shared authorization and headers" checked={app.newRequestsTakeShared} onchange={(v) => void app.setNewRequestsTakeShared(v)} />
+          </div>
           <p class="note muted">Per-request <span class="mono"># @timeout</span>, <span class="mono"># @connection-timeout</span> and <span class="mono"># @no-redirect</span> directives override these defaults.</p>
         {:else if selected.id === "tls"}
           <div class="setting">
