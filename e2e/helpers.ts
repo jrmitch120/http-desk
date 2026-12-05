@@ -354,6 +354,11 @@ export function dialog(page: Page, title: string): Locator {
   return page.getByRole("dialog", { name: title, exact: true });
 }
 
+/** Waits for a dialog's opening animation (it scales in), so its boxes can be measured. */
+export async function dialogSettled(form: Locator): Promise<void> {
+  await form.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+}
+
 /** A category's page in the open Settings modal: its tabpanel, named by its tab in the rail. */
 export function settingsPage(page: Page, category: string): Locator {
   return dialog(page, "Settings").getByRole("tabpanel", { name: category, exact: true });

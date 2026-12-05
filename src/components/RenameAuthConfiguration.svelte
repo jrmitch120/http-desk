@@ -7,7 +7,6 @@
   import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
   import { errorMessage } from "../lib/api";
-  import { relativePath } from "../lib/http";
   import { folderLabel } from "../lib/envFolders";
   import { authRenameNameError } from "../lib/authRename";
   import type { RenamePreviewRow } from "../lib/rename";
@@ -15,6 +14,7 @@
   import Modal from "./Modal.svelte";
   import Checkbox from "./Checkbox.svelte";
   import Banner from "./Banner.svelte";
+  import FileCounts from "./FileCounts.svelte";
   import { textFieldAttrs } from "../lib/textField";
 
   const { name: old, dir, environment } = app.authRenaming!;
@@ -29,7 +29,6 @@
 
   const error = $derived(name.trim() === "" ? null : authRenameNameError(name, old, pair, environment));
   const ready = $derived(!!name.trim() && name.trim() !== old && !error && pair !== null && (!references || files !== null));
-  const where = (path: string) => (app.root ? relativePath(app.root, path) : path);
   const reference = (member: string) => `$auth.${member}("${old}")`;
 
   onMount(() => {
@@ -64,8 +63,11 @@
           submit();
         }}
       />
-      {#if error}<span class="field-error" id="auth-rename-name-error" role="alert">{error}</span>{/if}
-      <span class="help">Renamed in every environment that has it, in the env file of {folderLabel(dir)}. Saved at once.</span>
+      <!-- One slot for the help and the error over it, so an error moves nothing (stable layout). -->
+      <div class="slot">
+        <span class="help" class:hidden={!!error}>Renamed in every environment that has it, in the env file of {folderLabel(dir)}. Saved at once.</span>
+        <span class="field-error" id="auth-rename-name-error" role="alert">{error ?? ""}</span>
+      </div>
     </div>
     <div class="field">
       <Checkbox checked={references} onchange={(on) => (references = on)}>Update references</Checkbox>
@@ -78,11 +80,7 @@
           <span class="help">No request refers to <span class="mono">{reference("token")}</span>.</span>
         {:else}
           <span class="help">Every <span class="mono">{reference("token")}</span> and <span class="mono">{reference("idToken")}</span> in:</span>
-          <ul class="files" aria-label="Files to update">
-            {#each files as row (row.path)}
-              <li><span class="mono ellipsis">{where(row.path)}</span><span class="count">{row.detail}</span></li>
-            {/each}
-          </ul>
+          <FileCounts {files} label="Files to update" />
           <span class="help">Files are saved at once, except those with unsaved edits: they get the change and stay unsaved. There is no undo; use version control to go back.</span>
         {/if}
       {/if}
@@ -122,29 +120,14 @@
     font-size: 12px;
     color: var(--danger);
   }
-  .files {
-    list-style: none;
-    margin: 0;
-    padding: 4px 0;
+  .slot {
+    display: grid;
     width: 100%;
-    max-height: 180px;
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: 5px;
   }
-  .files li {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    padding: 3px 10px;
+  .slot > * {
+    grid-area: 1 / 1;
   }
-  .files .mono {
-    flex: 1;
-    min-width: 0;
-  }
-  .count {
-    flex: none;
-    font-size: 12px;
-    color: var(--muted);
+  .hidden {
+    visibility: hidden;
   }
 </style>

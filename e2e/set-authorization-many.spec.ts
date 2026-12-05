@@ -4,13 +4,14 @@
 // Explorer, across files. The dialog lists the files that will change with how many
 // requests in each. Where the target spans several env files, OAuth 2.0 offers the union
 // of their Auth configurations, and the requests whose env file has no configuration of
-// the chosen name in any environment are warned about and left out unless ticked.
+// the chosen name in any environment are warned about, by env file, and each group is
+// left out unless ticked.
 //
 // `?billing=1`: api/billing/ has env files of its own and invoices.http (List invoices,
 // Create invoice). The root's `local` has Auth configuration `api` (its `staging` none);
 // api/billing/'s `local` has none and its `qa` has `billing`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, openApp, openRequest, tab, treeItem, treeMenu, urlBar } from "./helpers";
+import { dialog, dialogSettled, fileText, openApp, openRequest, tab, treeItem, treeMenu, urlBar } from "./helpers";
 
 const PETS = "/demo/api/pets.http";
 const INVOICES = "/demo/api/billing/invoices.http";
@@ -59,7 +60,7 @@ test("a folder: every request in it and below, a nested env file's requests warn
   await expect(form.getByText("2 requests without authorization get it.")).toBeVisible();
   await expect(form.getByRole("checkbox", { name: "Replace another authorization on 1 request" })).toBeChecked();
   await expect(warning(form)).toContainText("2 requests in api/billing/ have no Auth configuration named api: List invoices, Create invoice");
-  const anyway = warning(form).getByRole("checkbox", { name: "Set it on those 2 requests too" });
+  const anyway = warning(form).getByRole("checkbox", { name: "Set it on those 2 requests in api/billing/ too" });
   await expect(anyway).not.toBeChecked();
   await expect(total(form)).toHaveText("3 requests in pets.http will change.");
   await expect(files(form)).toHaveText([/api\/pets\.http\s*3 requests/]);
@@ -85,7 +86,7 @@ test("a folder: ticking the warned requests writes the reference to them too, a 
   const form = await setOnApiFolder(page);
   await choose(page, authType(form), "OAuth 2.0");
   await choose(page, configuration(form), "api");
-  await warning(form).getByRole("checkbox", { name: "Set it on those 2 requests too" }).click();
+  await warning(form).getByRole("checkbox", { name: "Set it on those 2 requests in api/billing/ too" }).click();
   await expect(total(form)).toHaveText("5 requests in 2 files will change.");
   await expect(files(form)).toHaveText([/api\/billing\/invoices\.http\s*2 requests/, /api\/pets\.http\s*3 requests/]);
 
@@ -152,4 +153,26 @@ test("a selection: exactly the selected requests, across files; a clean file sav
   await tab(page, "List pets").click();
   await page.locator(".subtab", { hasText: "Authorization" }).click();
   await expect(page.getByRole("combobox", { name: "Authorization type" })).toHaveText("Bearer Token");
+});
+
+test("picking a configuration moves nothing around the warning: each env file's group keeps its room", async ({ page }) => {
+  await openApp(page, "?billing=1");
+  const form = await setOnApiFolder(page);
+  await dialogSettled(form);
+  await choose(page, authType(form), "OAuth 2.0");
+  const replace = form.getByRole("checkbox", { name: /Replace/ });
+  /** Where what is around the warning sits, from the Replace checkbox above it, and the window's height. */
+  const around = async () => {
+    const [top, status, list, window] = await Promise.all([replace.boundingBox(), total(form).boundingBox(), form.getByRole("list", { name: "Files that will change" }).boundingBox(), form.boundingBox()]);
+    return { status: status!.y - top!.y, list: [list!.y - top!.y, list!.height], window: window!.height };
+  };
+  await choose(page, configuration(form), "api");
+  await expect(warning(form)).toContainText("api/billing/");
+  const api = await around();
+  await choose(page, configuration(form), "billing");
+  await expect(warning(form)).toContainText("the workspace root");
+  expect(await around()).toEqual(api);
+  await warning(form).getByRole("checkbox", { name: /Set it on those 3 requests/ }).click();
+  await expect(total(form)).toHaveText("5 requests in 2 files will change.");
+  expect(await around()).toEqual(api);
 });

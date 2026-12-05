@@ -3,8 +3,8 @@
 // (src/lib/vars.test.ts drives both through the same cases), except that dynamic
 // variables are left as written: they're generated at send time.
 import type { Definition, Resolution, VarCompletion, VarInfo, VarProvider } from "./codemirror/setup";
-import { promptMasked, segments } from "./http";
-import type { EnvironmentSet, EnvSource, EnvVar, ExchangeShape, Prompt, Variable } from "./types";
+import { fileVariables, promptMasked, segments } from "./http";
+import type { EnvironmentSet, EnvSource, EnvVar, ExchangeShape, HttpFile, Prompt, Variable } from "./types";
 import { requestPathCompletion, type PathCompletion } from "./requestPaths";
 import { authNameCompletion } from "./authReference";
 import catalogue from "../../crates/httpdesk-core/dynamic-variables.json";
@@ -131,6 +131,26 @@ export interface Scope {
    * request (a value in the Environments modal): no names are offered there.
    */
   authConfigurations?: string[];
+}
+
+/**
+ * The Scope of a value written into requests of several files (a Multi-request edit's
+ * dialog): every file's variables, its environment `envName` as its folder gets it
+ * (`envSet`, `envVariables`) and its File variables, so autocomplete offers what any of
+ * them can use. Where files differ on a name, the first file's value is shown.
+ */
+export function filesScope(files: readonly { envSet: EnvironmentSet | null; file: HttpFile | null }[], envName: string | null, authConfigurations: string[]): Scope {
+  const env: EnvVarMap = {};
+  const fileVars: Variable[] = [];
+  const headerVars: Variable[] = [];
+  // Later wins in a Scope: the first file goes last.
+  for (const { envSet, file } of [...files].reverse()) {
+    Object.assign(env, envVariables(envSet, envName));
+    if (!file) continue;
+    fileVars.push(...fileVariables(file));
+    headerVars.push(...file.header.variables);
+  }
+  return { env, fileVars, headerVars, requestVars: [], envName, authConfigurations };
 }
 
 interface Entry {

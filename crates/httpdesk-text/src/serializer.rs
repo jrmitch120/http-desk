@@ -403,9 +403,11 @@ fn splice_pre_script(block: &str, request_line: usize, old: Option<&str>, new: O
 /// end), a new `Authorization` (or API key header) line first among the headers, and a
 /// new `# @httpdesk-auth` line where a full render puts it: after the comments above
 /// the request line. So a comment stays above the line it was above, and stays where it
-/// is when that line goes. New lines take the request's own line ending. `None` when
-/// anything else changed (an API key sent in the query is on the request line), or the
-/// edited text wouldn't read back as `req`.
+/// is when that line goes, except a removed header's own `# @header` description lines,
+/// which go with it. An API key sent in the query is a param of the request line: that
+/// line is rewritten, when it is one line as a full render writes it. New lines take
+/// the request's own line ending. `None` when anything else changed, or the edited text
+/// wouldn't read back as `req`.
 fn auth_and_headers_in_place(req: &Request, raw: &str) -> Option<String> {
     let (parsed, layout) = parser::parse_block_layout(raw)?;
     if parsed.headers.enabled != req.headers.enabled {
@@ -415,9 +417,21 @@ fn auth_and_headers_in_place(req: &Request, raw: &str) -> Option<String> {
     if parsed.headers == req.headers && !auth_changed {
         return None;
     }
+    // An API key in the query is a param of the request line: that line is rewritten
+    // when it is the request line as a full render writes it, on one line. Turned off,
+    // the key is a turned-off query param, which only a full render writes.
     let in_query = |a: &Auth| a.kind == AuthKind::ApiKey && a.key_location == ApiKeyLocation::Query;
-    if auth_changed && (in_query(&parsed.auth) || in_query(&req.auth) || layout.api_key_lines.len() > 1) {
+    let query_changed = auth_changed && (in_query(&parsed.auth) || in_query(&req.auth));
+    if auth_changed && layout.api_key_lines.len() > 1 {
         return None;
+    }
+    if query_changed {
+        let off = |a: &Auth| in_query(a) && !a.enabled;
+        let one_line = layout.area.start == layout.request_line + 1;
+        let canonical = raw.lines().nth(layout.request_line) == Some(request_line(&parsed).as_str());
+        if off(&parsed.auth) || off(&req.auth) || !one_line || !canonical {
+            return None;
+        }
     }
     let as_written = Request { raw: Some(raw.to_string()), ..parsed.clone() };
     let unedited = Request { headers: parsed.headers.clone(), auth: parsed.auth.clone(), ..req.clone() };
@@ -477,6 +491,21 @@ fn auth_and_headers_in_place(req: &Request, raw: &str) -> Option<String> {
                 added[at].push(l);
             }
             (None, None) => {}
+        }
+    }
+
+    // The request line, when the API key's param on it changed.
+    if query_changed && request_line(&parsed) != request_line(req) {
+        written[layout.request_line] = Some(rewritten(layout.request_line, &request_line(req)));
+    }
+    // A removed header's description lines (`# @header`) go with it, unless a header of
+    // that name keeps a description.
+    let described = |h: &KeyValue| !h.description.trim().is_empty();
+    for (at, name) in &layout.header_doc_lines {
+        let was = old.iter().any(|h| described(h) && h.name.eq_ignore_ascii_case(name));
+        let stays = new.iter().any(|h| described(h) && h.name.eq_ignore_ascii_case(name));
+        if was && !stays {
+            written[*at] = None;
         }
     }
 
@@ -812,6 +841,28 @@ fn section_line(req: &Request, unknown: &[&str]) -> Option<String> {
     Some(format!("# @{} {}", SECTION_DIRECTIVE, names.join(", ")))
 }
 
+/// The request line as a full render writes it: method, URL with the turned-on query
+/// params (and an API key in the query, turned on), HTTP version.
+fn request_line(req: &Request) -> String {
+    let auth = &req.auth;
+    let mut active: Vec<String> = req.query.active().map(render_param).collect();
+    let api_key_query =
+        auth.kind == AuthKind::ApiKey && auth.key_location == ApiKeyLocation::Query && !auth.key_name.is_empty();
+    if api_key_query && auth.enabled {
+        active.push(render_param(&KeyValue::new(&auth.key_name, &auth.key_value)));
+    }
+    let mut line = format!("{} {}", req.method.trim(), req.url.trim());
+    if !active.is_empty() {
+        line.push(if req.url.contains('?') { '&' } else { '?' });
+        line.push_str(&active.join("&"));
+    }
+    if let Some(v) = &req.http_version {
+        line.push(' ');
+        line.push_str(v);
+    }
+    line
+}
+
 /// Canonical rendering of a single request block (always starts with `###`).
 pub fn render_request(req: &Request) -> String {
     let mut lines: Vec<String> = Vec::new();
@@ -846,23 +897,9 @@ pub fn render_request(req: &Request) -> String {
         lines.push(s.clone());
     }
 
-    // Request line with enabled query params.
-    let mut active: Vec<String> = req.query.active().map(render_param).collect();
+    lines.push(request_line(req));
     let api_key_query =
         auth.kind == AuthKind::ApiKey && auth.key_location == ApiKeyLocation::Query && !auth.key_name.is_empty();
-    if api_key_query && auth.enabled {
-        active.push(render_param(&KeyValue::new(&auth.key_name, &auth.key_value)));
-    }
-    let mut line = format!("{} {}", req.method.trim(), req.url.trim());
-    if !active.is_empty() {
-        line.push(if req.url.contains('?') { '&' } else { '?' });
-        line.push_str(&active.join("&"));
-    }
-    if let Some(v) = &req.http_version {
-        line.push(' ');
-        line.push_str(v);
-    }
-    lines.push(line);
 
     // Header area as (anchor key, line): disabled query params, auth, headers.
     let mut area: Vec<(String, String)> = Vec::new();

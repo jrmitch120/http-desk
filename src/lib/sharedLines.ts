@@ -1,27 +1,9 @@
 // What a new request takes from the other requests of its Request file (GLOSSARY
 // "Shared authorization", "Shared header"): read from the file each time a blank request is added,
 // never stored, and written into the new request as ordinary lines (ADR 0015).
+import { authIdentity, copyAuth, unmodelledAuthorization } from "./authorization";
+import { headerNamed } from "./http";
 import type { Auth, KeyValue, Request } from "./types";
-
-/** What an authorization writes, for telling whether two are the same one: its type and its text. */
-export function written(auth: Auth): string {
-  switch (auth.kind) {
-    case "basic":
-      return JSON.stringify(["basic", auth.username, auth.password]);
-    case "bearer":
-      return JSON.stringify(["bearer", auth.token]);
-    case "apiKey":
-      return JSON.stringify(["apiKey", auth.keyLocation, auth.keyName, auth.keyValue]);
-    default:
-      return "none";
-  }
-}
-
-/** A header line named `Authorization`, in any case. */
-export const isAuthorizationHeader = (h: KeyValue) => h.name.trim().toLowerCase() === "authorization";
-
-/** An `Authorization` header the Auth editor doesn't model (such as `Digest …`): an authorization of its own. */
-export const unmodelledAuthorization = (req: Request) => req.headers.items.some(isAuthorizationHeader);
 
 /**
  * The file's Shared authorization: among `requests` (the file's other requests) that have
@@ -31,17 +13,18 @@ export const unmodelledAuthorization = (req: Request) => req.headers.items.some(
 export function sharedAuthorization(requests: readonly Request[]): Auth | null {
   if (requests.some(unmodelledAuthorization)) return null;
   const authorized = requests.map((r) => r.auth).filter((a) => a.kind !== "none");
-  if (!authorized.length || authorized.some((a) => !a.enabled || written(a) !== written(authorized[0]))) return null;
-  // By JSON: the requests may be the store's state proxies, which structuredClone refuses.
-  return JSON.parse(JSON.stringify(authorized[0])) as Auth;
+  if (!authorized.length || authorized.some((a) => !a.enabled || authIdentity(a) !== authIdentity(authorized[0]))) return null;
+  return copyAuth(authorized[0]);
 }
 
 /** Headers a new request never takes: they describe a body it may not have, or are its authorization (taken by `sharedAuthorization`). */
 const NEVER_SHARED = new Set(["content-type", "content-length", "content-encoding", "authorization"]);
 
-/** The values `req` sends header `name` (lower-cased) with: its turned-on lines of that name, while its Headers section is on. */
-const sentValues = (req: Request, name: string) =>
-  req.headers.enabled ? new Set(req.headers.items.filter((h) => h.enabled && h.name.trim().toLowerCase() === name).map((h) => h.value)) : new Set<string>();
+/** The values `req` sends header `name` with: its turned-on lines of that name, while its Headers section is on. */
+const sentValues = (req: Request, name: string) => {
+  const named = headerNamed(name);
+  return req.headers.enabled ? new Set(req.headers.items.filter((h) => h.enabled && named(h)).map((h) => h.value)) : new Set<string>();
+};
 
 /**
  * The file's Shared headers: each header every one of `requests` (the file's other

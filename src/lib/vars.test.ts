@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import shared from "../../crates/httpdesk-core/tests/fixtures/resolution-cases.json";
-import type { EnvironmentSet, EnvVar, ExchangeShape, Variable } from "./types";
+import type { EnvironmentSet, EnvVar, ExchangeShape, HttpFile, Variable } from "./types";
 import readme from "../../README.md?raw";
-import { DYNAMIC_VARIABLES, dynamicUsage, dynamicVariable, envVariables, makeVarProvider, varSegments } from "./vars";
+import { DYNAMIC_VARIABLES, dynamicUsage, dynamicVariable, envVariables, filesScope, makeVarProvider, varSegments } from "./vars";
 import { environmentsFor } from "./envFolders";
 
 type EnvFile = Record<string, Record<string, string>>;
@@ -488,5 +488,27 @@ describe("the README's table of dynamic variables", () => {
     ].join("\n");
     // On a mismatch, paste the expected table between the README's markers.
     expect(table).toBe(expected);
+  });
+});
+
+describe("filesScope (a value written into the requests of several files)", () => {
+  const env = (name: string, value: string): EnvironmentSet => ({ shared: [], environments: [{ name: "dev", variables: [{ name, value, secret: false }] }], privateFileIgnored: null });
+  const file = (name: string, value: string) => ({ header: { variables: [{ name, value }] }, requests: [] }) as unknown as HttpFile;
+
+  it("offers the variables of every file, each file's environment and File variables, the first file's value where they differ", () => {
+    const scope = filesScope(
+      [
+        { envSet: env("baseUrl", "https://api"), file: file("tenant", "acme") },
+        { envSet: env("billingUrl", "https://billing"), file: file("tenant", "globex") },
+        { envSet: null, file: null },
+      ],
+      "dev",
+      ["api"],
+    );
+    const provider = makeVarProvider(scope);
+    const names = provider.completions().map((c) => c.name);
+    expect(names).toEqual(expect.arrayContaining(["baseUrl", "billingUrl", "tenant"]));
+    expect(provider.info("tenant")).toMatchObject({ value: "acme" });
+    expect(scope.authConfigurations).toEqual(["api"]);
   });
 });

@@ -159,16 +159,14 @@
     const runSelection: MenuItem[] = app.isTreeSelected(node.path, key)
       ? [{ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() }]
       : [];
-    // A selection of several requests can take a Multi-request edit; it is the selection as the menu opened.
-    const picked = app.isTreeSelected(node.path, key) ? app.selectedRequests : [];
-    const selectionEdits: MenuItem[] =
-      picked.length > 1
-        ? [
-            { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "selection", requests: [...picked] }) },
-            { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "selection", requests: [...picked] }) },
-            { separator: true },
-          ]
-        : [];
+    // A Multi-request edit takes the selection as the menu opened, when the request is in
+    // it; else the request alone (a selection of one).
+    const picked = app.isTreeSelected(node.path, key) ? [...app.selectedRequests] : [{ path: node.path, key }];
+    const selectionEdits: MenuItem[] = [
+      { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "selection", requests: picked }) },
+      { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "selection", requests: picked }) },
+      { separator: true },
+    ];
     menu.show(e, [
       { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) },
       ...runSelection,

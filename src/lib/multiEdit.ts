@@ -1,9 +1,9 @@
 // Multi-request edits (GLOSSARY "Multi-request edit"): one change written into many
 // requests (ADR 0015). A plan classifies each target request before anything is
 // written, for the dialog to show; the store applies it to the chosen ones.
-import { isAuthorizationHeader, unmodelledAuthorization, written } from "./sharedLines";
-import { authType, wholeAuthReference } from "./authReference";
-import { headerNameError } from "./http";
+import { authIdentity, authType, copyAuth, hasAuthorization, isAuthorizationHeader, unmodelledAuthorization } from "./authorization";
+import { wholeAuthReference } from "./authReference";
+import { headerNamed, headerNameError } from "./http";
 import type { Auth, Request } from "./types";
 
 /**
@@ -28,7 +28,7 @@ export interface Target {
  * for (left alone, bytes included), `set` has none and gets it, `replace` has another
  * and gets it only under Replace. `warned` would get a reference to an Auth
  * configuration its env file has in no environment: written only when the user ticks
- * them (and, for those with another authorization, under Replace too).
+ * their group (`warningGroups`; those with another authorization under Replace too).
  */
 export interface Plan<T extends Target = Target> {
   unchanged: T[];
@@ -37,13 +37,14 @@ export interface Plan<T extends Target = Target> {
   warned: T[];
 }
 
-/** Whether `req` has an authorization of any kind, turned on or off, the editor's or a hand-written `Authorization` header. */
-const hasAuthorization = (req: Request) => req.auth.kind !== "none" || unmodelledAuthorization(req);
-
-/** The targets a plan writes: those to set, with `replace` those to replace, and with `warned` the warned ones (those with another authorization only with `replace`). */
-export function applied<T extends Target>(plan: Plan<T>, replace: boolean, warned = false): T[] {
-  const ticked = warned ? plan.warned.filter((t) => replace || !hasAuthorization(t.request)) : [];
-  return [...plan.set, ...(replace ? plan.replace : []), ...ticked];
+/**
+ * The targets a plan writes: those to set, with `replace` those to replace, and the
+ * warned ones of the groups ticked, by the folder of their env file (those with another
+ * authorization only with `replace`).
+ */
+export function applied<T extends Target>(plan: Plan<T>, replace: boolean, ticked: readonly string[] = []): T[] {
+  const warned = plan.warned.filter((t) => ticked.includes(t.env?.folder ?? "") && (replace || !hasAuthorization(t.request)));
+  return [...plan.set, ...(replace ? plan.replace : []), ...warned];
 }
 
 /** The warned targets of a plan by the folder of their env file, in the order met. */
@@ -73,7 +74,7 @@ export function planAuthorization<T extends Target>(targets: readonly T[], auth:
   for (const t of targets) {
     const req = t.request;
     const has = hasAuthorization(req);
-    const same = auth.kind === "none" ? !has : !unmodelledAuthorization(req) && req.auth.enabled && written(req.auth) === written(auth);
+    const same = auth.kind === "none" ? !has : !unmodelledAuthorization(req) && req.auth.enabled && authIdentity(req.auth) === authIdentity(auth);
     const missing = configuration !== null && !!t.env && !t.env.configurations.includes(configuration);
     plan[same ? "unchanged" : missing ? "warned" : has ? "replace" : "set"].push(t);
   }
@@ -85,15 +86,12 @@ export function planAuthorization<T extends Target>(targets: readonly T[], auth:
  * `Authorization` header it had, turned on or off, goes.
  */
 export function setAuthorization(req: Request, auth: Auth) {
-  req.auth = { ...(JSON.parse(JSON.stringify(auth)) as Auth), enabled: true, raw: null };
+  req.auth = { ...copyAuth(auth), enabled: true, raw: null };
   if (req.headers.items.some(isAuthorizationHeader)) req.headers.items = req.headers.items.filter((h) => !isAuthorizationHeader(h));
 }
 
 /** Set header…'s change: Set gives every request header `name` with `value`; Remove takes every occurrence of `name`. */
 export type HeaderChange = { op: "set"; name: string; value: string } | { op: "remove"; name: string };
-
-/** Whether header `h` is named `name` (lower-cased, trimmed): names match in any case. */
-const named = (name: string) => (h: { name: string }) => h.name.trim().toLowerCase() === name;
 
 /**
  * Why Set header… can't make `change`, or null: the name is missing or malformed, or is
@@ -107,36 +105,51 @@ export function headerChangeError(change: HeaderChange): string | null {
 }
 
 /**
- * Set header…'s plan. Set: a request is unchanged when it has the header exactly once,
+ * Set header…'s plan. Set: a request is unchanged when it sends the header exactly once,
  * turned on, with the same value; set when it has none; replaced (under Replace) when it
- * has another value, has it turned off, or has it more than once. Remove: requests
- * without it are unchanged, the others (any occurrence, turned on or off) are replaced.
- * Names match in any case. Nothing is warned about.
+ * has another value, has it turned off, has it more than once, or has its Headers
+ * section turned off (so sends none of it). Remove: requests without it are unchanged,
+ * the others (any occurrence, turned on or off) are replaced. Names match in any case.
+ * Nothing is warned about.
  */
 export function planHeader<T extends Target>(targets: readonly T[], change: HeaderChange): Plan<T> {
   const plan: Plan<T> = { unchanged: [], set: [], replace: [], warned: [] };
-  const match = named(change.name.trim().toLowerCase());
+  const match = headerNamed(change.name);
   for (const t of targets) {
-    const found = t.request.headers.items.filter(match);
-    const same = change.op === "remove" ? !found.length : found.length === 1 && found[0].enabled && found[0].value === change.value;
+    const { enabled, items } = t.request.headers;
+    const found = items.filter(match);
+    const same = change.op === "remove" ? !found.length : enabled && found.length === 1 && found[0].enabled && found[0].value === change.value;
     plan[same ? "unchanged" : found.length ? "replace" : "set"].push(t);
   }
   return plan;
 }
 
 /**
+ * The targets whose API Key auth is sent in header `name` (in any case, turned on or
+ * off): Set header… would leave them sending it twice, and Remove wouldn't take it, so
+ * the name is theirs to change with Set authorization….
+ */
+export function apiKeyHeaderConflicts<T extends Target>(targets: readonly T[], name: string): T[] {
+  if (!name.trim()) return [];
+  const match = headerNamed(name);
+  return targets.filter(({ request: { auth } }) => auth.kind === "apiKey" && auth.keyLocation === "header" && match({ name: auth.keyName }));
+}
+
+/**
  * Makes `change` in `req`. Set: the first occurrence of the header takes the value, turned
  * on, in place and in its own casing; further occurrences go; with none, it is added after
- * the last header. Remove: every occurrence goes, turned on or off.
+ * the last header. The Headers section is turned on, so the header is sent. Remove: every
+ * occurrence goes, turned on or off.
  */
 export function setHeader(req: Request, change: HeaderChange) {
   const name = change.name.trim();
-  const match = named(name.toLowerCase());
+  const match = headerNamed(name);
   const items = req.headers.items;
   if (change.op === "remove") {
     req.headers.items = items.filter((h) => !match(h));
     return;
   }
+  req.headers.enabled = true;
   const first = items.findIndex(match);
   if (first < 0) {
     items.push({ enabled: true, name, value: change.value });

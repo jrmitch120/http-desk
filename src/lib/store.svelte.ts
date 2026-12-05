@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
-import { basename, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf } from "./http";
+import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf } from "./http";
 import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
@@ -150,24 +150,23 @@ export interface Renaming {
  */
 export type MultiEditScope = { kind: "file"; path: string } | { kind: "folder"; path: string } | { kind: "selection"; requests: RequestRef[] };
 
-/** A Set authorization… form, for the requests of `scope`. */
-export interface SettingAuthorization {
+/** A Multi-request edit's form (Set authorization…, Set header…), for the requests of `scope`. */
+export interface MultiEditForm {
   scope: MultiEditScope;
 }
 
-/** The user's answer to the Set authorization… form: the authorization, whether it replaces another one, and whether it goes to the requests warned about too. */
+/**
+ * The user's answer to the Set authorization… form: the authorization, whether it
+ * replaces another one, and the warning groups ticked (by the folder of their env file):
+ * the requests warned about in those get it too.
+ */
 export interface AuthorizationChoice {
   auth: Auth;
   replace: boolean;
-  warned: boolean;
+  warned: string[];
 }
 
-/** A Set header… form, for the requests of `scope`. */
-export interface SettingHeader {
-  scope: MultiEditScope;
-}
-
-/** The user's answer to the Set header… form: the change, and whether it replaces another value (Set only). */
+/** The user's answer to the Set header… form: the change, and whether it replaces what requests have (another value; for Remove, the header). */
 export interface HeaderChoice {
   change: HeaderChange;
   replace: boolean;
@@ -185,6 +184,13 @@ export interface AuthRenaming {
 export interface AuthRenameChoice {
   name: string;
   references: boolean;
+}
+
+/** What an edit across files did (`editFiles`): how many files it changed, and the names of those left unsaved: with unsaved edits of their own, or whose save failed. */
+interface FilesEdited {
+  edited: number;
+  dirty: string[];
+  failed: string[];
 }
 
 /** The user's answer to the Extract to variable form. */
@@ -416,15 +422,15 @@ class AppStore {
     return this.authRenameForm.shown;
   }
 
-  private setAuthorizationForm = new PendingForm<SettingAuthorization, AuthorizationChoice>();
+  private setAuthorizationForm = new PendingForm<MultiEditForm, AuthorizationChoice>();
   /** The Set authorization… form on screen (`SetAuthorization.svelte`), if any. */
-  get settingAuthorization(): SettingAuthorization | null {
+  get settingAuthorization(): MultiEditForm | null {
     return this.setAuthorizationForm.shown;
   }
 
-  private setHeaderForm = new PendingForm<SettingHeader, HeaderChoice>();
+  private setHeaderForm = new PendingForm<MultiEditForm, HeaderChoice>();
   /** The Set header… form on screen (`SetHeader.svelte`), if any. */
-  get settingHeader(): SettingHeader | null {
+  get settingHeader(): MultiEditForm | null {
     return this.setHeaderForm.shown;
   }
 
@@ -2752,24 +2758,9 @@ class AppStore {
     renameInEnvironments(set, usages, name, next);
     if (!(await this.writeEnvironments(set, dir))) return false;
 
-    let edited = 0;
-    const unsaved: string[] = [];
-    for (const [path, list] of byFile) {
-      const doc = await this.loadDoc(path);
-      if (!doc || doc.missing) continue;
-      const wasClean = !this.isDocDirty(path);
-      this.fromElsewhere(() => renameInFile(doc.file, list, name, next));
-      edited++;
-      if (!wasClean) unsaved.push(basename(path));
-      else await this.save(path); // a failure is reported; the rename stays on screen, unsaved
-    }
+    const result = await this.editFiles([...byFile].map(([path, list]) => [path, (file) => renameInFile(file, list, name, next)]));
     if (this.usages?.name === name) this.closeUsages();
-
-    let message = `Renamed ${name} to ${next} in every environment${dir ? ` of ${dir}/` : ""}`;
-    if (edited) message += ` and ${edited} file${edited === 1 ? "" : "s"}`;
-    message += ".";
-    if (unsaved.length) message += ` ${joinAnd(unsaved)} had unsaved edits, so ${unsaved.length === 1 ? "it was" : "they were"} left unsaved.`;
-    this.toast("success", message);
+    this.closingToast(`Renamed ${name} to ${next} in every environment${dir ? ` of ${dir}/` : ""}${result.edited ? ` and ${counted(result.edited, "file")}` : ""}.`, result);
     return true;
   }
 
@@ -2854,9 +2845,7 @@ class AppStore {
     const choice = await this.setAuthorizationForm.ask({ scope });
     if (!choice || this.multiEditRefused(scope)) return false;
     const chosen = applied(planAuthorization(this.multiEditTargets(scope), choice.auth), choice.replace, choice.warned);
-    const done = await this.multiEditApply(chosen, (req) => setAuthorization(req, choice.auth));
-    if (done) this.toast("success", `${choice.auth.kind === "none" ? "Removed authorization from" : "Set authorization on"} ${done}`);
-    return !!done;
+    return this.multiEditApply(chosen, (req) => setAuthorization(req, choice.auth), choice.auth.kind === "none" ? "Removed authorization from" : "Set authorization on");
   }
 
   /**
@@ -2871,10 +2860,8 @@ class AppStore {
     const choice = await this.setHeaderForm.ask({ scope });
     if (!choice || this.multiEditRefused(scope)) return false;
     const { change } = choice;
-    const chosen = applied(planHeader(this.multiEditTargets(scope), change), change.op === "remove" || choice.replace);
-    const done = await this.multiEditApply(chosen, (req) => setHeader(req, change));
-    if (done) this.toast("success", `${change.op === "remove" ? `Removed ${change.name.trim()} from` : `Set ${change.name.trim()} on`} ${done}`);
-    return !!done;
+    const chosen = applied(planHeader(this.multiEditTargets(scope), change), choice.replace);
+    return this.multiEditApply(chosen, (req) => setHeader(req, change), change.op === "remove" ? `Removed ${change.name.trim()} from` : `Set ${change.name.trim()} on`);
   }
 
   /** Answers the Set header… form on screen (null: cancelled). */
@@ -2893,26 +2880,44 @@ class AppStore {
   }
 
   /**
-   * Writes `edit` into each of `chosen`, file by file, as a change made elsewhere (a
-   * Preview tab stays one): a file without unsaved edits is saved at once, one with
-   * unsaved edits is changed and left unsaved. The closing message's tail ("3 requests in
-   * 2 files.", and the files left unsaved), or null when nothing was chosen.
+   * Writes `edit` into each of `chosen` (`editFiles`) and says so: "`done` 3 requests in
+   * 2 files.", with the files left unsaved. False when nothing was chosen.
    */
-  private async multiEditApply(chosen: Target[], edit: (req: Request) => void): Promise<string | null> {
-    if (!chosen.length) return null;
+  private async multiEditApply(chosen: Target[], edit: (req: Request) => void, done: string): Promise<boolean> {
+    if (!chosen.length) return false;
     const byFile = new Map<string, Target[]>();
     for (const t of chosen) byFile.set(t.path, [...(byFile.get(t.path) ?? []), t]);
-    const unsaved: string[] = [];
-    for (const [path, targets] of byFile) {
+    const result = await this.editFiles([...byFile].map(([path, targets]) => [path, () => targets.forEach((t) => edit(t.request))]));
+    const where = byFile.size === 1 ? basename([...byFile.keys()][0]) : counted(byFile.size, "file");
+    this.closingToast(`${done} ${counted(chosen.length, "request")} in ${where}.`, result);
+    return true;
+  }
+
+  /**
+   * An edit across files, by Rename variable's contract: file by file (loaded if need
+   * be; a missing one is skipped), `edit` is made as a change from elsewhere (a Preview
+   * tab stays one); a file without unsaved edits is saved at once, one with unsaved
+   * edits is changed and left unsaved, and one whose save fails is left unsaved too (the
+   * failure is reported).
+   */
+  private async editFiles(edits: [path: string, edit: (file: HttpFile) => void][]): Promise<FilesEdited> {
+    const result: FilesEdited = { edited: 0, dirty: [], failed: [] };
+    for (const [path, edit] of edits) {
+      const doc = await this.loadDoc(path);
+      if (!doc || doc.missing) continue;
       const wasClean = !this.isDocDirty(path);
-      this.fromElsewhere(() => targets.forEach((t) => edit(t.request)));
-      if (!wasClean) unsaved.push(basename(path));
-      else await this.save(path); // a failure is reported; the change stays on screen, unsaved
+      this.fromElsewhere(() => edit(doc.file));
+      result.edited++;
+      if (!wasClean) result.dirty.push(basename(path));
+      else if (!(await this.save(path))) result.failed.push(basename(path));
     }
-    const where = byFile.size === 1 ? basename([...byFile.keys()][0]) : `${byFile.size} files`;
-    let message = `${chosen.length} request${chosen.length === 1 ? "" : "s"} in ${where}.`;
-    if (unsaved.length) message += ` ${joinAnd(unsaved)} had unsaved edits, so ${unsaved.length === 1 ? "it was" : "they were"} left unsaved.`;
-    return message;
+    return result;
+  }
+
+  /** The closing message of an edit across files: `message`, then the files left unsaved. An error when a save failed. */
+  private closingToast(message: string, { dirty, failed }: FilesEdited) {
+    const left = (files: string[], why: string) => (files.length ? ` ${joinAnd(files)} ${why}, so ${files.length === 1 ? "it was" : "they were"} left unsaved.` : "");
+    this.toast(failed.length ? "error" : "success", message + left(dirty, "had unsaved edits") + left(failed, "couldn't be saved"));
   }
 
   /** Answers the Set authorization… form on screen (null: cancelled). */
@@ -2949,23 +2954,8 @@ class AppStore {
     renameAuthInEnvironments(set, name, next);
     if (!(await this.writeEnvironments(set, dir))) return null;
 
-    let edited = 0;
-    const unsaved: string[] = [];
-    for (const { path } of targets) {
-      const doc = await this.loadDoc(path);
-      if (!doc || doc.missing) continue;
-      const wasClean = !this.isDocDirty(path);
-      this.fromElsewhere(() => void renameAuthInFile(doc.file, name, next));
-      edited++;
-      if (!wasClean) unsaved.push(basename(path));
-      else await this.save(path); // a failure is reported; the rename stays on screen, unsaved
-    }
-
-    let message = `Renamed Auth configuration ${name} to ${next} in ${folderLabel(dir)}`;
-    if (edited) message += ` and ${edited} file${edited === 1 ? "" : "s"}`;
-    message += ".";
-    if (unsaved.length) message += ` ${joinAnd(unsaved)} had unsaved edits, so ${unsaved.length === 1 ? "it was" : "they were"} left unsaved.`;
-    this.toast("success", message);
+    const result = await this.editFiles(targets.map(({ path }) => [path, (file) => void renameAuthInFile(file, name, next)]));
+    this.closingToast(`Renamed Auth configuration ${name} to ${next} in ${folderLabel(dir)}${result.edited ? ` and ${counted(result.edited, "file")}` : ""}.`, result);
     return next;
   }
 

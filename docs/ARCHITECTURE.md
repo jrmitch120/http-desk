@@ -165,12 +165,16 @@ Only requests the user actually edited are re-emitted in canonical form. Effects
   first, with none). Switching between a header-borne type and API key rewrites the auth line
   in place and adds or removes the `# @httpdesk-auth` line. Repeated headers are matched by
   position. A header-area comment stays above the line it was above, and stays put when that
-  line is removed. New lines take the request's own line ending, and in a file with mixed
-  endings every other line keeps its own. The path is chosen by what changed: an edit
-  alongside any other edit, or one the text can't hold without changing another line
-  (removing a header with a `# @header` description, a stale `@httpdesk-disabled headers`,
-  API key auth sent in the query, which is on the request line, two `# @httpdesk-auth`
-  lines, or text that wouldn't read back as the request), is rendered as below. The parser
+  line is removed; a removed header's own `# @header` description lines go with it. API key
+  auth sent in the query is a param of the request line: setting, changing or removing it
+  rewrites that line (and its `# @httpdesk-auth` line), when the request line is one line
+  written as a full render writes it. New lines take the request's own line ending, and in
+  a file with mixed endings every other line keeps its own. The path is chosen by what
+  changed: an edit alongside any other edit, or one the text can't hold without changing
+  another line (turning the Headers section on or off, which marks every header line, a
+  stale `@httpdesk-disabled headers`, a query API key on a multi-line or restyled request
+  line or turned off, two `# @httpdesk-auth` lines, or text that wouldn't read back as the
+  request), is rendered as below. The parser
   reports where the header, authorization and preamble comment lines are (`parser::Layout`).
 * Diffs in source control stay small.
 
@@ -1025,7 +1029,10 @@ Decisions made during implementation, beyond the plan above:
   or `replace` (any other: turned off, another type or text, a hand-written `Authorization`
   header such as `Digest …`); `applied(plan, replace)` is what gets written, and
   `setAuthorization` gives a request the authorization, turned on, removing every
-  `Authorization` header line. The form (`SetAuthorization.svelte`, through
+  `Authorization` header line. What counts as the same authorization, the editor's type
+  (OAuth 2.0 included) and a hand-written `Authorization` header live in
+  `src/lib/authorization.ts` (`authIdentity`, `authType`, `unmodelledAuthorization`),
+  shared with Shared authorization (`sharedLines.ts`). The form (`SetAuthorization.svelte`, through
   `app.settingAuthorization`) hosts `AuthEditor` on a scratch authorization
   (`toggleable={false}`; the Auth configurations of every environment of the file's env
   files) and shows the plan live; while OAuth 2.0 is chosen with no configuration
@@ -1043,21 +1050,33 @@ Decisions made during implementation, beyond the plan above:
   file's folder and the Auth configurations any environment of `envSetFor(path)` has
   (`anyAuthConfigurationNames`). Files not yet loaded are loaded (`loadDoc`) before the
   form. `planAuthorization` adds `warned`: requests to change whose env file has no
-  configuration of the chosen OAuth 2.0 name in any environment; `applied(plan, replace,
-  warned)` writes them only when ticked (those with another authorization only under
-  Replace too), and `warningGroups` groups them by env folder for the form. The form
-  offers the union of the files' configurations and lists the files that will change with
-  their request counts. Refusal covers every file of the scope before anything changes;
-  then file by file, a clean file is saved and one with unsaved edits left unsaved.
+  configuration of the chosen OAuth 2.0 name in any environment; `warningGroups` groups
+  them by env folder, each group with its own tick in the form, and `applied(plan,
+  replace, ticked)` writes the warned requests of the ticked folders (those with another
+  authorization only under Replace too). The form offers the union of the files'
+  configurations, completes `{{` from every file's variables (`filesScope` in
+  `src/lib/vars.ts`), and lists the files that will change with their request counts
+  (`MultiEditPlan.svelte`, shared with Set header…, and its `FileCounts` list). Its
+  parts keep their places as the choice changes (docs/controls.md "Stable layout"):
+  while OAuth 2.0 is shown, each env folder that could be warned about keeps its group's
+  room. A link to the Environments window (`AuthEditor`'s `onleave`) closes the form
+  first. A request's menu offers both Multi-request edits for the selection it is in, or
+  for itself alone. Refusal covers every file of the scope before anything changes;
+  then file by file (`editFiles`, shared with both renames), a clean file is saved, one
+  with unsaved edits left unsaved, and one whose save fails left unsaved too; the
+  closing message (`closingToast`) names both, and is an error when a save failed.
 * <a id="set-header"></a>**Set header…** (#308, a Multi-request edit beside Set authorization…;
   the same menus and `MultiEditScope`) sets or removes one header. `planHeader` in
   `src/lib/multiEdit.ts` matches names in any case: for Set, `unchanged` is exactly one
   line of it, turned on, with the value; `set` none; `replace` a different value, a
-  turned-off line or more than one line. For Remove, requests with any line of it (on or
-  off) are `replace` and always applied. `setHeader` changes the first line in place (its
-  casing and description kept, turned on) and drops the others, adds a missing one after
-  the last header, or removes every line. `headerChangeError` refuses an empty or
-  malformed name and `Authorization` (the form offers Set authorization… instead). The
+  turned-off line, more than one line, or a turned-off Headers section (it isn't sent).
+  For Remove, requests with any line of it (on or off) are `replace`, under the Replace
+  checkbox too. `setHeader` changes the first line in place (its casing and description
+  kept, turned on) and drops the others, adds a missing one after the last header, or
+  removes every line; Set turns the Headers section on (a full render then: every header
+  line's marker changes). `headerChangeError` refuses an empty or malformed name and
+  `Authorization`, and `apiKeyHeaderConflicts` finds requests whose API Key auth is sent
+  in that header, which the form refuses too (the form offers Set authorization… instead). The
   form is `SetHeader.svelte` through `app.settingHeader`; `app.setHeader(scope)` shares
   Set authorization…'s preparation (`multiEditReady`: load, no requests, refusal) and
   apply loop (`multiEditApply`: `fromElsewhere`, save clean files, leave dirty ones
