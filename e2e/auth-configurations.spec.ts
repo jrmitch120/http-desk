@@ -169,15 +169,13 @@ test("the Client Secret of a configuration that refers to a variable edits that 
 
 test("a configuration can be renamed and deleted", async ({ page }) => {
   await authConfigurations(page);
+  // Rename is a form of its own, saved at once (see rename-auth-configuration.spec.ts).
   await modal(page).getByRole("button", { name: "Rename Auth configuration" }).click();
-  // A name that can't be written inside a reference is refused, and says why.
-  await answer(page, "Rename Auth configuration", 'pets "v2"');
-  await expect(page.getByText("A name can't contain quotes, commas, brackets or braces")).toBeVisible();
-  await expect(names(page)).toHaveText(["api"]);
-
-  await modal(page).getByRole("button", { name: "Rename Auth configuration" }).click();
-  await answer(page, "Rename Auth configuration", "pets");
+  const rename = dialog(page, "Rename Auth configuration");
+  await rename.getByLabel("New name").fill("pets");
+  await rename.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(names(page)).toHaveText(["pets"]);
+  expect(await savedAuth(page, "local")).toEqual({ pets: API });
   await expect(field(page, "pets", "Client ID")).toHaveText("demo-client");
   await modal(page).getByRole("button", { name: "New Auth configuration" }).click();
   await answer(page, "New Auth configuration", "pets");
@@ -190,9 +188,10 @@ test("a configuration can be renamed and deleted", async ({ page }) => {
   await modal(page).getByRole("button", { name: "Delete Auth configuration" }).click();
   await dialog(page, "Delete Auth configuration").getByRole("button", { name: "Delete" }).click();
   await expect(names(page)).toHaveText(["pets"]);
-  await save(page).click();
+  // Back to what the rename saved: nothing to save.
+  await expect(save(page)).toBeDisabled();
+  await page.keyboard.press("Escape");
   await expect(modal(page)).toBeHidden();
-  expect(await savedAuth(page, "local")).toEqual({ pets: API });
 
   // Deleting the last one leaves no empty `Security` behind.
   await page.getByRole("button", { name: "Manage environments" }).click();

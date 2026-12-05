@@ -352,7 +352,7 @@
 
   /** Closes the modal, asking first about unsaved changes; false if it stays open. */
   async function requestClose(): Promise<boolean> {
-    if (app.dialog || app.renaming) return false; // a nested prompt/confirm/form is handling this keypress
+    if (app.dialog || app.renaming || app.authRenaming) return false; // a nested prompt/confirm/form is handling this keypress
     if (dirty) {
       const r = await app.choose("Discard changes?", "You have unsaved environment changes.", [
         CANCEL,
@@ -376,6 +376,26 @@
       if (r.button !== "save" || !(await persist())) return;
     }
     if (!(await app.renameVariable(name, folder))) return;
+    await reloadFolder();
+  }
+
+  /** The Auth configuration just renamed: the Auth configurations show it, as saved. */
+  let renamedAuth = $state<string | null>(null);
+
+  /** Rename on an Auth configuration of environment `environment`: like Rename variable, it
+   *  saves the env file (and the files referring to it), so unsaved edits here are saved
+   *  first, if the user agrees. Afterwards the modal shows the environments as saved. */
+  async function renameAuthConfiguration(name: string, environment: string) {
+    if (dirty) {
+      const r = await app.choose("Save changes first?", "Renaming an Auth configuration saves the environments. Your unsaved changes to them will be saved too.", [
+        CANCEL,
+        { label: "Save", value: "save", role: "primary" },
+      ]);
+      if (r.button !== "save" || !(await persist())) return;
+    }
+    const next = await app.renameAuthConfiguration(name, folder, environment);
+    if (next === null) return;
+    renamedAuth = next;
     await reloadFolder();
   }
 
@@ -581,7 +601,7 @@
 
           {#if selectedEnv && showing === "auth"}
             {#key selectedEnv}
-              <AuthConfigurations bind:environment={() => selectedEnv, () => {}} bind:set {variables} {filePrefix} />
+              <AuthConfigurations bind:environment={() => selectedEnv, () => {}} bind:set {variables} {filePrefix} rename={renameAuthConfiguration} first={renamedAuth} />
             {/key}
           {/if}
           <div class="vars" hidden={showing !== "variables"}>

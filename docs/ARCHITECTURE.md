@@ -1017,6 +1017,27 @@ Decisions made during implementation, beyond the plan above:
   rename in memory only and stays unsaved. Both commands register their writes with
   `SelfWrites`, so the watcher doesn't report them. References are matched by name, so
   a `{{name}}` that resolves to a same-named File variable is renamed too.
+* <a id="rename-auth-configuration"></a>**Rename Auth configuration** (the Rename button
+  of the Environments modal's Auth configurations, #305) follows Rename variable's
+  contract (`app.renameAuthConfiguration(name, dir, environment)`, the form
+  `RenameAuthConfiguration.svelte` through `app.authRenaming`, its preview from
+  `app.authRenamePlan`). It renames the configuration in every environment of folder D's
+  pair that has it (`renameAuthInEnvironments` in `src/lib/authRename.ts`), so a
+  reference keeps meaning one configuration whatever environment is selected; the new
+  name must be free in each of them. With "Update references" it rewrites each
+  `$auth.token(…)` / `$auth.idToken(…)` naming it, quotes and spacing kept, in every text
+  of a request (the `Authorization` value as written included) and in File variables
+  (`renameAuthInFile`). Which files: those whose requests get the configuration from D's
+  env file in some environment, i.e. the environment in `app.envSetFor(path)` comes from
+  D's public file (`source.public`) and has a configuration of that name
+  (`governsAuthConfiguration`); Auth configurations come with an environment from the
+  nearest public file defining it (ADR-0004), so a nearer folder's same-named
+  configuration is another one. Open files are read as the app has them, others from disk
+  (`read_http_file`). As Rename variable: refused while a file it would rewrite is blocked
+  by text that doesn't parse; D's pair is saved first and nothing else changes if that
+  fails; clean files are saved at once and files with unsaved edits are left unsaved; the
+  edits are made as coming from elsewhere, so a Preview tab stays one and Orphaned tabs
+  aren't touched. A token-only change is written in place (`auth_and_headers_in_place`).
 * **Prompt variables** (VS Code REST Client): `# @prompt name [description]` or
   `// @prompt …` in a request's comment lines asks for a value at send. They are kept
   as ordinary directives, so the file is written back unchanged; `Request::prompts()`

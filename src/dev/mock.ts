@@ -387,6 +387,13 @@ const folderPairs: Record<string, MockSet> = folderEnvs
       },
     }
   : {};
+// `?folderAuth=1` (with `?folderEnvs=1`): api/'s `local` also has an Auth configuration
+// `api` of its own, another configuration than the root's `api`, which api/'s requests don't get.
+if (folderEnvs && new URLSearchParams(location.search).get("folderAuth") === "1") {
+  (folderPairs.api.environments[0] as Environment).authConfigurations = [
+    { name: "api", value: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "http://127.0.0.1:9001/token", "Client ID": "api-client", Scope: "pets:write" } },
+  ];
+}
 // ...and the tree lists api/'s pair of files (shown while Show all files is on).
 if (folderEnvs) {
   tree.children[0].children!.push(
@@ -795,6 +802,8 @@ let filePick: string | null = null;
 const clipboardWrites: string[] = [];
 /** Whether the clipboard plugin's writes fail (a test sets it). */
 let clipboardFails = false;
+/** Set by a test: saving env files fails, as when they can't be written. */
+let envSaveFails = false;
 /**
  * Like the shell's opener: only URLs its capability's scope allows (globs, `*`
  * matching anything), so a link the capability doesn't cover fails here too.
@@ -979,6 +988,10 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   /** Makes the clipboard plugin's writes fail, or succeed again. */
   set clipboardFails(fails: boolean) {
     clipboardFails = fails;
+  },
+  /** Makes saving env files fail, or succeed again. */
+  set envSaveFails(fails: boolean) {
+    envSaveFails = fails;
   },
   /** The window title the app last set. */
   get title() {
@@ -2080,6 +2093,7 @@ mockIPC(
       case "load_folder_environments":
         return clone(folderEnvironments());
       case "save_environments": {
+        if (envSaveFails) throw "Could not write http-client.env.json: Permission denied (os error 13)";
         // Sources are what loading reports; saving ignores them.
         const set = clone(args.set) as MockSet & { sharedSource?: unknown; authNotices?: unknown; environments: { source?: unknown }[] };
         delete set.sharedSource;

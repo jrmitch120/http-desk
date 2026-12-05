@@ -92,6 +92,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Switch environment | Top-right selector, or `⌘⌥E` (macOS) / `Ctrl Alt E` (Windows, Linux), then type to filter and `Enter`; the window title names the active one |
 | Edit environments | Layers icon next to the selector, or `⌘/Ctrl E` |
 | Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create, rename, delete or *Copy to another environment*, and fill in the form (see [OAuth 2.0](#oauth-20)) |
+| Rename an Auth configuration | Its *Rename* button in the Environments modal's *Auth configurations*; renames it in every environment of that folder's env file that has it, saved at once, and, optionally, every `$auth.token("name")` and `$auth.idToken("name")` reference in the requests that get it from that env file (files with unsaved edits stay unsaved) |
 | Extract to variable | Select text in the URL bar or a value field, then right-click → *Extract to variable…* or `⌘⌥V` (macOS) / `Ctrl Alt V` (Windows, Linux); name it and pick File variable, the selected environment or all environments |
 | Settings | Gear icon in the top bar, or `⌘/Ctrl ,` |
 | Import OpenAPI | Top bar → *Import OpenAPI* |
@@ -147,6 +148,15 @@ is saved as a Secret in the private file, and the shared file gets only the
 `{{clientSecret}}` reference. A client secret someone wrote into the shared
 file is shown with a warning and a *Move to private file* button. Keys the form
 has no field for, and everything else in the file, are saved as they were.
+
+*Rename* works like *Rename everywhere…* for a variable: it renames the
+configuration in every environment of that folder's env file that has it, and,
+with *Update references* (on by default), rewrites each `$auth.token("name")`
+and `$auth.idToken("name")` in the requests that get the configuration from that
+env file, after listing the files and how many requests in each. A same-named
+configuration in a nearer folder's env file is another one, and the requests
+using it are left alone. The rename is saved at once; files with unsaved edits
+get it and stay unsaved. There is no undo: use version control to go back.
 
 *Grant type* chooses between *Client credentials* and *Authorization code* (a
 sign-in in your browser), and the form shows the fields of the one chosen;
