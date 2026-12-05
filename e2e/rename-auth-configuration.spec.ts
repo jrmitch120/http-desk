@@ -101,7 +101,8 @@ test("a file with unsaved edits gets the rename and stays unsaved; the other is 
   await expect(modal(page)).toHaveCount(0);
   await expect(tab(page, "List pets").locator(".dot")).toBeVisible();
   await page.locator(".subtab", { hasText: "Auth" }).click();
-  await expect(page.getByRole("textbox", { name: "Token" })).toHaveText(ref("pets"));
+  // A whole reference shows as OAuth 2.0 (#301), which has no Token field: read the line as written.
+  await expect(page.locator(".auth .preview code")).toHaveText(`Authorization: Bearer ${ref("pets")}`);
 });
 
 test("without Update references only the configuration is renamed; an existing name is refused", async ({ page }) => {
@@ -239,6 +240,7 @@ test("an Orphaned tab keeps its request as it was", async ({ page }) => {
   await page.keyboard.press("Escape");
   await tab(page, "List pets").click();
   await page.locator(".subtab", { hasText: "Auth" }).click();
-  await expect(page.getByRole("textbox", { name: "Token" })).toHaveText(ref("api"));
+  // A whole reference shows as OAuth 2.0 (#301), which has no Token field: read the line as written.
+  await expect(page.locator(".auth .preview code")).toHaveText(`Authorization: Bearer ${ref("api")}`);
   await expect(treeItem(page, "List pets")).toHaveCount(0);
 });
