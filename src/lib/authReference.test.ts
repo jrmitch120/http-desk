@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import vars from "../../crates/httpdesk-core/src/vars.rs?raw";
-import { authConfigurationNames, authNameCompletion, authReference, authReferenceText, authType, authReferencesIn, NOT_IN_A_CONFIGURATION_NAME, requestAuthReferences, wholeAuthReference } from "./authReference";
+import { anyAuthConfigurationNames, authConfigurationNames, authNameCompletion, authReference, authReferenceText, authType, authReferencesIn, NOT_IN_A_CONFIGURATION_NAME, requestAuthReferences, wholeAuthReference } from "./authReference";
 import { newRequest } from "./http";
 import type { AuthKind } from "./types";
 
@@ -132,6 +132,12 @@ describe("authConfigurationNames (the configurations in scope for a request)", (
     expect(authConfigurationNames(set, "prod")).toEqual([]);
     expect(authConfigurationNames(set, null)).toEqual([]);
     expect(authConfigurationNames(null, "dev")).toEqual([]);
+  });
+
+  it("of any environment are each name once, in file order (Set authorization… across a folder)", () => {
+    const more = { ...set, environments: [...set.environments, { name: "qa", variables: [], authConfigurations: [entry("api"), entry("billing")] }] };
+    expect(anyAuthConfigurationNames(more)).toEqual(["zeta", "api", "billing"]);
+    expect(anyAuthConfigurationNames(null)).toEqual([]);
   });
 });
 

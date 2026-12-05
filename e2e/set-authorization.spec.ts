@@ -35,7 +35,7 @@ GET {{baseUrl}}/d
 `;
 
 /** The dialog's line saying how many requests will change. */
-const total = (form: Locator) => form.getByRole("status").filter({ hasText: "will change" });
+const total = (form: Locator) => form.getByRole("status").filter({ hasText: /will change|Choose/ });
 const authType = (form: Locator) => form.getByRole("combobox", { name: "Authorization type" });
 
 /** Opens Set authorization… from pets.http's menu in the Explorer. */
@@ -184,4 +184,44 @@ test("is refused, with nothing changed, while a request's Source view holds text
   await expect(page.locator(".toast")).toContainText(`The source of "Create pet" doesn't parse, so it can't be changed until it does.`);
   await expect(dialog(page, "Set authorization")).toHaveCount(0);
   expect(await fileText(page, PETS)).toBe(before);
+});
+
+test("an Orphaned tab is left alone: its request is in no file", async ({ page }) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  // Another editor removes List pets: its tab is left Orphaned, with its Bearer token.
+  await page.evaluate((path) => {
+    type Mock = { files: Record<string, { requests: { name: string }[] }>; changeFile(path: string, file: unknown): Promise<void> };
+    const mock = (window as unknown as { __mock: Mock }).__mock;
+    const file = mock.files[path];
+    return mock.changeFile(path, { ...file, requests: file.requests.filter((r) => r.name !== "List pets") });
+  }, PETS);
+  await expect(tab(page, "List pets")).toHaveClass(/\borphaned\b/);
+
+  const form = await openSetAuthorization(page);
+  await chooseType(page, form, "OAuth 2.0");
+  await expect(form.getByText("2 requests without authorization get it.")).toBeVisible();
+  await expect(form.getByRole("checkbox", { name: "Replace another authorization on 0 requests" })).toBeChecked();
+  await expect(total(form)).toHaveText("2 requests in pets.http will change.");
+  await form.getByRole("button", { name: "Set authorization", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("Set authorization on 2 requests in pets.http.");
+
+  await tab(page, "List pets").click();
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+  await expect(page.getByRole("combobox", { name: "Authorization type" })).toHaveText("Bearer Token");
+  await expect(page.getByRole("textbox", { name: "Token" })).toHaveText("{{token}}");
+});
+
+test("can't be applied while OAuth 2.0 is chosen with no Auth configuration picked", async ({ page }) => {
+  // `?signIn=never` gives `local` a second configuration, `user`, so choosing OAuth 2.0 picks none.
+  await openApp(page, "?signIn=never");
+  const form = await openSetAuthorization(page);
+  await chooseType(page, form, "OAuth 2.0");
+  const apply = form.getByRole("button", { name: "Set authorization", exact: true });
+  await expect(total(form)).toHaveText("Choose an Auth configuration.");
+  await expect(apply).toBeDisabled();
+  await form.getByRole("combobox", { name: "Auth configuration" }).click();
+  await page.getByRole("option", { name: "api", exact: true }).click();
+  await expect(total(form)).toHaveText("3 requests in pets.http will change.");
+  await expect(apply).toBeEnabled();
 });
