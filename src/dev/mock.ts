@@ -401,7 +401,7 @@ if (folderEnvs) {
     { name: "http-client.private.env.json", path: `${ROOT}/api/http-client.private.env.json`, kind: "file" },
   );
 }
-// `?billing=1`: api/billing/ has env files of its own and a Request file, invoices.http
+// `?billing=1`: api/billing/ has env files of its own (its `local` adds `account`) and a Request file, invoices.http
 // (List invoices, Create invoice), shown first in api/ (folders go first). Its `local`
 // has no Auth configurations and its `qa` has one, `billing`, so its requests get no
 // `api` in any environment (`staging` comes from the root's file, which has none).
@@ -409,7 +409,13 @@ if (new URLSearchParams(location.search).get("billing") === "1") {
   folderPairs["api/billing"] = {
     shared: [],
     environments: [
-      { name: "local", variables: [{ name: "baseUrl", value: "http://127.0.0.1:9002", secret: false }] },
+      {
+        name: "local",
+        variables: [
+          { name: "baseUrl", value: "http://127.0.0.1:9002", secret: false },
+          { name: "account", value: "acme", secret: false },
+        ],
+      },
       {
         name: "qa",
         variables: [{ name: "baseUrl", value: "https://billing.qa.example.com", secret: false }],
@@ -832,6 +838,8 @@ const clipboardWrites: string[] = [];
 let clipboardFails = false;
 /** Set by a test: saving env files fails, as when they can't be written. */
 let envSaveFails = false;
+/** Set by a test: the `.http` files whose save fails, as when they can't be written. */
+let httpSaveFails: string[] = [];
 /**
  * Like the shell's opener: only URLs its capability's scope allows (globs, `*`
  * matching anything), so a link the capability doesn't cover fails here too.
@@ -1020,6 +1028,10 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   /** Makes saving env files fail, or succeed again. */
   set envSaveFails(fails: boolean) {
     envSaveFails = fails;
+  },
+  /** Makes saving these `.http` files fail (none: every save succeeds again). */
+  set httpSaveFails(paths: string[]) {
+    httpSaveFails = paths;
   },
   /** The window title the app last set. */
   get title() {
@@ -2144,6 +2156,7 @@ mockIPC(
         if (fileAt(args.path) === undefined) throw `Could not read ${args.path}: No such file or directory (os error 2)`;
         return clone(fileAt(args.path));
       case "save_http_file": {
+        if (httpSaveFails.includes(args.path)) throw `Could not write ${args.path}: Permission denied (os error 13)`;
         // Like the shell: the file is written as text, then read back.
         const text = invokeCore<string>("file_text", { file: args.file });
         savedPaths.push(args.path);

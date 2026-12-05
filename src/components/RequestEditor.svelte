@@ -5,7 +5,8 @@
   import type { GlobalVariable, KeyValue, PortabilityMark } from "../lib/types";
   import { applyUrlText, basename, composeUrl, displayName, fileVariables, headerNameError, HEADER_NAMES, methodClass, customMethod, requestNames, requestPrompts, STANDARD_METHODS } from "../lib/http";
   import { envVariables, makeVarProvider } from "../lib/vars";
-  import { authConfigurationNames, authType } from "../lib/authReference";
+  import { authConfigurationNames } from "../lib/authReference";
+  import { authType } from "../lib/authorization";
   import { authTokenCard } from "../lib/authStatus";
   import { promptAnswersOf } from "../lib/promptAnswers.svelte";
   import { sessionView } from "../lib/sessionView.svelte";

@@ -9,6 +9,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   dialog,
+  dialogSettled,
   fileText,
   openApp,
   openRequest,
@@ -158,11 +159,19 @@ test("Remove takes every occurrence, turned on or off, and leaves requests witho
   await expect(value(form)).toHaveCount(0);
   await name(form).fill("X-TENANT");
   await expect(
-    form.getByText("4 requests with X-TENANT lose every line of it."),
+    form.getByText("1 request without X-TENANT is left as it is."),
   ).toBeVisible();
+  // Remove has the Replace checkbox too: unticked, nothing changes.
+  const replace = form.getByRole("checkbox", {
+    name: "Replace: remove it from 4 requests with it",
+  });
+  await expect(replace).toBeChecked();
+  await replace.click();
+  await expect(total(form)).toHaveText("Nothing in pets.http will change.");
   await expect(
-    form.getByText("1 request without it is left as it is."),
-  ).toBeVisible();
+    form.getByRole("button", { name: "Remove header", exact: true }),
+  ).toBeDisabled();
+  await replace.click();
   await expect(total(form)).toHaveText("4 requests in pets.http will change.");
   await form
     .getByRole("button", { name: "Remove header", exact: true })
@@ -196,7 +205,7 @@ test("refuses the Authorization header and points to Set authorization…", asyn
   const form = await openSetHeader(page, "pets.http");
   await name(form).fill("authorization");
   await expect(form.getByRole("alert")).toContainText(
-    "Authorization is changed with Set authorization…",
+    "Every request ends with exactly one Authorization: change it with Set authorization…",
   );
   await expect(
     form.getByRole("button", { name: "Set header", exact: true }),
@@ -309,4 +318,112 @@ test("a selection: exactly the selected requests", async ({ page }) => {
   const written = await fileText(page, PETS);
   expect(written.match(/^X-Trace: on$/gm)).toHaveLength(2);
   expect(written.replace(/^X-Trace: on\n/gm, "")).toBe(pets);
+});
+
+test("Set turns a turned-off Headers section on, so the header is sent", async ({
+  page,
+}) => {
+  await openApp(page);
+  const text = `### Off
+# @httpdesk-disabled headers
+GET {{baseUrl}}/a
+#~ X-Tenant: {{tenant}}
+#~ Accept: */*
+`;
+  await writeFileText(page, PETS, text);
+  const form = await openSetHeader(page, "pets.http");
+  await name(form).fill("X-Tenant");
+  await value(form).click();
+  await page.keyboard.type("{{tenant}}");
+  // Written but not sent: another value, under Replace.
+  await expect(
+    form.getByRole("checkbox", { name: "Replace another value on 1 request" }),
+  ).toBeChecked();
+  await form.getByRole("button", { name: "Set header", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText(
+    "Set X-Tenant on 1 request in pets.http.",
+  );
+  expect(await fileText(page, PETS)).toBe(
+    "### Off\nGET {{baseUrl}}/a\nX-Tenant: {{tenant}}\nAccept: */*\n",
+  );
+});
+
+test("refuses a header some request's API Key auth is sent in, and points to Set authorization…", async ({
+  page,
+}) => {
+  await openApp(page);
+  await writeFileText(
+    page,
+    PETS,
+    "### Keyed\n# @httpdesk-auth apikey header X-Api-Key\nGET {{baseUrl}}/a\nX-Api-Key: {{key}}\n\n### Plain\nGET {{baseUrl}}/b\n",
+  );
+  const form = await openSetHeader(page, "pets.http");
+  await name(form).fill("x-api-key");
+  await expect(form.getByRole("alert")).toHaveText(
+    "x-api-key is the API key of 1 request: change it with Set authorization…",
+  );
+  await expect(
+    form.getByRole("button", { name: "Set header", exact: true }),
+  ).toBeDisabled();
+  await form.getByRole("radio", { name: "Remove" }).click();
+  await expect(
+    form.getByRole("button", { name: "Remove header", exact: true }),
+  ).toBeDisabled();
+});
+
+test("the value completes the variables of every file of a folder, not only the first's", async ({
+  page,
+}) => {
+  await openApp(page, "?billing=1");
+  const form = await openSetHeader(page, "api");
+  await name(form).fill("X-Tenant");
+  await value(form).click();
+  const list = page.locator(".cm-tooltip-autocomplete");
+  // `account` is only in api/billing/'s env file (invoices.http), `token` only in the root's (pets.http).
+  await page.keyboard.type("{{acc");
+  await expect(list).toContainText("account");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Backspace");
+  await page.keyboard.type("tok");
+  await expect(list).toContainText("token");
+});
+
+test("typing the name moves nothing below it: the error and the plan keep their room", async ({
+  page,
+}) => {
+  await openApp(page, "?billing=1");
+  const form = await openSetHeader(page, "api");
+  const apply = form.getByRole("button", { name: "Set header", exact: true });
+  /** Where what follows the name field sits, relative to it, down to the footer. */
+  const around = async () => {
+    const [field, status, list, button] = await Promise.all([
+      name(form).boundingBox(),
+      total(form).boundingBox(),
+      form
+        .getByRole("list", { name: "Files that will change" })
+        .boundingBox(),
+      apply.boundingBox(),
+    ]);
+    return {
+      status: status!.y - field!.y,
+      list: [list!.y - field!.y, list!.height],
+      button: button!.y - field!.y,
+    };
+  };
+  await dialogSettled(form);
+  const empty = await around();
+  await name(form).fill("X Tenant");
+  await expect(form.getByRole("alert")).toHaveText(
+    "Header names can't contain spaces",
+  );
+  expect(await around()).toEqual(empty);
+  await name(form).fill("X-Tenant");
+  await expect(total(form)).toHaveText("5 requests in 2 files will change.");
+  expect(await around()).toEqual(empty);
+  await form.getByRole("checkbox", { name: /Replace/ }).click();
+  expect(await around()).toEqual(empty);
+  await name(form).fill("authorization");
+  await expect(form.getByRole("alert")).toContainText(
+    "Every request ends with exactly one Authorization: change it with Set authorization…",
+  );
+  expect(await around()).toEqual(empty);
 });

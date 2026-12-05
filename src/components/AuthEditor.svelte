@@ -7,7 +7,8 @@
   // shows its Acquired token and the Acquire actions (`AuthConfigurationStatus.svelte`,
   // #270); the Bearer Token pane is only the token.
   import type { ApiKeyLocation, Auth } from "../lib/types";
-  import { authReferenceText, authType, wholeAuthReference, type AuthMember, type AuthType } from "../lib/authReference";
+  import { authReferenceText, wholeAuthReference, type AuthMember } from "../lib/authReference";
+  import { authType, type AuthType } from "../lib/authorization";
   import { app } from "../lib/store.svelte";
   import AuthConfigurationStatus from "./AuthConfigurationStatus.svelte";
   import { basicUsernameError, headerNameError } from "../lib/http";
@@ -32,8 +33,13 @@
     toggleable?: boolean;
     /** The type shown (out): OAuth 2.0 while a configuration is yet to be picked, though nothing is written yet. */
     shownType?: AuthType;
+    /**
+     * Called before a link opens the Environments modal, for a host that is itself a
+     * window (Set authorization…) to close first rather than stay over it.
+     */
+    onleave?: () => void;
   }
-  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [], toggleable = true, shownType = $bindable() }: Props = $props();
+  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [], toggleable = true, shownType = $bindable(), onleave }: Props = $props();
   let reveal = $state(false);
 
   /** The Auth configuration the Bearer token refers to, when the token is exactly such a reference. */
@@ -96,8 +102,15 @@
     else sendBeforePick = { auth, member: next };
   }
 
+  /** The note's link: the Environments modal. */
+  function openEnvironments() {
+    onleave?.();
+    app.modal = "env";
+  }
+
   /** The empty state's link: the Environments modal on the selected environment's Auth configurations, where the request's folder gets it. */
   function createConfiguration() {
+    onleave?.();
     if (envName === null) {
       app.modal = "env";
       return;
@@ -204,7 +217,7 @@
           <Select class="auth-select" options={configurationOptions} value={reference?.name ?? ""} onchange={useConfiguration} label="Auth configuration" placeholder="Choose…" />
           <span class="note">
             Choosing one writes <code>{authReferenceText("name", member)}</code> as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
-            <button class="link" onclick={() => (app.modal = "env")}>Open Environments</button>
+            <button class="link" onclick={openEnvironments}>Open Environments</button>
           </span>
         </div>
         <div class="field">

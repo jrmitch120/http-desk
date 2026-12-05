@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newRequest } from "./http";
-import { applied, headerChangeError, planAuthorization, planHeader, setAuthorization, setHeader, warningGroups, type HeaderChange, type Target } from "./multiEdit";
+import { apiKeyHeaderConflicts, applied, headerChangeError, planAuthorization, planHeader, setAuthorization, setHeader, warningGroups, type HeaderChange, type Target } from "./multiEdit";
 import type { Auth, KeyValue, Request } from "./types";
 
 const none = newRequest().auth;
@@ -97,12 +97,19 @@ describe("planAuthorization across env files (the warning about a missing Auth c
     expect(warnedPlan([target(request("A"))], api)).toEqual({ unchanged: [], set: ["A"], replace: [], warned: [] });
   });
 
-  it("writes warned requests only when ticked, and those with another authorization only with Replace too", () => {
-    const targets = [governed(request("Root"), "", ["api"]), governed(request("Billing none"), "billing", []), governed(request("Billing other", bearer("t")), "billing", [])];
+  it("writes warned requests only when their group is ticked, and those with another authorization only with Replace too", () => {
+    const targets = [
+      governed(request("Root"), "", ["api"]),
+      governed(request("Billing none"), "billing", []),
+      governed(request("Billing other", bearer("t")), "billing", []),
+      governed(request("Shop none"), "shop", []),
+    ];
     const p = planAuthorization(targets, api);
     expect(names(applied(p, true))).toEqual(["Root"]);
-    expect(names(applied(p, true, true))).toEqual(["Root", "Billing none", "Billing other"]);
-    expect(names(applied(p, false, true))).toEqual(["Root", "Billing none"]);
+    expect(names(applied(p, true, ["billing"]))).toEqual(["Root", "Billing none", "Billing other"]);
+    expect(names(applied(p, false, ["billing"]))).toEqual(["Root", "Billing none"]);
+    expect(names(applied(p, true, ["shop"]))).toEqual(["Root", "Shop none"]);
+    expect(names(applied(p, true, ["billing", "shop"]))).toEqual(["Root", "Billing none", "Billing other", "Shop none"]);
   });
 
   it("groups the warned requests by the folder of their env file, in the order met", () => {
@@ -173,6 +180,14 @@ describe("planHeader (Set header…: what happens to each request)", () => {
     expect(planned(requests, remove("Accept-Language"))).toEqual({ unchanged: ["Without"], set: [], replace: ["On", "Off"] });
   });
 
+  it("counts a request whose Headers section is turned off as not sending it: Set means set", () => {
+    const off = (req: Request) => ({ ...req, headers: { ...req.headers, enabled: false } });
+    const requests = [off(request("Same, section off", none, [header("X-Tenant", "{{tenant}}")])), off(request("Missing, section off", none, [header("Accept", "*/*")]))];
+    expect(planned(requests, set("X-Tenant", "{{tenant}}"))).toEqual({ unchanged: [], set: ["Missing, section off"], replace: ["Same, section off"] });
+    // Remove goes by the lines, whatever the section.
+    expect(planned(requests, remove("X-Tenant"))).toEqual({ unchanged: ["Missing, section off"], set: [], replace: ["Same, section off"] });
+  });
+
   it("never warns", () => {
     const p = planHeader([{ path: "/ws/b/x.http", request: request("A"), env: { folder: "b", configurations: [] } }], set("X-Tenant", "t"));
     expect(names(p.warned)).toEqual([]);
@@ -195,7 +210,30 @@ describe("headerChangeError (what Set header… refuses)", () => {
   });
 });
 
+describe("apiKeyHeaderConflicts (requests whose API key auth is sent in the header named)", () => {
+  it("finds API Key auth sent in a header of that name, in any case, turned on or off", () => {
+    const targets = [
+      request("Key", apiKey("X-Api-Key", "k")),
+      request("Key off", { ...apiKey("x-api-key", "k"), enabled: false }),
+      request("In the query", apiKey("X-Api-Key", "k", "query")),
+      request("Other key", apiKey("X-Other", "k")),
+      request("Bearer", bearer("t")),
+    ].map(target);
+    expect(names(apiKeyHeaderConflicts(targets, " X-API-KEY "))).toEqual(["Key", "Key off"]);
+    expect(apiKeyHeaderConflicts(targets, "")).toEqual([]);
+  });
+});
+
 describe("setHeader (what a written request ends with)", () => {
+  it("turns a turned-off Headers section on with Set, so the header is sent; Remove leaves the section as it is", () => {
+    const req = request("A", none, [header("Accept", "*/*")]);
+    req.headers.enabled = false;
+    setHeader(req, { op: "remove", name: "Accept" });
+    expect(req.headers.enabled).toBe(false);
+    setHeader(req, { op: "set", name: "X-Tenant", value: "t" });
+    expect(req.headers).toEqual({ enabled: true, items: [header("X-Tenant", "t")] });
+  });
+
   it("adds a missing header after the last one, turned on", () => {
     const req = request("A", none, [header("Accept", "*/*")]);
     setHeader(req, { op: "set", name: " X-Tenant ", value: "{{tenant}}" });

@@ -225,3 +225,42 @@ test("can't be applied while OAuth 2.0 is chosen with no Auth configuration pick
   await expect(total(form)).toHaveText("3 requests in pets.http will change.");
   await expect(apply).toBeEnabled();
 });
+
+test("a file whose save fails is named in the closing message, which is an error, and is left unsaved", async ({ page }) => {
+  await openApp(page);
+  const before = await fileText(page, PETS);
+  const form = await openSetAuthorization(page);
+  await page.evaluate((path) => ((window as unknown as { __mock: { httpSaveFails: string[] } }).__mock.httpSaveFails = [path]), PETS);
+  await chooseType(page, form, "OAuth 2.0");
+  await form.getByRole("button", { name: "Set authorization", exact: true }).click();
+  const closing = page.locator(".toast", { hasText: "Set authorization on" });
+  await expect(closing).toHaveText("Set authorization on 3 requests in pets.http. pets.http couldn't be saved, so it was left unsaved.");
+  await expect(closing).toHaveClass(/error/);
+  expect(await fileText(page, PETS)).toBe(before);
+  await expect(treeItem(page, "pets.http").locator(".dot")).toBeVisible();
+});
+
+test("a single request: its menu offers Set authorization… for it alone", async ({ page }) => {
+  await openApp(page);
+  const before = await fileText(page, PETS);
+  await treeItem(page, "api").click();
+  await treeItem(page, "pets.http").click();
+  await treeMenu(page, "Create pet", "Set authorization…");
+  const form = dialog(page, "Set authorization");
+  await expect(form).toContainText("Written into the request Create pet as its only authorization");
+  await chooseType(page, form, "OAuth 2.0");
+  await expect(total(form)).toHaveText("1 request in pets.http will change.");
+  await form.getByRole("button", { name: "Set authorization", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("Set authorization on 1 request in pets.http.");
+  expect(await fileText(page, PETS)).toBe(before.replace("POST {{baseUrl}}/pets\n", 'POST {{baseUrl}}/pets\nAuthorization: Bearer {{$auth.token("api")}}\n'));
+});
+
+test("Open Environments leaves the dialog for the Environments window rather than opening under it", async ({ page }) => {
+  await openApp(page);
+  const form = await openSetAuthorization(page);
+  await chooseType(page, form, "OAuth 2.0");
+  await form.getByRole("button", { name: "Open Environments" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(dialog(page, "Environments")).toBeVisible();
+});

@@ -8,13 +8,13 @@
   import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
   import { errorMessage } from "../lib/api";
-  import { relativePath } from "../lib/http";
   import { folderLabel } from "../lib/envFolders";
   import { renameNameError, renamePreview } from "../lib/rename";
   import type { EnvironmentSet, Usage } from "../lib/types";
   import Modal from "./Modal.svelte";
   import Checkbox from "./Checkbox.svelte";
   import Banner from "./Banner.svelte";
+  import FileCounts from "./FileCounts.svelte";
   import { textFieldAttrs } from "../lib/textField";
 
   const { name: old, dir } = app.renaming!;
@@ -30,7 +30,6 @@
   const error = $derived(renameNameError(name.trim(), old, pair));
   const preview = $derived(usages ? renamePreview(usages) : []);
   const ready = $derived(!!name.trim() && name.trim() !== old && !error && pair !== null && (!references || usages !== null));
-  const where = (path: string) => (app.root ? relativePath(app.root, path) : path);
 
   onMount(() => {
     input?.select();
@@ -78,11 +77,7 @@
           <span class="help">Nothing references <span class="mono">{`{{${old}}}`}</span>.</span>
         {:else}
           <span class="help">Every <span class="mono">{`{{${old}}}`}</span> in:</span>
-          <ul class="files" aria-label="Files to update">
-            {#each preview as row (row.path)}
-              <li><span class="mono ellipsis">{where(row.path)}</span><span class="count">{row.detail}</span></li>
-            {/each}
-          </ul>
+          <FileCounts files={preview} label="Files to update" />
           <span class="help">Files are saved at once, except those with unsaved edits: they get the change and stay unsaved. There is no undo; use version control to go back.</span>
         {/if}
       {/if}
@@ -121,30 +116,5 @@
   .field-error {
     font-size: 12px;
     color: var(--danger);
-  }
-  .files {
-    list-style: none;
-    margin: 0;
-    padding: 4px 0;
-    width: 100%;
-    max-height: 180px;
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: 5px;
-  }
-  .files li {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    padding: 3px 10px;
-  }
-  .files .mono {
-    flex: 1;
-    min-width: 0;
-  }
-  .count {
-    flex: none;
-    font-size: 12px;
-    color: var(--muted);
   }
 </style>

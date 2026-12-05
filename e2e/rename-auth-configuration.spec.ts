@@ -7,7 +7,7 @@
 // gets the rename in memory and stays unsaved. The mocked `local` environment has Auth
 // configuration `api`; the tests write references to it into pets.http and jetbrains.http.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, LOCAL_SECURITY, mockState, openApp, openRequest, tab, treeItem, urlBar, writeFileText } from "./helpers";
+import { dialog, dialogSettled, fileText, LOCAL_SECURITY, mockState, openApp, openRequest, tab, treeItem, urlBar, writeFileText } from "./helpers";
 
 const PETS = "/demo/api/pets.http";
 const JETBRAINS = "/demo/samples/jetbrains.http";
@@ -110,14 +110,21 @@ test("without Update references only the configuration is renamed; an existing n
   const before = await writeReferences(page);
   const form = await startRename(page);
   const name = form.getByLabel("New name");
+  // The error takes the help line's place: nothing below it moves (stable layout).
+  const below = async () => (await form.getByRole("checkbox", { name: "Update references" }).boundingBox())!.y - (await name.boundingBox())!.y;
+  await dialogSettled(form);
+  const before_ = await below();
   await name.fill("legacy");
   await expect(form.getByRole("alert")).toHaveText('This environment already has an Auth configuration named "legacy".');
   await expect(form.getByRole("button", { name: "Rename", exact: true })).toBeDisabled();
+  expect(await below()).toBe(before_);
   await name.fill('pets "v2"');
   await expect(form.getByRole("alert")).toContainText("A name can't contain quotes, commas, brackets or braces");
+  expect(await below()).toBe(before_);
 
   await name.fill("pets");
-  await expect(form.getByRole("alert")).toHaveCount(0);
+  await expect(form.getByRole("alert")).toHaveText("");
+  expect(await below()).toBe(before_);
   await form.getByRole("checkbox", { name: "Update references" }).click();
   await expect(files(form)).toHaveCount(0);
   await form.getByRole("button", { name: "Rename", exact: true }).click();

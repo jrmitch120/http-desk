@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import vars from "../../crates/httpdesk-core/src/vars.rs?raw";
-import { anyAuthConfigurationNames, authConfigurationNames, authNameCompletion, authReference, authReferenceText, authType, authReferencesIn, NOT_IN_A_CONFIGURATION_NAME, requestAuthReferences, wholeAuthReference } from "./authReference";
+import { anyAuthConfigurationNames, authConfigurationNames, authNameCompletion, authReference, authReferenceText, authReferencesIn, NOT_IN_A_CONFIGURATION_NAME, requestAuthReferences, wholeAuthReference } from "./authReference";
 import { newRequest } from "./http";
-import type { AuthKind } from "./types";
 
 const api = { name: "api", member: "token" };
 
@@ -147,24 +146,5 @@ describe("the characters a configuration's name can't contain", () => {
     expect(written, "the core no longer writes NOT_IN_A_CONFIGURATION_NAME that way").not.toBeNull();
     const chars = [...written![1].matchAll(/'(\\?.)'/g)].map((m) => m[1].replace(/^\\/, ""));
     expect(chars).toEqual(NOT_IN_A_CONFIGURATION_NAME);
-  });
-});
-
-describe("authType (the Auth editor's type: OAuth 2.0 is a Bearer token that is one whole reference)", () => {
-  const auth = (kind: AuthKind, token = "") => ({ ...newRequest().auth, kind, token });
-
-  it.each([`{{$auth.token("api")}}`, `{{$auth.token('api')}}`, `{{$auth.token(api)}}`, ` {{ $auth.token("api") }} `, `{{$auth.idToken("api")}}`, ` {{ $auth.idToken(api) }} `])("a Bearer token %s is OAuth 2.0", (token) => {
-    expect(authType(auth("bearer", token))).toBe("oauth2");
-  });
-
-  it.each([`x{{$auth.token("api")}}`, `{{$auth.token("api")}} x`, `{{$auth.token("a")}}{{$auth.token("b")}}`, `{{$auth.idToken("api")}} x`, "{{token}}", "abc", "", `{{$auth.token("")}}`, `{{$auth.idToken("")}}`])(
-    "a Bearer token %s is a Bearer token",
-    (token) => {
-      expect(authType(auth("bearer", token))).toBe("bearer");
-    },
-  );
-
-  it.each(["none", "basic", "apiKey"] as const)("%s is itself, whatever its token field holds", (kind) => {
-    expect(authType(auth(kind, `{{$auth.token("api")}}`))).toBe(kind);
   });
 });

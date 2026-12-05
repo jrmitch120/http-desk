@@ -77,6 +77,7 @@ unchanged.
 | Text with suggested values from a fixed list | [`use:suggestions`](#usesuggestions) |
 | A box that narrows what a panel shows | [FilterField](#filterfield) |
 | A list of name/value rows | [KeyValueGrid](#keyvaluegrid) |
+| The files an edit across files will change, each with a count | [FileCounts](#filecounts) |
 | A list of rows that each open or show what they name | [`use:rovingList`](#userovinglist), rows styled [`.list-row`](#buttons-inputs-and-links) |
 | A column of categories beside the one page shown (the Settings rail) | [`use:rovingTabs`](#userovingtabs), tabs styled [`.list-row`](#buttons-inputs-and-links) |
 | An icon button with a count beside it | [`.icon-btn.counted`](#buttons-inputs-and-links) |
@@ -695,6 +696,23 @@ variables, form-urlencoded fields, multipart parts and environment variables.
 - The description sub-row only shows with `showDescriptions`; the request editor passes
   Settings' "Show parameter descriptions". Focusing it (Tab, Shift+Tab or a click) edits
   it, caret at the end. It runs to the grid's clipping right edge, so its ring is inset.
+
+### FileCounts
+
+`FileCounts.svelte`. A bordered, scrolling list of files, each with a short muted
+detail after it ("3 requests"): what an edit across files changes, shown before
+anything is written (Rename variable, Rename Auth configuration, Set authorization…,
+Set header…). Paths are shown relative to the workspace.
+
+- Props: `files` (`{ path, detail }[]`, absolute paths), `label` (the list's
+  accessible name, "Files to update"), `rows?`.
+- `rows` keeps room for that many rows (up to the list's height, about seven) so the
+  list doesn't grow or shrink while the user's choice changes which files are listed
+  ([stable layout](#stable-layout)). The Multi-request edits pass every file they are
+  aimed at; a preview computed once (the renames) leaves it out.
+- A Multi-request edit's form puts it in `MultiEditPlan.svelte`, with the plan's own
+  lines, the total and the save rules; a new Multi-request edit uses that rather than
+  arranging them again.
 
 ### ColumnResizer
 
