@@ -1017,6 +1017,25 @@ Decisions made during implementation, beyond the plan above:
   rename in memory only and stays unsaved. Both commands register their writes with
   `SelfWrites`, so the watcher doesn't report them. References are matched by name, so
   a `{{name}}` that resolves to a same-named File variable is renamed too.
+* <a id="set-authorization"></a>**Set authorization…** (#306, a Multi-request edit, ADR 0015;
+  a Request file's menu in the Explorer) writes one authorization into every request of
+  the file. `planAuthorization` in `src/lib/multiEdit.ts` classifies each target (a
+  request with its file) as `unchanged` (the same type and text, turned on, and no
+  hand-written `Authorization` header; for No Auth, no authorization at all), `set` (none)
+  or `replace` (any other: turned off, another type or text, a hand-written `Authorization`
+  header such as `Digest …`); `applied(plan, replace)` is what gets written, and
+  `setAuthorization` gives a request the authorization, turned on, removing every
+  `Authorization` header line. The form (`SetAuthorization.svelte`, through
+  `app.settingAuthorization`) hosts `AuthEditor` on a scratch authorization
+  (`toggleable={false}`; the Auth configurations of every environment of the file's env
+  files) and shows the plan live; while OAuth 2.0 is chosen with no configuration
+  picked (`shownType`), it can't be applied. `app.setAuthorization(path)` follows Rename
+  variable's contract: refused (`refused` with every request's key) before the form and
+  again on apply while a view of the file holds text that doesn't parse; the edit goes
+  through `fromElsewhere` (a Preview tab stays one; Orphaned tabs' requests are in no
+  file, so untouched); a clean file is saved at once, one with unsaved edits left
+  unsaved; a toast gives the count. The serializer's in-place path (#304) writes only
+  the authorization lines.
 * **Prompt variables** (VS Code REST Client): `# @prompt name [description]` or
   `// @prompt …` in a request's comment lines asks for a value at send. They are kept
   as ordinary directives, so the file is written back unchanged; `Request::prompts()`

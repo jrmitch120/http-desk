@@ -21,6 +21,7 @@
   import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal.svelte";
   import RenameVariable from "./components/RenameVariable.svelte";
   import ExtractVariable from "./components/ExtractVariable.svelte";
+  import SetAuthorization from "./components/SetAuthorization.svelte";
   import ExchangeView from "./components/ExchangeView.svelte";
   import HistoryEntryView from "./components/HistoryEntryView.svelte";
   import { WORKSPACE_HISTORY } from "./lib/history.svelte";
@@ -173,6 +174,7 @@
 {#if app.modal === "shortcuts"}<KeyboardShortcutsModal />{/if}
 {#if app.renaming}<RenameVariable />{/if}
 {#if app.extraction}<ExtractVariable />{/if}
+{#if app.settingAuthorization}<SetAuthorization />{/if}
 {#if app.shownExchange}
   {#key app.shownExchange.tab.id}<ExchangeView shown={app.shownExchange} />{/key}
 {/if}

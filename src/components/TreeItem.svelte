@@ -80,6 +80,8 @@
     { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
     { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
     { separator: true },
+    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization(node.path) },
+    { separator: true },
     ...pathItems(openInTerminal()),
   ];
   /** Open in default app: the shell opens the file in the app the OS opens it with. Offered

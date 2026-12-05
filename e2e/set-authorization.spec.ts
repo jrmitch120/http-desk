@@ -1,0 +1,187 @@
+// Set authorization… on a Request file (#306, spec #300): a Multi-request edit that
+// writes one authorization into every request of the file (ADR 0015). The dialog is
+// the request's own Authorization editor, every type, on a scratch authorization, with
+// what will happen: requests to set, requests that already have it (left untouched),
+// and requests with another one under Replace. Applying follows Rename variable's
+// contract: a clean file is saved at once, one with unsaved edits stays unsaved.
+//
+// The mocked environment `local` has one Auth configuration, `api`.
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { dialog, fileText, openApp, openRequest, tab, treeItem, treeMenu, urlBar, writeFileText } from "./helpers";
+
+const PETS = "/demo/api/pets.http";
+
+/** pets.http with one request of each kind Set authorization… tells apart, each with a comment and spacing a full render would restyle. */
+const MIXED = `@petId = 1
+
+### Same
+// already right
+GET {{baseUrl}}/a
+Authorization: Bearer {{$auth.token("api")}}
+
+### None
+GET   {{baseUrl}}/b
+Accept:application/json
+
+### Digest
+GET {{baseUrl}}/c
+# hand-written
+Authorization: Digest username="u"
+Accept: */*
+
+### Off
+GET {{baseUrl}}/d
+#~ Authorization: Bearer {{$auth.token("api")}}
+`;
+
+/** The dialog's line saying how many requests will change. */
+const total = (form: Locator) => form.getByRole("status").filter({ hasText: "will change" });
+const authType = (form: Locator) => form.getByRole("combobox", { name: "Authorization type" });
+
+/** Opens Set authorization… from pets.http's menu in the Explorer. */
+async function openSetAuthorization(page: Page): Promise<Locator> {
+  if (!(await treeItem(page, "pets.http").isVisible())) await treeItem(page, "api").click();
+  await treeMenu(page, "pets.http", "Set authorization…");
+  const form = dialog(page, "Set authorization");
+  await expect(form).toBeVisible();
+  return form;
+}
+
+/** Picks `type` in the dialog's Type list. */
+async function chooseType(page: Page, form: Locator, type: string) {
+  await authType(form).click();
+  await page.getByRole("option", { name: type, exact: true }).click();
+  await expect(authType(form)).toHaveText(type);
+}
+
+test("sets OAuth 2.0 across a file: counts first, then only the authorization lines change", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, MIXED);
+  const form = await openSetAuthorization(page);
+
+  // Every type, starting with No Auth.
+  await authType(form).click();
+  await expect(page.getByRole("option")).toHaveText(["No Auth", "Basic Auth", "Bearer Token", "OAuth 2.0", "API Key"]);
+  await page.keyboard.press("Escape");
+
+  // OAuth 2.0 offers the file's Auth configurations; `api` is the only one, so it's chosen.
+  await chooseType(page, form, "OAuth 2.0");
+  await expect(form.getByRole("combobox", { name: "Auth configuration" })).toHaveText("api");
+
+  // What will happen, before anything is written.
+  await expect(form.getByText("1 request without authorization gets it.")).toBeVisible();
+  await expect(form.getByText("1 request already has it, and is left as it is.")).toBeVisible();
+  const replace = form.getByRole("checkbox", { name: /Replace/ });
+  await expect(replace).toBeChecked();
+  await expect(replace).toHaveAccessibleName("Replace another authorization on 2 requests");
+  await expect(total(form)).toHaveText("3 requests in pets.http will change.");
+  await expect(form).toContainText("There is no undo; use version control to go back.");
+  expect(await fileText(page, PETS)).toBe(MIXED);
+
+  await form.getByRole("button", { name: "Set authorization", exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.locator(".toast")).toContainText("Set authorization on 3 requests in pets.http.");
+
+  // Saved at once (it had no unsaved edits). Same is untouched, bytes included; the others
+  // change only in their authorization lines, and none is left with a second one.
+  const reference = 'Authorization: Bearer {{$auth.token("api")}}';
+  expect(await fileText(page, PETS)).toBe(
+    MIXED.replace("GET   {{baseUrl}}/b\n", `GET   {{baseUrl}}/b\n${reference}\n`)
+      .replace("GET {{baseUrl}}/c\n", `GET {{baseUrl}}/c\n${reference}\n`)
+      .replace('Authorization: Digest username="u"\n', "")
+      .replace(`#~ ${reference}`, reference),
+  );
+});
+
+test("unticking Replace skips requests that have another authorization", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, MIXED);
+  const form = await openSetAuthorization(page);
+  await chooseType(page, form, "OAuth 2.0");
+  await form.getByRole("checkbox", { name: /Replace/ }).click();
+  await expect(total(form)).toHaveText("1 request in pets.http will change.");
+  await form.getByRole("button", { name: "Set authorization", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("Set authorization on 1 request in pets.http.");
+
+  expect(await fileText(page, PETS)).toBe(MIXED.replace("GET   {{baseUrl}}/b\n", 'GET   {{baseUrl}}/b\nAuthorization: Bearer {{$auth.token("api")}}\n'));
+});
+
+test("No Auth removes every authorization and leaves requests without one alone", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, MIXED);
+  const form = await openSetAuthorization(page);
+  await expect(authType(form)).toHaveText("No Auth");
+  await expect(form.getByRole("checkbox", { name: "Replace another authorization on 3 requests" })).toBeChecked();
+  await expect(total(form)).toHaveText("3 requests in pets.http will change.");
+  await form.getByRole("button", { name: "Set authorization", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("Removed authorization from 3 requests in pets.http.");
+
+  expect(await fileText(page, PETS)).toBe(
+    MIXED.replace('Authorization: Bearer {{$auth.token("api")}}\n', "")
+      .replace('Authorization: Digest username="u"\n', "")
+      .replace('#~ Authorization: Bearer {{$auth.token("api")}}\n', ""),
+  );
+});
+
+test("Basic Auth with variables; a file with unsaved edits is changed and left unsaved, and open tabs show it at once", async ({ page }) => {
+  await openApp(page);
+  const before = await fileText(page, PETS);
+  // An unsaved edit in List pets, and Create pet open in the Preview tab.
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await tab(page, "List pets").dblclick();
+  await urlBar(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("&x=1");
+  await expect(tab(page, "List pets").locator(".dot")).toBeVisible();
+  await treeItem(page, "Create pet").click();
+  await expect(tab(page, "Create pet")).toHaveClass(/preview/);
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+
+  const form = await openSetAuthorization(page);
+  await chooseType(page, form, "Basic Auth");
+  await form.getByRole("textbox", { name: "Username" }).click();
+  await page.keyboard.type("{{user}}");
+  await form.getByRole("textbox", { name: "Password" }).click();
+  await page.keyboard.type("{{password}}");
+  await expect(total(form)).toHaveText("3 requests in pets.http will change.");
+  await form.getByRole("button", { name: "Set authorization", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("Set authorization on 3 requests in pets.http. pets.http had unsaved edits, so it was left unsaved.");
+
+  // Nothing written; the open Preview tab shows it at once, and is still a Preview tab.
+  expect(await fileText(page, PETS)).toBe(before);
+  await expect(tab(page, "Create pet")).toHaveClass(/preview/);
+  await expect(page.getByRole("combobox", { name: "Authorization type" })).toHaveText("Basic Auth");
+  await expect(page.getByRole("textbox", { name: "Username" })).toHaveText("{{user}}");
+});
+
+test("is refused, with nothing changed, while the file's file view holds text that doesn't parse", async ({ page }) => {
+  await openApp(page);
+  const before = await fileText(page, PETS);
+  await openRequest(page, ["api", "pets.http"], "Create pet");
+  await page.getByRole("button", { name: "View file as text" }).click();
+  await page.locator(".cm-line", { hasText: "POST {{baseUrl}}/pets" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" and more");
+  await expect(page.locator(".cm-underline-error")).toContainText(" and more");
+
+  await treeMenu(page, "pets.http", "Set authorization…");
+  await expect(page.locator(".toast")).toContainText("The text in pets.http's file view doesn't parse, so pets.http can't be changed until it does.");
+  await expect(dialog(page, "Set authorization")).toHaveCount(0);
+  expect(await fileText(page, PETS)).toBe(before);
+});
+
+test("is refused, with nothing changed, while a request's Source view holds text that doesn't parse", async ({ page }) => {
+  await openApp(page);
+  const before = await fileText(page, PETS);
+  await openRequest(page, ["api", "pets.http"], "Create pet");
+  await page.getByRole("button", { name: ".http", exact: true }).click();
+  await page.locator(".source-code .cm-line", { hasText: "POST {{baseUrl}}/pets" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" and more");
+  await expect(page.locator(".source-code .cm-underline-error")).toContainText(" and more");
+
+  await treeMenu(page, "pets.http", "Set authorization…");
+  await expect(page.locator(".toast")).toContainText(`The source of "Create pet" doesn't parse, so it can't be changed until it does.`);
+  await expect(dialog(page, "Set authorization")).toHaveCount(0);
+  expect(await fileText(page, PETS)).toBe(before);
+});

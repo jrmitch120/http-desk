@@ -25,8 +25,12 @@
     envName?: string | null;
     /** The names of the Auth configurations in scope for the request (`authConfigurationNames`). */
     configurations?: readonly string[];
+    /** Whether the authorization can be turned off (false where it is always written turned on: Set authorization…). */
+    toggleable?: boolean;
+    /** The type shown (out): OAuth 2.0 while a configuration is yet to be picked, though nothing is written yet. */
+    shownType?: AuthType;
   }
-  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [] }: Props = $props();
+  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [], toggleable = true, shownType = $bindable() }: Props = $props();
   let reveal = $state(false);
 
   /** The Auth configuration the Bearer token refers to, when the token is exactly such a reference. */
@@ -48,6 +52,10 @@
     if (choosingConfiguration === auth && written !== "oauth2") return "oauth2";
     if (keptAsBearer?.auth === auth && auth.kind === "bearer" && keptAsBearer.token === auth.token) return "bearer";
     return written;
+  });
+
+  $effect(() => {
+    shownType = type;
   });
 
   /** The Type list: OAuth 2.0 writes a reference at once only when there is one configuration to write. */
@@ -114,7 +122,7 @@
   });
 </script>
 
-<SectionBar title="Authorization" enabled={auth.enabled} onchange={(v) => (auth.enabled = v)} showToggle={auth.kind !== "none"} />
+<SectionBar title="Authorization" enabled={auth.enabled} onchange={(v) => (auth.enabled = v)} showToggle={toggleable && auth.kind !== "none"} />
 
 <div class="auth" class:off={!auth.enabled && auth.kind !== "none"}>
   <div class="left">

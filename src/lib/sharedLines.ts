@@ -4,7 +4,7 @@
 import type { Auth, KeyValue, Request } from "./types";
 
 /** What an authorization writes, for telling whether two are the same one: its type and its text. */
-function written(auth: Auth): string {
+export function written(auth: Auth): string {
   switch (auth.kind) {
     case "basic":
       return JSON.stringify(["basic", auth.username, auth.password]);
@@ -17,8 +17,11 @@ function written(auth: Auth): string {
   }
 }
 
+/** A header line named `Authorization`, in any case. */
+export const isAuthorizationHeader = (h: KeyValue) => h.name.trim().toLowerCase() === "authorization";
+
 /** An `Authorization` header the Auth editor doesn't model (such as `Digest …`): an authorization of its own. */
-const unmodelledAuthorization = (req: Request) => req.headers.items.some((h) => h.name.trim().toLowerCase() === "authorization");
+export const unmodelledAuthorization = (req: Request) => req.headers.items.some(isAuthorizationHeader);
 
 /**
  * The file's Shared authorization: among `requests` (the file's other requests) that have
