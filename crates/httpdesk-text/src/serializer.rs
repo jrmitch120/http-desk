@@ -204,7 +204,7 @@ pub fn description_line(line: &str) -> std::borrow::Cow<'_, str> {
 /// History keeps it as a request's source text at send time.
 pub fn request_text(req: &Request) -> String {
     let rendered = render_request(req);
-    written_text(req, &rendered).unwrap_or(rendered)
+    written_text(req, &rendered).map_or(rendered, Written::into_text)
 }
 
 /// A single request's text, as [`parser::parse_request`] read it: its `leading`
@@ -213,14 +213,33 @@ pub fn request_source(req: &Request) -> String {
     format!("{}{}", req.leading, request_text(req))
 }
 
+/// A request's block written into its text as read rather than rendered.
+enum Written {
+    /// With the line endings it was read with: as read, or with lines spliced in
+    /// that take the request's own endings.
+    AsRead(String),
+    /// With lines written anew with `\n`, which take the file's ending.
+    Anew(String),
+}
+
+impl Written {
+    fn into_text(self) -> String {
+        match self {
+            Written::AsRead(t) | Written::Anew(t) => t,
+        }
+    }
+}
+
 /// `req`'s text as read, where the model still matches it (`rendered`), or with
-/// only its scripts kept in place; `None` to render it.
-fn written_text(req: &Request, rendered: &str) -> Option<String> {
+/// only its scripts, or only its headers, written in place; `None` to render it.
+fn written_text(req: &Request, rendered: &str) -> Option<Written> {
     let raw = req.raw.as_deref()?;
     if rendered_as_written(raw).as_deref() == Some(rendered) {
-        Some(raw.to_string())
+        Some(Written::AsRead(raw.to_string()))
+    } else if let Some(text) = scripts_in_place(req, raw, rendered) {
+        Some(Written::Anew(text))
     } else {
-        scripts_in_place(req, raw, rendered)
+        headers_in_place(req, raw).map(Written::AsRead)
     }
 }
 
@@ -263,7 +282,9 @@ pub fn serialize(file: &HttpFile) -> String {
         }
         let rendered = render_request(req);
         match written_text(req, &rendered) {
-            Some(raw) => {
+            Some(written) => {
+                let as_read = matches!(written, Written::AsRead(_));
+                let raw = written.into_text();
                 separate(&mut out, prev_rendered, eol);
                 // Only a file's first block may omit `###`; anywhere else it would
                 // merge into the block before it.
@@ -271,8 +292,9 @@ pub fn serialize(file: &HttpFile) -> String {
                     out.push_str("###");
                     out.push_str(eol);
                 }
-                // As read, or with only its scripts written anew.
-                if req.raw.as_deref() == Some(raw.as_str()) {
+                // As read (some lines perhaps spliced in with its own endings), or
+                // with only its scripts written anew.
+                if as_read {
                     out.push_str(&raw);
                 } else {
                     out.push_str(&anew(&raw));
@@ -372,6 +394,171 @@ fn splice_pre_script(block: &str, request_line: usize, old: Option<&str>, new: O
     };
     let new = new.map(|n| format!("{n}\n")).unwrap_or_default();
     Some(format!("{}{new}{}", &block[..at], &block[(at + len).min(block.len())..]))
+}
+
+/// `raw` with only its header lines changed, when the headers are all that was
+/// edited: the rest of the request keeps every byte as written. A changed header is
+/// rewritten on its line, a removed one is deleted with its line break, and a new one
+/// goes after the header before it (the last header line, for one added at the end),
+/// so a comment stays above the line it was above, and stays where it is when that
+/// line goes. New lines take the request's own line ending. `None` when anything
+/// else changed, or the edited text wouldn't read back as `req`.
+fn headers_in_place(req: &Request, raw: &str) -> Option<String> {
+    let (parsed, layout) = parser::parse_block_layout(raw)?;
+    if parsed.headers == req.headers || parsed.headers.enabled != req.headers.enabled {
+        return None;
+    }
+    let as_written = Request { raw: Some(raw.to_string()), ..parsed.clone() };
+    if render_request(&Request { headers: parsed.headers.clone(), ..req.clone() }) != render_request(&as_written) {
+        return None;
+    }
+
+    let old = &parsed.headers.items;
+    let new: Vec<&KeyValue> = req.headers.items.iter().filter(|h| !h.name.is_empty()).collect();
+    let pairs = align_headers(old, &new);
+    let section_off = usize::from(!req.headers.enabled);
+    let header_line = |h: &KeyValue| {
+        format!("{}{}: {}", marker(usize::from(!h.enabled) + section_off), h.name, h.value).trim_end().to_string()
+    };
+
+    let lines: Vec<&str> = raw.split_inclusive('\n').collect();
+    // Each line as written, rewritten, or deleted (`None`); and the lines added after each.
+    let mut written: Vec<Option<String>> = lines.iter().map(|l| Some(l.to_string())).collect();
+    let mut added: Vec<Vec<String>> = vec![Vec::new(); lines.len()];
+    let mut paired = vec![false; old.len()];
+    for (h, i) in new.iter().zip(&pairs) {
+        let Some(i) = *i else { continue };
+        paired[i] = true;
+        let o = &old[i];
+        if (&o.name, &o.value, o.enabled) != (&h.name, &h.value, h.enabled) {
+            let line = lines[layout.header_lines[i]];
+            let ending = &line[line.trim_end_matches(['\r', '\n']).len()..];
+            written[layout.header_lines[i]] = Some(header_line(h) + ending);
+        }
+    }
+    for (i, _) in paired.iter().enumerate().filter(|(_, p)| !**p) {
+        written[layout.header_lines[i]] = None;
+    }
+
+    // A header added before every kept one goes above the comments over the first of
+    // them; with none kept, after the header area's last line that stays (auth, a
+    // turned-off query param), else first in it.
+    let first_kept = pairs.iter().flatten().map(|&i| layout.header_lines[i]).next();
+    let start = match first_kept {
+        Some(mut at) => {
+            while at > layout.area.start && !layout.anchors.contains(&(at - 1)) {
+                at -= 1;
+            }
+            at - 1
+        }
+        None => layout.anchors.iter().rev().find(|&&a| written[a].is_some()).copied().unwrap_or(layout.area.start - 1),
+    };
+    let mut after = start;
+    for (h, i) in new.iter().zip(&pairs) {
+        match i {
+            Some(i) => after = layout.header_lines[*i],
+            None => added[after].push(header_line(h)),
+        }
+    }
+
+    let eol = request_eol(raw);
+    let mut text = String::new();
+    for (line, added) in written.iter().zip(&added) {
+        if let Some(line) = line {
+            text.push_str(line);
+        }
+        for a in added {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push_str(eol);
+            }
+            text.push_str(a);
+            text.push_str(eol);
+        }
+    }
+    // A request that ended without a line break still does, whatever its last line is now.
+    if !raw.ends_with('\n') {
+        if let Some(t) = text.strip_suffix('\n') {
+            text.truncate(t.strip_suffix('\r').unwrap_or(t).len());
+        }
+    }
+
+    let back = parser::parse_block(&text)?;
+    // Comments are where they were written, whatever header they now sit above.
+    if !back.extra_lines.iter().map(|e| &e.text).eq(req.extra_lines.iter().map(|e| &e.text)) {
+        return None;
+    }
+    let expected = render_request(&Request { extra_lines: back.extra_lines.clone(), ..req.clone() });
+    (render_request(&Request { raw: Some(text.clone()), ..back }) == expected).then_some(text)
+}
+
+/// The line break most of `text`'s breaks are: `\r\n` when more are than bare `\n`s.
+fn request_eol(text: &str) -> &'static str {
+    let crlf = text.matches("\r\n").count();
+    if crlf > text.matches('\n').count() - crlf {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// For each of the `new` headers, the one of the `old` it is (an edit of), in order:
+/// first the ones unchanged, then between those the ones with the same name, then
+/// what's left by position. The rest of `old` were removed, the rest of `new` added.
+fn align_headers(old: &[KeyValue], new: &[&KeyValue]) -> Vec<Option<usize>> {
+    let mut pairs = vec![None; new.len()];
+    align_level(old, new, 0..old.len(), 0..new.len(), 0, &mut pairs);
+    pairs
+}
+
+fn align_level(
+    old: &[KeyValue],
+    new: &[&KeyValue],
+    o: std::ops::Range<usize>,
+    n: std::ops::Range<usize>,
+    level: u8,
+    pairs: &mut [Option<usize>],
+) {
+    if o.is_empty() || n.is_empty() {
+        return;
+    }
+    if level == 2 {
+        for (i, j) in o.zip(n) {
+            pairs[j] = Some(i);
+        }
+        return;
+    }
+    let same = |a: &KeyValue, b: &KeyValue| match level {
+        0 => (&a.name, &a.value, a.enabled) == (&b.name, &b.value, b.enabled),
+        _ => a.name.eq_ignore_ascii_case(&b.name),
+    };
+    // Longest common subsequence of the two ranges.
+    let (w, h) = (o.len(), n.len());
+    let mut len = vec![vec![0usize; h + 1]; w + 1];
+    for i in (0..w).rev() {
+        for j in (0..h).rev() {
+            len[i][j] = if same(&old[o.start + i], new[n.start + j]) {
+                len[i + 1][j + 1] + 1
+            } else {
+                len[i + 1][j].max(len[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let (mut from_i, mut from_j) = (0, 0);
+    while i < w && j < h {
+        if same(&old[o.start + i], new[n.start + j]) {
+            align_level(old, new, o.start + from_i..o.start + i, n.start + from_j..n.start + j, level + 1, pairs);
+            pairs[n.start + j] = Some(o.start + i);
+            i += 1;
+            j += 1;
+            (from_i, from_j) = (i, j);
+        } else if len[i + 1][j] >= len[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    align_level(old, new, o.start + from_i..o.end, n.start + from_j..n.end, level + 1, pairs);
 }
 
 /// Ensures `out` ends with a newline, plus a blank line when `blank` is set.

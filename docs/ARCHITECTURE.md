@@ -152,6 +152,18 @@ Only requests the user actually edited are re-emitted in canonical form. Effects
 * An edit that changes only a request's scripts (Settings → Scripts) is written into the
   original text: the pre-request script and response handler are spliced in place, so the
   rest of that request keeps its formatting too (`scripts_in_place` in the serializer).
+* An edit that changes only a request's headers (a request tab, a Multi-request edit,
+  Rename variable) changes only those lines (`headers_in_place`): a changed header is
+  rewritten on its line, a removed one is deleted with its line break, a new one goes after
+  the header before it in the list (after the last header line when added at the end, after
+  the request line or the `Authorization` line when there were none). Repeated headers are
+  matched by position. A header-area comment stays above the line it was above, and stays
+  put when that line is removed. New lines take the request's own line ending, and in a
+  file with mixed endings every other line keeps its own. The path is chosen by what changed:
+  a header edit alongside any other edit, or one the text can't hold without changing
+  another line (removing a header with a `# @header` description, a stale
+  `@httpdesk-disabled headers`), is rendered as below. The parser reports where the
+  header lines are (`parser::Layout`).
 * Diffs in source control stay small.
 
 **Line endings.** The parser counts CRLF and bare LF line breaks. The ending most breaks
