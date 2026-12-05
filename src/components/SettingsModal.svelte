@@ -199,7 +199,7 @@
           <div class="setting">
             <div class="label">
               <span>New requests take the file's shared authorization and headers</span>
-              <small class="muted">A request added to a file starts with the authorization its other requests agree on, written into it; off, it starts blank</small>
+              <small class="muted">A request added to a file starts with the authorization and headers its other requests agree on, written into it; off, it starts blank</small>
             </div>
             <Toggle ariaLabel="New requests take the file's shared authorization and headers" checked={app.newRequestsTakeShared} onchange={(v) => void app.setNewRequestsTakeShared(v)} />
           </div>
