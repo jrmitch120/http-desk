@@ -34,7 +34,7 @@ import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type 
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
 import type { FileFact } from "./fileFacts";
-import { sharedAuthorization } from "./sharedLines";
+import { sharedAuthorization, sharedHeaders } from "./sharedLines";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
   AppSettings,
@@ -1538,15 +1538,26 @@ class AppStore {
 
   /**
    * Adds a request to a file and opens it. Saves immediately if the file was clean. A
-   * blank one (no `given`) starts with the file's Shared authorization, written into it
-   * (ADR 0015), unless Settings turns that off.
+   * blank one (no `given`) starts with the file's Shared authorization and Shared headers,
+   * written into it (ADR 0015), unless Settings turns that off.
    */
   async addRequest(path: string, given?: Request) {
     const doc = await this.loadDoc(path);
     if (!doc || this.refused(path)) return;
     const req = given ?? newRequest();
-    const shared = given || !this.newRequestsTakeShared ? null : sharedAuthorization(doc.file.requests);
-    if (shared) req.auth = shared;
+    const sections: RequestSection[] = [];
+    if (!given && this.newRequestsTakeShared) {
+      const auth = sharedAuthorization(doc.file.requests);
+      const headers = sharedHeaders(doc.file.requests);
+      if (auth) {
+        req.auth = auth;
+        sections.push("auth");
+      }
+      if (headers.length) {
+        req.headers.items = headers;
+        sections.push("headers");
+      }
+    }
     const wasClean = !this.isDocDirty(path);
     ensureKey(req);
     doc.file.requests.push(req);
@@ -1555,7 +1566,7 @@ class AppStore {
     this.expanded[path] = true;
     const tab = this.activeTab;
     const added = isRequestTab(tab) && tab.key === req._key ? this.requestFor(tab) : undefined;
-    if (shared && tab && added) this.prefills[tab.id] = { sections: ["auth"], shot: docSnapshot(added) };
+    if (sections.length && tab && added) this.prefills[tab.id] = { sections, shot: docSnapshot(added) };
   }
 
   async duplicateRequest(path: string, key: string) {

@@ -1,7 +1,9 @@
 // A new request starts with its file's Shared authorization (#309, spec #300): the
 // authorization the file's other authorized requests all have, turned on, written into
-// the new request as an ordinary line (ADR 0015). Its Authorization section says so until
-// the request is first edited or saved. Settings → Requests turns it off.
+// the new request as an ordinary line (ADR 0015); and with its Shared headers (#310): each
+// header every other request has, turned on, with the same value, when there are at least
+// two others. Each section it took says so until the request is first edited or saved.
+// Settings → Requests turns both off.
 //
 // The mocked pets.http: List pets has `Authorization: Bearer {{token}}`; Create pet and
 // Get pet image have none, which doesn't count against it.
@@ -22,6 +24,19 @@ async function addRequest(page: Page): Promise<void> {
 
 const authType = (page: Page) => page.getByRole("combobox", { name: "Authorization type" });
 const taken = (page: Page) => page.locator(".panel").getByText(TAKEN);
+const headersSection = (page: Page) => page.locator(".subtab", { hasText: "Headers" }).click();
+/** The header rows of the shown request, as `Name: value`, without the empty row to add one. */
+const headerRows = async (page: Page) =>
+  (await page.locator(".kv-row").evaluateAll((rows) =>
+    rows.map((r) => `${r.querySelector<HTMLInputElement>("input.c-name")?.value ?? ""}: ${r.querySelector(".c-value")?.textContent ?? ""}`),
+  )).filter((row) => row !== ": ");
+
+/** pets.http with `Accept` and a tenant header on every request (casing aside), and `Content-Type` on every request too. */
+const withSharedHeaders = (text: string) =>
+  text
+    .replace("Accept: application/json\n", "Accept: application/json\nX-Tenant: {{tenant}}\nContent-Type: application/json\n")
+    .replace("POST {{baseUrl}}/pets\nContent-Type: application/json\n", "POST {{baseUrl}}/pets\nContent-Type: application/json\naccept: application/json\nx-tenant: {{tenant}}\n")
+    .replace("GET {{baseUrl}}/png/{{petId}}", "GET {{baseUrl}}/png/{{petId}}\nAccept: application/json\nX-Tenant: {{tenant}}\nContent-Type: application/json");
 /** The new request's text in pets.http: from its `###` line to the end. */
 const newRequestText = async (page: Page) => (await fileText(page, PETS)).split("### New request")[1];
 
@@ -137,5 +152,79 @@ test("with the switch in Settings → Requests off, a new request starts blank; 
   await openRequest(page, ["api", "pets.http"], "List pets");
   await addRequest(page);
   await expect(authType(page)).toHaveText("No Auth");
+  await expect(taken(page)).toHaveCount(0);
+});
+
+test("a new request starts with each header every other request has, but never Content-Type, and its Headers section says so", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, withSharedHeaders(await fileText(page, PETS)));
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await addRequest(page);
+  await expect(taken(page)).toBeVisible();
+
+  await headersSection(page);
+  await expect.poll(() => headerRows(page)).toEqual(["Accept: application/json", "X-Tenant: {{tenant}}"]);
+  await expect(taken(page)).toBeVisible();
+  await expect.poll(() => newRequestText(page)).toContain("Accept: application/json\nX-Tenant: {{tenant}}");
+  expect(await newRequestText(page)).not.toContain("Content-Type");
+
+  // An edit anywhere takes the line from both sections.
+  await urlBar(page).click();
+  await page.keyboard.type("https://example.com");
+  await expect(taken(page)).toHaveCount(0);
+  await page.locator(".subtab", { hasText: "Authorization" }).click();
+  await expect(taken(page)).toHaveCount(0);
+});
+
+test("a header one request lacks is not carried over, and the Headers section says nothing", async ({ page }) => {
+  await openApp(page);
+  // Get pet image keeps no headers.
+  await writeFileText(page, PETS, withSharedHeaders(await fileText(page, PETS)).replace("png/{{petId}}\nAccept: application/json\nX-Tenant: {{tenant}}\nContent-Type: application/json", "png/{{petId}}"));
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await addRequest(page);
+  await expect(taken(page)).toBeVisible(); // the authorization is still taken
+
+  await headersSection(page);
+  await expect.poll(() => headerRows(page)).toEqual([]);
+  await expect(taken(page)).toHaveCount(0);
+});
+
+test("nothing is carried over from a file with one other request", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, "### Only\nGET {{baseUrl}}/pets\nAccept: application/json\n");
+  await openRequest(page, ["api", "pets.http"], "Only");
+  await addRequest(page);
+
+  await headersSection(page);
+  await expect.poll(() => headerRows(page)).toEqual([]);
+  await expect(taken(page)).toHaveCount(0);
+  await expect.poll(() => newRequestText(page)).not.toContain("Accept");
+});
+
+test("with the switch in Settings → Requests off, a new request takes no headers either", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, withSharedHeaders(await fileText(page, PETS)));
+  await page.keyboard.press("Meta+Comma");
+  const requests = await showSettingsPage(page, "Requests");
+  await requests.locator(".setting", { hasText: "New requests take the file's shared authorization and headers" }).getByRole("switch").click();
+  await dialog(page, "Settings").getByRole("button", { name: "Done" }).click();
+
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await addRequest(page);
+  await headersSection(page);
+  await expect.poll(() => headerRows(page)).toEqual([]);
+  await expect(taken(page)).toHaveCount(0);
+});
+
+test("Duplicate copies its source's headers exactly, Content-Type included", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, withSharedHeaders(await fileText(page, PETS)));
+  await openRequest(page, ["api", "pets.http"], "Create pet");
+  await tab(page, "Create pet").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Duplicate request" }).click();
+  await expect(activeTab(page)).toContainText("Create pet copy");
+  await headersSection(page);
+
+  await expect.poll(() => headerRows(page)).toEqual(["Content-Type: application/json", "accept: application/json", "x-tenant: {{tenant}}"]);
   await expect(taken(page)).toHaveCount(0);
 });
