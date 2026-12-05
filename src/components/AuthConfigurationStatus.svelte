@@ -1,6 +1,6 @@
 <script lang="ts">
-  // What the Auth editor shows under a Bearer token that is a reference to an Auth
-  // configuration (#270): whether an Acquired token is held for the selected
+  // What the Auth editor's OAuth 2.0 pane shows under the Auth configuration a request
+  // refers to (#270, #301): whether an Acquired token is held for the selected
   // environment and when it expires, the two Acquire actions, and the last token
   // request on demand (status, the request with its secrets masked, the identity
   // provider's error body). All of it is the Session's: nothing here is saved.

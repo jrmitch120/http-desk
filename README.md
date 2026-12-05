@@ -177,16 +177,27 @@ identity provider refuses, nothing is sent and its answer is shown as the error.
 A 401 from your API is shown as it is: HttpDesk doesn't ask for another token
 and send again.
 
-In a request tab, **Authorization** shows a Bearer token written this way as
-using the Auth configuration (it is still a Bearer token, and the file is
-unchanged): whether a token is held for the selected environment and when it
-expires, or that it has expired and the next send refreshes it, or that a send
-won't acquire one (`"Acquire Automatically": false`); *Acquire or refresh*
-(gets a token if none is valid) and *Force
-acquire* (always gets a new one, signing you in again where the configuration
-asks for it), and the last token request with its secrets
-masked, for when the identity provider refuses. Its *Auth configuration* list
-writes the reference for you, and autocomplete offers the names after
+In a request tab, **Authorization** has the type **OAuth 2.0** (between *Bearer
+Token* and *API Key*). Choosing it shows an *Auth configuration* list of the
+configurations of the request's environment, and picking one writes
+`Authorization: Bearer {{$auth.token("name")}}`; with only one, choosing OAuth
+2.0 picks it. Nothing is written until one is picked, and an environment with
+none says so, with a *Create Auth configuration…* link into Environments.
+Nothing new is stored in the file: a request shows as OAuth 2.0 exactly when its
+Bearer token is one whole `{{$auth.token("name")}}` reference, however it was
+written (typed by hand, or into the *Bearer Token* field), and as *Bearer Token*
+otherwise, such as with other text around the reference. Switching an OAuth 2.0
+request to *Bearer Token* keeps the reference as the token's text. The *Bearer
+Token* pane is just the token.
+
+The OAuth 2.0 pane shows whether a token is held for the selected environment
+and when it expires, or that it has expired and the next send refreshes it, or
+that a send won't acquire one (`"Acquire Automatically": false`); *Acquire or
+refresh* (gets a token if none is valid) and *Force acquire* (always gets a new
+one, signing you in again where the configuration asks for it), and the last
+token request with its secrets masked, for when the identity provider refuses. A
+reference to a configuration the selected environment lacks still shows as OAuth
+2.0, with that name and the problem. Autocomplete offers the names after
 `{{$auth.token(`.
 
 A configuration belongs to a named environment of the shared file (not

@@ -100,9 +100,17 @@ test("with another environment or none selected, a reference that was fine is re
   expect(await mockState(page, "tokenRequests")).toEqual([]);
 });
 
+/** Shows the request's Authorization as Bearer Token, which keeps a reference as the token's text. */
+async function bearerToken(page: Page): Promise<void> {
+  await page.getByRole("combobox", { name: "Authorization type" }).click();
+  await page.getByRole("option", { name: "Bearer Token", exact: true }).click();
+}
+
 test("the reference's hover card says what it reads, a held token masked, and looking never acquires", async ({ page }) => {
   await listPetsUsing(page, "api");
   await page.locator(".subtab", { hasText: "Authorization" }).click();
+  // The OAuth 2.0 pane has no token field: Bearer Token shows the reference as the token's text.
+  await bearerToken(page);
   const reference = page.getByRole("textbox", { name: "Token" }).locator(".cm-var");
 
   await reference.hover();
@@ -122,6 +130,8 @@ test("the reference's hover card says what it reads, a held token masked, and lo
 test("a reference to a configuration there isn't says so on its hover card", async ({ page }) => {
   await listPetsUsing(page, "nope");
   await page.locator(".subtab", { hasText: "Authorization" }).click();
+  // The OAuth 2.0 pane has no token field: Bearer Token shows the reference as the token's text.
+  await bearerToken(page);
 
   await page.getByRole("textbox", { name: "Token" }).locator(".cm-var").hover();
   await expect(card(page)).toContainText('Environment "local" has no Auth configuration `nope`.');
