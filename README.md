@@ -194,8 +194,11 @@ configurations of the request's environment, and picking one writes
 `Authorization: Bearer {{$auth.token("name")}}`; with only one, choosing OAuth
 2.0 picks it. Nothing is written until one is picked, and an environment with
 none says so, with a *Create Auth configuration…* link into Environments.
+Beside the list, *Send* chooses *Access token* (the default) or *ID token*, which
+writes `{{$auth.idToken("name")}}` instead (see **ID tokens** below).
 Nothing new is stored in the file: a request shows as OAuth 2.0 exactly when its
-Bearer token is one whole `{{$auth.token("name")}}` reference, however it was
+Bearer token is one whole `{{$auth.token("name")}}` or
+`{{$auth.idToken("name")}}` reference, however it was
 written (typed by hand, or into the *Bearer Token* field), and as *Bearer Token*
 otherwise, such as with other text around the reference. Switching an OAuth 2.0
 request to *Bearer Token* keeps the reference as the token's text. The *Bearer

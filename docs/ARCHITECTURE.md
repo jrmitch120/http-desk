@@ -1658,12 +1658,15 @@ Decisions made during implementation, beyond the plan above:
   keep nothing if the Session was cleared since, so a sign-in finished afterwards
   can't put a token back (its code isn't even exchanged). The waiting send fails with
   `sessionCleared` rather than go out with a token History wouldn't mask.
-  **The Auth editor** (#270, #301) shows a Bearer token that is exactly one reference
-  (`wholeAuthReference`) as the type OAuth 2.0 (`authType`): no auth kind is added to
+  **The Auth editor** (#270, #301, #302) shows a Bearer token that is exactly one
+  reference, `$auth.token` or `$auth.idToken` (`wholeAuthReference`), as the type
+  OAuth 2.0 (`authType`), its Send choice (Access token / ID token) the reference's
+  member, which choosing the other rewrites (`authReferenceText(name, member)`): no auth kind is added to
   the model or the file, and the type follows the text, however it was written. Two
   moments the text can't yet say are held in the editor, for the auth they were chosen
   on: OAuth 2.0 chosen with none or several configurations (nothing is written until
-  one is picked; with exactly one, its reference is written at once), and Bearer Token
+  one is picked; with exactly one, its reference is written at once; a Send choice
+  made meanwhile is what the pick writes), and Bearer Token
   chosen on a reference (kept as the token's text, Bearer until it is edited). The
   OAuth 2.0 pane names the configuration in a Select of those in scope
   (`authConfigurationNames`: the selected environment's, as the request's folder gets
