@@ -17,13 +17,15 @@
      * sizes it to its rows.
      */
     rows?: number;
+    /** No border of its own: it sits inside a Summary, below its rows. */
+    flush?: boolean;
   }
-  let { files, label, rows = 0 }: Props = $props();
+  let { files, label, rows = 0, flush = false }: Props = $props();
 
   const where = (path: string) => (app.root ? relativePath(app.root, path).replace(/^\.\//, "") : path);
 </script>
 
-<ul class="file-counts" aria-label={label} style:--rows={rows}>
+<ul class="file-counts" class:flush aria-label={label} style:--rows={rows}>
   {#each files as row (row.path)}
     <li><span class="mono ellipsis">{where(row.path)}</span><span class="count">{row.detail}</span></li>
   {/each}
@@ -41,15 +43,19 @@
     max-height: 185px;
     overflow: auto;
     border: 1px solid var(--border);
-    border-radius: 5px;
+    border-radius: var(--radius);
+  }
+  .flush {
+    border: none;
+    border-radius: 0;
   }
   li {
     display: flex;
     align-items: baseline;
-    gap: 10px;
+    gap: var(--space-3);
     height: var(--row);
     box-sizing: border-box;
-    padding: 3px 10px;
+    padding: 3px var(--space-3);
   }
   .mono {
     flex: 1;

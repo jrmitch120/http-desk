@@ -38,8 +38,14 @@
      * window (Set authorization…) to close first rather than stay over it.
      */
     onleave?: () => void;
+    /**
+     * Laid out for a dialog (Set authorization…): no section bar, the type's help beside
+     * the Type list, the type's fields below them, two to a row, and no pane at all for
+     * a type without fields (No Auth).
+     */
+    compact?: boolean;
   }
-  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [], toggleable = true, shownType = $bindable(), onleave }: Props = $props();
+  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [], toggleable = true, shownType = $bindable(), onleave, compact = false }: Props = $props();
   let reveal = $state(false);
 
   /** The Auth configuration the Bearer token refers to, when the token is exactly such a reference. */
@@ -155,9 +161,18 @@
   });
 </script>
 
-<SectionBar title="Authorization" enabled={auth.enabled} onchange={(v) => (auth.enabled = v)} showToggle={toggleable && auth.kind !== "none"} />
+{#if !compact}
+  <SectionBar title="Authorization" enabled={auth.enabled} onchange={(v) => (auth.enabled = v)} showToggle={toggleable && auth.kind !== "none"} />
+{/if}
 
-<div class="auth" class:off={!auth.enabled && auth.kind !== "none"}>
+{#snippet note()}
+  <span class="note">
+    Choosing one writes <code>{authReferenceText("name", member)}</code> as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
+    <button class="link" onclick={openEnvironments}>Open Environments</button>
+  </span>
+{/snippet}
+
+<div class="auth" class:compact class:off={!auth.enabled && auth.kind !== "none"}>
   <div class="left">
     <div class="field">
       <span>Type</span>
@@ -165,7 +180,7 @@
     </div>
     <p class="muted help">
       {#if type === "none"}
-        This request does not use any authorization.
+        {compact ? "Requests get no authorization: any they have is removed." : "This request does not use any authorization."}
       {:else if type === "basic"}
         Username and password are Base64-encoded into the Authorization header when the request is sent.
       {:else if type === "bearer"}
@@ -188,7 +203,7 @@
     {/if}
   </div>
 
-  <div class="right">
+  <div class="right" class:empty-pane={type === "none"}>
     {#if type === "basic"}
       <div class="field">
         <span>Username</span>
@@ -215,15 +230,13 @@
         <div class="field">
           <span>Auth configuration</span>
           <Select class="auth-select" options={configurationOptions} value={reference?.name ?? ""} onchange={useConfiguration} label="Auth configuration" placeholder="Choose…" />
-          <span class="note">
-            Choosing one writes <code>{authReferenceText("name", member)}</code> as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
-            <button class="link" onclick={openEnvironments}>Open Environments</button>
-          </span>
+          {#if !compact}{@render note()}{/if}
         </div>
         <div class="field">
           <span>Send</span>
           <SegmentedControl label="Send" options={sendOptions} value={member} onchange={chooseSend} />
         </div>
+        {#if compact}{@render note()}{/if}
       {:else}
         <div class="empty">
           <p class="muted">
@@ -232,7 +245,7 @@
           <button class="link" onclick={createConfiguration}>Create Auth configuration…</button>
         </div>
       {/if}
-      {#if reference}
+      {#if reference && !compact}
         <AuthConfigurationStatus name={reference.name} {filePath} {envName} {configurations} />
       {/if}
     {:else if type === "apiKey"}
@@ -329,6 +342,36 @@
     flex-direction: column;
     gap: 4px;
     font-size: 11.5px;
+  }
+  /* Compact (a dialog): one grid, the left and right panes' parts placed in it. */
+  .auth.compact {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-3) var(--space-4);
+    align-items: start;
+  }
+  .compact .left,
+  .compact .right {
+    display: contents;
+  }
+  .compact .left .help {
+    align-self: end;
+    padding-block: var(--space-1);
+  }
+  .compact .right > :is(.empty, .note),
+  .compact .preview {
+    grid-column: 1 / -1;
+  }
+  .compact .right > .field:only-child {
+    grid-column: 1 / -1;
+  }
+  .compact .note {
+    color: var(--muted);
+  }
+  .compact .preview {
+    order: 1;
+  }
+  .compact .right.empty-pane {
+    display: none;
   }
   .preview code {
     padding: 6px 8px;

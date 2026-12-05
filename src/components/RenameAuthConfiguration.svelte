@@ -8,13 +8,14 @@
   import { app } from "../lib/store.svelte";
   import { errorMessage } from "../lib/api";
   import { folderLabel } from "../lib/envFolders";
+  import { counted } from "../lib/http";
   import { authRenameNameError } from "../lib/authRename";
   import type { RenamePreviewRow } from "../lib/rename";
   import type { EnvironmentSet } from "../lib/types";
   import Modal from "./Modal.svelte";
   import Checkbox from "./Checkbox.svelte";
   import Banner from "./Banner.svelte";
-  import FileCounts from "./FileCounts.svelte";
+  import Summary from "./Summary.svelte";
   import { textFieldAttrs } from "../lib/textField";
 
   const { name: old, dir, environment } = app.authRenaming!;
@@ -30,6 +31,10 @@
   const error = $derived(name.trim() === "" ? null : authRenameNameError(name, old, pair, environment));
   const ready = $derived(!!name.trim() && name.trim() !== old && !error && pair !== null && (!references || files !== null));
   const reference = (member: string) => `$auth.${member}("${old}")`;
+  /** What Update references will do, as the Summary's heading. */
+  const heading = $derived(
+    files === null ? `Searching for ${reference("token")}…` : !files.length ? `No request refers to ${reference("token")}.` : `Every ${reference("token")} and ${reference("idToken")} is updated in ${counted(files.length, "file")}.`,
+  );
 
   onMount(() => {
     input?.select();
@@ -45,7 +50,7 @@
   }
 </script>
 
-<Modal title="Rename Auth configuration" width="480px" onclose={() => app.closeAuthRenaming(null)}>
+<Modal title="Rename Auth configuration" width="520px" anchor="top" note={references && files?.length ? "Files are saved at once, unless they have unsaved edits. There is no undo." : undefined} onclose={() => app.closeAuthRenaming(null)}>
   <div class="body">
     <div class="field">
       <label class="label" for="auth-rename-name">New name</label>
@@ -74,14 +79,8 @@
       {#if references}
         {#if searchError}
           <Banner severity="error" inline>Could not search for references: {searchError}</Banner>
-        {:else if files === null}
-          <span class="help">Searching for <span class="mono">{reference("token")}</span>…</span>
-        {:else if !files.length}
-          <span class="help">No request refers to <span class="mono">{reference("token")}</span>.</span>
         {:else}
-          <span class="help">Every <span class="mono">{reference("token")}</span> and <span class="mono">{reference("idToken")}</span> in:</span>
-          <FileCounts {files} label="Files to update" />
-          <span class="help">Files are saved at once, except those with unsaved edits: they get the change and stay unsaved. There is no undo; use version control to go back.</span>
+          <Summary {heading} tone={files?.length ? undefined : "muted"} files={files?.length ? { files, label: "Files to update" } : null} label="References to update" />
         {/if}
       {/if}
     </div>
@@ -94,16 +93,19 @@
 
 <style>
   .body {
-    padding: 16px 18px;
+    padding: var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-4);
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-2);
     align-items: flex-start;
+  }
+  .field > :global(.summary) {
+    align-self: stretch;
   }
   .label {
     font-size: 12px;

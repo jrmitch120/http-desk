@@ -13,8 +13,17 @@
     height?: string;
     children: Snippet;
     footer?: Snippet;
+    /** A short muted line at the footer's start, beside the buttons it qualifies ("No undo"). */
+    note?: string;
+    /**
+     * `top` holds the window's top edge in place, so what appears below a control as the
+     * user chooses or types grows the window downward and moves nothing above it (the
+     * Multi-request edits' and renames' forms, whose summary changes with the choice).
+     * `center` (the default) keeps it centred.
+     */
+    anchor?: "center" | "top";
   }
-  let { title, heading, onclose, width = "560px", height, children, footer }: Props = $props();
+  let { title, heading, onclose, width = "560px", height, children, footer, note, anchor = "center" }: Props = $props();
 
   let box: HTMLDivElement | undefined = $state();
 
@@ -71,14 +80,14 @@
 />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onmousedown={(e) => e.target === e.currentTarget && close()}>
+<div class="backdrop" class:top={anchor === "top"} onmousedown={(e) => e.target === e.currentTarget && close()}>
   <div class="modal" bind:this={box} style:width style:height role="dialog" aria-modal="true" aria-label={title}>
     <header>
       <h2>{#if heading}{@render heading()}{:else}{title}{/if}</h2>
       <button class="icon-btn" onclick={close} aria-label="Close" use:tooltip><Icon name="x" /></button>
     </header>
     <div class="content">{@render children()}</div>
-    {#if footer}<footer>{@render footer()}</footer>{/if}
+    {#if footer}<footer>{#if note}<span class="note">{note}</span>{/if}{@render footer()}</footer>{/if}
   </div>
 </div>
 
@@ -92,6 +101,13 @@
     justify-content: center;
     z-index: 100;
     animation: fade 0.12s ease-out;
+  }
+  .backdrop.top {
+    align-items: flex-start;
+    padding-top: 12vh;
+  }
+  .top .modal {
+    max-height: calc(88vh - 24px);
   }
   .modal {
     max-width: calc(100vw - 48px);
@@ -131,6 +147,14 @@
     padding: var(--space-3) var(--space-4);
     border-top: 1px solid var(--border);
     flex: none;
+  }
+  .note {
+    margin-right: auto;
+    min-width: 0;
+    padding-right: var(--space-2);
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
   }
   @keyframes fade {
     from { opacity: 0; }

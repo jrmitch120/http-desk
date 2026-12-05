@@ -77,6 +77,7 @@ unchanged.
 | Text with suggested values from a fixed list | [`use:suggestions`](#usesuggestions) |
 | A box that narrows what a panel shows | [FilterField](#filterfield) |
 | A list of name/value rows | [KeyValueGrid](#keyvaluegrid) |
+| What an edit will do, shown before it is written (a total, a line per group, the files) | [Summary](#summary) |
 | The files an edit across files will change, each with a count | [FileCounts](#filecounts) |
 | A list of rows that each open or show what they name | [`use:rovingList`](#userovinglist), rows styled [`.list-row`](#buttons-inputs-and-links) |
 | A column of categories beside the one page shown (the Settings rail) | [`use:rovingTabs`](#userovingtabs), tabs styled [`.list-row`](#buttons-inputs-and-links) |
@@ -697,22 +698,53 @@ variables, form-urlencoded fields, multipart parts and environment variables.
   Settings' "Show parameter descriptions". Focusing it (Tab, Shift+Tab or a click) edits
   it, caret at the end. It runs to the grid's clipping right edge, so its ring is inset.
 
+### Summary
+
+`Summary.svelte`, with `type SummaryRow` from its module script. What an edit will do,
+shown in its form before anything is written: a bordered card (`--panel-2`) with a
+one-line heading, a row per group of things that isn't empty, and below them the files
+that will change ([FileCounts](#filecounts), `flush`). The Multi-request edits'
+forms (through `MultiEditPlan.svelte`) and both renames' Update references use it.
+
+- Props: `heading` (the total, "3 requests in 2 files will change.", or why there is
+  none; a `status`), `tone?` (`muted` while nothing will change), `rows?`, `room?`,
+  `files?` (`{ files, label, rows? }`, FileCounts' props), `noFiles?` (shown in the
+  files' room while there are none), `hidden?`, `label?` (the card's accessible name)
+  and `rowsLabel?` (the rows' list's).
+- A row is `{ key, count, text, tone?, detail?, option? }`: `count` bold at its start
+  ("2 requests"), then `text`, a sentence saying what happens to them, its verb agreeing
+  with the count, and saying what the option does as it is now ("…, and are replaced
+  with this one." / "…, and are left as they are."). `tone` `muted` is for what is left
+  as it is, `warning` adds the alert icon (a group warned about). `option` is a
+  [Checkbox](#checkbox) at the row's end that decides whether the group is written
+  (Replace, Set anyway); give a row one only when there is something to decide.
+  `detail` is the row's tooltip.
+- Leave empty groups out: never a "0 requests …" row.
+- Every row is one line high (`--control-h`), cut off with an ellipsis, so `room`
+  (rows to keep room for) is exact. Keep room for what changes as the user types or
+  chooses ([stable layout](#stable-layout)); the room is plain card, not a framed blank.
+- `hidden`: nothing can be worked out yet (no header name typed, no Auth configuration
+  picked). The rows and files are hidden, their room kept, and the heading says what to
+  do, centred in that room: an empty state, not an empty box.
+- Leave `files` out where only one file can change; the heading names it.
+
 ### FileCounts
 
-`FileCounts.svelte`. A bordered, scrolling list of files, each with a short muted
-detail after it ("3 requests"): what an edit across files changes, shown before
-anything is written (Rename variable, Rename Auth configuration, Set authorization…,
-Set header…). Paths are shown relative to the workspace.
+`FileCounts.svelte`. A scrolling list of files, each with a short muted detail after it
+("3 requests"): what an edit across files changes, shown before anything is written.
+Paths are shown relative to the workspace.
 
 - Props: `files` (`{ path, detail }[]`, absolute paths), `label` (the list's
-  accessible name, "Files to update"), `rows?`.
+  accessible name, "Files to update"), `rows?`, `flush?`.
 - `rows` keeps room for that many rows (up to the list's height, about seven) so the
   list doesn't grow or shrink while the user's choice changes which files are listed
   ([stable layout](#stable-layout)). The Multi-request edits pass every file they are
   aimed at; a preview computed once (the renames) leaves it out.
-- A Multi-request edit's form puts it in `MultiEditPlan.svelte`, with the plan's own
-  lines, the total and the save rules; a new Multi-request edit uses that rather than
-  arranging them again.
+- It is bordered on its own; `flush` drops the border, for its place at the bottom of a
+  [Summary](#summary), which is where the dialogs show it.
+- A Multi-request edit's form puts its plan in `MultiEditPlan.svelte` (a Summary with
+  the plan's rows, the total and the files); a new Multi-request edit uses that rather
+  than arranging them again.
 
 ### ColumnResizer
 
@@ -759,7 +791,14 @@ request/response split.
 `Modal.svelte` is the window for Settings, Environments, OpenAPI import, About and
 Keyboard Shortcuts: props `title` (also its accessible name), `heading?` (a snippet the
 header shows in place of `title`, which still names the dialog: Keyboard Shortcuts'
-title with its key caps), `onclose`, `width?`, `height?`, `children`, `footer?`. Escape closes it (unless a field inside it took the key, e.g. to close its
+title with its key caps), `onclose`, `width?`, `height?`, `children`, `footer?`, `note?`,
+`anchor?`. `note` is a short muted line at the footer's start, beside the buttons it
+qualifies: the save rules and "There is no undo." of an edit across files, said once
+there rather than in the body. `anchor="top"` holds the window's top edge in place
+rather than centring it, for a form whose content below its controls changes as the
+user chooses (a [Summary](#summary)): what appears grows the window downward and
+moves nothing above it. A form's body is inset `--space-4` on every side, as the header
+and footer are. Escape closes it (unless a field inside it took the key, e.g. to close its
 `{{` list), Tab stays inside it, and focus returns to where it was. If that element
 has left the page meanwhile, whatever took its place can take focus instead: before it
 goes, its owner calls `handFocusOver(el, focus)` (`src/lib/modal.svelte.ts`), as the
@@ -784,6 +823,18 @@ A form that needs a choice or checks its input as you type (Extract to variable:
 a name, a [SegmentedControl](#segmentedcontrol) for where it goes, an inline error and a
 warning Banner) is its own small `Modal` with Cancel and a primary button that stays
 disabled until the input is valid; Enter in its text field picks the primary button.
+The primary button names the action; for an edit of many things, the action and how
+many ("Set on 3 requests", "Remove from 4 requests"). When nothing would change it says
+so ("Nothing to change"), disabled, and the form says why; never an unexplained
+disabled button. Its label is a [SizedLabel](#sizedlabel), so the buttons don't move
+as it changes.
+
+### SizedLabel
+
+`SizedLabel.svelte`. A label that changes with what its button will do, kept as wide as
+the widest it can read: props `text` and `widest` (every other text it can show, laid
+out unseen in the same cell). Only `text` is read out, so tests read the button's
+accessible name, not its text.
 
 ## Status
 

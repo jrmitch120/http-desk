@@ -2,8 +2,8 @@
 // Request file, of a folder and the folders below it, or of a selection (ADR 0015). Set
 // adds the header after the last header where it is missing and changes it where present
 // (in place, in its own casing, turned on, further occurrences dropped); Remove takes
-// every occurrence. Counts, Replace, refusal, save rules and the closing message are Set
-// authorization…'s. Each changed request differs only in that header's lines.
+// every occurrence from every request that has it, with no Replace to untick. Counts,
+// Replace (for Set), refusal, save rules and the closing message are Set authorization…'s. Each changed request differs only in that header's lines.
 //
 // `?billing=1`: api/billing/invoices.http (List invoices, Create invoice) sits below pets.http.
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -56,6 +56,14 @@ const total = (form: Locator) =>
 const name = (form: Locator) => form.getByLabel("Header name", { exact: true });
 const value = (form: Locator) =>
   form.getByRole("textbox", { name: "Header value" });
+/** The Summary's rows, one per group of requests that isn't empty. */
+const rows = (form: Locator) =>
+  form
+    .getByRole("region", { name: "What will change" })
+    .getByRole("list", { name: "Requests" })
+    .getByRole("listitem");
+/** The primary button, named for what it does ("Set on 3 requests"). */
+const apply = (form: Locator) => form.locator("footer .btn.primary");
 const files = (form: Locator) =>
   form
     .getByRole("list", { name: "Files that will change" })
@@ -76,10 +84,11 @@ test("Set across a file: counts first, then only that header's lines change", as
   await openApp(page);
   await writeFileText(page, PETS, MIXED);
   const form = await openSetHeader(page, "pets.http");
-  await expect(total(form)).toHaveText("Enter a header name.");
-  await expect(
-    form.getByRole("button", { name: "Set header", exact: true }),
-  ).toBeDisabled();
+  await expect(total(form)).toHaveText(
+    "Enter a header name to see which requests change.",
+  );
+  await expect(apply(form)).toBeDisabled();
+  await expect(apply(form)).toHaveAccessibleName("Set header");
 
   await name(form).fill("X-Tenant");
   // The value offers the variables in scope, and is written as typed.
@@ -92,24 +101,22 @@ test("Set across a file: counts first, then only that header's lines change", as
   await page.keyboard.type("{{tenant}}");
   await expect(value(form)).toHaveText("{{tenant}}");
 
+  await expect(rows(form)).toHaveText([
+    "1 request has no X-Tenant, and gets it.",
+    /3 requests have another value, and are changed to this one\.\s*Replace$/,
+    "1 request already has it, and is left as it is.",
+  ]);
   await expect(
-    form.getByText("1 request without X-Tenant gets it."),
-  ).toBeVisible();
-  await expect(
-    form.getByText("1 request already has it, and is left as it is."),
-  ).toBeVisible();
-  const replace = form.getByRole("checkbox", { name: /Replace/ });
-  await expect(replace).toBeChecked();
-  await expect(replace).toHaveAccessibleName(
-    "Replace another value on 3 requests",
-  );
+    rows(form).nth(1).getByRole("checkbox", { name: "Replace" }),
+  ).toBeChecked();
   await expect(total(form)).toHaveText("4 requests in pets.http will change.");
-  await expect(form).toContainText(
-    "There is no undo; use version control to go back.",
+  await expect(form.locator("footer")).toContainText(
+    "Saved at once, unless pets.http has unsaved edits. There is no undo.",
   );
+  await expect(apply(form)).toHaveAccessibleName("Set on 4 requests");
   expect(await fileText(page, PETS)).toBe(MIXED);
 
-  await form.getByRole("button", { name: "Set header", exact: true }).click();
+  await apply(form).click();
   await expect(form).toHaveCount(0);
   await expect(page.locator(".toast")).toContainText(
     "Set X-Tenant on 4 requests in pets.http.",
@@ -135,9 +142,12 @@ test("unticking Replace skips requests with another value", async ({
   await name(form).fill("x-tenant");
   await value(form).click();
   await page.keyboard.type("{{tenant}}");
-  await form.getByRole("checkbox", { name: /Replace/ }).click();
+  await form.getByRole("checkbox", { name: "Replace" }).click();
+  await expect(rows(form).nth(1)).toContainText(
+    "3 requests have another value, and are left as they are.",
+  );
   await expect(total(form)).toHaveText("1 request in pets.http will change.");
-  await form.getByRole("button", { name: "Set header", exact: true }).click();
+  await apply(form).click();
   await expect(page.locator(".toast")).toContainText(
     "Set x-tenant on 1 request in pets.http.",
   );
@@ -158,24 +168,15 @@ test("Remove takes every occurrence, turned on or off, and leaves requests witho
   await form.getByRole("radio", { name: "Remove" }).click();
   await expect(value(form)).toHaveCount(0);
   await name(form).fill("X-TENANT");
-  await expect(
-    form.getByText("1 request without X-TENANT is left as it is."),
-  ).toBeVisible();
-  // Remove has the Replace checkbox too: unticked, nothing changes.
-  const replace = form.getByRole("checkbox", {
-    name: "Replace: remove it from 4 requests with it",
-  });
-  await expect(replace).toBeChecked();
-  await replace.click();
-  await expect(total(form)).toHaveText("Nothing in pets.http will change.");
-  await expect(
-    form.getByRole("button", { name: "Remove header", exact: true }),
-  ).toBeDisabled();
-  await replace.click();
+  // Remove has no Replace: every request with it loses it.
+  await expect(rows(form)).toHaveText([
+    "4 requests have X-TENANT, and lose every line of it, turned on or off.",
+    "1 request has no X-TENANT, and is left as it is.",
+  ]);
+  await expect(form.getByRole("checkbox")).toHaveCount(0);
   await expect(total(form)).toHaveText("4 requests in pets.http will change.");
-  await form
-    .getByRole("button", { name: "Remove header", exact: true })
-    .click();
+  await expect(apply(form)).toHaveAccessibleName("Remove from 4 requests");
+  await apply(form).click();
   await expect(page.locator(".toast")).toContainText(
     "Removed X-TENANT from 4 requests in pets.http.",
   );
@@ -207,13 +208,11 @@ test("refuses the Authorization header and points to Set authorization…", asyn
   await expect(form.getByRole("alert")).toContainText(
     "Every request ends with exactly one Authorization: change it with Set authorization…",
   );
-  await expect(
-    form.getByRole("button", { name: "Set header", exact: true }),
-  ).toBeDisabled();
+  await expect(apply(form)).toBeDisabled();
   await form.getByRole("button", { name: "Set authorization…" }).click();
   await expect(form).toHaveCount(0);
   await expect(dialog(page, "Set authorization")).toContainText(
-    "Written into every request of pets.http",
+    "Applies to every request of pets.http.",
   );
 });
 
@@ -233,7 +232,7 @@ test("a folder: Set across files, one with unsaved edits left unsaved; then Remo
 
   let form = await openSetHeader(page, "api");
   await expect(form).toContainText(
-    "Written into every request in api/ and the folders below it",
+    "Applies to every request in api/ and the folders below it.",
   );
   await name(form).fill("X-Tenant");
   await value(form).click();
@@ -243,7 +242,7 @@ test("a folder: Set across files, one with unsaved edits left unsaved; then Remo
     /api\/billing\/invoices\.http\s*2 requests/,
     /api\/pets\.http\s*3 requests/,
   ]);
-  await form.getByRole("button", { name: "Set header", exact: true }).click();
+  await apply(form).click();
   await expect(page.locator(".toast")).toContainText(
     "Set X-Tenant on 5 requests in 2 files. invoices.http had unsaved edits, so it was left unsaved.",
   );
@@ -265,9 +264,7 @@ test("a folder: Set across files, one with unsaved edits left unsaved; then Remo
   await form.getByRole("radio", { name: "Remove" }).click();
   await name(form).fill("x-tenant");
   await expect(total(form)).toHaveText("5 requests in 2 files will change.");
-  await form
-    .getByRole("button", { name: "Remove header", exact: true })
-    .click();
+  await apply(form).click();
   await expect(page.locator(".toast").last()).toContainText(
     "Removed x-tenant from 5 requests in 2 files.",
   );
@@ -304,14 +301,12 @@ test("a selection: exactly the selected requests", async ({ page }) => {
   await expect(page.getByRole("treeitem", { selected: true })).toHaveCount(2);
   await treeMenu(page, "List pets", "Set header…");
   const form = dialog(page, "Set header");
-  await expect(form).toContainText(
-    "Written into each of the 2 requests selected",
-  );
+  await expect(form).toContainText("Applies to each of the 2 requests selected.");
   await name(form).fill("X-Trace");
   await value(form).click();
   await page.keyboard.type("on");
   await expect(total(form)).toHaveText("2 requests in pets.http will change.");
-  await form.getByRole("button", { name: "Set header", exact: true }).click();
+  await apply(form).click();
   await expect(page.locator(".toast")).toContainText(
     "Set X-Trace on 2 requests in pets.http.",
   );
@@ -336,10 +331,11 @@ GET {{baseUrl}}/a
   await value(form).click();
   await page.keyboard.type("{{tenant}}");
   // Written but not sent: another value, under Replace.
-  await expect(
-    form.getByRole("checkbox", { name: "Replace another value on 1 request" }),
-  ).toBeChecked();
-  await form.getByRole("button", { name: "Set header", exact: true }).click();
+  await expect(rows(form)).toHaveText([
+    /1 request has another value, and is changed to this one\.\s*Replace$/,
+  ]);
+  await expect(form.getByRole("checkbox", { name: "Replace" })).toBeChecked();
+  await apply(form).click();
   await expect(page.locator(".toast")).toContainText(
     "Set X-Tenant on 1 request in pets.http.",
   );
@@ -362,13 +358,9 @@ test("refuses a header some request's API Key auth is sent in, and points to Set
   await expect(form.getByRole("alert")).toHaveText(
     "x-api-key is the API key of 1 request: change it with Set authorization…",
   );
-  await expect(
-    form.getByRole("button", { name: "Set header", exact: true }),
-  ).toBeDisabled();
+  await expect(apply(form)).toBeDisabled();
   await form.getByRole("radio", { name: "Remove" }).click();
-  await expect(
-    form.getByRole("button", { name: "Remove header", exact: true }),
-  ).toBeDisabled();
+  await expect(apply(form)).toBeDisabled();
 });
 
 test("the value completes the variables of every file of a folder, not only the first's", async ({
@@ -387,26 +379,23 @@ test("the value completes the variables of every file of a folder, not only the 
   await expect(list).toContainText("token");
 });
 
-test("typing the name moves nothing below it: the error and the plan keep their room", async ({
+test("typing the name, or switching to Remove, moves nothing: the error and the Summary keep their room", async ({
   page,
 }) => {
   await openApp(page, "?billing=1");
   const form = await openSetHeader(page, "api");
-  const apply = form.getByRole("button", { name: "Set header", exact: true });
-  /** Where what follows the name field sits, relative to it, down to the footer. */
+  /** Where what follows the name field sits, relative to it, down to the footer's buttons. */
   const around = async () => {
-    const [field, status, list, button] = await Promise.all([
+    const [field, summary, cancel, button] = await Promise.all([
       name(form).boundingBox(),
-      total(form).boundingBox(),
-      form
-        .getByRole("list", { name: "Files that will change" })
-        .boundingBox(),
-      apply.boundingBox(),
+      form.getByRole("region", { name: "What will change" }).boundingBox(),
+      form.getByRole("button", { name: "Cancel" }).boundingBox(),
+      apply(form).boundingBox(),
     ]);
     return {
-      status: status!.y - field!.y,
-      list: [list!.y - field!.y, list!.height],
-      button: button!.y - field!.y,
+      summary: [summary!.y - field!.y, summary!.height],
+      cancel: [cancel!.x, cancel!.y - field!.y],
+      button: [button!.x, button!.width, button!.y - field!.y],
     };
   };
   await dialogSettled(form);
@@ -418,9 +407,14 @@ test("typing the name moves nothing below it: the error and the plan keep their 
   expect(await around()).toEqual(empty);
   await name(form).fill("X-Tenant");
   await expect(total(form)).toHaveText("5 requests in 2 files will change.");
+  // The button now names the action and its count; it is as wide as before.
+  await expect(apply(form)).toHaveAccessibleName("Set on 5 requests");
   expect(await around()).toEqual(empty);
-  await form.getByRole("checkbox", { name: /Replace/ }).click();
+  await form.getByRole("radio", { name: "Remove" }).click();
+  await expect(total(form)).toHaveText("Nothing will change.");
+  await expect(apply(form)).toHaveAccessibleName("Nothing to change");
   expect(await around()).toEqual(empty);
+  await form.getByRole("radio", { name: "Set" }).click();
   await name(form).fill("authorization");
   await expect(form.getByRole("alert")).toContainText(
     "Every request ends with exactly one Authorization: change it with Set authorization…",
