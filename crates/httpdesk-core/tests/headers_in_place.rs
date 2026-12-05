@@ -93,6 +93,22 @@ fn repeated_headers_are_each_handled_by_position() {
     assert_eq!(try_serialize(&f).unwrap(), "GET https://x\nX-A: 2\nX-A: three\n");
 }
 
+/// Set header… (#308) on a request that repeats the header, the first turned off: the first
+/// takes the value, turned on, in its own casing; the others go. Nothing else changes.
+#[test]
+fn set_header_on_a_repeated_turned_off_header_changes_only_its_lines() {
+    let text = "### R\r\n// note\r\nGET https://x\r\n#~ x-tenant: old\r\nAccept:  */*\r\n# later\r\nX-TENANT: older\r\n\r\n{}\r\n";
+    let mut f = parse(text);
+    let items = &mut f.requests[0].headers.items;
+    items[0].value = "{{tenant}}".into();
+    items[0].enabled = true;
+    items.remove(2);
+    assert_eq!(
+        try_serialize(&f).unwrap(),
+        "### R\r\n// note\r\nGET https://x\r\nx-tenant: {{tenant}}\r\nAccept:  */*\r\n# later\r\n\r\n{}\r\n"
+    );
+}
+
 #[test]
 fn a_header_added_to_a_request_without_headers_goes_after_its_request_line() {
     let text = "### A\r\n// note\r\nPOST https://x\r\n    ?a=1\r\n\r\nbody\r\n";

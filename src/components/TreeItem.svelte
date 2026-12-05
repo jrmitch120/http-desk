@@ -73,6 +73,7 @@
     { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
     { separator: true },
     { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "folder", path: node.path }) },
+    { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "folder", path: node.path }) },
     { separator: true },
     ...pathItems(openInTerminal()),
   ];
@@ -83,6 +84,7 @@
     { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
     { separator: true },
     { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "file", path: node.path }) },
+    { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "file", path: node.path }) },
     { separator: true },
     ...pathItems(openInTerminal()),
   ];
@@ -160,7 +162,13 @@
     // A selection of several requests can take a Multi-request edit; it is the selection as the menu opened.
     const picked = app.isTreeSelected(node.path, key) ? app.selectedRequests : [];
     const selectionEdits: MenuItem[] =
-      picked.length > 1 ? [{ label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "selection", requests: [...picked] }) }, { separator: true }] : [];
+      picked.length > 1
+        ? [
+            { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "selection", requests: [...picked] }) },
+            { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "selection", requests: [...picked] }) },
+            { separator: true },
+          ]
+        : [];
     menu.show(e, [
       { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) },
       ...runSelection,

@@ -3,6 +3,7 @@
 // written, for the dialog to show; the store applies it to the chosen ones.
 import { isAuthorizationHeader, unmodelledAuthorization, written } from "./sharedLines";
 import { authType, wholeAuthReference } from "./authReference";
+import { headerNameError } from "./http";
 import type { Auth, Request } from "./types";
 
 /**
@@ -86,4 +87,62 @@ export function planAuthorization<T extends Target>(targets: readonly T[], auth:
 export function setAuthorization(req: Request, auth: Auth) {
   req.auth = { ...(JSON.parse(JSON.stringify(auth)) as Auth), enabled: true, raw: null };
   if (req.headers.items.some(isAuthorizationHeader)) req.headers.items = req.headers.items.filter((h) => !isAuthorizationHeader(h));
+}
+
+/** Set header…'s change: Set gives every request header `name` with `value`; Remove takes every occurrence of `name`. */
+export type HeaderChange = { op: "set"; name: string; value: string } | { op: "remove"; name: string };
+
+/** Whether header `h` is named `name` (lower-cased, trimmed): names match in any case. */
+const named = (name: string) => (h: { name: string }) => h.name.trim().toLowerCase() === name;
+
+/**
+ * Why Set header… can't make `change`, or null: the name is missing or malformed, or is
+ * `Authorization`, which only Set authorization… changes (one way to change authorization).
+ */
+export function headerChangeError(change: HeaderChange): string | null {
+  const name = change.name.trim();
+  if (!name) return "Enter a header name.";
+  if (name.toLowerCase() === "authorization") return "Authorization is changed with Set authorization…, not here.";
+  return headerNameError(name);
+}
+
+/**
+ * Set header…'s plan. Set: a request is unchanged when it has the header exactly once,
+ * turned on, with the same value; set when it has none; replaced (under Replace) when it
+ * has another value, has it turned off, or has it more than once. Remove: requests
+ * without it are unchanged, the others (any occurrence, turned on or off) are replaced.
+ * Names match in any case. Nothing is warned about.
+ */
+export function planHeader<T extends Target>(targets: readonly T[], change: HeaderChange): Plan<T> {
+  const plan: Plan<T> = { unchanged: [], set: [], replace: [], warned: [] };
+  const match = named(change.name.trim().toLowerCase());
+  for (const t of targets) {
+    const found = t.request.headers.items.filter(match);
+    const same = change.op === "remove" ? !found.length : found.length === 1 && found[0].enabled && found[0].value === change.value;
+    plan[same ? "unchanged" : found.length ? "replace" : "set"].push(t);
+  }
+  return plan;
+}
+
+/**
+ * Makes `change` in `req`. Set: the first occurrence of the header takes the value, turned
+ * on, in place and in its own casing; further occurrences go; with none, it is added after
+ * the last header. Remove: every occurrence goes, turned on or off.
+ */
+export function setHeader(req: Request, change: HeaderChange) {
+  const name = change.name.trim();
+  const match = named(name.toLowerCase());
+  const items = req.headers.items;
+  if (change.op === "remove") {
+    req.headers.items = items.filter((h) => !match(h));
+    return;
+  }
+  const first = items.findIndex(match);
+  if (first < 0) {
+    items.push({ enabled: true, name, value: change.value });
+    return;
+  }
+  items[first].value = change.value;
+  items[first].enabled = true;
+  if (items.some((h, i) => i > first && match(h))) req.headers.items = items.filter((h, i) => i <= first || !match(h));
 }

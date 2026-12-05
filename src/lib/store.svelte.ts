@@ -36,7 +36,7 @@ import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte
 import { Terminals, type Terminal } from "./terminals.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
-import { applied, planAuthorization, setAuthorization, type Target } from "./multiEdit";
+import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
   AppSettings,
@@ -160,6 +160,17 @@ export interface AuthorizationChoice {
   auth: Auth;
   replace: boolean;
   warned: boolean;
+}
+
+/** A Set header… form, for the requests of `scope`. */
+export interface SettingHeader {
+  scope: MultiEditScope;
+}
+
+/** The user's answer to the Set header… form: the change, and whether it replaces another value (Set only). */
+export interface HeaderChoice {
+  change: HeaderChange;
+  replace: boolean;
 }
 
 /** A Rename Auth configuration form, for configuration `name` of folder `dir`'s env file,
@@ -409,6 +420,12 @@ class AppStore {
   /** The Set authorization… form on screen (`SetAuthorization.svelte`), if any. */
   get settingAuthorization(): SettingAuthorization | null {
     return this.setAuthorizationForm.shown;
+  }
+
+  private setHeaderForm = new PendingForm<SettingHeader, HeaderChoice>();
+  /** The Set header… form on screen (`SetHeader.svelte`), if any. */
+  get settingHeader(): SettingHeader | null {
+    return this.setHeaderForm.shown;
   }
 
   activeTab = $derived(this.tabs.find((t) => t.id === this.activeTabId) ?? null);
@@ -2833,33 +2850,69 @@ class AppStore {
    * unsaved edits is changed and left unsaved. False if refused, cancelled or nothing changed.
    */
   async setAuthorization(scope: MultiEditScope): Promise<boolean> {
+    if (!(await this.multiEditReady(scope))) return false;
+    const choice = await this.setAuthorizationForm.ask({ scope });
+    if (!choice || this.multiEditRefused(scope)) return false;
+    const chosen = applied(planAuthorization(this.multiEditTargets(scope), choice.auth), choice.replace, choice.warned);
+    const done = await this.multiEditApply(chosen, (req) => setAuthorization(req, choice.auth));
+    if (done) this.toast("success", `${choice.auth.kind === "none" ? "Removed authorization from" : "Set authorization on"} ${done}`);
+    return !!done;
+  }
+
+  /**
+   * Set header… on `scope` (GLOSSARY "Multi-request edit"): as Set authorization…, for one
+   * header. Asks for Set or Remove, the name and, for Set, the value and whether to replace
+   * another value (`SetHeader.svelte`, which shows the plan), then makes the change in each
+   * request the plan applies to (`planHeader`, `setHeader`), with Set authorization…'s
+   * refusal, save rules and closing message. False if refused, cancelled or nothing changed.
+   */
+  async setHeader(scope: MultiEditScope): Promise<boolean> {
+    if (!(await this.multiEditReady(scope))) return false;
+    const choice = await this.setHeaderForm.ask({ scope });
+    if (!choice || this.multiEditRefused(scope)) return false;
+    const { change } = choice;
+    const chosen = applied(planHeader(this.multiEditTargets(scope), change), change.op === "remove" || choice.replace);
+    const done = await this.multiEditApply(chosen, (req) => setHeader(req, change));
+    if (done) this.toast("success", `${change.op === "remove" ? `Removed ${change.name.trim()} from` : `Set ${change.name.trim()} on`} ${done}`);
+    return !!done;
+  }
+
+  /** Answers the Set header… form on screen (null: cancelled). */
+  closeSettingHeader(choice: HeaderChoice | null) {
+    this.setHeaderForm.answer(choice);
+  }
+
+  /** Loads `scope`'s files and says whether a Multi-request edit can start: it has requests (else a folder says so) and isn't refused. */
+  private async multiEditReady(scope: MultiEditScope): Promise<boolean> {
     await this.multiEditLoad(scope);
     if (!this.multiEditTargets(scope).length) {
       if (scope.kind === "folder") this.toast("info", `There are no requests in ${basename(scope.path)}.`);
       return false;
     }
-    if (this.multiEditRefused(scope)) return false;
-    const choice = await this.setAuthorizationForm.ask({ scope });
-    if (!choice || this.multiEditRefused(scope)) return false;
-    const chosen = applied(planAuthorization(this.multiEditTargets(scope), choice.auth), choice.replace, choice.warned);
-    if (!chosen.length) return false;
+    return !this.multiEditRefused(scope);
+  }
 
+  /**
+   * Writes `edit` into each of `chosen`, file by file, as a change made elsewhere (a
+   * Preview tab stays one): a file without unsaved edits is saved at once, one with
+   * unsaved edits is changed and left unsaved. The closing message's tail ("3 requests in
+   * 2 files.", and the files left unsaved), or null when nothing was chosen.
+   */
+  private async multiEditApply(chosen: Target[], edit: (req: Request) => void): Promise<string | null> {
+    if (!chosen.length) return null;
     const byFile = new Map<string, Target[]>();
     for (const t of chosen) byFile.set(t.path, [...(byFile.get(t.path) ?? []), t]);
     const unsaved: string[] = [];
     for (const [path, targets] of byFile) {
       const wasClean = !this.isDocDirty(path);
-      this.fromElsewhere(() => targets.forEach((t) => setAuthorization(t.request, choice.auth)));
+      this.fromElsewhere(() => targets.forEach((t) => edit(t.request)));
       if (!wasClean) unsaved.push(basename(path));
       else await this.save(path); // a failure is reported; the change stays on screen, unsaved
     }
-
     const where = byFile.size === 1 ? basename([...byFile.keys()][0]) : `${byFile.size} files`;
-    const requests = `${chosen.length} request${chosen.length === 1 ? "" : "s"} in ${where}`;
-    let message = choice.auth.kind === "none" ? `Removed authorization from ${requests}.` : `Set authorization on ${requests}.`;
+    let message = `${chosen.length} request${chosen.length === 1 ? "" : "s"} in ${where}.`;
     if (unsaved.length) message += ` ${joinAnd(unsaved)} had unsaved edits, so ${unsaved.length === 1 ? "it was" : "they were"} left unsaved.`;
-    this.toast("success", message);
-    return true;
+    return message;
   }
 
   /** Answers the Set authorization… form on screen (null: cancelled). */
