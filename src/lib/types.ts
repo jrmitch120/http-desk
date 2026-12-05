@@ -772,6 +772,9 @@ export interface AppSettings {
   /** The Show all files switch (Settings → General, the Explorer's toolbar): while on, the
    *  Explorer lists every file outside ignored folders, not only Request files. Off unless `true`. */
   showAllFiles?: boolean;
+  /** The switch in Settings → Requests, "New requests take the file's shared authorization and headers":
+   *  while off, a blank request added to a Request file starts blank. On unless saved `false`. */
+  newRequestsTakeShared?: boolean;
   /** Sidebar width in px, kept while the sidebar is hidden. */
   sidebarWidth: number;
   /** The sidebar is hidden (View → Show Sidebar, ⌘B / Ctrl+B). */

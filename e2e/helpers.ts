@@ -134,6 +134,7 @@ export interface MockState {
     showResolved: boolean;
     showSource: boolean;
     showAllFiles: boolean;
+    newRequestsTakeShared: boolean;
     portabilityEditors: { vscode: boolean; rider: boolean };
     portabilityWarnings: boolean;
     envView: "matrix" | "list";

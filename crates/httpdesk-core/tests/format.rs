@@ -165,7 +165,8 @@ fn pre_encoded_basic_auth_is_decoded() {
 fn authorization_header_is_kept_as_written_while_credentials_are_unchanged() {
     let mut f = parse("GET https://x\nAuthorization: Basic dXNlcjpwYXNz\nAccept: */*\n");
     f.requests[0].headers.items[0].value = "text/plain".into();
-    assert_eq!(serialize(&f), "###\nGET https://x\nAuthorization: Basic dXNlcjpwYXNz\nAccept: text/plain\n");
+    // A header-only edit is written in place (#303).
+    assert_eq!(serialize(&f), "GET https://x\nAuthorization: Basic dXNlcjpwYXNz\nAccept: text/plain\n");
 
     f.requests[0].auth.enabled = false;
     assert!(serialize(&f).contains("\n#~ Authorization: Basic dXNlcjpwYXNz\n"));

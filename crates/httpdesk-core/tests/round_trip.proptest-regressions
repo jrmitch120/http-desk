@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc a1718784ec3d6cc8cddcfb48fc1c9e1bab8f4fb0f5f07b7dde89a6552e07264f # shrinks to text = "###\r\n###\n"
+cc 402bf2f44f251245df51091e537018d1d874ff6552eebb2418f641fbf1f999cb # shrinks to text = "###\nGET https://x\n#~ Authorization: Basic u p\nAuthorization: Bearer t\n\n{\n  \"a\": 1\n}", which = Index(13796705353294566943), edit = Toggle(Index(15543021266261324224))
+cc f1cb5875869974c2a242143f277e7e1fb6420655cc254d2d2f161de54c1978d5 # shrinks to text = "###\n# @httpdesk-auth apikey header X-Key\nGET https://x\nAuthorization: Bearer t\n#~ not a header\nX-Key: k\n#~~ X-Off: z\n\n{\n  \"a\": 1\n}", which = Index(18311788928707518403), edit = Basic, with_header = true

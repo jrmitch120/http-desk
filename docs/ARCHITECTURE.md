@@ -152,6 +152,26 @@ Only requests the user actually edited are re-emitted in canonical form. Effects
 * An edit that changes only a request's scripts (Settings → Scripts) is written into the
   original text: the pre-request script and response handler are spliced in place, so the
   rest of that request keeps its formatting too (`scripts_in_place` in the serializer).
+* An edit that changes only a request's authorization and headers (a request tab, a
+  Multi-request edit, the Auth configuration rename, Rename variable) changes only those
+  lines (`auth_and_headers_in_place`): a changed line is rewritten where it stands (a
+  replaced `Authorization` line keeps its place among the headers), a removed one is deleted
+  with its line break. A new header goes after the header before it in the list (after the
+  last header line when added at the end, after the request line or the `Authorization` line
+  when there were none); a new `Authorization` line, or API key header line, goes first in
+  the header area (above the comments over the first header; after any turned-off query
+  params when there are no headers); a new `# @httpdesk-auth apikey` line goes where a full
+  render puts it relative to the request line: after the comments above it (after `###`, or
+  first, with none). Switching between a header-borne type and API key rewrites the auth line
+  in place and adds or removes the `# @httpdesk-auth` line. Repeated headers are matched by
+  position. A header-area comment stays above the line it was above, and stays put when that
+  line is removed. New lines take the request's own line ending, and in a file with mixed
+  endings every other line keeps its own. The path is chosen by what changed: an edit
+  alongside any other edit, or one the text can't hold without changing another line
+  (removing a header with a `# @header` description, a stale `@httpdesk-disabled headers`,
+  API key auth sent in the query, which is on the request line, two `# @httpdesk-auth`
+  lines, or text that wouldn't read back as the request), is rendered as below. The parser
+  reports where the header, authorization and preamble comment lines are (`parser::Layout`).
 * Diffs in source control stay small.
 
 **Line endings.** The parser counts CRLF and bare LF line breaks. The ending most breaks
@@ -2023,7 +2043,8 @@ Decisions made during implementation, beyond the plan above:
   * Existing files are never overwritten without confirmation: generation first
     runs dry, reports conflicts, and the UI asks before writing. The confirmation
     names open files with unsaved edits that would be replaced.
-* **Settings** (timeouts, redirects, TLS, theme, Response position, Preview tabs, recent workspaces) are
+* **Settings** (timeouts, redirects, TLS, theme, Response position, Preview tabs, whether new requests take
+  the file's Shared authorization and Shared headers, recent workspaces) are
   app metadata, stored in the OS config dir (`HTTPDESK_CONFIG_DIR` overrides it) and
   written atomically. Per-request overrides are standard directives in the file.
 * **Theme** (System, Light or Dark): the page CSS defaults to dark, and the frontend
