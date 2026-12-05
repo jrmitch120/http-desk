@@ -2017,7 +2017,8 @@ Decisions made during implementation, beyond the plan above:
   * Existing files are never overwritten without confirmation: generation first
     runs dry, reports conflicts, and the UI asks before writing. The confirmation
     names open files with unsaved edits that would be replaced.
-* **Settings** (timeouts, redirects, TLS, theme, Response position, Preview tabs, recent workspaces) are
+* **Settings** (timeouts, redirects, TLS, theme, Response position, Preview tabs, whether new requests take
+  the file's Shared authorization, recent workspaces) are
   app metadata, stored in the OS config dir (`HTTPDESK_CONFIG_DIR` overrides it) and
   written atomically. Per-request overrides are standard directives in the file.
 * **Theme** (System, Light or Dark): the page CSS defaults to dark, and the frontend

@@ -79,6 +79,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Open a workspace | Welcome screen → *Open folder…* (the last workspace reopens on start) |
 | New file / folder / request | Explorer toolbar, right-click menus, or `+` next to a file |
 | New request | `⌘/Ctrl T` (in the current tab's file; a new file if no tab is open) |
+| A new request's authorization | A request added to a file starts with the authorization the file's other authorized requests all have, turned on, written into it as an ordinary `Authorization` line; its Authorization section says *Taken from the other requests in this file* until you edit or save it. In an empty file, or one whose requests disagree, it starts with No Auth. *Settings → Requests → New requests take the file's shared authorization and headers* turns this off. Duplicate copies its request as it is |
 | Send | **Send** button, `Enter` in the URL bar, or `⌘/Ctrl Enter` |
 | Save / save all | `⌘/Ctrl S` / `⌘/Ctrl ⇧ S` |
 | Close tab / close window | `⌘/Ctrl W` / `⌘/Ctrl ⇧ W` (unsaved edits are asked about first) |
