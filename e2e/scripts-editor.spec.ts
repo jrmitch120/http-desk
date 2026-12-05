@@ -6,7 +6,7 @@
 // "List pets" has no scripts. `?trusted=1` trusts the demo workspace, and the
 // mock reports each `client.test("name", …)` in a sent handler as a test.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockState, openApp, openRequest } from "./helpers";
+import { completionReady, mockState, openApp, openRequest } from "./helpers";
 
 const JETBRAINS = "/demo/samples/jetbrains.http";
 const PETS = "/demo/api/pets.http";
@@ -96,17 +96,15 @@ test("completion offers the client and response API HttpDesk implements, and not
   await scripts(page).getByRole("button", { name: "Add response handler" }).click();
 
   await page.keyboard.type("client.");
-  await expect(completions(page).first()).toBeVisible();
+  await completionReady(page.locator(".cm-tooltip-autocomplete"));
   const offered = await completions(page).allTextContents();
   expect(offered.some((o) => o.startsWith("test"))).toBe(true);
   expect(offered.some((o) => o.startsWith("assert"))).toBe(true);
   expect(offered.some((o) => o.startsWith("exit"))).toBe(false);
   await page.keyboard.type("te");
-  // Enter picks once the list has caught up with what was typed, and CodeMirror's
-  // interactionDelay (75 ms after the list changes) has passed; before that it
-  // inserts a line break instead.
+  // Enter picks once the list takes it; before that it inserts a line break instead.
+  await completionReady(page.locator(".cm-tooltip-autocomplete"));
   await expect(completions(page)).toHaveText([/^test/]);
-  await page.waitForTimeout(150);
   await page.keyboard.press("Enter");
   await expect(editor(page, "Response handler")).toHaveText("client.test");
 

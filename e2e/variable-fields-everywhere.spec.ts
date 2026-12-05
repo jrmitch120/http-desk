@@ -2,7 +2,7 @@
 // multipart values, File variables and the Environments modal all highlight
 // {{variables}}, show the hover card and autocomplete them.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openApp, openRequest, sentRequests } from "./helpers";
+import { completionReady, openApp, openRequest, sentRequests } from "./helpers";
 
 /** Opens List pets (the `local` environment is selected: baseUrl, Secret token; shared: version). */
 async function openSection(page: Page, section: "Authorization" | "Body" | "Settings"): Promise<void> {
@@ -29,12 +29,10 @@ async function retype(page: Page, field: Locator, text: string): Promise<void> {
 const card = (page: Page): Locator => page.locator(".popup-layer .var-card");
 const completions = (page: Page): Locator => page.locator(".popup-layer .cm-tooltip-autocomplete");
 
-/** Accepts the selected completion (CodeMirror ignores Enter for 75 ms after the list opens). */
+/** Accepts the selected completion. */
 async function accept(page: Page): Promise<void> {
-  await expect(async () => {
-    await page.keyboard.press("Enter");
-    await expect(completions(page)).toBeHidden({ timeout: 200 });
-  }).toPass();
+  await page.keyboard.press("Enter");
+  await expect(completions(page)).toBeHidden();
 }
 
 test("an API key value highlights variables and shows their cards", async ({ page }) => {
@@ -81,7 +79,7 @@ test("typing {{ in a form field value opens variable autocomplete", async ({ pag
   await page.keyboard.press("Tab");
   await page.keyboard.type("{{ba");
 
-  await expect(completions(page)).toBeVisible();
+  await completionReady(completions(page));
   await expect(completions(page).getByRole("option").first()).toHaveText(/^baseUrl/);
   await accept(page);
   const value = grid.locator(".kv-row").first().locator(".c-value");

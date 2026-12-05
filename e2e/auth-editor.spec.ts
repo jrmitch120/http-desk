@@ -14,7 +14,7 @@
 // `?tokenRequest=<ms>` makes an Acquire action take that long before any sign-in;
 // `?acquireAutomatically=false` gives `api` `"Acquire Automatically": false`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, mockState, openApp, openRequest, sentRequests, writeFileText } from "./helpers";
+import { completionReady, dialog, fileText, mockState, openApp, openRequest, sentRequests, writeFileText } from "./helpers";
 
 const PETS = "/demo/api/pets.http";
 const REFERENCE = '{{$auth.token("api")}}';
@@ -386,6 +386,7 @@ test("autocomplete after $auth.token( offers the Auth configurations in scope fo
   };
 
   await retype('{{$auth.token("');
+  await completionReady(list);
   const option = list.getByRole("option");
   await expect(option).toHaveCount(1);
   await expect(option.locator(".cm-completionLabel")).toHaveText("api");
@@ -398,6 +399,7 @@ test("autocomplete after $auth.token( offers the Auth configurations in scope fo
   await page.keyboard.press("Tab");
   await pick(page, page.getByRole("combobox", { name: "Active environment" }), "staging");
   await retype("{{$auth.token(");
+  await completionReady(list);
   await expect(list.getByRole("option")).toHaveText('Environment "staging" has no Auth configurations');
 });
 
