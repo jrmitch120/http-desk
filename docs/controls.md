@@ -717,7 +717,9 @@ forms (through `MultiEditPlan.svelte`) and both renames' Update references use i
   with this one." / "…, and are left as they are."). `tone` `muted` is for what is left
   as it is, `warning` adds the alert icon (a group warned about). `option` is a
   [Checkbox](#checkbox) at the row's end that decides whether the group is written
-  (Replace, Set anyway); give a row one only when there is something to decide.
+  (Replace, Set anyway); give a row one only when there is something to decide. A
+  removal (Set header…'s Remove, Set authorization…'s No Auth) has nothing to decide:
+  its row says plainly that those things lose it, with no option.
   `detail` is the row's tooltip.
 - Leave empty groups out: never a "0 requests …" row.
 - Every row is one line high (`--control-h`), cut off with an ellipsis, so `room`

@@ -1027,7 +1027,9 @@ Decisions made during implementation, beyond the plan above:
   request with its file) as `unchanged` (the same type and text, turned on, and no
   hand-written `Authorization` header; for No Auth, no authorization at all), `set` (none)
   or `replace` (any other: turned off, another type or text, a hand-written `Authorization`
-  header such as `Digest …`); `applied(plan, replace)` is what gets written, and
+  header such as `Digest …`). No Auth has no Replace, as Set header…'s Remove: every
+  request with any authorization (turned off and hand-written included) is `set` and
+  loses it. `applied(plan, replace)` is what gets written, and
   `setAuthorization` gives a request the authorization, turned on, removing every
   `Authorization` header line. What counts as the same authorization, the editor's type
   (OAuth 2.0 included) and a hand-written `Authorization` header live in

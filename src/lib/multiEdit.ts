@@ -26,7 +26,8 @@ export interface Target {
 /**
  * What a Multi-request edit does to each target: `unchanged` already has what is asked
  * for (left alone, bytes included), `set` is changed without asking (it has none and
- * gets it; for Set header…'s Remove, it has the header and loses it), `replace` has
+ * gets it; for Set header…'s Remove and Set authorization…'s No Auth, it has the header
+ * or authorization and loses it), `replace` has
  * another and gets it only under Replace. `warned` would get a reference to an Auth
  * configuration its env file has in no environment: written only when the user ticks
  * their group (`warningGroups`; those with another authorization under Replace too).
@@ -65,7 +66,9 @@ const configurationOf = (auth: Auth) => (authType(auth) === "oauth2" ? (wholeAut
  * Set authorization…'s plan: a request already has `auth` when it writes the same type
  * and text, turned on, and nothing else claims to be its authorization. Any other
  * authorization (turned off, another type or text, a hand-written `Authorization`
- * header) is replaced. With No Auth, requests without one are unchanged. With OAuth 2.0,
+ * header) is replaced. No Auth has no Replace, like Set header…'s Remove: every request
+ * with any authorization (those kinds included) is `set`, losing it; those without one
+ * are unchanged. With OAuth 2.0,
  * a request to change whose env file has no Auth configuration of that name in any
  * environment is warned about instead (a configuration only some environments have is fine).
  */
@@ -77,7 +80,7 @@ export function planAuthorization<T extends Target>(targets: readonly T[], auth:
     const has = hasAuthorization(req);
     const same = auth.kind === "none" ? !has : !unmodelledAuthorization(req) && req.auth.enabled && authIdentity(req.auth) === authIdentity(auth);
     const missing = configuration !== null && !!t.env && !t.env.configurations.includes(configuration);
-    plan[same ? "unchanged" : missing ? "warned" : has ? "replace" : "set"].push(t);
+    plan[same ? "unchanged" : missing ? "warned" : has && auth.kind !== "none" ? "replace" : "set"].push(t);
   }
   return plan;
 }
