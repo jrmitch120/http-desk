@@ -1059,16 +1059,25 @@ Decisions made during implementation, beyond the plan above:
   configurations, completes `{{` from every file's variables (`filesScope` in
   `src/lib/vars.ts`), and lists the files that will change with their request counts
   (`MultiEditPlan.svelte`, shared with Set header…: a `Summary` with a row per group that
-  isn't empty, each warned env folder a row with its "Set anyway" tick, and the
-  `FileCounts` list when the targets span several files). The form's Modal is anchored
-  at the top (`anchor="top"`) and the Summary keeps room for three rows and every file,
-  so a choice moves nothing above or around it (docs/controls.md "Stable layout"); the
-  Auth editor is `compact` there (no section bar, no empty pane for No Auth). A link to the Environments window (`AuthEditor`'s `onleave`) closes the form
+  isn't empty, each warned env folder a row with its "Set anyway" tick, each row's count
+  opening to its requests' names by file (`itemsOf`), a row for files with unsaved edits
+  (`unsavedRow`), the total only when several rows change (`PlanRow.changes`), and the
+  `FileCounts` list when several files change). It is left out until there is a plan
+  (no configuration picked; Set header…: no valid name), the primary button saying what
+  to do first. The form's Modal is anchored at the top (`anchor="top"`), so the Summary,
+  fitted to its content, grows the window downward and moves nothing above or beside
+  the field being worked on (docs/controls.md "Stable layout"); the Modal's `target`
+  names the scope in the title (`targetLabel`), `size="form"` gives the four forms that
+  edit across files one width, and `onsubmit` applies on ⌘/Ctrl+Enter or Enter in a
+  field. The Auth editor is `compact` there (no section bar, no empty pane for No Auth,
+  one short help line with the rest in an `InfoTip`). A link to the Environments window (`AuthEditor`'s `onleave`) closes the form
   first. A request's menu offers both Multi-request edits for the selection it is in, or
   for itself alone. Refusal covers every file of the scope before anything changes;
   then file by file (`editFiles`, shared with both renames), a clean file is saved, one
   with unsaved edits left unsaved, and one whose save fails left unsaved too; the
-  closing message (`closingToast`) names both, and is an error when a save failed.
+  closing message (`closingToast`) names both, and is an error when a save failed. Its
+  *Show files* action (a `Toast.action`) calls `app.showChanged`: the Explorer, with the
+  edited files and their folders expanded and the changed requests selected.
 * <a id="set-header"></a>**Set header…** (#308, a Multi-request edit beside Set authorization…;
   the same menus and `MultiEditScope`) sets or removes one header. `planHeader` in
   `src/lib/multiEdit.ts` matches names in any case: for Set, `unchanged` is exactly one

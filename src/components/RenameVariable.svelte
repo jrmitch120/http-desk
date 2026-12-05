@@ -3,8 +3,9 @@
   // folder's env files and, with "Update references", a preview of exactly the
   // files the rename changes (`app.renamePlan`: that folder's env values, and the
   // `.http` files in or below it that don't get the name from a nearer folder's
-  // env files). There is no undo beyond version control, so the preview is shown
-  // before anything is written.
+  // env files), shown once a new name is typed, each file opening to what changes in
+  // it. There is no undo beyond version control, so the preview is shown before
+  // anything is written.
   import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
   import { errorMessage } from "../lib/api";
@@ -15,6 +16,7 @@
   import Checkbox from "./Checkbox.svelte";
   import Banner from "./Banner.svelte";
   import Summary from "./Summary.svelte";
+  import { SAVE_NOTE, unsavedRow } from "./MultiEditPlan.svelte";
   import { counted } from "../lib/http";
   import { textFieldAttrs } from "../lib/textField";
 
@@ -33,7 +35,11 @@
   const written = `{{${old}}}`;
   /** What Update references will do, as the Summary's heading. */
   const heading = $derived(usages === null ? `Searching for ${written}…` : !preview.length ? `Nothing references ${written}.` : `Every ${written} is updated in ${counted(preview.length, "file")}.`);
-  const ready = $derived(!!name.trim() && name.trim() !== old && !error && pair !== null && (!references || usages !== null));
+  /** A new name is given: not empty, and not the old one. Until then there is nothing to preview. */
+  const given = $derived(!!name.trim() && name.trim() !== old);
+  const ready = $derived(given && !error && pair !== null && (!references || usages !== null));
+  /** The Request files to update that have unsaved edits: they get the rename and stay unsaved. */
+  const unsaved = $derived(unsavedRow(preview.map((f) => f.path)));
 
   onMount(() => {
     input?.select();
@@ -49,7 +55,7 @@
   }
 </script>
 
-<Modal title="Rename variable" width="520px" anchor="top" note={references && preview.length ? "Files are saved at once, unless they have unsaved edits. There is no undo." : undefined} onclose={() => app.closeRenaming(null)}>
+<Modal title="Rename variable" target={old} size="form" anchor="top" note={SAVE_NOTE} onsubmit={submit} onclose={() => app.closeRenaming(null)}>
   <div class="body">
     <div class="field">
       <label class="label" for="rename-name">New name</label>
@@ -61,32 +67,27 @@
         bind:value={name}
         aria-invalid={error ? "true" : undefined}
         aria-describedby={error ? "rename-name-error" : undefined}
-        onkeydown={(e) => {
-          if (e.key !== "Enter") return;
-          e.preventDefault();
-          submit();
-        }}
       />
       <!-- One slot for the help and the error over it, so an error moves nothing (stable layout). -->
       <div class="slot">
-        <span class="help" class:hidden={!!error}>Renamed in Shared and every environment that has it, in the env files of {folderLabel(dir)}.</span>
+        <span class="help" class:hidden={!!error}>Renamed in Shared and every environment of {folderLabel(dir)}.</span>
         <span class="field-error" id="rename-name-error" role="alert">{error ?? ""}</span>
       </div>
     </div>
     <div class="field">
       <Checkbox checked={references} onchange={(on) => (references = on)}>Update references</Checkbox>
-      {#if references}
+      {#if references && given}
         {#if searchError}
           <Banner severity="error" inline>Could not search for references: {searchError}</Banner>
         {:else}
-          <Summary {heading} tone={preview.length ? undefined : "muted"} files={preview.length ? { files: preview, label: "Files to update" } : null} label="References to update" />
+          <Summary {heading} tone={preview.length ? undefined : "muted"} rows={unsaved ? [unsaved] : []} rowsLabel="Notes" files={preview.length ? { files: preview, label: "Files to update" } : null} label="References to update" />
         {/if}
       {/if}
     </div>
   </div>
   {#snippet footer()}
     <button class="btn" onclick={() => app.closeRenaming(null)}>Cancel</button>
-    <button class="btn primary" disabled={!ready} onclick={submit}>Rename</button>
+    <button class="btn primary" disabled={!ready} onclick={submit}>{given ? "Rename" : "Enter a new name"}</button>
   {/snippet}
 </Modal>
 

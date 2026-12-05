@@ -9,6 +9,7 @@
   // requests with another value. The name `Authorization`, and a
   // name some request's API Key auth is sent in, are refused with a way to Set
   // authorization… instead. No undo beyond version control.
+  import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
   import { counted, HEADER_NAMES } from "../lib/http";
   import { apiKeyHeaderConflicts, applied, headerChangeError, planHeader, type HeaderChange } from "../lib/multiEdit";
@@ -18,8 +19,7 @@
   import Modal from "./Modal.svelte";
   import SegmentedControl from "./SegmentedControl.svelte";
   import SizedLabel from "./SizedLabel.svelte";
-  import type { SummaryRow } from "./Summary.svelte";
-  import MultiEditPlan, { actionLabel, aim, filesVariables, saveNote, targetFiles, verb } from "./MultiEditPlan.svelte";
+  import MultiEditPlan, { type PlanRow, actionLabel, filesVariables, itemsOf, SAVE_NOTE, targetFiles, targetLabel, verb } from "./MultiEditPlan.svelte";
 
   const { scope } = app.settingHeader!;
 
@@ -27,9 +27,12 @@
   let name = $state("");
   let value = $state("");
   let replace = $state(true);
+  let nameInput: HTMLInputElement | undefined = $state();
+  // The first field needing an answer.
+  onMount(() => nameInput?.focus());
 
   const targets = $derived(app.multiEditTargets(scope));
-  const aimed = $derived(aim(scope, targets));
+  const target = $derived(targetLabel(scope, targets));
   /** Completion in the value: every target file's variables. */
   const variables = $derived(filesVariables(targetFiles(targets)));
 
@@ -47,21 +50,25 @@
   const removing = $derived(op === "remove");
 
   /** The plan's groups, as the Summary's rows: empty ones left out. Remove has no Replace: its `set` are the requests that lose the header. */
-  const rows = $derived.by((): SummaryRow[] => {
-    const rows: SummaryRow[] = [];
+  const rows = $derived.by((): PlanRow[] => {
+    const rows: PlanRow[] = [];
     const n = (list: readonly unknown[]) => counted(list.length, "request");
     const k = (list: readonly unknown[]) => list.length;
     if (plan.set.length)
       rows.push({
         key: "set",
+        changes: true,
         count: n(plan.set),
+        items: itemsOf(plan.set),
         text: removing ? verb(k(plan.set), `has ${header}, and loses every line of it, turned on or off.`, `have ${header}, and lose every line of it, turned on or off.`) : verb(k(plan.set), `has no ${header}, and gets it.`, `have no ${header}, and get it.`),
       });
     if (plan.replace.length) {
       const m = k(plan.replace);
       rows.push({
         key: "replace",
+        changes: replace,
         count: n(plan.replace),
+        items: itemsOf(plan.replace),
         text: `${verb(m, "has", "have")} another value, and ${replace ? verb(m, "is changed to this one", "are changed to this one") : verb(m, "is left as it is", "are left as they are")}.`,
         detail: `A different value, turned off, repeated or in a turned-off Headers section. Each request ends with exactly one ${header}, turned on, in its own place and casing.`,
         option: { label: "Replace", checked: replace, onchange: (on) => (replace = on) },
@@ -72,11 +79,15 @@
         key: "unchanged",
         tone: "muted",
         count: n(plan.unchanged),
+        items: itemsOf(plan.unchanged),
         text: removing ? verb(k(plan.unchanged), `has no ${header}, and is left as it is.`, `have no ${header}, and are left as they are.`) : verb(k(plan.unchanged), "already has it, and is left as it is.", "already have it, and are left as they are."),
       });
     return rows;
   });
   const action = $derived(removing ? "Remove from" : "Set on");
+  /** The primary button before there is a plan: what to do first. */
+  const ENTER = "Enter a header name";
+  const FIX = "Change the header name";
 
   function submit() {
     if (!chosen.length) return;
@@ -90,9 +101,8 @@
   }
 </script>
 
-<Modal title="Set header" width="640px" anchor="top" note={saveNote(targetFiles(targets))} onclose={() => app.closeSettingHeader(null)}>
+<Modal title="Set header" {target} size="form" anchor="top" note={SAVE_NOTE} onsubmit={submit} onclose={() => app.closeSettingHeader(null)}>
   <div class="body">
-    <p class="aim">Applies to {aimed}.</p>
     <div>
     <SegmentedControl
       label="Operation"
@@ -107,32 +117,33 @@
     <div class="fields">
       <label class="field">
         <span>Name</span>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input {...textFieldAttrs} class="input mono" bind:value={name} placeholder="X-Tenant" aria-label="Header name" aria-invalid={nameError || apiKeys.length ? "true" : undefined} autofocus use:suggestions={{ options: HEADER_NAMES, label: "Header suggestions" }} />
+        <input {...textFieldAttrs} class="input mono" bind:this={nameInput} bind:value={name} placeholder="X-Tenant" aria-label="Header name" aria-invalid={nameError || apiKeys.length ? "true" : undefined} use:suggestions={{ options: HEADER_NAMES, label: "Header suggestions" }} />
       </label>
       {#if op === "set"}
         <div class="field">
           <span>Value</span>
-          <VarField class="input mono" {value} onchange={(v) => (value = v)} placeholder={"{{tenant}}"} label="Header value" {variables} />
+          <VarField class="input mono" {value} onchange={(v) => (value = v)} placeholder={"{{tenant}}"} label="Header value" {variables} onenter={submit} />
         </div>
       {/if}
     </div>
-    <!-- Always there, one line high, so an error moves nothing (stable layout). -->
-    <p class="field-error" role="alert">
-      {#if authorization}
-        Every request ends with exactly one Authorization: change it with <button class="link" onclick={toSetAuthorization}>Set authorization…</button>
-      {:else if apiKeys.length}
-        {header} is the API key of {counted(apiKeys.length, "request")}: change it with <button class="link" onclick={toSetAuthorization}>Set authorization…</button>
-      {:else if nameError}
-        {nameError}
-      {/if}
-    </p>
-    <MultiEditPlan {scope} {targets} {chosen} {rows} room={3} blocked={ready ? null : "Enter a header name to see which requests change."} />
+    <!-- Below every control, so it may grow the form downward (stable layout). -->
+    {#if authorization || apiKeys.length || nameError}
+      <p class="field-error" role="alert">
+        {#if authorization}
+          Every request ends with exactly one Authorization: change it with <button class="link" onclick={toSetAuthorization}>Set authorization…</button>
+        {:else if apiKeys.length}
+          {header} is the API key of {counted(apiKeys.length, "request")}: change it with <button class="link" onclick={toSetAuthorization}>Set authorization…</button>
+        {:else}
+          {nameError}
+        {/if}
+      </p>
+    {/if}
+    {#if ready}<MultiEditPlan {targets} {chosen} {rows} />{/if}
   </div>
   {#snippet footer()}
     <button class="btn" onclick={() => app.closeSettingHeader(null)}>Cancel</button>
     <button class="btn primary" disabled={!chosen.length} onclick={submit}>
-      <SizedLabel text={ready ? actionLabel(action, chosen.length) : removing ? "Remove header" : "Set header"} widest={[actionLabel("Remove from", targets.length), actionLabel("Set on", targets.length), "Nothing to change", "Remove header"]} />
+      <SizedLabel text={ready ? actionLabel(action, chosen.length) : header ? FIX : ENTER} widest={[actionLabel("Remove from", targets.length), actionLabel("Set on", targets.length), "Nothing to change"]} />
     </button>
   {/snippet}
 </Modal>
@@ -143,9 +154,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-  }
-  .body > :global(.summary) {
-    margin-top: var(--space-1);
   }
   .fields {
     display: grid;
@@ -173,13 +181,6 @@
     color: var(--danger);
     font-size: 12px;
     line-height: 16px;
-    height: 16px;
-    margin: 0;
-    white-space: nowrap;
-  }
-  .aim {
-    font-size: 12px;
-    color: var(--muted);
     margin: 0;
   }
 </style>

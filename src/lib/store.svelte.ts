@@ -121,6 +121,8 @@ export interface Toast {
   id: string;
   kind: "info" | "success" | "error";
   message: string;
+  /** A button on the toast that follows up on what it reports ("Show files"); clicking it dismisses the toast. */
+  action?: { label: string; run: () => void };
   /** Hovered or has selected text: not auto-dismissed (see `holdToast`). */
   held?: boolean;
 }
@@ -189,6 +191,8 @@ export interface AuthRenameChoice {
 /** What an edit across files did (`editFiles`): how many files it changed, and the names of those left unsaved: with unsaved edits of their own, or whose save failed. */
 interface FilesEdited {
   edited: number;
+  /** The files edited, in order. */
+  paths: string[];
   dirty: string[];
   failed: string[];
 }
@@ -2748,10 +2752,12 @@ class AppStore {
     const byFile = new Map<string, Usage[]>();
     for (const u of usages) if (u.kind !== "environment") byFile.set(u.path, [...(byFile.get(u.path) ?? []), u]);
     // Nothing changes if a file it would rewrite can't be (an open one's view holds text that doesn't parse).
+    const changed: RequestRef[] = [];
     for (const [path, list] of byFile) {
       const requests = this.docs[path]?.file.requests ?? [];
       const keys = list.flatMap((u) => (u.kind === "request" && requests[u.index] ? [requests[u.index]._key!] : []));
       if (this.refused(path, keys)) return false;
+      changed.push(...keys.map((key) => ({ path, key })));
     }
     const set = await this.folderPair(dir);
     if (!set) return false;
@@ -2760,7 +2766,7 @@ class AppStore {
 
     const result = await this.editFiles([...byFile].map(([path, list]) => [path, (file) => renameInFile(file, list, name, next)]));
     if (this.usages?.name === name) this.closeUsages();
-    this.closingToast(`Renamed ${name} to ${next} in every environment${dir ? ` of ${dir}/` : ""}${result.edited ? ` and ${counted(result.edited, "file")}` : ""}.`, result);
+    this.closingToast(`Renamed ${name} to ${next} in every environment${dir ? ` of ${dir}/` : ""}${result.edited ? ` and ${counted(result.edited, "file")}` : ""}.`, result, changed);
     return true;
   }
 
@@ -2889,7 +2895,7 @@ class AppStore {
     for (const t of chosen) byFile.set(t.path, [...(byFile.get(t.path) ?? []), t]);
     const result = await this.editFiles([...byFile].map(([path, targets]) => [path, () => targets.forEach((t) => edit(t.request))]));
     const where = byFile.size === 1 ? basename([...byFile.keys()][0]) : counted(byFile.size, "file");
-    this.closingToast(`${done} ${counted(chosen.length, "request")} in ${where}.`, result);
+    this.closingToast(`${done} ${counted(chosen.length, "request")} in ${where}.`, result, chosen.flatMap((t) => (t.request._key ? [{ path: t.path, key: t.request._key }] : [])));
     return true;
   }
 
@@ -2901,23 +2907,44 @@ class AppStore {
    * failure is reported).
    */
   private async editFiles(edits: [path: string, edit: (file: HttpFile) => void][]): Promise<FilesEdited> {
-    const result: FilesEdited = { edited: 0, dirty: [], failed: [] };
+    const result: FilesEdited = { edited: 0, paths: [], dirty: [], failed: [] };
     for (const [path, edit] of edits) {
       const doc = await this.loadDoc(path);
       if (!doc || doc.missing) continue;
       const wasClean = !this.isDocDirty(path);
       this.fromElsewhere(() => edit(doc.file));
       result.edited++;
+      result.paths.push(path);
       if (!wasClean) result.dirty.push(basename(path));
       else if (!(await this.save(path))) result.failed.push(basename(path));
     }
     return result;
   }
 
-  /** The closing message of an edit across files: `message`, then the files left unsaved. An error when a save failed. */
-  private closingToast(message: string, { dirty, failed }: FilesEdited) {
+  /**
+   * The closing message of an edit across files: `message`, then the files left unsaved.
+   * An error when a save failed. Where files were edited, its Show files reveals them,
+   * with `requests` (the requests changed) selected.
+   */
+  private closingToast(message: string, { paths, dirty, failed }: FilesEdited, requests: RequestRef[] = []) {
     const left = (files: string[], why: string) => (files.length ? ` ${joinAnd(files)} ${why}, so ${files.length === 1 ? "it was" : "they were"} left unsaved.` : "");
-    this.toast(failed.length ? "error" : "success", message + left(dirty, "had unsaved edits") + left(failed, "couldn't be saved"));
+    const action = paths.length ? { label: "Show files", run: () => this.showChanged(paths, requests) } : undefined;
+    this.toast(failed.length ? "error" : "success", message + left(dirty, "had unsaved edits") + left(failed, "couldn't be saved"), action);
+  }
+
+  /**
+   * Show files, on the closing message of an edit across files: the Explorer, with `paths`
+   * and the folders down to them expanded, and `requests` (the requests changed) selected.
+   */
+  showChanged(paths: readonly string[], requests: readonly RequestRef[]) {
+    this.focusSidebar("explorer");
+    for (const path of paths) {
+      for (let dir = dirname(path); this.root && dir.length > this.root.length && dir.startsWith(this.root); dir = dirname(dir)) this.expanded[dir] = true;
+      this.expanded[path] = true;
+    }
+    this.pathSelection = null;
+    this.selectionAnchor = null;
+    this.treeSelection = requests.filter((r) => this.docs[r.path]?.file.requests.some((q) => q._key === r.key));
   }
 
   /** Answers the Set authorization… form on screen (null: cancelled). */
@@ -2944,10 +2971,12 @@ class AppStore {
     if (!choice) return null;
     const next = choice.name;
     const targets = choice.references ? await this.authRenameTargets(name, dir) : [];
+    const changed: RequestRef[] = [];
     for (const { path, file } of targets) {
       const requests = this.docs[path]?.file.requests ?? [];
       const keys = renameAuthInFile(structuredClone(file), name, next).requests.flatMap((i) => (requests[i] ? [requests[i]._key!] : []));
       if (this.refused(path, keys)) return null;
+      changed.push(...keys.map((key) => ({ path, key })));
     }
     const set = await this.folderPair(dir);
     if (!set) return null;
@@ -2955,7 +2984,7 @@ class AppStore {
     if (!(await this.writeEnvironments(set, dir))) return null;
 
     const result = await this.editFiles(targets.map(({ path }) => [path, (file) => void renameAuthInFile(file, name, next)]));
-    this.closingToast(`Renamed Auth configuration ${name} to ${next} in ${folderLabel(dir)}${result.edited ? ` and ${counted(result.edited, "file")}` : ""}.`, result);
+    this.closingToast(`Renamed Auth configuration ${name} to ${next} in ${folderLabel(dir)}${result.edited ? ` and ${counted(result.edited, "file")}` : ""}.`, result, changed);
     return next;
   }
 
@@ -3062,15 +3091,16 @@ class AppStore {
 
   // ---------------------------------------------------------------- feedback
 
-  toast(kind: Toast["kind"], message: string) {
+  toast(kind: Toast["kind"], message: string, action?: Toast["action"]) {
     const id = uid();
-    this.toasts.push({ id, kind, message });
+    this.toasts.push({ id, kind, message, action });
     const expire = () => {
       // Held toasts (hovered, or with text selected) wait until released.
       if (this.toasts.find((t) => t.id === id)?.held) setTimeout(expire, 1000);
       else this.toasts = this.toasts.filter((t) => t.id !== id);
     };
-    setTimeout(expire, kind === "error" ? 7000 : 3500);
+    // Longer with something to do on it.
+    setTimeout(expire, kind === "error" || action ? 7000 : 3500);
   }
 
   /** Keeps a toast on screen while the user hovers it or selects its text. */

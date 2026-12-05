@@ -104,6 +104,9 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
+  /* the one width of the forms that edit across files (Modal size="form"): Set
+     authorization…, Set header…, Rename variable, Rename Auth configuration */
+  --modal-w-form: 640px;
   /* the inset of the bars above the response body (its toolbar, the JSONPath
      filter row and the editor's find bar), so their edges line up */
   --bar-pad-y: 6px;
@@ -351,6 +354,14 @@ textarea.input {
 }
 .btn.primary:hover:not(:disabled) {
   background: var(--accent-hover);
+}
+/* A primary or solid button that can't act yet reads as "not yet", not as a dimmed
+   colour: the plain button's fill and border, muted text, at full opacity. */
+.btn:is(.primary, .solid):disabled {
+  background: var(--panel-2);
+  border-color: var(--border);
+  color: var(--muted);
+  opacity: 1;
 }
 .btn.danger {
   color: var(--danger);

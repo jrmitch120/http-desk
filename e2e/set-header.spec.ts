@@ -51,8 +51,9 @@ Accept: */*
 X-Tenant: older
 `;
 
+/** The Summary's heading: how many requests will change, where several groups change. */
 const total = (form: Locator) =>
-  form.getByRole("status").filter({ hasText: /change|Enter/ });
+  form.getByRole("status").filter({ hasText: /will change/ });
 const name = (form: Locator) => form.getByLabel("Header name", { exact: true });
 const value = (form: Locator) =>
   form.getByRole("textbox", { name: "Header value" });
@@ -61,7 +62,7 @@ const rows = (form: Locator) =>
   form
     .getByRole("region", { name: "What will change" })
     .getByRole("list", { name: "Requests" })
-    .getByRole("listitem");
+    .locator(":scope > li");
 /** The primary button, named for what it does ("Set on 3 requests"). */
 const apply = (form: Locator) => form.locator("footer .btn.primary");
 const files = (form: Locator) =>
@@ -84,11 +85,12 @@ test("Set across a file: counts first, then only that header's lines change", as
   await openApp(page);
   await writeFileText(page, PETS, MIXED);
   const form = await openSetHeader(page, "pets.http");
-  await expect(total(form)).toHaveText(
-    "Enter a header name to see which requests change.",
-  );
+  // No Summary until there is a name: the button says what to do first.
+  await expect(
+    form.getByRole("region", { name: "What will change" }),
+  ).toHaveCount(0);
   await expect(apply(form)).toBeDisabled();
-  await expect(apply(form)).toHaveAccessibleName("Set header");
+  await expect(apply(form)).toHaveAccessibleName("Enter a header name");
 
   await name(form).fill("X-Tenant");
   // The value offers the variables in scope, and is written as typed.
@@ -111,7 +113,7 @@ test("Set across a file: counts first, then only that header's lines change", as
   ).toBeChecked();
   await expect(total(form)).toHaveText("4 requests in pets.http will change.");
   await expect(form.locator("footer")).toContainText(
-    "Saved at once, unless pets.http has unsaved edits. There is no undo.",
+    "Saves immediately · no undo",
   );
   await expect(apply(form)).toHaveAccessibleName("Set on 4 requests");
   expect(await fileText(page, PETS)).toBe(MIXED);
@@ -146,7 +148,8 @@ test("unticking Replace skips requests with another value", async ({
   await expect(rows(form).nth(1)).toContainText(
     "3 requests have another value, and are left as they are.",
   );
-  await expect(total(form)).toHaveText("1 request in pets.http will change.");
+  await expect(total(form)).toHaveCount(0);
+  await expect(apply(form)).toHaveAccessibleName("Set on 1 request");
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText(
     "Set x-tenant on 1 request in pets.http.",
@@ -174,7 +177,7 @@ test("Remove takes every occurrence, turned on or off, and leaves requests witho
     "1 request has no X-TENANT, and is left as it is.",
   ]);
   await expect(form.getByRole("checkbox")).toHaveCount(0);
-  await expect(total(form)).toHaveText("4 requests in pets.http will change.");
+  await expect(total(form)).toHaveCount(0);
   await expect(apply(form)).toHaveAccessibleName("Remove from 4 requests");
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText(
@@ -211,9 +214,9 @@ test("refuses the Authorization header and points to Set authorization…", asyn
   await expect(apply(form)).toBeDisabled();
   await form.getByRole("button", { name: "Set authorization…" }).click();
   await expect(form).toHaveCount(0);
-  await expect(dialog(page, "Set authorization")).toContainText(
-    "Applies to every request of pets.http.",
-  );
+  await expect(
+    dialog(page, "Set authorization").getByRole("heading"),
+  ).toHaveText("Set authorization · pets.http");
 });
 
 test("a folder: Set across files, one with unsaved edits left unsaved; then Remove", async ({
@@ -231,13 +234,17 @@ test("a folder: Set across files, one with unsaved edits left unsaved; then Remo
   await expect(tab(page, "List invoices").locator(".dot")).toBeVisible();
 
   let form = await openSetHeader(page, "api");
-  await expect(form).toContainText(
-    "Applies to every request in api/ and the folders below it.",
+  await expect(form.getByRole("heading")).toHaveText(
+    "Set header · api/ and below",
   );
   await name(form).fill("X-Tenant");
   await value(form).click();
   await page.keyboard.type("{{tenant}}");
-  await expect(total(form)).toHaveText("5 requests in 2 files will change.");
+  // One group, and a row for the file with unsaved edits; the files below.
+  await expect(rows(form)).toHaveText([
+    "5 requests have no X-Tenant, and get it.",
+    "invoices.http has unsaved edits: it gets the change and stays unsaved.",
+  ]);
   await expect(files(form)).toHaveText([
     /api\/billing\/invoices\.http\s*2 requests/,
     /api\/pets\.http\s*3 requests/,
@@ -263,7 +270,7 @@ test("a folder: Set across files, one with unsaved edits left unsaved; then Remo
   form = await openSetHeader(page, "api");
   await form.getByRole("radio", { name: "Remove" }).click();
   await name(form).fill("x-tenant");
-  await expect(total(form)).toHaveText("5 requests in 2 files will change.");
+  await expect(apply(form)).toHaveAccessibleName("Remove from 5 requests");
   await apply(form).click();
   await expect(page.locator(".toast").last()).toContainText(
     "Removed x-tenant from 5 requests in 2 files.",
@@ -301,11 +308,13 @@ test("a selection: exactly the selected requests", async ({ page }) => {
   await expect(page.getByRole("treeitem", { selected: true })).toHaveCount(2);
   await treeMenu(page, "List pets", "Set header…");
   const form = dialog(page, "Set header");
-  await expect(form).toContainText("Applies to each of the 2 requests selected.");
+  await expect(form.getByRole("heading")).toHaveText(
+    "Set header · 2 selected requests",
+  );
   await name(form).fill("X-Trace");
   await value(form).click();
   await page.keyboard.type("on");
-  await expect(total(form)).toHaveText("2 requests in pets.http will change.");
+  await expect(rows(form)).toHaveText(["2 requests have no X-Trace, and get it."]);
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText(
     "Set X-Trace on 2 requests in pets.http.",
@@ -379,45 +388,44 @@ test("the value completes the variables of every file of a folder, not only the 
   await expect(list).toContainText("token");
 });
 
-test("typing the name, or switching to Remove, moves nothing: the error and the Summary keep their room", async ({
+test("typing the name, or switching to Remove, moves nothing above or beside it: the error and the Summary grow the form downward", async ({
   page,
 }) => {
   await openApp(page, "?billing=1");
   const form = await openSetHeader(page, "api");
-  /** Where what follows the name field sits, relative to it, down to the footer's buttons. */
-  const around = async () => {
-    const [field, summary, cancel, button] = await Promise.all([
+  /** Where the window, the operation and the name field sit. */
+  const above = async () => {
+    const [window, op, field] = await Promise.all([
+      form.boundingBox(),
+      form.getByRole("radiogroup", { name: "Operation" }).boundingBox(),
       name(form).boundingBox(),
-      form.getByRole("region", { name: "What will change" }).boundingBox(),
-      form.getByRole("button", { name: "Cancel" }).boundingBox(),
-      apply(form).boundingBox(),
     ]);
-    return {
-      summary: [summary!.y - field!.y, summary!.height],
-      cancel: [cancel!.x, cancel!.y - field!.y],
-      button: [button!.x, button!.width, button!.y - field!.y],
-    };
+    return { window: window!.y, op: op!.y, field: [field!.x, field!.y, field!.width] };
   };
   await dialogSettled(form);
-  const empty = await around();
+  const empty = await above();
+  const valueBox = await value(form).boundingBox();
+  const height = (await form.boundingBox())!.height;
   await name(form).fill("X Tenant");
   await expect(form.getByRole("alert")).toHaveText(
     "Header names can't contain spaces",
   );
-  expect(await around()).toEqual(empty);
+  expect(await above()).toEqual(empty);
+  // Beside the name, the value stays put.
+  expect(await value(form).boundingBox()).toEqual(valueBox);
   await name(form).fill("X-Tenant");
-  await expect(total(form)).toHaveText("5 requests in 2 files will change.");
-  // The button now names the action and its count; it is as wide as before.
+  await expect(form.getByRole("alert")).toHaveCount(0);
   await expect(apply(form)).toHaveAccessibleName("Set on 5 requests");
-  expect(await around()).toEqual(empty);
+  expect(await above()).toEqual(empty);
+  // The Summary appeared below every control: the form grew downward.
+  expect((await form.boundingBox())!.height).toBeGreaterThan(height);
   await form.getByRole("radio", { name: "Remove" }).click();
-  await expect(total(form)).toHaveText("Nothing will change.");
   await expect(apply(form)).toHaveAccessibleName("Nothing to change");
-  expect(await around()).toEqual(empty);
+  expect(await above()).toEqual(empty);
   await form.getByRole("radio", { name: "Set" }).click();
   await name(form).fill("authorization");
   await expect(form.getByRole("alert")).toContainText(
     "Every request ends with exactly one Authorization: change it with Set authorization…",
   );
-  expect(await around()).toEqual(empty);
+  expect(await above()).toEqual(empty);
 });

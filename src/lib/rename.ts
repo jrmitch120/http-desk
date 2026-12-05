@@ -141,22 +141,25 @@ export interface RenamePreviewRow {
   path: string;
   /** E.g. "2 requests, 1 File variable" or "3 environment values". */
   detail: string;
+  /** What `detail` counts, by name, in the same order: request names, `@name` for a File variable, "name in env" for an environment value. */
+  items: string[];
 }
 
 const count = (n: number, one: string, many = `${one}s`) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
 
-/** The files the usages are in, in the order found, with how many requests (File variables, environment values) in each. */
+/** The files the usages are in, in the order found, with how many requests (File variables, environment values) in each, and their names. */
 export function renamePreview(usages: Usage[]): RenamePreviewRow[] {
-  const files = new Map<string, { requests: Set<number>; fileVariables: Set<number>; values: Set<string> }>();
+  const files = new Map<string, { requests: Map<number, string>; fileVariables: Map<number, string>; values: Map<string, string> }>();
   for (const u of usages) {
     let f = files.get(u.path);
-    if (!f) files.set(u.path, (f = { requests: new Set(), fileVariables: new Set(), values: new Set() }));
-    if (u.kind === "request") f.requests.add(u.index);
-    else if (u.kind === "fileVariable") f.fileVariables.add(u.index);
-    else f.values.add(`${u.env}\0${u.name}`);
+    if (!f) files.set(u.path, (f = { requests: new Map(), fileVariables: new Map(), values: new Map() }));
+    if (u.kind === "request") f.requests.set(u.index, displayName(u));
+    else if (u.kind === "fileVariable") f.fileVariables.set(u.index, `@${u.name}`);
+    else f.values.set(`${u.env}\0${u.name}`, `${u.name} in ${u.env === "$shared" ? "Shared" : u.env}`);
   }
   return [...files].map(([path, f]) => ({
     path,
     detail: [...count(f.requests.size, "request"), ...count(f.fileVariables.size, "File variable"), ...count(f.values.size, "environment value")].join(", "),
+    items: [...f.requests.values(), ...f.fileVariables.values(), ...f.values.values()],
   }));
 }

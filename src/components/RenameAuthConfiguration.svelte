@@ -2,7 +2,8 @@
   // The Rename Auth configuration form (app.authRenaming), modelled on Rename variable: a
   // new name for an Auth configuration of one folder's env file and, with "Update
   // references", a preview of exactly the Request files the rename changes
-  // (`app.authRenamePlan`: those that get the configuration from that env file, ADR 0004).
+  // (`app.authRenamePlan`: those that get the configuration from that env file, ADR 0004),
+  // shown once a new name is typed, each file opening to the requests that change in it.
   // There is no undo beyond version control, so the preview is shown before anything is written.
   import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
@@ -16,6 +17,7 @@
   import Checkbox from "./Checkbox.svelte";
   import Banner from "./Banner.svelte";
   import Summary from "./Summary.svelte";
+  import { SAVE_NOTE, unsavedRow } from "./MultiEditPlan.svelte";
   import { textFieldAttrs } from "../lib/textField";
 
   const { name: old, dir, environment } = app.authRenaming!;
@@ -29,7 +31,11 @@
   let searchError = $state<string | null>(null);
 
   const error = $derived(name.trim() === "" ? null : authRenameNameError(name, old, pair, environment));
-  const ready = $derived(!!name.trim() && name.trim() !== old && !error && pair !== null && (!references || files !== null));
+  /** A new name is given: not empty, and not the old one. Until then there is nothing to preview. */
+  const given = $derived(!!name.trim() && name.trim() !== old);
+  const ready = $derived(given && !error && pair !== null && (!references || files !== null));
+  /** The files to update that have unsaved edits: they get the rename and stay unsaved. */
+  const unsaved = $derived(unsavedRow((files ?? []).map((f) => f.path)));
   const reference = (member: string) => `$auth.${member}("${old}")`;
   /** What Update references will do, as the Summary's heading. */
   const heading = $derived(
@@ -50,7 +56,7 @@
   }
 </script>
 
-<Modal title="Rename Auth configuration" width="520px" anchor="top" note={references && files?.length ? "Files are saved at once, unless they have unsaved edits. There is no undo." : undefined} onclose={() => app.closeAuthRenaming(null)}>
+<Modal title="Rename Auth configuration" target={old} size="form" anchor="top" note={SAVE_NOTE} onsubmit={submit} onclose={() => app.closeAuthRenaming(null)}>
   <div class="body">
     <div class="field">
       <label class="label" for="auth-rename-name">New name</label>
@@ -62,32 +68,27 @@
         bind:value={name}
         aria-invalid={error ? "true" : undefined}
         aria-describedby={error ? "auth-rename-name-error" : undefined}
-        onkeydown={(e) => {
-          if (e.key !== "Enter") return;
-          e.preventDefault();
-          submit();
-        }}
       />
       <!-- One slot for the help and the error over it, so an error moves nothing (stable layout). -->
       <div class="slot">
-        <span class="help" class:hidden={!!error}>Renamed in every environment that has it, in the env file of {folderLabel(dir)}. Saved at once.</span>
+        <span class="help" class:hidden={!!error}>Renamed in every environment of {folderLabel(dir)} that has it.</span>
         <span class="field-error" id="auth-rename-name-error" role="alert">{error ?? ""}</span>
       </div>
     </div>
     <div class="field">
       <Checkbox checked={references} onchange={(on) => (references = on)}>Update references</Checkbox>
-      {#if references}
+      {#if references && given}
         {#if searchError}
           <Banner severity="error" inline>Could not search for references: {searchError}</Banner>
         {:else}
-          <Summary {heading} tone={files?.length ? undefined : "muted"} files={files?.length ? { files, label: "Files to update" } : null} label="References to update" />
+          <Summary {heading} tone={files?.length ? undefined : "muted"} rows={unsaved ? [unsaved] : []} rowsLabel="Notes" files={files?.length ? { files, label: "Files to update" } : null} label="References to update" />
         {/if}
       {/if}
     </div>
   </div>
   {#snippet footer()}
     <button class="btn" onclick={() => app.closeAuthRenaming(null)}>Cancel</button>
-    <button class="btn primary" disabled={!ready} onclick={submit}>Rename</button>
+    <button class="btn primary" disabled={!ready} onclick={submit}>{given ? "Rename" : "Enter a new name"}</button>
   {/snippet}
 </Modal>
 
