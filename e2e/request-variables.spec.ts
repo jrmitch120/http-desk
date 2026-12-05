@@ -4,7 +4,7 @@
 // A send that reads a request not sent in this Session is blocked with its own
 // report and a "Send `createPet` first" that goes through the normal send.
 import { expect, test, type Page } from "@playwright/test";
-import { activeTab, dialog, openApp, openRequest, sentRequests, tab, urlBar } from "./helpers";
+import { activeTab, completionReady, dialog, openApp, openRequest, sentRequests, tab, urlBar } from "./helpers";
 
 const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true }).click();
 const blocked = (page: Page) => page.getByRole("alert").filter({ hasText: "Request not sent in this Session" });
@@ -81,22 +81,20 @@ test("completion offers a named request, then response, then its latest response
   await urlBar(page).click();
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("{{baseUrl}}/png/{{createP");
+  await completionReady(completions(page));
   await expect(completions(page).getByRole("option").filter({ hasText: "createPet" })).toContainText("request");
-  await expect(async () => {
-    await page.keyboard.press("Enter");
-    await expect(urlBar(page)).toHaveText("{{baseUrl}}/png/{{createPet.}}", { timeout: 200 });
-  }).toPass();
+  await page.keyboard.press("Enter");
+  await expect(urlBar(page)).toHaveText("{{baseUrl}}/png/{{createPet.}}");
   // The name goes on with its path: the next segment is offered at once.
   await expect(labels(page)).toHaveText(["response", "request"]);
 
   await page.keyboard.type("response.body.$.");
   await expect(labels(page)).toHaveText(["items", "method"]);
   await page.keyboard.type("items[0].");
+  await completionReady(completions(page));
   await expect(labels(page)).toHaveText(["id", "name", "tags", "active", "owner"]);
-  await expect(async () => {
-    await page.keyboard.press("Enter");
-    await expect(urlBar(page)).toHaveText("{{baseUrl}}/png/{{createPet.response.body.$.items[0].id}}", { timeout: 200 });
-  }).toPass();
+  await page.keyboard.press("Enter");
+  await expect(urlBar(page)).toHaveText("{{baseUrl}}/png/{{createPet.response.body.$.items[0].id}}");
 });
 
 test("before the request is sent, completion offers the structure and says it hasn't been sent", async ({ page }) => {

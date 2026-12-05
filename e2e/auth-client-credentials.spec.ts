@@ -6,7 +6,7 @@
 // (`mock-token-1`, …), and fails every send with `?sendError=auth`. `?authInVariable=1`
 // gives `local` a variable `apiToken` whose value is the reference to `api`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openApp, openRequest, sentRequests } from "./helpers";
+import { completionReady, openApp, openRequest, sentRequests } from "./helpers";
 
 /** List pets open on its Headers, with the app opened with `query`: the first header's value cell. */
 async function firstHeaderValue(page: Page, query = ""): Promise<Locator> {
@@ -31,6 +31,7 @@ test("autocomplete offers $auth.token and leaves the caret between the quotes fo
   await retype(page, cell, "{{$auth");
 
   const list = page.locator(".popup-layer .cm-tooltip-autocomplete");
+  await completionReady(list);
   const option = list.getByRole("option").filter({ has: page.locator(".cm-completionLabel", { hasText: /^\$auth\.token$/ }) });
   await expect(option).toContainText("dynamic");
   await expect(option).toContainText('("name")');
