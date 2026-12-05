@@ -123,7 +123,7 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
 
 - Props: `options` (`{ value, label, color?, note?, badge? }[]`), `value`, `onchange(value)`, `label`
   (accessible name of the trigger and the list, required), `create?`, `size?`, `mono?`,
-  `tooltip?`, `class?`.
+  `tooltip?`, `class?`, `placeholder?`.
 - Variants:
   - `size="md"` (default, `--control-h`) for toolbars and forms; `size="sm"`
     (`--control-h-sm`) inside grid cells (multipart part type).
@@ -152,6 +152,9 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
   the app's Send shortcut.
 - A value that matches no option still shows (as its raw text), so a stale or custom
   value is visible.
+- `placeholder?` is shown, muted, while `value` is empty and no option's: nothing is
+  picked yet. The Auth editor's OAuth 2.0 pane shows "Choose…" until an Auth
+  configuration is picked.
 
 ### Menu
 

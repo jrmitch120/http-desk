@@ -7,7 +7,7 @@
 import { segments } from "./http";
 import type { PathCompletion } from "./requestPaths";
 import { matchSuggestions } from "./suggest";
-import type { EnvironmentSet, Request, Variable } from "./types";
+import type { Auth, AuthKind, EnvironmentSet, Request, Variable } from "./types";
 
 /** Which token of the Auth configuration a reference reads (the core's `vars::AuthMember`). */
 export type AuthMember = "token" | "idToken";
@@ -34,6 +34,18 @@ export function wholeAuthReference(text: string): AuthReference | null {
   const parts = segments(text.trim());
   const reference = parts.length === 1 && parts[0].ref !== undefined ? authReference(parts[0].ref) : null;
   return reference?.member === "token" ? reference : null;
+}
+
+/**
+ * The Auth editor's types: the request model's kinds and OAuth 2.0, which is no kind of
+ * its own (in the model or the file) but a Bearer token that is exactly one reference
+ * (GLOSSARY "Auth configuration").
+ */
+export type AuthType = AuthKind | "oauth2";
+
+/** The type the Auth editor shows `auth` as: OAuth 2.0 when it is a Bearer token that is one whole reference, however it was written. */
+export function authType(auth: Pick<Auth, "kind" | "token">): AuthType {
+  return auth.kind === "bearer" && wholeAuthReference(auth.token) ? "oauth2" : auth.kind;
 }
 
 /**

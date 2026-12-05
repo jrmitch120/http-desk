@@ -1,11 +1,11 @@
 <script lang="ts">
-  // The request tab's Authorization section. A Bearer token that is exactly a
-  // reference to an Auth configuration, `{{$auth.token("name")}}`, is still a Bearer
-  // token (no kind is added, in the file or here): the editor names the configuration,
-  // lets the user pick another in scope, and shows its Acquired token and the Acquire
-  // actions (`AuthConfigurationStatus.svelte`, #270).
-  import type { ApiKeyLocation, Auth, AuthKind } from "../lib/types";
-  import { authReferenceText, wholeAuthReference } from "../lib/authReference";
+  // The request tab's Authorization section. Its type OAuth 2.0 is no kind of the
+  // model or the file: it is a Bearer token that is exactly one reference to an Auth
+  // configuration, `{{$auth.token("name")}}` (`authType`), however it was written. Its
+  // pane picks the configuration and shows its Acquired token and the Acquire actions
+  // (`AuthConfigurationStatus.svelte`, #270); the Bearer Token pane is only the token.
+  import type { ApiKeyLocation, Auth } from "../lib/types";
+  import { authReferenceText, authType, wholeAuthReference, type AuthType } from "../lib/authReference";
   import { app } from "../lib/store.svelte";
   import AuthConfigurationStatus from "./AuthConfigurationStatus.svelte";
   import { basicUsernameError, headerNameError } from "../lib/http";
@@ -31,15 +31,55 @@
 
   /** The Auth configuration the Bearer token refers to, when the token is exactly such a reference. */
   const reference = $derived(auth.kind === "bearer" ? wholeAuthReference(auth.token) : null);
-  /** "None", the configurations in scope, and the one referred to if the selected environment lacks it. */
+  /** The configurations in scope, and the one referred to if the selected environment lacks it. */
   const configurationOptions = $derived.by((): SelectOption[] => {
     const missing = reference && !configurations.includes(reference.name) ? [{ value: reference.name, label: reference.name, note: "not in this environment" }] : [];
-    return [{ value: "", label: "None" }, ...configurations.map((name) => ({ value: name, label: name })), ...missing];
+    return [...configurations.map((name) => ({ value: name, label: name })), ...missing];
   });
-  /** Makes the token a reference to configuration `name`; "None" clears a token that was one, and leaves any other. */
+
+  // The type follows the text, with two moments where it can't yet: OAuth 2.0 chosen
+  // with no configuration to write (none, or several to pick from), and Bearer Token
+  // chosen on a token that is a reference, kept as the token's text until it is edited.
+  // Each holds for the auth it was chosen on: another request's resets it.
+  let choosingConfiguration = $state.raw<Auth | null>(null);
+  let keptAsBearer = $state.raw<{ auth: Auth; token: string } | null>(null);
+  const type: AuthType = $derived.by(() => {
+    const written = authType(auth);
+    if (choosingConfiguration === auth && written !== "oauth2") return "oauth2";
+    if (keptAsBearer?.auth === auth && auth.kind === "bearer" && keptAsBearer.token === auth.token) return "bearer";
+    return written;
+  });
+
+  /** The Type list: OAuth 2.0 writes a reference at once only when there is one configuration to write. */
+  function chooseType(next: AuthType) {
+    if (next === type) return;
+    keptAsBearer = null;
+    choosingConfiguration = null;
+    if (next === "oauth2") {
+      if (configurations.length === 1) useConfiguration(configurations[0]);
+      else choosingConfiguration = auth;
+      return;
+    }
+    if (next === "bearer" && type === "oauth2" && auth.kind === "bearer") keptAsBearer = { auth, token: auth.token };
+    auth.kind = next;
+  }
+
+  /** Makes the request a Bearer token that is a reference to configuration `name`. */
   function useConfiguration(name: string) {
-    if (name) auth.token = authReferenceText(name);
-    else if (reference) auth.token = "";
+    auth.kind = "bearer";
+    auth.token = authReferenceText(name);
+    choosingConfiguration = null;
+    keptAsBearer = null;
+  }
+
+  /** The empty state's link: the Environments modal on the selected environment's Auth configurations, where the request's folder gets it. */
+  function createConfiguration() {
+    if (envName === null) {
+      app.modal = "env";
+      return;
+    }
+    const set = filePath ? app.envSetFor(filePath) : null;
+    app.openAuthConfigurations(envName, set?.environments.find((e) => e.name === envName)?.source?.public ?? undefined);
   }
 
   // A header key is written as a header line; either way the name goes on the `# @httpdesk-auth` line, which splits at spaces.
@@ -48,10 +88,11 @@
   );
   const usernameError = $derived(basicUsernameError(auth.username));
 
-  const kinds: SelectOption<AuthKind>[] = [
+  const types: SelectOption<AuthType>[] = [
     { value: "none", label: "No Auth" },
     { value: "basic", label: "Basic Auth" },
     { value: "bearer", label: "Bearer Token" },
+    { value: "oauth2", label: "OAuth 2.0" },
     { value: "apiKey", label: "API Key" },
   ];
   const locations: SelectOption<ApiKeyLocation>[] = [
@@ -79,18 +120,20 @@
   <div class="left">
     <div class="field">
       <span>Type</span>
-      <Select class="auth-select" options={kinds} value={auth.kind} onchange={(v) => (auth.kind = v)} label="Authorization type" />
+      <Select class="auth-select" options={types} value={type} onchange={chooseType} label="Authorization type" />
     </div>
     <p class="muted help">
-      {#if auth.kind === "none"}
+      {#if type === "none"}
         This request does not use any authorization.
-      {:else if auth.kind === "basic"}
+      {:else if type === "basic"}
         Username and password are Base64-encoded into the Authorization header when the request is sent.
-      {:else if auth.kind === "bearer"}
+      {:else if type === "bearer"}
+        The token is sent in the Authorization header. Use <code>{"{{variables}}"}</code> to keep secrets in an environment.
+      {:else if type === "oauth2"}
         {#if reference}
-          The token is the Acquired token of Auth configuration <code>{reference.name}</code>: HttpDesk acquires it when the request is sent, and sends it in the Authorization header.
+          The token is the Acquired token of Auth configuration <code>{reference.name}</code>: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.
         {:else}
-          The token is sent in the Authorization header. Use <code>{"{{variables}}"}</code> to keep secrets in an environment.
+          An Auth configuration of the environment says how to obtain a token: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.
         {/if}
       {:else}
         The key is sent as a header or query parameter.
@@ -105,7 +148,7 @@
   </div>
 
   <div class="right">
-    {#if auth.kind === "basic"}
+    {#if type === "basic"}
       <div class="field">
         <span>Username</span>
         <VarField class="input mono" value={auth.username} onchange={(v) => (auth.username = v)} placeholder={"{{username}}"} label="Username" invalid={!!usernameError} {variables} />
@@ -118,7 +161,7 @@
           <button class="icon-btn" aria-label={reveal ? "Hide" : "Show"} use:tooltip onclick={() => (reveal = !reveal)}><Icon name={reveal ? "eye-off" : "eye"} /></button>
         </div>
       </div>
-    {:else if auth.kind === "bearer"}
+    {:else if type === "bearer"}
       <div class="field">
         <span>Token</span>
         <div class="with-btn">
@@ -126,18 +169,28 @@
           <button class="icon-btn" aria-label={reveal ? "Hide" : "Show"} use:tooltip onclick={() => (reveal = !reveal)}><Icon name={reveal ? "eye-off" : "eye"} /></button>
         </div>
       </div>
-      <div class="field">
-        <span>Auth configuration</span>
-        <Select class="auth-select" options={configurationOptions} value={reference?.name ?? ""} onchange={useConfiguration} label="Auth configuration" />
-        <span class="note">
-          Choosing one writes <code>{authReferenceText("name")}</code> as the token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
-          <button class="link" onclick={() => (app.modal = "env")}>Open Environments</button>
-        </span>
-      </div>
+    {:else if type === "oauth2"}
+      {#if configurationOptions.length}
+        <div class="field">
+          <span>Auth configuration</span>
+          <Select class="auth-select" options={configurationOptions} value={reference?.name ?? ""} onchange={useConfiguration} label="Auth configuration" placeholder="Choose…" />
+          <span class="note">
+            Choosing one writes <code>{authReferenceText("name")}</code> as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
+            <button class="link" onclick={() => (app.modal = "env")}>Open Environments</button>
+          </span>
+        </div>
+      {:else}
+        <div class="empty">
+          <p class="muted">
+            {envName === null ? "No environment is selected. Auth configurations belong to one." : `Environment "${envName}" has no Auth configurations.`}
+          </p>
+          <button class="link" onclick={createConfiguration}>Create Auth configuration…</button>
+        </div>
+      {/if}
       {#if reference}
         <AuthConfigurationStatus name={reference.name} {filePath} {envName} {configurations} />
       {/if}
-    {:else if auth.kind === "apiKey"}
+    {:else if type === "apiKey"}
       <div class="field">
         <span>Key</span>
         <VarField class="input mono" value={auth.keyName} onchange={(v) => (auth.keyName = v)} placeholder="X-API-Key" label="Key" invalid={!!keyNameError} {variables} />
@@ -191,6 +244,16 @@
   .note {
     font-size: 11.5px;
     line-height: 1.55;
+  }
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .empty p {
+    margin: 0;
   }
   .field-error {
     color: var(--danger);

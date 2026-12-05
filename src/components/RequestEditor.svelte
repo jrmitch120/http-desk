@@ -5,7 +5,7 @@
   import type { GlobalVariable, KeyValue, PortabilityMark } from "../lib/types";
   import { applyUrlText, basename, composeUrl, displayName, fileVariables, headerNameError, HEADER_NAMES, methodClass, customMethod, requestNames, requestPrompts, STANDARD_METHODS } from "../lib/http";
   import { envVariables, makeVarProvider } from "../lib/vars";
-  import { authConfigurationNames } from "../lib/authReference";
+  import { authConfigurationNames, authType } from "../lib/authReference";
   import { authTokenCard } from "../lib/authStatus";
   import { promptAnswersOf } from "../lib/promptAnswers.svelte";
   import { sessionView } from "../lib/sessionView.svelte";
@@ -289,7 +289,7 @@
 
   const qCount = $derived(req ? req.query.items.filter((i) => i.enabled && i.name).length : 0);
   const hCount = $derived(req ? req.headers.items.filter((i) => i.enabled && i.name).length : 0);
-  const authLabel = $derived(req ? { none: "", basic: "Basic", bearer: "Bearer", apiKey: "API key" }[req.auth.kind] : "");
+  const authLabel = $derived(req ? { none: "", basic: "Basic", bearer: "Bearer", oauth2: "OAuth 2.0", apiKey: "API key" }[authType(req.auth)] : "");
   const bodyLabel = $derived(
     req && req.body.mode !== "none"
       ? { json: "JSON", xml: "XML", text: "Text", formUrlEncoded: "Form", multipart: "Multipart", file: "File", raw: "Raw", none: "" }[req.body.mode]
