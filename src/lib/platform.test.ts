@@ -46,6 +46,14 @@ describe("matchesShortcut on macOS", () => {
     expect(matchesShortcut(press("´", { metaKey: true, altKey: true, code: "KeyE" }), pick, "mac")).toBe(true);
     expect(matchesShortcut(press("e", { ctrlKey: true, altKey: true }), pick, "mac")).toBe(false);
   });
+
+  it("⌥/ types ÷, so ⌥⌘/ (Keyboard Shortcuts) matches on the physical / key", () => {
+    const help = { mod: true, alt: true, key: "/" };
+    expect(matchesShortcut(press("÷", { metaKey: true, altKey: true, code: "Slash" }), help, "mac")).toBe(true);
+    expect(matchesShortcut(press("/", { metaKey: true, altKey: true, code: "Slash" }), help, "mac")).toBe(true);
+    expect(matchesShortcut(press("÷", { metaKey: true, altKey: true, code: "Period" }), help, "mac")).toBe(false);
+    expect(matchesShortcut(press("/", { metaKey: true, code: "Slash" }), help, "mac")).toBe(false);
+  });
 });
 
 describe.each(["windows", "linux"] as const)("matchesShortcut on %s", (os) => {
@@ -100,7 +108,7 @@ describe("formatShortcut", () => {
 
 describe("keyCaps", () => {
   it("on macOS: one cap per glyph in the order ⌃⌥⇧⌘, then the key", () => {
-    expect(keyCaps({ mod: true, shift: true, key: "?" }, "mac")).toEqual(["⇧", "⌘", "?"]);
+    expect(keyCaps({ mod: true, alt: true, key: "/" }, "mac")).toEqual(["⌥", "⌘", "/"]);
     expect(keyCaps({ mod: true, alt: true, key: "e" }, "mac")).toEqual(["⌥", "⌘", "E"]);
     expect(keyCaps({ ctrl: true, shift: true, key: "`" }, "mac")).toEqual(["⌃", "⇧", "`"]);
     expect(keyCaps({ mod: true, key: "Enter" }, "mac")).toEqual(["⌘", "↩"]);
@@ -108,7 +116,7 @@ describe("keyCaps", () => {
   });
 
   it.each(["windows", "linux"] as const)("on %s: Ctrl, Alt, Shift, then the key, as words", (os) => {
-    expect(keyCaps({ mod: true, shift: true, key: "?" }, os)).toEqual(["Ctrl", "Shift", "?"]);
+    expect(keyCaps({ mod: true, alt: true, key: "/" }, os)).toEqual(["Ctrl", "Alt", "/"]);
     expect(keyCaps({ mod: true, alt: true, shift: true, key: "w" }, os)).toEqual(["Ctrl", "Alt", "Shift", "W"]);
     expect(keyCaps({ mod: true, key: "Enter" }, os)).toEqual(["Ctrl", "Enter"]);
     expect(keyCaps({ ctrl: true, key: " " }, os)).toEqual(["Ctrl", "Space"]);

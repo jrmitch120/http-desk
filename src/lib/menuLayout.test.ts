@@ -126,8 +126,7 @@ describe("the menu the shell builds", () => {
     expect(item(mac, "next-terminal")).toMatchObject({ label: "Next Terminal", accelerator: null });
     expect(item(mac, "previous-terminal")).toMatchObject({ label: "Previous Terminal", accelerator: null });
     expect(item(mac, "clear-terminal")).toMatchObject({ label: "Clear Terminal", accelerator: "Cmd+K" });
-    // ⌘? is ⇧⌘/ on the keyboard: muda takes the key, not the character.
-    expect(item(mac, "keyboard-shortcuts")).toMatchObject({ label: "Keyboard Shortcuts", accelerator: "Cmd+Shift+/" });
+    expect(item(mac, "keyboard-shortcuts")).toMatchObject({ label: "Keyboard Shortcuts", accelerator: "Cmd+Alt+/" });
   });
 
   it("shows shortcuts in the label on Windows, binding nothing", () => {
@@ -147,7 +146,7 @@ describe("the menu the shell builds", () => {
     expect(item(win, "close-terminal")).toMatchObject({ label: "Close Terminal", accelerator: null });
     // ⌘K clears on macOS only: Ctrl+K is the shell's.
     expect(item(win, "clear-terminal")).toMatchObject({ label: "Clear Terminal", accelerator: null });
-    expect(item(win, "keyboard-shortcuts")).toMatchObject({ label: "Keyboard Shortcuts\tCtrl+Shift+?", accelerator: null });
+    expect(item(win, "keyboard-shortcuts")).toMatchObject({ label: "Keyboard Shortcuts\tCtrl+Alt+/", accelerator: null });
   });
 
   it("shows no shortcuts for app commands on Linux", () => {

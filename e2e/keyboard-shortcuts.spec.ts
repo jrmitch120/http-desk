@@ -1,13 +1,13 @@
-// The Keyboard Shortcuts window (GLOSSARY "Keyboard Shortcuts"): ⌘? / Ctrl+?
-// (⇧⌘/ · Ctrl+Shift+/ on a US keyboard) or Help → Keyboard Shortcuts lists
+// The Keyboard Shortcuts window (GLOSSARY "Keyboard Shortcuts"): ⌥⌘/ · Ctrl+Alt+/
+// or Help → Keyboard Shortcuts lists
 // every command with a shortcut, grouped as the menu bar groups them, with its
 // keys as key caps the way the OS writes them.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, menuClick, openApp, openRequest, treeItem, urlBar } from "./helpers";
 
 const shortcuts = (page: Page) => dialog(page, "Keyboard Shortcuts");
-const MAC_KEY = "Meta+Shift+Slash";
-const OTHER_KEY = "Control+Shift+Slash";
+const MAC_KEY = "Meta+Alt+Slash";
+const OTHER_KEY = "Control+Alt+Slash";
 
 /** The group headings, in order. */
 const groupTitles = (window: Locator) => window.getByRole("heading", { level: 3 }).allTextContents();
@@ -54,7 +54,7 @@ test.describe("the Keyboard Shortcuts window", () => {
     for (const title of titles) await expect(window.getByRole("region", { name: title, exact: true }), title).toHaveCount(1);
   });
 
-  test("⌘? opens it from the request editor, the sidebar and the response, and Esc or ⌘? again closes it, focus going back", async ({ page }) => {
+  test("⌥⌘/ opens it from the request editor, the sidebar and the response, and Esc or ⌥⌘/ again closes it, focus going back", async ({ page }) => {
     await openApp(page);
     await openRequest(page, ["api", "pets.http"], "List pets");
 
@@ -86,7 +86,7 @@ test.describe("the Keyboard Shortcuts window", () => {
     await expect(response).toBeFocused();
   });
 
-  test("Ctrl+? opens and closes it on Windows and Linux", async ({ page }) => {
+  test("Ctrl+Alt+/ opens and closes it on Windows and Linux", async ({ page }) => {
     for (const platform of ["windows", "linux"]) {
       await openApp(page, `?platform=${platform}`);
       await page.keyboard.press(OTHER_KEY);
@@ -119,7 +119,7 @@ test.describe("the Keyboard Shortcuts window", () => {
     await page.keyboard.press(MAC_KEY);
     const window = shortcuts(page);
 
-    await expect(window.getByRole("heading", { level: 2 }).locator("kbd")).toHaveText(["⇧", "⌘", "?"]);
+    await expect(window.getByRole("heading", { level: 2 }).locator("kbd")).toHaveText(["⌥", "⌘", "/"]);
     expect(await groupTitles(window)).toEqual(["General", "HttpDesk", "File", "View", "Request", "Help", "In the editor"]);
     expect(await shortcutRow(window, "Search Requests")).toEqual({ caps: ["⌘", "P"], note: null });
     expect(await shortcutRow(window, "Settings…")).toEqual({ caps: ["⌘", ","], note: null });
@@ -128,7 +128,7 @@ test.describe("the Keyboard Shortcuts window", () => {
     expect(await shortcutRow(window, "New Terminal")).toEqual({ caps: ["⌃", "⇧", "`"], note: null });
     expect(await shortcutRow(window, "Clear Terminal")).toEqual({ caps: ["⌘", "K"], note: "Terminal focused" });
     expect(await shortcutRow(window, "Send")).toEqual({ caps: ["⌘", "↩"], note: null });
-    expect(await shortcutRow(window, "Keyboard Shortcuts")).toEqual({ caps: ["⇧", "⌘", "?"], note: null });
+    expect(await shortcutRow(window, "Keyboard Shortcuts")).toEqual({ caps: ["⌥", "⌘", "/"], note: null });
   });
 
   test("on Windows: Ctrl, Alt and Shift caps, the menus without Edit, and no Clear Terminal (Ctrl+K is the shell's)", async ({ page }) => {
@@ -136,7 +136,7 @@ test.describe("the Keyboard Shortcuts window", () => {
     await page.keyboard.press(OTHER_KEY);
     const window = shortcuts(page);
 
-    await expect(window.getByRole("heading", { level: 2 }).locator("kbd")).toHaveText(["Ctrl", "Shift", "?"]);
+    await expect(window.getByRole("heading", { level: 2 }).locator("kbd")).toHaveText(["Ctrl", "Alt", "/"]);
     expect(await groupTitles(window)).toEqual(["General", "File", "View", "Request", "Help", "In the editor"]);
     expect(await shortcutRow(window, "Settings…")).toEqual({ caps: ["Ctrl", ","], note: null });
     expect(await shortcutRow(window, "Save All")).toEqual({ caps: ["Ctrl", "Shift", "S"], note: null });
@@ -210,7 +210,7 @@ test.describe("the Keyboard Shortcuts window's filter", () => {
       await expect(window).toBeHidden();
     });
 
-    test(`on ${platform}: a Shift form finds the row whose note says Shift reverses it, its own key is found without Shift, and Ctrl+Space finds Show completions`, async ({ page }) => {
+    test(`on ${platform}: a Shift form finds the row whose note says Shift reverses it, its own key finds it, and Ctrl+Space finds Show completions`, async ({ page }) => {
       await openApp(page, `?platform=${platform}`);
       await page.keyboard.press(key);
       const window = shortcuts(page);
@@ -225,7 +225,7 @@ test.describe("the Keyboard Shortcuts window's filter", () => {
         await expect(window.locator("li .label"), query).toHaveText(["Find next / previous"]);
       }
 
-      await filter(window).fill(mac ? "⌘?" : "Ctrl+?");
+      await filter(window).fill(mac ? "⌥⌘/" : "ctrl+alt+/");
       await expect(window.locator("li .label")).toHaveText(["Keyboard Shortcuts"]);
 
       await filter(window).fill("Ctrl+Space");
@@ -240,9 +240,10 @@ test.describe("the Keyboard Shortcuts window's filter", () => {
       await expect(window.getByRole("heading", { level: 3 })).toHaveText(["In the editor"]);
       expect(await rowLabels(window)).toEqual(["Toggle comment"]);
 
+      // Key text matches as a substring, so on macOS ⌘/ finds ⌥⌘/ too, as ⌘S finds ⇧⌘S.
       await filter(window).fill(platform === "mac" ? "⌘/" : "ctrl+/");
-      await expect(window.getByRole("heading", { level: 3 })).toHaveText(["In the editor"]);
-      expect(await rowLabels(window)).toEqual(["Toggle comment"]);
+      await expect(window.getByRole("heading", { level: 3 })).toHaveText(platform === "mac" ? ["Help", "In the editor"] : ["In the editor"]);
+      expect(await rowLabels(window)).toEqual(platform === "mac" ? ["Keyboard Shortcuts", "Toggle comment"] : ["Toggle comment"]);
     });
   }
 });

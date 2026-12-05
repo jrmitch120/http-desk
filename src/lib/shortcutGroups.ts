@@ -94,20 +94,9 @@ function withRows(groups: ShortcutGroup[]): ShortcutGroup[] {
   return groups.filter((g) => g.rows.length > 0);
 }
 
-/** A character Shift makes on a US keyboard ("?" is Shift+/), named as such in a key: Ctrl+Shift+?. */
-const isShiftedCharacter = (key: string) => key.length === 1 && '~!@#$%^&*()_+{}|:"<>?'.includes(key);
-
-/**
- * The ways a row's keys can be pressed, for the filter: each key; with Shift
- * too, if Shift reverses the row; and, for a shifted character, without the
- * Shift the character already implies ("Ctrl+?" for Ctrl+Shift+?).
- */
+/** The ways a row's keys can be pressed, for the filter: each key, and with Shift too if Shift reverses the row. */
 function keyForms(r: ShortcutRow): Shortcut[] {
-  return r.keys.flatMap((k) => [
-    k,
-    ...(r.shiftReverses && !k.shift ? [{ ...k, shift: true }] : []),
-    ...(k.shift && isShiftedCharacter(k.key) ? [{ ...k, shift: false }] : []),
-  ]);
+  return r.keys.flatMap((k) => [k, ...(r.shiftReverses && !k.shift ? [{ ...k, shift: true }] : [])]);
 }
 
 /**
@@ -115,9 +104,8 @@ function keyForms(r: ShortcutRow): Shortcut[] {
  * substring of the row's label or of a key's text: as `os` writes it ("⌘S",
  * "Ctrl+S") or as joined words with either primary modifier ("Cmd+S",
  * "Ctrl+S"), so "Ctrl+S" finds Save on macOS too. A row whose keys Shift
- * reverses is found by their Shift forms too ("Shift+F8", "⇧⌘G"), and a
- * shifted character without its Shift ("Ctrl+?" for Ctrl+Shift+?). Groups with
- * no rows left are left out.
+ * reverses is found by their Shift forms too ("Shift+F8", "⇧⌘G"). Groups
+ * with no rows left are left out.
  */
 export function filterShortcutGroups(groups: ShortcutGroup[], query: string, os: OS): ShortcutGroup[] {
   const q = query.trim().toLowerCase();

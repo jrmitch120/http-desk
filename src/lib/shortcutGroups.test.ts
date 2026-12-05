@@ -52,7 +52,7 @@ describe("the Keyboard Shortcuts window's groups", () => {
       "  Send ⌘↩",
       "  Show .http Source ⌥⌘U",
       "Help",
-      "  Keyboard Shortcuts ⇧⌘?",
+      "  Keyboard Shortcuts ⌥⌘/",
     ]);
   });
 
@@ -86,7 +86,7 @@ describe("the Keyboard Shortcuts window's groups", () => {
       "  Send Ctrl+Enter",
       "  Show .http Source Ctrl+Alt+U",
       "Help",
-      "  Keyboard Shortcuts Ctrl+Shift+?",
+      "  Keyboard Shortcuts Ctrl+Alt+/",
     ]);
   });
 
@@ -200,13 +200,10 @@ describe("filtering the Keyboard Shortcuts window", () => {
     expect(filtered("Cmd+Shift+G", "mac")).toEqual(findNextMac);
   });
 
-  it("finds a key that is a shifted character by its form without Shift too (Ctrl+?, ⌘?)", () => {
-    expect(filtered("Ctrl+?", "windows")).toEqual(["Help", "  Keyboard Shortcuts Ctrl+Shift+?"]);
-    expect(filtered("ctrl+?", "linux")).toEqual(["Help", "  Keyboard Shortcuts Ctrl+Shift+?"]);
-    expect(filtered("⌘?", "mac")).toEqual(["Help", "  Keyboard Shortcuts ⇧⌘?"]);
-    expect(filtered("Cmd+?", "mac")).toEqual(["Help", "  Keyboard Shortcuts ⇧⌘?"]);
-    // Not for a key Shift doesn't make: Ctrl+T doesn't find Reopen Closed Tab's Ctrl+Shift+T.
-    expect(filtered("Ctrl+T", "windows")).toEqual(["File", "  New Request Ctrl+T"]);
+  it("finds Keyboard Shortcuts by its key (⌥⌘/, Ctrl+Alt+/)", () => {
+    expect(filtered("⌥⌘/", "mac")).toEqual(["Help", "  Keyboard Shortcuts ⌥⌘/"]);
+    expect(filtered("Cmd+Alt+/", "mac")).toEqual(["Help", "  Keyboard Shortcuts ⌥⌘/"]);
+    expect(filtered("ctrl+alt+/", "linux")).toEqual(["Help", "  Keyboard Shortcuts Ctrl+Alt+/"]);
   });
 
   it.each<OS>(["mac", "windows", "linux"])("on %s, Ctrl+Space finds Show completions (Ctrl on every OS)", (os) => {

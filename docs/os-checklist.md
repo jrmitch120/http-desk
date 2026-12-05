@@ -222,11 +222,11 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
       the icon, name, version and copyright; Documentation and Release Notes open in
       the browser; Copy copies "HttpDesk <version> (<os> <arch>)" and shows a toast.
       Help → Report an Issue opens a new GitHub issue with the version filled in.
-- [ ] Keyboard Shortcuts, in the light and dark themes: ⌘? (⇧⌘/ on a US keyboard;
-      Ctrl+Shift+/ elsewhere) and Help → Keyboard Shortcuts open it, from the editor, the
-      sidebar and the response; on macOS the Help item shows ⇧⌘/ (muda names the key, not
-      the "?"). The key caps read as the OS writes them (⇧⌘? on macOS, Ctrl Shift ? elsewhere),
-      in the title too. The filter has focus on open: typing a name or a key ("ctrl+s", "⌘s",
-      "Shift+F8") narrows the list, and "No shortcuts match" shows for nothing. The list
+- [ ] Keyboard Shortcuts, in the light and dark themes: ⌥⌘/ (Ctrl+Alt+/ elsewhere) and
+      Help → Keyboard Shortcuts open it, from the editor, the sidebar and the response; on
+      macOS the Help item shows ⌥⌘/, and ⇧⌘/ (⌘?) still opens macOS's own Help search.
+      ⌘/ · Ctrl+/ in an editor toggles a comment and doesn't open it. The key caps read as
+      the OS writes them (⌥⌘/ on macOS, Ctrl Alt / elsewhere), in the title too. The
+      filter has focus on open: typing a name or a key ("ctrl+s", "⌘s", "Shift+F8") narrows the list, and "No shortcuts match" shows for nothing. The list
       scrolls with the wheel and trackpad at the minimum window size and at 150% zoom.
-      Esc, the close button and ⌘? / Ctrl+? again close it, and focus goes back.
+      Esc, the close button and ⌥⌘/ · Ctrl+Alt+/ again close it, and focus goes back.

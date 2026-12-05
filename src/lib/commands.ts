@@ -488,12 +488,13 @@ const COMMANDS: Command[] = [
   editCommand("paste", "Paste"),
   editCommand("select-all", "Select All"),
   {
-    // ⌘? / Ctrl+?: Shift+/ on a US keyboard, matched by the character. ⌘/ stays the
-    // editors' Toggle comment. While the window is open its own key closes it
-    // (KeyboardShortcutsModal.svelte): no command runs under a modal.
+    // ⌥⌘/ · Ctrl+Alt+/, one key on every OS. Not ⌘?: macOS takes ⇧⌘/ system-wide
+    // for "Show Help menu" (the Help search), so it never reaches the app. ⌘/ · Ctrl+/
+    // stays the editors' Toggle comment. While the window is open its own key closes
+    // it (KeyboardShortcutsModal.svelte): no command runs under a modal.
     id: "keyboard-shortcuts",
     label: "Keyboard Shortcuts",
-    shortcut: { mod: true, shift: true, key: "?" },
+    shortcut: { mod: true, alt: true, key: "/" },
     enabled: always,
     run: () => (app.modal = "shortcuts"),
   },

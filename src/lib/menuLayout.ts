@@ -213,17 +213,7 @@ export function nativeMenu(layout: TopMenu[], opts: { os: OS; recents: string[];
   return layout.map((m) => ({ label: m.label, ...(m.role ? { role: m.role } : {}), items: m.items.flatMap(render) }));
 }
 
-/**
- * Characters a shortcut names that muda only knows as their key, which Shift turns into them (US layout).
- * So the menu shows Keyboard Shortcuts as ⇧⌘/ where the page and its window say ⇧⌘?. Tauri parses the
- * accelerator string into muda's physical `Accelerator` (a `Code`: Slash, not "?") and drops one it can't
- * parse; muda's logical `KeyAccelerator`, whose "?" macOS would show as is, isn't reachable through
- * Tauri's menu items. The key is the same either way: ⇧⌘/ is what types ⌘? on a US keyboard.
- */
-const SHIFTED_KEYS: Record<string, string> = { "?": "/" };
-
-/** A shortcut as a macOS key equivalent the shell (muda) parses: "Cmd+Shift+S", "Cmd+Enter", "Cmd+,", "Cmd+Shift+/" (⌘?). */
+/** A shortcut as a macOS key equivalent the shell (muda) parses: "Cmd+Shift+S", "Cmd+Enter", "Cmd+,", "Cmd+Alt+/". */
 function accelerator(s: Shortcut): string {
-  const key = s.shift ? (SHIFTED_KEYS[s.key] ?? s.key) : s.key;
-  return joinShortcut({ ...s, key }, "Cmd");
+  return joinShortcut(s, "Cmd");
 }

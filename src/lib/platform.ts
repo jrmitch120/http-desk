@@ -106,12 +106,18 @@ export function matchesShortcut(e: KeyPress, s: Shortcut, os: OS = currentOS()):
   // Ctrl (and Shift, and some layouts) make another character of the backquote
   // key, so it counts as the physical key, as in VS Code.
   if (s.key === "`") return e.code === "Backquote";
-  // ⌥ turns a letter into another character or a dead key on macOS (⌥E is
-  // the acute accent), so there the physical key counts.
-  return os === "mac" && !!s.alt && /^[a-z]$/i.test(s.key) && e.code === `Key${s.key.toUpperCase()}`;
+  // ⌥ turns a key into another character or a dead key on macOS (⌥E is the
+  // acute accent, ⌥/ is ÷), so there the physical key counts.
+  return os === "mac" && !!s.alt && e.code === physicalCode(s.key);
 }
 
-/** A key as a word or a character, the same on every OS: "Space", "S", "Enter", "?". muda reads these too. */
+/** The `KeyboardEvent.code` of the key that types `key` on a US keyboard, for the keys ⌥ shortcuts use. */
+const PUNCTUATION_CODES: Record<string, string> = { "/": "Slash" };
+function physicalCode(key: string): string | undefined {
+  return /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : PUNCTUATION_CODES[key];
+}
+
+/** A key as a word or a character, the same on every OS: "Space", "S", "Enter", "/". muda reads these too. */
 function keyName(key: string): string {
   if (key === " ") return "Space";
   return key.length === 1 ? key.toUpperCase() : key;

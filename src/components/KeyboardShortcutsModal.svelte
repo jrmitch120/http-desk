@@ -29,7 +29,7 @@
 
   // Its own key closes it here, outside the command registry (ADR-0005): the
   // registry runs no command while a modal is open, so the "keyboard-shortcuts"
-  // command never sees the second ⌘? / Ctrl+?.
+  // command never sees the second ⌥⌘/ · Ctrl+Alt+/.
   function onKey(e: KeyboardEvent) {
     if (!matchesShortcut(e, ownKey, os)) return;
     e.preventDefault();
