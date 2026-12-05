@@ -12,7 +12,8 @@ import { zoomOf } from "./zoom";
 import { toSendError } from "./sendError";
 import { requestAuthReferences } from "./authReference";
 import { dropDocs } from "./responseDocs";
-import { definesVariable, renameInEnvironments, renameInFile, renameScope } from "./rename";
+import { definesVariable, renameInEnvironments, renameInFile, renameScope, type RenamePreviewRow } from "./rename";
+import { authRenamePreview, governsAuthConfiguration, renameAuthInEnvironments, renameAuthInFile } from "./authRename";
 import { environmentNames, environmentsFor, folderLabel, folderOf, nearestEnvFolder, within, writeFolder } from "./envFolders";
 import { extractToEnvironments, extractToFile, targetEnvironments, type ExtractTarget } from "./extract";
 import type { Definition } from "./codemirror/setup";
@@ -138,6 +139,20 @@ export interface RenameChoice {
 export interface Renaming {
   name: string;
   dir: string;
+}
+
+/** A Rename Auth configuration form, for configuration `name` of folder `dir`'s env file,
+ *  opened from environment `environment`'s Auth configurations. */
+export interface AuthRenaming {
+  name: string;
+  dir: string;
+  environment: string;
+}
+
+/** The user's answer to the Rename Auth configuration form: the new name, and whether to update the references to it. */
+export interface AuthRenameChoice {
+  name: string;
+  references: boolean;
 }
 
 /** The user's answer to the Extract to variable form. */
@@ -362,6 +377,11 @@ class AppStore {
   /** The Rename variable form on screen (`RenameVariable.svelte`), if any. */
   get renaming(): Renaming | null {
     return this.renameForm.shown;
+  }
+  private authRenameForm = new PendingForm<AuthRenaming, AuthRenameChoice>();
+  /** The Rename Auth configuration form on screen (`RenameAuthConfiguration.svelte`), if any. */
+  get authRenaming(): AuthRenaming | null {
+    return this.authRenameForm.shown;
   }
 
   activeTab = $derived(this.tabs.find((t) => t.id === this.activeTabId) ?? null);
@@ -2732,6 +2752,93 @@ class AppStore {
   /** Answers the Rename variable form on screen (null: cancelled). */
   closeRenaming(choice: RenameChoice | null) {
     this.renameForm.answer(choice);
+  }
+
+  // ---------------------------------------------------------------- rename Auth configuration
+
+  /**
+   * Rename on Auth configuration `name` of folder `dir`'s env file, from environment
+   * `environment`'s Auth configurations in the Environments modal: asks for the new name
+   * and whether to update references (`RenameAuthConfiguration.svelte`), then renames it
+   * in every environment of that folder's pair that has it, and rewrites each
+   * `$auth.token` / `$auth.idToken` reference to it in the Request files that get it from
+   * that env file (`authRenameTargets`). As Rename variable: nothing changes if a file
+   * it would rewrite is blocked by text that doesn't parse; the env files are saved
+   * first, and if that fails nothing else changes; a file with no unsaved edits is saved
+   * at once, one with unsaved edits gets the rename in memory only. The new name, or null
+   * if cancelled or refused.
+   */
+  async renameAuthConfiguration(name: string, dir: string, environment: string): Promise<string | null> {
+    const choice = await this.authRenameForm.ask({ name, dir, environment });
+    if (!choice) return null;
+    const next = choice.name;
+    const targets = choice.references ? await this.authRenameTargets(name, dir) : [];
+    for (const { path, file } of targets) {
+      const requests = this.docs[path]?.file.requests ?? [];
+      const keys = renameAuthInFile(structuredClone(file), name, next).requests.flatMap((i) => (requests[i] ? [requests[i]._key!] : []));
+      if (this.refused(path, keys)) return null;
+    }
+    const set = await this.folderPair(dir);
+    if (!set) return null;
+    renameAuthInEnvironments(set, name, next);
+    if (!(await this.writeEnvironments(set, dir))) return null;
+
+    let edited = 0;
+    const unsaved: string[] = [];
+    for (const { path } of targets) {
+      const doc = await this.loadDoc(path);
+      if (!doc || doc.missing) continue;
+      const wasClean = !this.isDocDirty(path);
+      this.fromElsewhere(() => void renameAuthInFile(doc.file, name, next));
+      edited++;
+      if (!wasClean) unsaved.push(basename(path));
+      else await this.save(path); // a failure is reported; the rename stays on screen, unsaved
+    }
+
+    let message = `Renamed Auth configuration ${name} to ${next} in ${folderLabel(dir)}`;
+    if (edited) message += ` and ${edited} file${edited === 1 ? "" : "s"}`;
+    message += ".";
+    if (unsaved.length) message += ` ${joinAnd(unsaved)} had unsaved edits, so ${unsaved.length === 1 ? "it was" : "they were"} left unsaved.`;
+    this.toast("success", message);
+    return next;
+  }
+
+  /** What the Rename Auth configuration form shows for `name` in folder `dir`'s env file: that
+   *  pair (for the name check), and the files renaming it would rewrite, with what in each. */
+  async authRenamePlan(name: string, dir: string): Promise<{ pair: EnvironmentSet; files: RenamePreviewRow[] }> {
+    const [pair, targets] = await Promise.all([this.folderPair(dir), this.authRenameTargets(name, dir)]);
+    if (!pair) throw new Error(`Could not read the environments of ${folderLabel(dir)}`);
+    return { pair, files: authRenamePreview(targets, name) };
+  }
+
+  /**
+   * The Request files that refer to Auth configuration `name` of folder `dir`'s env file,
+   * in Explorer order, each as the app has it (an open one with its unsaved edits) or as
+   * read from disk: those whose requests get that configuration from `dir`'s env file in
+   * some environment (`governsAuthConfiguration`). A same-named one of a nearer folder's
+   * env file is another configuration, and so are the references to it.
+   */
+  private async authRenameTargets(name: string, dir: string): Promise<{ path: string; file: HttpFile }[]> {
+    const paths = [...new Set([...(this.tree ? requestFiles(this.tree) : []), ...Object.keys(this.docs)])];
+    const targets: { path: string; file: HttpFile }[] = [];
+    for (const path of paths) {
+      if (!governsAuthConfiguration(this.envSetFor(path), dir, name)) continue;
+      const doc = this.docs[path];
+      if (doc?.missing) continue;
+      let file: HttpFile;
+      try {
+        file = doc ? ($state.snapshot(doc.file) as HttpFile) : await api.readHttpFile(path);
+      } catch {
+        continue; // gone since the tree was read
+      }
+      if (authRenamePreview([{ path, file }], name).length) targets.push({ path, file });
+    }
+    return targets;
+  }
+
+  /** Answers the Rename Auth configuration form on screen (null: cancelled). */
+  closeAuthRenaming(choice: AuthRenameChoice | null) {
+    this.authRenameForm.answer(choice);
   }
 
   // ---------------------------------------------------------------- extract to variable

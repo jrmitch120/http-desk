@@ -4,6 +4,8 @@
   // environment", and the form of the one selected (AuthConfigurationForm.svelte).
   // Everything here edits the modal's copy of the environment set in place: nothing is
   // written until the modal saves, and its dirty state sees these edits like any other.
+  // Rename is the exception (#305): it saves at once and updates the references, as
+  // Rename variable does (`rename`, RenameAuthConfiguration.svelte).
   import { app, CANCEL } from "../lib/store.svelte";
   import { copyConfiguration, nameError, newConfiguration } from "../lib/authConfiguration";
   import { authReferenceText } from "../lib/authReference";
@@ -24,13 +26,17 @@
     variables: VarProvider;
     /** Where the folder's files are, for the hints: `api/` (nothing at the root). */
     filePrefix: string;
+    /** Renames configuration `name` of environment `environment`, saving it and updating the references to it. */
+    rename: (name: string, environment: string) => void;
+    /** The configuration to show first, by name (the one just renamed); else the first. */
+    first?: string | null;
   }
-  let { environment = $bindable(), set = $bindable(), variables, filePrefix }: Props = $props();
+  let { environment = $bindable(), set = $bindable(), variables, filePrefix, rename, first = null }: Props = $props();
 
   const configurations = $derived(environment.authConfigurations ?? []);
-  /** The configuration whose form shows: the one picked, else the first. Held by object, so a rename keeps it. */
+  /** The configuration whose form shows: the one picked, else `first`, else the first. Held by object. */
   let picked = $state.raw<AuthConfigurationEntry | null>(null);
-  const selected = $derived(configurations.find((c) => c === picked) ?? configurations[0] ?? null);
+  const selected = $derived(configurations.find((c) => c === picked) ?? configurations.find((c) => c.name === first) ?? configurations[0] ?? null);
   const others = $derived(set.environments.filter((e) => e !== environment));
 
   /** Asks for a name until it can be one (or the user gives up): null then. */
@@ -50,11 +56,6 @@
     if (!name) return;
     environment.authConfigurations = [...configurations, { name, value: newConfiguration() }];
     picked = environment.authConfigurations.at(-1) ?? null;
-  }
-
-  async function rename(configuration: AuthConfigurationEntry) {
-    const name = await askName("Rename Auth configuration", configuration.name, configurations.filter((c) => c !== configuration).map((c) => c.name));
-    if (name) configuration.name = name;
   }
 
   async function remove(configuration: AuthConfigurationEntry) {
@@ -113,7 +114,7 @@
           <span class="muted">Used in a request as <code>{authReferenceText(selected.name)}</code></span>
         </div>
         <div class="spacer"></div>
-        <button class="icon-btn" aria-label="Rename Auth configuration" use:tooltip onclick={() => rename(selected)}><Icon name="edit" size={14} /></button>
+        <button class="icon-btn" aria-label="Rename Auth configuration" use:tooltip onclick={() => rename(selected.name, environment.name)}><Icon name="edit" size={14} /></button>
         <button
           bind:this={copyButton}
           class="icon-btn"
