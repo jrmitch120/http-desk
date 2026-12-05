@@ -36,9 +36,11 @@ import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte
 import { Terminals, type Terminal } from "./terminals.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
+import { applied, planAuthorization, setAuthorization, type Target } from "./multiEdit";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
   AppSettings,
+  Auth,
   ResponsePosition,
   EnvironmentSet,
   EnvVar,
@@ -139,6 +141,17 @@ export interface RenameChoice {
 export interface Renaming {
   name: string;
   dir: string;
+}
+
+/** A Set authorization… form, for the requests of the Request file at `path`. */
+export interface SettingAuthorization {
+  path: string;
+}
+
+/** The user's answer to the Set authorization… form: the authorization, and whether it replaces another one. */
+export interface AuthorizationChoice {
+  auth: Auth;
+  replace: boolean;
 }
 
 /** A Rename Auth configuration form, for configuration `name` of folder `dir`'s env file,
@@ -382,6 +395,12 @@ class AppStore {
   /** The Rename Auth configuration form on screen (`RenameAuthConfiguration.svelte`), if any. */
   get authRenaming(): AuthRenaming | null {
     return this.authRenameForm.shown;
+  }
+
+  private setAuthorizationForm = new PendingForm<SettingAuthorization, AuthorizationChoice>();
+  /** The Set authorization… form on screen (`SetAuthorization.svelte`), if any. */
+  get settingAuthorization(): SettingAuthorization | null {
+    return this.setAuthorizationForm.shown;
   }
 
   activeTab = $derived(this.tabs.find((t) => t.id === this.activeTabId) ?? null);
@@ -2752,6 +2771,51 @@ class AppStore {
   /** Answers the Rename variable form on screen (null: cancelled). */
   closeRenaming(choice: RenameChoice | null) {
     this.renameForm.answer(choice);
+  }
+
+  // ---------------------------------------------------------------- multi-request edits
+
+  /** The requests a Multi-request edit on the Request file at `path` is aimed at: every request in it (an Orphaned tab's is in no file). */
+  multiEditTargets(path: string): Target[] {
+    return (this.docs[path]?.file.requests ?? []).map((request) => ({ path, request }));
+  }
+
+  /** Whether a Multi-request edit is refused from changing the file at `path`: a view of it holds text that doesn't parse (`refused`). */
+  private multiEditRefused(path: string): boolean {
+    return this.refused(path, this.multiEditTargets(path).map((t) => t.request._key!));
+  }
+
+  /**
+   * Set authorization… on the Request file at `path` (GLOSSARY "Multi-request edit"):
+   * asks for the authorization and whether to replace other ones (`SetAuthorization.svelte`,
+   * which shows the plan), then writes it into each request the plan applies to
+   * (`planAuthorization`), as a change made elsewhere: a Preview tab stays one. As Rename
+   * variable: refused with nothing changed while a view of the file holds text that
+   * doesn't parse; a file without unsaved edits is saved at once, one with unsaved
+   * edits is changed and left unsaved. False if refused, cancelled or nothing changed.
+   */
+  async setAuthorization(path: string): Promise<boolean> {
+    const doc = await this.loadDoc(path);
+    if (!doc || doc.missing || this.multiEditRefused(path)) return false;
+    const choice = await this.setAuthorizationForm.ask({ path });
+    if (!choice || this.multiEditRefused(path)) return false;
+    const chosen = applied(planAuthorization(this.multiEditTargets(path), choice.auth), choice.replace);
+    if (!chosen.length) return false;
+    const wasClean = !this.isDocDirty(path);
+    this.fromElsewhere(() => chosen.forEach((t) => setAuthorization(t.request, choice.auth)));
+    if (wasClean) await this.save(path); // a failure is reported; the change stays on screen, unsaved
+
+    const name = basename(path);
+    const requests = `${chosen.length} request${chosen.length === 1 ? "" : "s"} in ${name}`;
+    let message = choice.auth.kind === "none" ? `Removed authorization from ${requests}.` : `Set authorization on ${requests}.`;
+    if (!wasClean) message += ` ${name} had unsaved edits, so it was left unsaved.`;
+    this.toast("success", message);
+    return true;
+  }
+
+  /** Answers the Set authorization… form on screen (null: cancelled). */
+  closeSettingAuthorization(choice: AuthorizationChoice | null) {
+    this.setAuthorizationForm.answer(choice);
   }
 
   // ---------------------------------------------------------------- rename Auth configuration

@@ -217,3 +217,38 @@ fn a_request_nobody_edited_is_saved_as_written() {
     assert_eq!(try_serialize(&parse(WITH_AUTH)).unwrap(), WITH_AUTH);
     assert_eq!(try_serialize(&parse(WITHOUT_AUTH)).unwrap(), WITHOUT_AUTH);
 }
+
+/// What Set authorization… does to a request (#306): every `Authorization` header
+/// goes, and the chosen authorization is set, turned on.
+fn set_authorization(r: &mut Request, auth: Auth) {
+    r.headers.items.retain(|h| !h.name.trim().eq_ignore_ascii_case("authorization"));
+    r.auth = Auth { enabled: true, raw: None, ..auth };
+}
+
+#[test]
+fn set_authorization_over_a_hand_written_authorization_header_changes_only_authorization_lines() {
+    let digest = WITH_AUTH.replace("Authorization:  Bearer {{token}}", "Authorization: Digest username=\"u\"");
+    let out = saved(&digest, |r| set_authorization(r, bearer("{{token}}")));
+    // The Digest line goes (its comment stays), the Bearer line goes first in the header area.
+    let expected = digest
+        .replace("    ?q=cats\n", "    ?q=cats\nAuthorization: Bearer {{token}}\n")
+        .replace("Authorization: Digest username=\"u\"\n", "");
+    assert_eq!(out, expected);
+    assert_eq!(parse(&out).requests[0].headers.items.iter().filter(|h| h.name == "Authorization").count(), 0);
+}
+
+#[test]
+fn set_authorization_over_a_turned_off_one_turns_it_on_where_it_stands() {
+    let off = WITH_AUTH.replace("Authorization:  Bearer {{token}}", "#~ Authorization: Bearer {{old}}");
+    let out = saved(&off, |r| set_authorization(r, bearer("{{token}}")));
+    assert_eq!(out, WITH_AUTH.replace("Authorization:  Bearer", "Authorization: Bearer"));
+}
+
+#[test]
+fn set_authorization_from_api_key_to_basic_leaves_no_api_key_line() {
+    let key = saved(WITHOUT_AUTH, |r| r.auth = api_key("X-Key", "k"));
+    let out = saved(&key, |r| {
+        set_authorization(r, Auth { kind: AuthKind::Basic, username: "{{user}}".into(), password: "{{pw}}".into(), ..Default::default() })
+    });
+    assert_eq!(out, WITHOUT_AUTH.replace("    ?q=cats\n", "    ?q=cats\nAuthorization: Basic {{user}} {{pw}}\n"));
+}
