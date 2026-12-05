@@ -14,7 +14,8 @@
   import Modal from "./Modal.svelte";
   import Checkbox from "./Checkbox.svelte";
   import Banner from "./Banner.svelte";
-  import FileCounts from "./FileCounts.svelte";
+  import Summary from "./Summary.svelte";
+  import { counted } from "../lib/http";
   import { textFieldAttrs } from "../lib/textField";
 
   const { name: old, dir } = app.renaming!;
@@ -29,6 +30,9 @@
 
   const error = $derived(renameNameError(name.trim(), old, pair));
   const preview = $derived(usages ? renamePreview(usages) : []);
+  const written = `{{${old}}}`;
+  /** What Update references will do, as the Summary's heading. */
+  const heading = $derived(usages === null ? `Searching for ${written}…` : !preview.length ? `Nothing references ${written}.` : `Every ${written} is updated in ${counted(preview.length, "file")}.`);
   const ready = $derived(!!name.trim() && name.trim() !== old && !error && pair !== null && (!references || usages !== null));
 
   onMount(() => {
@@ -45,7 +49,7 @@
   }
 </script>
 
-<Modal title="Rename variable" width="480px" onclose={() => app.closeRenaming(null)}>
+<Modal title="Rename variable" width="520px" anchor="top" note={references && preview.length ? "Files are saved at once, unless they have unsaved edits. There is no undo." : undefined} onclose={() => app.closeRenaming(null)}>
   <div class="body">
     <div class="field">
       <label class="label" for="rename-name">New name</label>
@@ -63,22 +67,19 @@
           submit();
         }}
       />
-      {#if error}<span class="field-error" id="rename-name-error" role="alert">{error}</span>{/if}
-      <span class="help">Renamed in Shared and every environment that has it, in the env files of {folderLabel(dir)}.</span>
+      <!-- One slot for the help and the error over it, so an error moves nothing (stable layout). -->
+      <div class="slot">
+        <span class="help" class:hidden={!!error}>Renamed in Shared and every environment that has it, in the env files of {folderLabel(dir)}.</span>
+        <span class="field-error" id="rename-name-error" role="alert">{error ?? ""}</span>
+      </div>
     </div>
     <div class="field">
       <Checkbox checked={references} onchange={(on) => (references = on)}>Update references</Checkbox>
       {#if references}
         {#if searchError}
           <Banner severity="error" inline>Could not search for references: {searchError}</Banner>
-        {:else if usages === null}
-          <span class="help">Searching for <span class="mono">{`{{${old}}}`}</span>…</span>
-        {:else if !preview.length}
-          <span class="help">Nothing references <span class="mono">{`{{${old}}}`}</span>.</span>
         {:else}
-          <span class="help">Every <span class="mono">{`{{${old}}}`}</span> in:</span>
-          <FileCounts files={preview} label="Files to update" />
-          <span class="help">Files are saved at once, except those with unsaved edits: they get the change and stay unsaved. There is no undo; use version control to go back.</span>
+          <Summary {heading} tone={preview.length ? undefined : "muted"} files={preview.length ? { files: preview, label: "Files to update" } : null} label="References to update" />
         {/if}
       {/if}
     </div>
@@ -91,16 +92,19 @@
 
 <style>
   .body {
-    padding: 16px 18px;
+    padding: var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-4);
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-2);
     align-items: flex-start;
+  }
+  .field > :global(.summary) {
+    align-self: stretch;
   }
   .label {
     font-size: 12px;
@@ -116,5 +120,15 @@
   .field-error {
     font-size: 12px;
     color: var(--danger);
+  }
+  .slot {
+    display: grid;
+    width: 100%;
+  }
+  .slot > * {
+    grid-area: 1 / 1;
+  }
+  .hidden {
+    visibility: hidden;
   }
 </style>

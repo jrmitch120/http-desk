@@ -5,7 +5,7 @@
 // `staging` (baseUrl); pets.http and jetbrains.http each use `{{token}}` in one
 // request's auth.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, LOCAL_SECURITY, mockState, openApp, openRequest, showEnvironmentMatrix, tab, urlBar } from "./helpers";
+import { dialog, dialogSettled, LOCAL_SECURITY, mockState, openApp, openRequest, showEnvironmentMatrix, tab, urlBar } from "./helpers";
 
 const PETS = "/demo/api/pets.http";
 const JETBRAINS = "/demo/samples/jetbrains.http";
@@ -30,12 +30,17 @@ test("refuses a name that exists, and without Update references changes only the
   await expect(name).toHaveValue("baseUrl");
   await expect(name).toBeFocused();
 
+  // The error takes the help line's place: nothing below it moves (stable layout).
+  const below = async () => (await form.getByRole("checkbox", { name: "Update references" }).boundingBox())!.y - (await name.boundingBox())!.y;
+  await dialogSettled(form);
+  const at = await below();
   await name.fill("token");
   await expect(form.getByRole("alert")).toHaveText("local already has a variable named token");
   await expect(form.getByRole("button", { name: "Rename", exact: true })).toBeDisabled();
+  expect(await below()).toBe(at);
 
   await name.fill("apiUrl");
-  await expect(form.getByRole("alert")).toHaveCount(0);
+  await expect(form.getByRole("alert")).toHaveText("");
   await form.getByRole("checkbox", { name: "Update references" }).click();
   await expect(form.getByRole("list", { name: "Files to update" })).toHaveCount(0);
   await form.getByRole("button", { name: "Rename", exact: true }).click();

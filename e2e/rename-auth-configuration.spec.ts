@@ -63,7 +63,8 @@ test("Rename lists the files to update, and renames the configuration and both k
   await expect(name).toBeFocused();
   await expect(form.getByRole("checkbox", { name: "Update references" })).toBeChecked();
   await expect(files(form).getByRole("listitem")).toHaveText([/api\/pets\.http\s*2 requests/, /samples\/jetbrains\.http\s*1 request/]);
-  await expect(form).toContainText("There is no undo; use version control to go back.");
+  await expect(form.getByRole("region", { name: "References to update" }).getByRole("status")).toHaveText('Every $auth.token("api") and $auth.idToken("api") is updated in 2 files.');
+  await expect(form.locator("footer")).toContainText("Files are saved at once, unless they have unsaved edits. There is no undo.");
   await expect(form.getByRole("button", { name: "Rename", exact: true })).toBeDisabled();
 
   await name.fill("pets");

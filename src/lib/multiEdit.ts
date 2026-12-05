@@ -25,8 +25,9 @@ export interface Target {
 
 /**
  * What a Multi-request edit does to each target: `unchanged` already has what is asked
- * for (left alone, bytes included), `set` has none and gets it, `replace` has another
- * and gets it only under Replace. `warned` would get a reference to an Auth
+ * for (left alone, bytes included), `set` is changed without asking (it has none and
+ * gets it; for Set header…'s Remove, it has the header and loses it), `replace` has
+ * another and gets it only under Replace. `warned` would get a reference to an Auth
  * configuration its env file has in no environment: written only when the user ticks
  * their group (`warningGroups`; those with another authorization under Replace too).
  */
@@ -109,7 +110,8 @@ export function headerChangeError(change: HeaderChange): string | null {
  * turned on, with the same value; set when it has none; replaced (under Replace) when it
  * has another value, has it turned off, has it more than once, or has its Headers
  * section turned off (so sends none of it). Remove: requests without it are unchanged,
- * the others (any occurrence, turned on or off) are replaced. Names match in any case.
+ * the others (any occurrence, turned on or off) are `set`: Remove has no Replace, so
+ * each request that has the header loses it. Names match in any case.
  * Nothing is warned about.
  */
 export function planHeader<T extends Target>(targets: readonly T[], change: HeaderChange): Plan<T> {
@@ -119,7 +121,7 @@ export function planHeader<T extends Target>(targets: readonly T[], change: Head
     const { enabled, items } = t.request.headers;
     const found = items.filter(match);
     const same = change.op === "remove" ? !found.length : enabled && found.length === 1 && found[0].enabled && found[0].value === change.value;
-    plan[same ? "unchanged" : found.length ? "replace" : "set"].push(t);
+    plan[same ? "unchanged" : found.length && change.op === "set" ? "replace" : "set"].push(t);
   }
   return plan;
 }
