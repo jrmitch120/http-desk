@@ -3,7 +3,7 @@
 // every `{{$auth.token("name")}}` and `{{$auth.idToken("name")}}` naming it in the
 // Request files that get it from that env file (ADR 0004, ADR 0015) is rewritten.
 // This module edits the models in place; the store saves them.
-import { segments } from "./http";
+import { displayName, segments } from "./http";
 import { authReference } from "./authReference";
 import { nameError } from "./authConfiguration";
 import type { RenamePreviewRow } from "./rename";
@@ -87,7 +87,8 @@ export function authRenamePreview(files: { path: string; file: HttpFile }[], old
   return files.flatMap(({ path, file }) => {
     const { requests, fileVariables } = renameAuthInFile(structuredClone(file), old, `${old}\0`);
     const detail = [...count(requests.length, "request"), ...count(fileVariables.length, "File variable")].join(", ");
-    return detail ? [{ path, detail }] : [];
+    const items = [...requests.map((i) => displayName(file.requests[i])), ...fileVariables.map((i) => `@${file.header.variables[i].name}`)];
+    return detail ? [{ path, detail, items }] : [];
   });
 }
 

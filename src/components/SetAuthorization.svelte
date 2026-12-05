@@ -9,6 +9,7 @@
   // Auth configuration of the chosen name in any environment, warned about by env file,
   // each group unticked until the user ticks it: one row each in its Summary, empty
   // groups left out. There is no undo beyond version control.
+  import { onMount, tick as settled } from "svelte";
   import { app } from "../lib/store.svelte";
   import { counted, newRequest } from "../lib/http";
   import { wholeAuthReference } from "../lib/authReference";
@@ -19,8 +20,7 @@
   import Modal from "./Modal.svelte";
   import AuthEditor from "./AuthEditor.svelte";
   import SizedLabel from "./SizedLabel.svelte";
-  import type { SummaryRow } from "./Summary.svelte";
-  import MultiEditPlan, { actionLabel, aim, filesConfigurations, filesVariables, saveNote, targetFiles, verb } from "./MultiEditPlan.svelte";
+  import MultiEditPlan, { type PlanRow, actionLabel, filesConfigurations, filesVariables, itemsOf, SAVE_NOTE, targetFiles, targetLabel, verb } from "./MultiEditPlan.svelte";
 
   const { scope } = app.settingAuthorization!;
 
@@ -33,7 +33,7 @@
   const picking = $derived(shownType === "oauth2" && authType(auth) !== "oauth2");
 
   const targets = $derived(app.multiEditTargets(scope));
-  const aimed = $derived(aim(scope, targets));
+  const target = $derived(targetLabel(scope, targets));
   const files = $derived(targetFiles(targets));
   /** The Auth configurations of the targets' env files, in any environment: for several env files, the union. */
   const configurations = $derived(filesConfigurations(files));
@@ -53,21 +53,23 @@
   }
 
   /** The plan's groups, as the Summary's rows: empty ones left out. */
-  const rows = $derived.by((): SummaryRow[] => {
-    const rows: SummaryRow[] = [];
+  const rows = $derived.by((): PlanRow[] => {
+    const rows: PlanRow[] = [];
     const n = (list: readonly unknown[]) => counted(list.length, "request");
     if (plan.set.length)
       rows.push(
         removing
-          ? { key: "set", count: n(plan.set), text: verb(plan.set.length, "has authorization, and loses it.", "have authorization, and lose it."), detail: "Turned on or off, hand-written (such as Digest …) included." }
-          : { key: "set", count: n(plan.set), text: verb(plan.set.length, "has no authorization, and gets it.", "have no authorization, and get it.") },
+          ? { key: "set", changes: true, count: n(plan.set), items: itemsOf(plan.set), text: verb(plan.set.length, "has authorization, and loses it.", "have authorization, and lose it."), detail: "Turned on or off, hand-written (such as Digest …) included." }
+          : { key: "set", changes: true, count: n(plan.set), items: itemsOf(plan.set), text: verb(plan.set.length, "has no authorization, and gets it.", "have no authorization, and get it.") },
       );
     if (plan.replace.length) {
       const k = plan.replace.length;
       const fate = replace ? verb(k, "is replaced with this one", "are replaced with this one") : verb(k, "is left as it is", "are left as they are");
       rows.push({
         key: "replace",
+        changes: replace,
         count: n(plan.replace),
+        items: itemsOf(plan.replace),
         text: `${verb(k, "has another authorization", "have another authorization")}, and ${fate}.`,
         detail: "Turned off, hand-written (such as Digest …) or different. Each request ends with exactly one authorization.",
         option: { label: "Replace", checked: replace, onchange: (on) => (replace = on) },
@@ -75,14 +77,13 @@
     }
     for (const group of groups) {
       const k = group.targets.length;
-      const names = group.targets.map((t) => t.request.name || t.request.url).join(", ");
       rows.push({
         key: `warned:${group.folder}`,
         tone: "warning",
+        changes: ticked.includes(group.folder),
         count: counted(k, "request"),
-        // One line, whatever the names: cut off with an ellipsis, the tooltip has them all.
-        text: `in ${folderLabel(group.folder)} ${verb(k, "has", "have")} no Auth configuration named ${configuration}: ${names}`,
-        detail: names,
+        items: itemsOf(group.targets),
+        text: `in ${folderLabel(group.folder)} ${verb(k, "has", "have")} no Auth configuration named ${configuration}.`,
         option: { label: "Set anyway", checked: ticked.includes(group.folder), onchange: (on) => tick(group.folder, on) },
       });
     }
@@ -91,13 +92,22 @@
         key: "unchanged",
         tone: "muted",
         count: n(plan.unchanged),
+        items: itemsOf(plan.unchanged),
         text: removing ? verb(plan.unchanged.length, "has none, and is left as it is.", "have none, and are left as they are.") : verb(plan.unchanged.length, "already has it, and is left as it is.", "already have it, and are left as they are."),
       });
     return rows;
   });
-  /** Room for the three groups; a warning past them grows the window downward (its Modal is anchored at the top). */
-  const room = 3;
   const action = $derived(removing ? "Remove from" : "Set on");
+  /** The primary button before there is a plan: what to do first. */
+  const CHOOSE = "Choose an Auth configuration";
+
+  let body: HTMLDivElement | undefined = $state();
+  /** The Type list, or, once OAuth 2.0 is chosen with several Auth configurations, the one to pick: the first field needing an answer. */
+  const focusField = (name: string) => body?.querySelector<HTMLElement>(`[role="combobox"][aria-label="${name}"]`)?.focus();
+  $effect(() => {
+    if (picking) void settled().then(() => focusField("Auth configuration"));
+  });
+  onMount(() => focusField("Authorization type"));
 
   function submit() {
     if (!chosen.length || picking) return;
@@ -105,16 +115,15 @@
   }
 </script>
 
-<Modal title="Set authorization" width="720px" anchor="top" note={saveNote(files)} onclose={() => app.closeSettingAuthorization(null)}>
-  <div class="body">
-    <p class="aim">Applies to {aimed}.</p>
-    <AuthEditor bind:auth bind:shownType {variables} filePath={files[0] ?? null} envName={app.envName} {configurations} toggleable={false} compact onleave={() => app.closeSettingAuthorization(null)} />
-    <MultiEditPlan {scope} {targets} {chosen} {rows} {room} blocked={picking ? "Choose an Auth configuration to see which requests change." : null} />
+<Modal title="Set authorization" {target} size="form" anchor="top" note={SAVE_NOTE} onsubmit={submit} onclose={() => app.closeSettingAuthorization(null)}>
+  <div class="body" bind:this={body}>
+    <AuthEditor bind:auth bind:shownType {variables} filePath={files[0] ?? null} envName={app.envName} {configurations} toggleable={false} compact onenter={submit} onleave={() => app.closeSettingAuthorization(null)} />
+    {#if !picking}<MultiEditPlan {targets} {chosen} {rows} />{/if}
   </div>
   {#snippet footer()}
     <button class="btn" onclick={() => app.closeSettingAuthorization(null)}>Cancel</button>
     <button class="btn primary" disabled={!chosen.length || picking} onclick={submit}>
-      <SizedLabel text={picking ? "Set authorization" : actionLabel(action, chosen.length)} widest={[actionLabel("Remove from", targets.length), actionLabel("Set on", targets.length), "Nothing to change", "Set authorization"]} />
+      <SizedLabel text={picking ? CHOOSE : actionLabel(action, chosen.length)} widest={[actionLabel("Remove from", targets.length), actionLabel("Set on", targets.length), "Nothing to change"]} />
     </button>
   {/snippet}
 </Modal>
@@ -125,10 +134,5 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
-  }
-  .aim {
-    margin: 0;
-    font-size: 12px;
-    color: var(--muted);
   }
 </style>

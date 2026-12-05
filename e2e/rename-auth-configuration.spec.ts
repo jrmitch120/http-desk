@@ -62,12 +62,15 @@ test("Rename lists the files to update, and renames the configuration and both k
   await expect(name).toHaveValue("api");
   await expect(name).toBeFocused();
   await expect(form.getByRole("checkbox", { name: "Update references" })).toBeChecked();
-  await expect(files(form).getByRole("listitem")).toHaveText([/api\/pets\.http\s*2 requests/, /samples\/jetbrains\.http\s*1 request/]);
-  await expect(form.getByRole("region", { name: "References to update" }).getByRole("status")).toHaveText('Every $auth.token("api") and $auth.idToken("api") is updated in 2 files.');
-  await expect(form.locator("footer")).toContainText("Files are saved at once, unless they have unsaved edits. There is no undo.");
-  await expect(form.getByRole("button", { name: "Rename", exact: true })).toBeDisabled();
+  await expect(form.locator("footer")).toContainText("Saves immediately · no undo");
+  // Nothing to preview until a new name is given: the button says so.
+  await expect(form.getByRole("region", { name: "References to update" })).toHaveCount(0);
+  await expect(form.locator("footer .btn.primary")).toBeDisabled();
+  await expect(form.locator("footer .btn.primary")).toHaveAccessibleName("Enter a new name");
 
   await name.fill("pets");
+  await expect(files(form).getByRole("listitem")).toHaveText([/api\/pets\.http\s*2 requests/, /samples\/jetbrains\.http\s*1 request/]);
+  await expect(form.getByRole("region", { name: "References to update" }).getByRole("status")).toHaveText('Every $auth.token("api") and $auth.idToken("api") is updated in 2 files.');
   await form.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(form).toHaveCount(0);
   await expect(page.getByText("Renamed Auth configuration api to pets in the workspace root and 2 files.")).toBeVisible();
@@ -92,6 +95,8 @@ test("a file with unsaved edits gets the rename and stays unsaved; the other is 
 
   const form = await startRename(page);
   await form.getByLabel("New name").fill("pets");
+  // Said before, where it matters.
+  await expect(form.getByRole("region", { name: "References to update" }).getByRole("list", { name: "Notes" })).toHaveText("pets.http has unsaved edits: it gets the change and stays unsaved.");
   await form.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(form).toHaveCount(0);
   await expect(page.getByText("Renamed Auth configuration api to pets in the workspace root and 2 files. pets.http had unsaved edits, so it was left unsaved.")).toBeVisible();
@@ -142,8 +147,8 @@ test("only files that get the configuration from the renamed one's env file chan
   const before = await writeReferences(page);
 
   let form = await startRename(page);
-  await expect(files(form).getByRole("listitem")).toHaveText([/samples\/jetbrains\.http\s*1 request/]);
   await form.getByLabel("New name").fill("root-api");
+  await expect(files(form).getByRole("listitem")).toHaveText([/samples\/jetbrains\.http\s*1 request/]);
   await form.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(form).toHaveCount(0);
   expect(await fileText(page, JETBRAINS)).toBe(before[JETBRAINS].replaceAll('("api")', '("root-api")'));
@@ -152,9 +157,9 @@ test("only files that get the configuration from the renamed one's env file chan
 
   // Renaming api/'s own `api` changes pets.http only.
   form = await startRename(page, "local", "api/");
-  await expect(files(form).getByRole("listitem")).toHaveText([/api\/pets\.http\s*2 requests/]);
-  await expect(form).toContainText("in the env file of api/");
+  await expect(form).toContainText("every environment of api/");
   await form.getByLabel("New name").fill("pets-api");
+  await expect(files(form).getByRole("listitem")).toHaveText([/api\/pets\.http\s*2 requests/]);
   await form.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(form).toHaveCount(0);
   expect(await fileText(page, PETS)).toBe(before[PETS].replaceAll('("api")', '("pets-api")'));
@@ -241,8 +246,8 @@ test("an Orphaned tab keeps its request as it was", async ({ page }) => {
   await expect(tab(page, "List pets")).toHaveClass(/\borphaned\b/);
 
   const form = await startRename(page);
-  await expect(files(form).getByRole("listitem")).toHaveText([/api\/pets\.http\s*1 request/, /samples\/jetbrains\.http\s*1 request/]);
   await form.getByLabel("New name").fill("pets");
+  await expect(files(form).getByRole("listitem")).toHaveText([/api\/pets\.http\s*1 request/, /samples\/jetbrains\.http\s*1 request/]);
   await form.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(form).toHaveCount(0);
   await page.keyboard.press("Escape");

@@ -17,6 +17,7 @@
   import Select, { type SelectOption } from "./Select.svelte";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import InfoTip from "./InfoTip.svelte";
   import VarField from "../lib/codemirror/VarField.svelte";
   import type { VarProvider } from "../lib/codemirror/setup";
 
@@ -44,8 +45,10 @@
      * a type without fields (No Auth).
      */
     compact?: boolean;
+    /** Enter (and ⌘Enter / Ctrl+Enter) in the fields: the host's action (Set authorization…'s apply). */
+    onenter?: () => void;
   }
-  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [], toggleable = true, shownType = $bindable(), onleave, compact = false }: Props = $props();
+  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [], toggleable = true, shownType = $bindable(), onleave, compact = false, onenter }: Props = $props();
   let reveal = $state(false);
 
   /** The Auth configuration the Bearer token refers to, when the token is exactly such a reference. */
@@ -147,6 +150,14 @@
     { value: "query", label: "Query params" },
   ];
 
+  /** OAuth 2.0's help, and what the reference written is and where it works: the compact layout's ⓘ holds both. */
+  const oauthHelp = $derived(
+    reference
+      ? `The token is the ${reference.member === "idToken" ? "ID token" : "Acquired token"} of Auth configuration ${reference.name}: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.`
+      : "An Auth configuration of the environment says how to obtain a token: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.",
+  );
+  const referenceNote = $derived(`Choosing one writes ${authReferenceText("name", member)} as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.`);
+
   const preview = $derived.by(() => {
     switch (auth.kind) {
       case "basic":
@@ -178,23 +189,41 @@
       <span>Type</span>
       <Select class="auth-select" options={types} value={type} onchange={chooseType} label="Authorization type" />
     </div>
-    <p class="muted help">
-      {#if type === "none"}
-        {compact ? "Requests get no authorization: any they have is removed." : "This request does not use any authorization."}
-      {:else if type === "basic"}
-        Username and password are Base64-encoded into the Authorization header when the request is sent.
-      {:else if type === "bearer"}
-        The token is sent in the Authorization header. Use <code>{"{{variables}}"}</code> to keep secrets in an environment.
-      {:else if type === "oauth2"}
-        {#if reference}
-          The token is the {reference.member === "idToken" ? "ID token" : "Acquired token"} of Auth configuration <code>{reference.name}</code>: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.
+    {#if compact}
+      <!-- One short line beside the Type list; the rest is the ⓘ's (InfoTip). -->
+      <p class="muted help">
+        {#if type === "none"}
+          Any authorization the requests have is removed.
+        {:else if type === "basic"}
+          Base64-encoded into the Authorization header.
+        {:else if type === "bearer"}
+          Sent in the Authorization header. <InfoTip label="About Bearer Token" text={"Use {{variables}} to keep secrets in an environment."} />
+        {:else if type === "oauth2"}
+          Acquired when the request is sent. <button class="link" onclick={openEnvironments}>Open Environments</button>
+          <InfoTip label="About OAuth 2.0" text={`${oauthHelp}\n${referenceNote}`} />
         {:else}
-          An Auth configuration of the environment says how to obtain a token: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.
+          Sent as a header or query parameter.
         {/if}
-      {:else}
-        The key is sent as a header or query parameter.
-      {/if}
-    </p>
+      </p>
+    {:else}
+      <p class="muted help">
+        {#if type === "none"}
+          This request does not use any authorization.
+        {:else if type === "basic"}
+          Username and password are Base64-encoded into the Authorization header when the request is sent.
+        {:else if type === "bearer"}
+          The token is sent in the Authorization header. Use <code>{"{{variables}}"}</code> to keep secrets in an environment.
+        {:else if type === "oauth2"}
+          {#if reference}
+            The token is the {reference.member === "idToken" ? "ID token" : "Acquired token"} of Auth configuration <code>{reference.name}</code>: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.
+          {:else}
+            An Auth configuration of the environment says how to obtain a token: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.
+          {/if}
+        {:else}
+          The key is sent as a header or query parameter.
+        {/if}
+      </p>
+    {/if}
     {#if preview}
       <div class="preview">
         <span class="muted">In the .http file</span>
@@ -207,13 +236,13 @@
     {#if type === "basic"}
       <div class="field">
         <span>Username</span>
-        <VarField class="input mono" value={auth.username} onchange={(v) => (auth.username = v)} placeholder={"{{username}}"} label="Username" invalid={!!usernameError} {variables} />
+        <VarField class="input mono" value={auth.username} onchange={(v) => (auth.username = v)} placeholder={"{{username}}"} label="Username" invalid={!!usernameError} {variables} {onenter} />
         {#if usernameError}<span class="field-error" role="alert">{usernameError}</span>{/if}
       </div>
       <div class="field">
         <span>Password</span>
         <div class="with-btn">
-          <VarField class="input mono" value={auth.password} onchange={(v) => (auth.password = v)} placeholder={"{{password}}"} label="Password" masked={!reveal} {variables} />
+          <VarField class="input mono" value={auth.password} onchange={(v) => (auth.password = v)} placeholder={"{{password}}"} label="Password" masked={!reveal} {variables} {onenter} />
           <button class="icon-btn" aria-label={reveal ? "Hide" : "Show"} use:tooltip onclick={() => (reveal = !reveal)}><Icon name={reveal ? "eye-off" : "eye"} /></button>
         </div>
       </div>
@@ -221,7 +250,7 @@
       <div class="field">
         <span>Token</span>
         <div class="with-btn">
-          <VarField class="input mono" value={auth.token} onchange={(v) => (auth.token = v)} placeholder={"{{token}}"} label="Token" masked={!reveal && !auth.token.startsWith("{{")} {variables} />
+          <VarField class="input mono" value={auth.token} onchange={(v) => (auth.token = v)} placeholder={"{{token}}"} label="Token" masked={!reveal && !auth.token.startsWith("{{")} {variables} {onenter} />
           <button class="icon-btn" aria-label={reveal ? "Hide" : "Show"} use:tooltip onclick={() => (reveal = !reveal)}><Icon name={reveal ? "eye-off" : "eye"} /></button>
         </div>
       </div>
@@ -236,7 +265,6 @@
           <span>Send</span>
           <SegmentedControl label="Send" options={sendOptions} value={member} onchange={chooseSend} />
         </div>
-        {#if compact}{@render note()}{/if}
       {:else}
         <div class="empty">
           <p class="muted">
@@ -251,12 +279,12 @@
     {:else if type === "apiKey"}
       <div class="field">
         <span>Key</span>
-        <VarField class="input mono" value={auth.keyName} onchange={(v) => (auth.keyName = v)} placeholder="X-API-Key" label="Key" invalid={!!keyNameError} {variables} />
+        <VarField class="input mono" value={auth.keyName} onchange={(v) => (auth.keyName = v)} placeholder="X-API-Key" label="Key" invalid={!!keyNameError} {variables} {onenter} />
         {#if keyNameError}<span class="field-error" role="alert">{keyNameError}</span>{/if}
       </div>
       <div class="field">
         <span>Value</span>
-        <VarField class="input mono" value={auth.keyValue} onchange={(v) => (auth.keyValue = v)} placeholder={"{{apiKey}}"} label="Value" {variables} />
+        <VarField class="input mono" value={auth.keyValue} onchange={(v) => (auth.keyValue = v)} placeholder={"{{apiKey}}"} label="Value" {variables} {onenter} />
       </div>
       <div class="field">
         <span>Add to</span>

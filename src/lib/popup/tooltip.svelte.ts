@@ -67,6 +67,13 @@ function show(el: HTMLElement, text: string, slow: boolean) {
   else timer = setTimeout(reveal, slow ? SLOW_TOOLTIP_DELAY : TOOLTIP_DELAY);
 }
 
+/** Shows `text` for `el` now, without the delay: a click on an info button (InfoTip) that asks for it. */
+export function revealTooltip(el: HTMLElement, text: string) {
+  show(el, text, false);
+  clearTimeout(timer);
+  tip.visible = true;
+}
+
 /**
  * Hides the tooltip (or cancels a pending one). `warm`: a tooltip shown right
  * after this one appears without the delay (pointer moving along a toolbar);

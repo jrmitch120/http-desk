@@ -70,7 +70,7 @@ describe("renameAuthInFile", () => {
 });
 
 describe("authRenamePreview", () => {
-  it("lists the files that refer to the name, with how many requests and File variables in each", () => {
+  it("lists the files that refer to the name, with how many requests and File variables in each, and their names", () => {
     const ref = '{{$auth.token("api")}}';
     const a = fileWith(bearer("A", ref), bearer("B", "{{token}}"), bearer("C", '{{$auth.idToken("api")}}'));
     const b = fileWith(bearer("D", "{{token}}"));
@@ -86,8 +86,8 @@ describe("authRenamePreview", () => {
         "api",
       ),
     ).toEqual([
-      { path: "/w/a.http", detail: "2 requests" },
-      { path: "/w/c.http", detail: "1 request, 1 File variable" },
+      { path: "/w/a.http", detail: "2 requests", items: ["A", "C"] },
+      { path: "/w/c.http", detail: "1 request, 1 File variable", items: ["E", "@t"] },
     ]);
     // Looking changes nothing.
     expect(a.requests[0].auth.token).toBe(ref);

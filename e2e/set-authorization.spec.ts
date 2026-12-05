@@ -34,10 +34,10 @@ GET {{baseUrl}}/d
 #~ Authorization: Bearer {{$auth.token("api")}}
 `;
 
-/** The Summary's heading: how many requests will change, or why it can't say yet. */
-const total = (form: Locator) => form.getByRole("status").filter({ hasText: /will change|Choose/ });
-/** The Summary's rows, one per group of requests that isn't empty. */
-const rows = (form: Locator) => form.getByRole("region", { name: "What will change" }).getByRole("list", { name: "Requests" }).getByRole("listitem");
+/** The Summary's heading: how many requests will change, where several groups change. */
+const total = (form: Locator) => form.getByRole("status").filter({ hasText: /will change/ });
+/** The Summary's rows, one per group of requests that isn't empty (not the names a row's count opens). */
+const rows = (form: Locator) => form.getByRole("region", { name: "What will change" }).getByRole("list", { name: "Requests" }).locator(":scope > li");
 /** The primary button, named for what it does ("Set on 3 requests"). */
 const apply = (form: Locator) => form.locator("footer .btn.primary");
 const authType = (form: Locator) => form.getByRole("combobox", { name: "Authorization type" });
@@ -80,7 +80,7 @@ test("sets OAuth 2.0 across a file: counts first, then only the authorization li
   ]);
   await expect(rows(form).nth(1).getByRole("checkbox", { name: "Replace" })).toBeChecked();
   await expect(total(form)).toHaveText("3 requests in pets.http will change.");
-  await expect(form.locator("footer")).toContainText("Saved at once, unless pets.http has unsaved edits. There is no undo.");
+  await expect(form.locator("footer")).toContainText("Saves immediately · no undo");
   await expect(apply(form)).toHaveAccessibleName("Set on 3 requests");
   expect(await fileText(page, PETS)).toBe(MIXED);
 
@@ -107,7 +107,9 @@ test("unticking Replace skips requests that have another authorization", async (
   await form.getByRole("checkbox", { name: "Replace" }).click();
   // The row says what unticking it does.
   await expect(rows(form).nth(1)).toContainText("2 requests have another authorization, and are left as they are.");
-  await expect(total(form)).toHaveText("1 request in pets.http will change.");
+  // One group changes now: its row says it, with no total to add up.
+  await expect(total(form)).toHaveCount(0);
+  await expect(apply(form)).toHaveAccessibleName("Set on 1 request");
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText("Set authorization on 1 request in pets.http.");
 
@@ -123,7 +125,7 @@ test("No Auth removes every authorization and leaves requests without one alone"
   // turned off and hand-written ones included.
   await expect(rows(form)).toHaveText(["3 requests have authorization, and lose it.", "1 request has none, and is left as it is."]);
   await expect(form.getByRole("checkbox")).toHaveCount(0);
-  await expect(total(form)).toHaveText("3 requests in pets.http will change.");
+  await expect(total(form)).toHaveCount(0);
   await expect(apply(form)).toHaveAccessibleName("Remove from 3 requests");
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText("Removed authorization from 3 requests in pets.http.");
@@ -240,7 +242,7 @@ test("an Orphaned tab is left alone: its request is in no file", async ({ page }
   // Only the group that isn't empty: no Replace, as no request has another authorization.
   await expect(rows(form)).toHaveText(["2 requests have no authorization, and get it."]);
   await expect(form.getByRole("checkbox", { name: "Replace" })).toHaveCount(0);
-  await expect(total(form)).toHaveText("2 requests in pets.http will change.");
+  await expect(total(form)).toHaveCount(0);
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText("Set authorization on 2 requests in pets.http.");
 
@@ -255,11 +257,10 @@ test("can't be applied while OAuth 2.0 is chosen with no Auth configuration pick
   await openApp(page, "?signIn=never");
   const form = await openSetAuthorization(page);
   await chooseType(page, form, "OAuth 2.0");
-  await expect(total(form)).toHaveText("Choose an Auth configuration to see which requests change.");
-  // The rows are hidden, their room kept, until there is a plan to show.
-  await expect(rows(form)).toHaveCount(0);
+  // No Summary until there is a plan to show: the button says what to do first.
+  await expect(form.getByRole("region", { name: "What will change" })).toHaveCount(0);
   await expect(apply(form)).toBeDisabled();
-  await expect(apply(form)).toHaveAccessibleName("Set authorization");
+  await expect(apply(form)).toHaveAccessibleName("Choose an Auth configuration");
   await form.getByRole("combobox", { name: "Auth configuration" }).click();
   await page.getByRole("option", { name: "api", exact: true }).click();
   await expect(total(form)).toHaveText("3 requests in pets.http will change.");
@@ -275,7 +276,7 @@ test("a file whose save fails is named in the closing message, which is an error
   await chooseType(page, form, "OAuth 2.0");
   await apply(form).click();
   const closing = page.locator(".toast", { hasText: "Set authorization on" });
-  await expect(closing).toHaveText("Set authorization on 3 requests in pets.http. pets.http couldn't be saved, so it was left unsaved.");
+  await expect(closing.locator(".selectable")).toHaveText("Set authorization on 3 requests in pets.http. pets.http couldn't be saved, so it was left unsaved.");
   await expect(closing).toHaveClass(/error/);
   expect(await fileText(page, PETS)).toBe(before);
   await expect(treeItem(page, "pets.http").locator(".dot")).toBeVisible();
@@ -288,16 +289,16 @@ test("a single request: its menu offers Set authorization… for it alone", asyn
   await treeItem(page, "pets.http").click();
   await treeMenu(page, "Create pet", "Set authorization…");
   const form = dialog(page, "Set authorization");
-  await expect(form).toContainText("Applies to the request Create pet.");
+  await expect(form.getByRole("heading")).toHaveText("Set authorization · Create pet");
   // It has none: nothing to change, said on the button rather than left unexplained.
-  await expect(total(form)).toHaveText("Nothing in pets.http will change.");
   await expect(rows(form)).toHaveText(["1 request has none, and is left as it is."]);
   await expect(apply(form)).toBeDisabled();
   await expect(apply(form)).toHaveAccessibleName("Nothing to change");
   // One file: no list of files.
   await expect(form.getByRole("list", { name: "Files that will change" })).toHaveCount(0);
   await chooseType(page, form, "OAuth 2.0");
-  await expect(total(form)).toHaveText("1 request in pets.http will change.");
+  await expect(rows(form)).toHaveText(["1 request has no authorization, and gets it."]);
+  await expect(total(form)).toHaveCount(0);
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText("Set authorization on 1 request in pets.http.");
   expect(await fileText(page, PETS)).toBe(before.replace("POST {{baseUrl}}/pets\n", 'POST {{baseUrl}}/pets\nAuthorization: Bearer {{$auth.token("api")}}\n'));

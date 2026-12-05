@@ -67,10 +67,11 @@ test("renaming across two files saves the one without unsaved edits and leaves t
   await expect(tab(page, "List pets").locator(".dot")).toBeVisible();
 
   const form = await startRename(page, "token");
-  // The preview lists each file with how many of its requests change.
+  await form.getByLabel("New name").fill("apiToken");
+  // The preview lists each file with how many of its requests change, and says pets.http stays unsaved.
   const preview = form.getByRole("list", { name: "Files to update" });
   await expect(preview.getByRole("listitem")).toHaveText([/api\/pets\.http\s*1 request/, /samples\/jetbrains\.http\s*1 request/]);
-  await form.getByLabel("New name").fill("apiToken");
+  await expect(form.getByRole("list", { name: "Notes" })).toHaveText("pets.http has unsaved edits: it gets the change and stays unsaved.");
   await form.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(form).toHaveCount(0);
 

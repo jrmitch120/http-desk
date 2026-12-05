@@ -18,12 +18,12 @@ const INVOICES = "/demo/api/billing/invoices.http";
 const JETBRAINS = "/demo/samples/jetbrains.http";
 const REFERENCE = (name: string) => `Authorization: Bearer {{$auth.token("${name}")}}`;
 
-const total = (form: Locator) => form.getByRole("status").filter({ hasText: /change|Choose/ });
+const total = (form: Locator) => form.getByRole("status").filter({ hasText: /will change/ });
 const authType = (form: Locator) => form.getByRole("combobox", { name: "Authorization type" });
 const configuration = (form: Locator) => form.getByRole("combobox", { name: "Auth configuration" });
 const files = (form: Locator) => form.getByRole("list", { name: "Files that will change" }).getByRole("listitem");
 /** The Summary's rows, one per group of requests that isn't empty. */
-const rows = (form: Locator) => form.getByRole("region", { name: "What will change" }).getByRole("list", { name: "Requests" }).getByRole("listitem");
+const rows = (form: Locator) => form.getByRole("region", { name: "What will change" }).getByRole("list", { name: "Requests" }).locator(":scope > li");
 /** The Summary's warning row for the requests of env folder `folder` (as labelled: "api/billing/"). */
 const warning = (form: Locator, folder: string) => rows(form).filter({ hasText: `in ${folder} ` });
 const apply = (form: Locator) => form.locator("footer .btn.primary");
@@ -46,7 +46,7 @@ test("a folder: every request in it and below, a nested env file's requests warn
   await openApp(page, "?billing=1");
   const [pets, invoices] = [await fileText(page, PETS), await fileText(page, INVOICES)];
   const form = await setOnApiFolder(page);
-  await expect(form).toContainText("Applies to every request in api/ and the folders below it.");
+  await expect(form.getByRole("heading")).toHaveText("Set authorization · api/ and below");
 
   // OAuth 2.0 offers both env files' configurations (in Explorer order of their files); with
   // two, none is picked, and nothing can be applied yet.
@@ -54,8 +54,9 @@ test("a folder: every request in it and below, a nested env file's requests warn
   await configuration(form).click();
   await expect(page.getByRole("option")).toHaveText(["billing", "api"]);
   await page.keyboard.press("Escape");
-  await expect(total(form)).toHaveText("Choose an Auth configuration to see which requests change.");
+  await expect(form.getByRole("region", { name: "What will change" })).toHaveCount(0);
   await expect(apply(form)).toBeDisabled();
+  await expect(apply(form)).toHaveAccessibleName("Choose an Auth configuration");
 
   // `api`: pets.http's requests get it (the root's `local` has it, though `staging` doesn't: no
   // warning); invoices.http's env file has no `api` in any environment, so they are warned about.
@@ -63,19 +64,25 @@ test("a folder: every request in it and below, a nested env file's requests warn
   await expect(rows(form)).toHaveText([
     "2 requests have no authorization, and get it.",
     /1 request has another authorization, and is replaced with this one\.\s*Replace$/,
-    /2 requests in api\/billing\/ have no Auth configuration named api: List invoices, Create invoice\s*Set anyway$/,
+    /2 requests in api\/billing\/ have no Auth configuration named api\.\s*Set anyway$/,
   ]);
   await expect(rows(form).nth(1).getByRole("checkbox", { name: "Replace" })).toBeChecked();
   const anyway = warning(form, "api/billing/").getByRole("checkbox", { name: "Set anyway" });
   await expect(anyway).not.toBeChecked();
   await expect(total(form)).toHaveText("3 requests in pets.http will change.");
-  await expect(files(form)).toHaveText([/api\/pets\.http\s*3 requests/]);
+  // Only one file will change: the total names it, with no list of files.
+  await expect(files(form)).toHaveCount(0);
 
   // `billing` turns it round: pets.http is warned about, under the root's env file.
   await choose(page, configuration(form), "billing");
-  await expect(warning(form, "the workspace root")).toContainText("3 requests in the workspace root have no Auth configuration named billing: List pets, Create pet, Get pet image");
+  await expect(warning(form, "the workspace root")).toContainText("3 requests in the workspace root have no Auth configuration named billing.");
+  // Its count opens to the requests warned about.
+  await warning(form, "the workspace root").getByRole("button", { name: "3 requests" }).click();
+  await expect(form.getByRole("group", { name: "3 requests" })).toHaveText(/List pets\s*Create pet\s*Get pet image/);
   await expect(warning(form, "api/billing/")).toHaveCount(0);
-  await expect(total(form)).toHaveText("2 requests in invoices.http will change.");
+  await expect(rows(form).first()).toHaveText("2 requests have no authorization, and get it.");
+  await expect(total(form)).toHaveCount(0);
+  await expect(apply(form)).toHaveAccessibleName("Set on 2 requests");
   await choose(page, configuration(form), "api");
 
   await apply(form).click();
@@ -137,15 +144,16 @@ test("a selection: exactly the selected requests, across files; a clean file sav
   await expect(page.getByRole("treeitem", { selected: true })).toHaveCount(2);
   await treeMenu(page, "Get request with a header", "Set authorization…");
   const form = dialog(page, "Set authorization");
-  await expect(form).toContainText("Applies to each of the 2 requests selected.");
+  await expect(form.getByRole("heading")).toHaveText("Set authorization · 2 selected requests");
 
   await choose(page, authType(form), "Basic Auth");
   await form.getByRole("textbox", { name: "Username" }).click();
   await page.keyboard.type("{{user}}");
   await form.getByRole("textbox", { name: "Password" }).click();
   await page.keyboard.type("{{password}}");
-  await expect(rows(form)).toHaveText(["2 requests have no authorization, and get it."]);
-  await expect(total(form)).toHaveText("2 requests in 2 files will change.");
+  // One group, and a row for the file with unsaved edits; the files below.
+  await expect(rows(form)).toHaveText(["2 requests have no authorization, and get it.", "pets.http has unsaved edits: it gets the change and stays unsaved."]);
+  await expect(total(form)).toHaveCount(0);
   await expect(files(form)).toHaveText([/api\/pets\.http\s*1 request$/, /samples\/jetbrains\.http\s*1 request$/]);
 
   await apply(form).click();
@@ -162,16 +170,16 @@ test("a selection: exactly the selected requests, across files; a clean file sav
   await expect(page.getByRole("combobox", { name: "Authorization type" })).toHaveText("Bearer Token");
 });
 
-test("picking a configuration moves nothing: the window keeps its top, and the Summary its room", async ({ page }) => {
+test("picking a configuration moves nothing above or beside it: the window keeps its top, the Summary grows downward", async ({ page }) => {
   await openApp(page, "?billing=1");
   const form = await setOnApiFolder(page);
   await dialogSettled(form);
   await choose(page, authType(form), "OAuth 2.0");
   const summary = form.getByRole("region", { name: "What will change" });
-  /** Where the window, the configuration picker, the Summary and the primary button sit. */
+  /** Where the window, the type and configuration pickers and the Summary's top sit. */
   const boxes = async () => {
-    const [window, picker, plan, button] = await Promise.all([form.boundingBox(), configuration(form).boundingBox(), summary.boundingBox(), apply(form).boundingBox()]);
-    return { window: window!.y, picker: picker!.y, plan: [plan!.y, plan!.height], button: [button!.x, button!.y] };
+    const [window, type, picker, plan] = await Promise.all([form.boundingBox(), authType(form).boundingBox(), configuration(form).boundingBox(), summary.boundingBox()]);
+    return { window: window!.y, type: [type!.x, type!.y], picker: [picker!.x, picker!.y], plan: plan!.y };
   };
   await choose(page, configuration(form), "api");
   await expect(warning(form, "api/billing/")).toBeVisible();
@@ -179,7 +187,11 @@ test("picking a configuration moves nothing: the window keeps its top, and the S
   await choose(page, configuration(form), "billing");
   await expect(warning(form, "the workspace root")).toBeVisible();
   expect(await boxes()).toEqual(api);
+  const before = (await summary.boundingBox())!.height;
+  // A list of files appears below the rows: the Summary, and the window, grow downward.
   await warning(form, "the workspace root").getByRole("checkbox", { name: "Set anyway" }).click();
   await expect(total(form)).toHaveText("5 requests in 2 files will change.");
+  await expect(files(form)).toHaveCount(2);
   expect(await boxes()).toEqual(api);
+  expect((await summary.boundingBox())!.height).toBeGreaterThan(before);
 });
