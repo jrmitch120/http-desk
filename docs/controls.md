@@ -482,7 +482,8 @@ Global classes in `src/app.css`, not components:
   fit a narrow pane: the Explorer's buttons beside the sidebar's view switch, which
   `e2e/sidebar-history.spec.ts` checks still fit there at the default width (280 px),
   alongside the Collapse sidebar button after a divider at the header's end. The sidebar
-  header tightens them (20 px squares there, and the view switch's padding) to make room;
+  header tightens them (20 px squares there, and the view switch's padding down to
+  `--space-1`) to make room for six;
   narrower, the view's own controls wrap onto a second row with Collapse sidebar and its
   divider still at their end, down to the minimum width (`e2e/sidebar-rail.spec.ts`).
   `.counted` shows a count beside its icon (a `<span class="count">`), as wide as both:
@@ -496,7 +497,7 @@ Global classes in `src/app.css`, not components:
   button, see [Bottom bar](#bottom-bar).) The sidebar
   rail's marked view follows the same rule (the text colour, the other view muted;
   `e2e/topbar-toggles.spec.ts`). Pressed icon buttons elsewhere (Wrap lines, the find
-  bar's) keep the accent.
+  bar's, the Explorer's Show all files) keep the accent.
 - `.list-row`: a full-width row of a list that opens or shows what it names when
   clicked: the file view's outline (each scrolling to its request), History, the
   Session panel's rows, the Problems panel's entries (each opening the file view at its
@@ -533,7 +534,7 @@ Global classes in `src/app.css`, not components:
 
 `src/lib/rovingList.ts`. Every list of rows works the same from the keyboard: the
 file view's outline, History, the Session panel, Problems, the Runner and Find usages
-(#188). The Explorer is a tree and keeps its own keys.
+(#188). The Explorer is a tree and keeps its own keys ([Explorer](#explorer)).
 
 - Roles: the rows are `role="listitem"` elements written with `tabindex="-1"`, inside a
   `role="list"` with an `aria-label`. Put the action on that list, or on an element
@@ -564,6 +565,26 @@ file view's outline, History, the Session panel, Problems, the Runner and Find u
   click moves focus elsewhere should do that on a double-click or Enter instead (the
   outline's rows go into the text).
 - Style rows with `.list-row`, whose focus ring follows the focus marks.
+
+### Explorer
+
+`Sidebar.svelte` (`onTreeKey`) and `TreeItem.svelte`. The Explorer is a `role="tree"`
+with one Tab stop: the row last focused, else the open request's row, else the first.
+
+- Up/Down and Home/End move. Right expands a folder or Request file, then enters it;
+  Left collapses it, then goes to the parent.
+- Enter activates the focused row: a folder or Request file expands or collapses, a
+  request opens in the Preview tab, an environment file opens the Environment editor
+  on its folder, and an other file (Show all files) opens nothing. A double-click does
+  the same on rows that don't expand (a request's opens a kept tab).
+- Selection: a click on a request opens and selects it; Space, ⌘-click (Ctrl-click off
+  macOS) and Shift with Up/Down or a click select several requests. A click on an
+  environment or other file selects that row alone (`app.selectPath`), and selecting a
+  request takes the selection back. Escape clears the selection.
+- Type-ahead: typing a name moves to the next row whose name starts with what was
+  typed (case-insensitive), wrapping around; a pause of 700 ms starts afresh.
+- Shift+F10 and the Menu key open the focused row's menu. Keys with ⌘, Ctrl or Alt held
+  are left to the app's shortcuts.
 
 ### use:rovingTabs
 
@@ -718,7 +739,10 @@ request/response split.
 Keyboard Shortcuts: props `title` (also its accessible name), `heading?` (a snippet the
 header shows in place of `title`, which still names the dialog: Keyboard Shortcuts'
 title with its key caps), `onclose`, `width?`, `height?`, `children`, `footer?`. Escape closes it (unless a field inside it took the key, e.g. to close its
-`{{` list), Tab stays inside it, and focus returns to where it was.
+`{{` list), Tab stays inside it, and focus returns to where it was. If that element
+has left the page meanwhile, whatever took its place can take focus instead: before it
+goes, its owner calls `handFocusOver(el, focus)` (`src/lib/modal.svelte.ts`), as the
+Explorer does for a row that Show all files turned off removes.
 Closing it (Escape, the backdrop, the close button) blurs the focused field first, so a
 field that applies on blur keeps what was typed.
 Popups opened inside a modal close first on Escape.

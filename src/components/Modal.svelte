@@ -2,7 +2,7 @@
   import { onDestroy, type Snippet } from "svelte";
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
-  import { trackModal } from "../lib/modal.svelte";
+  import { returnFocus, trackModal } from "../lib/modal.svelte";
 
   interface Props {
     title: string;
@@ -21,11 +21,10 @@
   // App commands don't run, and are greyed out in the native menu, while it's open.
   $effect(trackModal);
 
-  // Focus goes back to where it was when the modal opened.
+  // Focus goes back to where it was when the modal opened, or to the stand-in of an
+  // element that has left the page meanwhile (`handFocusOver`).
   const returnTo = document.activeElement;
-  onDestroy(() => {
-    if (returnTo instanceof HTMLElement && returnTo.isConnected) returnTo.focus();
-  });
+  onDestroy(() => returnFocus(returnTo));
 
   /**
    * Blurs a focused field inside the modal before closing, so a field that

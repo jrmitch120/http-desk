@@ -182,13 +182,36 @@ const redirectNotes = (r: Request) =>
     const [, bang, path] = /^>>(!?)\s*(.*)$/.exec(line)!;
     return redirectNotRun(bang, path.trim());
   });
+// Every file "on disk", Request files and others alike (as the core's tree does, other
+// files come after folders, by name). `openTree` lists the other files only while Show all
+// files is on.
 const tree = {
   name: "demo",
   path: ROOT,
   kind: "dir",
   children: [
-    { name: "api", path: `${ROOT}/api`, kind: "dir", children: [{ name: "pets.http", path: `${ROOT}/api/pets.http`, kind: "file" }] },
-    { name: "samples", path: `${ROOT}/samples`, kind: "dir", children: [{ name: "jetbrains.http", path: `${ROOT}/samples/jetbrains.http`, kind: "file" }] },
+    {
+      name: "api",
+      path: `${ROOT}/api`,
+      kind: "dir",
+      children: [
+        { name: "check-status.js", path: `${ROOT}/api/check-status.js`, kind: "file" },
+        { name: "deploy.sh", path: `${ROOT}/api/deploy.sh`, kind: "file" },
+        { name: "pets.http", path: `${ROOT}/api/pets.http`, kind: "file" },
+      ],
+    },
+    {
+      name: "samples",
+      path: `${ROOT}/samples`,
+      kind: "dir",
+      children: [
+        { name: "jetbrains.http", path: `${ROOT}/samples/jetbrains.http`, kind: "file" },
+        { name: "request-form-data.json", path: `${ROOT}/samples/request-form-data.json`, kind: "file" },
+      ],
+    },
+    { name: ".env", path: `${ROOT}/.env`, kind: "file" },
+    { name: "http-client.env.json", path: `${ROOT}/http-client.env.json`, kind: "file" },
+    { name: "http-client.private.env.json", path: `${ROOT}/http-client.private.env.json`, kind: "file" },
   ],
 };
 // `?subfolder=1` adds api/v2/orders.http (List orders, Create order: pets.http's first
@@ -197,7 +220,7 @@ if (new URLSearchParams(location.search).get("subfolder") === "1") {
   const orders = structuredClone(pets);
   const requests = orders.requests.slice(0, 2).map((r, i) => ({ ...r, name: ["List orders", "Create order"][i], url: "{{baseUrl}}/orders", raw: null }));
   files[`${ROOT}/api/v2/orders.http`] = { ...orders, requests };
-  tree.children[0].children.unshift({ name: "v2", path: `${ROOT}/api/v2`, kind: "dir", children: [{ name: "orders.http", path: `${ROOT}/api/v2/orders.http`, kind: "file" }] } as never);
+  tree.children[0].children!.unshift({ name: "v2", path: `${ROOT}/api/v2`, kind: "dir", children: [{ name: "orders.http", path: `${ROOT}/api/v2/orders.http`, kind: "file" }] } as never);
 }
 // `?problems=1` adds problems/broken.http (a request line with a space in its URL) and
 // problems/upload.http (a body read from ./missing.json, which isn't there), for the
@@ -207,7 +230,7 @@ if (new URLSearchParams(location.search).get("problems") === "1") {
   const upload = "### Upload\nPOST {{baseUrl}}/pets/upload\nContent-Type: application/json\n\n< ./missing.json\n";
   files[`${ROOT}/problems/broken.http`] = invokeCore("parse_file", { text: broken });
   files[`${ROOT}/problems/upload.http`] = invokeCore("parse_file", { text: upload });
-  tree.children.push({
+  tree.children.splice(2, 0, {
     name: "problems",
     path: `${ROOT}/problems`,
     kind: "dir",
@@ -232,11 +255,38 @@ function writeDiskFile(path: string, file: unknown) {
 // (a copy of the demo one, with its own paths), not the demo workspace again.
 const otherRoots = new URLSearchParams(location.search).get("roots")?.split(",") ?? [];
 let openRoot = ROOT;
-/** The open workspace's tree: the demo tree, moved under `openRoot`. */
-function openTree(): Node {
-  if (openRoot === ROOT) return tree;
-  const moved = (n: Node): Node => ({ ...n, path: openRoot + n.path.slice(ROOT.length), children: n.children?.map(moved) });
-  return { ...moved(tree), name: nameOf(openRoot) };
+/** What a file is to HttpDesk, as the core's `workspace::FileKind::of` says. */
+function fileKindOf(path: string): "request" | "environment" | "other" {
+  if (/\.(http|rest)$/i.test(path)) return "request";
+  return /^http-client(\.private)?\.env\.json$/.test(nameOf(path)) ? "environment" : "other";
+}
+/** Whether the OS would run the file, as the core's `workspace::runs_as_program` says (the
+ *  mock has no executable bits: only the extensions count). */
+const runsAsProgram = (path: string) => /\.(command|sh|bat|cmd|ps1|exe|app|desktop|lnk)$/i.test(path);
+/** The open workspace's tree as the shell's `tree` lists it: the demo tree, moved under
+ *  `openRoot`, each file with its kind. Other files only while Show all files is on
+ *  (then folders first in each folder, as the core sorts them). */
+function openTree(): Node & { truncated?: boolean } {
+  const allFiles = settings.showAllFiles === true;
+  // `?otherFilesCap=N`: the core's cap on files listed only under Show all files (environment
+  // and other files), lowered to N; past it they are left out (in tree order) and the root
+  // says the tree is truncated.
+  let otherRoom = Number(new URLSearchParams(location.search).get("otherFilesCap") ?? Infinity);
+  let truncated = false;
+  const view = (n: Node): Node => {
+    const path = openRoot + n.path.slice(ROOT.length);
+    if (n.kind === "file") return { ...n, path, fileKind: fileKindOf(n.path), ...(fileKindOf(n.path) === "other" && { runsAsProgram: runsAsProgram(n.path) }) };
+    let shown = n.children!.filter((c) => c.kind === "dir" || allFiles || fileKindOf(c.path) === "request");
+    if (allFiles) shown = [...shown.filter((c) => c.kind === "dir"), ...shown.filter((c) => c.kind !== "dir")];
+    const children: Node[] = [];
+    for (const c of shown) {
+      if (c.kind === "file" && fileKindOf(c.path) !== "request" && otherRoom-- <= 0) truncated = true;
+      else children.push(view(c));
+    }
+    return { ...n, path, children };
+  };
+  const root = { ...view(tree), name: openRoot === ROOT ? tree.name : nameOf(openRoot) };
+  return truncated ? { ...root, truncated } : root;
 }
 /** The file at `path`, in the open workspace (an other root's files are the demo ones). */
 const fileAt = (path: string) =>
@@ -337,6 +387,13 @@ const folderPairs: Record<string, MockSet> = folderEnvs
       },
     }
   : {};
+// ...and the tree lists api/'s pair of files (shown while Show all files is on).
+if (folderEnvs) {
+  tree.children[0].children!.push(
+    { name: "http-client.env.json", path: `${ROOT}/api/http-client.env.json`, kind: "file" },
+    { name: "http-client.private.env.json", path: `${ROOT}/api/http-client.private.env.json`, kind: "file" },
+  );
+}
 const pairOf = (dir: string): MockSet | undefined => (dir ? folderPairs[dir] : envSet);
 /**
  * A rough `env::load_for`: for each environment (and `$shared`) the nearest folder of
@@ -589,6 +646,8 @@ let settings = {
   checkUpdates: true,
   showDescriptions: true,
   previewTabs: true,
+  // `?allFiles=1` starts with Show all files on, as if the user had turned it on.
+  showAllFiles: new URLSearchParams(location.search).get("allFiles") === "1",
   sidebarWidth: 280,
   sidebarHidden: false,
   panelHeight: 260,
@@ -724,6 +783,9 @@ const openedUrls: string[] = [];
 let browserFails = false;
 /** The script files "Open in default editor" opened, in order. */
 const openedPaths: string[] = [];
+/** The files Open in default app opened, and the paths Reveal showed, in order. */
+const openedInDefaultApp: string[] = [];
+const revealedPaths: string[] = [];
 /** The OS clipboard, as the clipboard plugin reads and writes it. */
 let clipboardText = "";
 // What `plugin:dialog|open` picks: null is a cancelled dialog (`__mock.filePick`).
@@ -883,6 +945,14 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   get openedPaths() {
     return [...openedPaths];
   },
+  /** The files Open in default app opened, in order. */
+  get openedInDefaultApp() {
+    return [...openedInDefaultApp];
+  },
+  /** The paths Reveal showed in the OS file manager, in order. */
+  get revealedPaths() {
+    return [...revealedPaths];
+  },
   /** The file the next open-file dialog picks (null cancels it); a test may set it. */
   get filePick() {
     return filePick;
@@ -1011,7 +1081,7 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   },
 };
 
-type Node = { name: string; path: string; kind: string; children?: Node[] };
+type Node = { name: string; path: string; kind: string; fileKind?: string; runsAsProgram?: boolean; children?: Node[] };
 const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const findNode = (n: Node, path: string): Node | undefined =>
@@ -1019,7 +1089,7 @@ const findNode = (n: Node, path: string): Node | undefined =>
 function addNode(path: string, kind: "dir" | "file") {
   findNode(tree, parentOf(path))?.children?.push({ name: nameOf(path), path, kind, ...(kind === "dir" ? { children: [] } : {}) });
 }
-/** Re-points a node and everything below it, plus any file contents, to a new path. */
+/** Re-points a node and everything below it, plus any file contents (body and script files too), to a new path. */
 function moveNode(from: string, to: string) {
   const node = findNode(tree, from);
   const parent = findNode(tree, parentOf(from));
@@ -1036,13 +1106,23 @@ function moveNode(from: string, to: string) {
     files[to + p.slice(from.length)] = files[p];
     delete files[p];
   }
+  for (const p of Object.keys(scriptFiles).filter((p) => p === from || p.startsWith(from + "/"))) {
+    scriptFiles[to + p.slice(from.length)] = scriptFiles[p];
+    delete scriptFiles[p];
+  }
+  for (const p of [...bodyFiles].filter((p) => p === from || p.startsWith(from + "/"))) {
+    bodyFiles.delete(p);
+    bodyFiles.add(to + p.slice(from.length));
+  }
 }
 
-/** Drops a node, everything below it, and any file contents. */
+/** Drops a node, everything below it, and any file contents (body and script files too). */
 function removeNode(path: string) {
   const parent = findNode(tree, parentOf(path));
   if (parent?.children) parent.children = parent.children.filter((c) => c.path !== path);
   for (const p of Object.keys(files).filter((p) => p === path || p.startsWith(path + "/"))) delete files[p];
+  for (const p of Object.keys(scriptFiles).filter((p) => p === path || p.startsWith(path + "/"))) delete scriptFiles[p];
+  for (const p of [...bodyFiles].filter((p) => p === path || p.startsWith(path + "/"))) bodyFiles.delete(p);
 }
 // `?trash=unavailable` simulates a volume without a trash: `delete_path` refuses.
 const trashUnavailable = new URLSearchParams(location.search).get("trash") === "unavailable";
@@ -1873,6 +1953,9 @@ mockIPC(
         if (!openableUrls.some((re) => re.test(args.url))) throw `Not allowed to open url ${args.url}`;
         openedUrls.push(args.url);
         return null;
+      case "plugin:opener|reveal_item_in_dir":
+        revealedPaths.push(...args.paths);
+        return null;
       case "app_info": {
         const os = currentOS();
         return { version: "0.9.8", os: os === "mac" ? "macos" : os, arch: os === "mac" ? "aarch64" : "x86_64", standalone: false };
@@ -2059,7 +2142,7 @@ mockIPC(
       case "workspace_problems": {
         const open = (args.open ?? []) as OpenText[];
         const paths: string[] = [];
-        const walk = (n: Node) => (n.kind === "file" ? paths.push(n.path) : n.children?.forEach(walk));
+        const walk = (n: Node) => (n.kind === "file" ? /\.(http|rest)$/i.test(n.path) && paths.push(n.path) : n.children?.forEach(walk));
         walk(openTree());
         const all: FileProblems[] = [];
         for (const path of paths) {
@@ -2162,6 +2245,10 @@ mockIPC(
         return null;
       case "open_script_file":
         openedPaths.push(locateScriptFile(args.filePath, args.path));
+        return null;
+      case "open_in_default_app":
+        if (runsAsProgram(args.path)) throw `${nameOf(args.path)} would run as a program, so HttpDesk doesn't open it`;
+        openedInDefaultApp.push(args.path);
         return null;
       case "send_request":
         // Only a tab's sends are recorded: a Run's go through `mockSend` alone.

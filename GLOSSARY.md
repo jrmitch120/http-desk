@@ -108,6 +108,17 @@ A line only HttpDesk reads, which both VS Code and Rider ignore: a description, 
 It is shaded, not noted, and only while either editor is turned on.
 _Avoid_: HttpDesk's own line, private directive
 
+### Workspace
+
+**Request file**:
+A `.http` or `.rest` file in the workspace, the only kind of file that opens as requests.
+_Avoid_: collection file, `.http` file (when `.rest` is meant too)
+
+**Explorer**:
+The sidebar tree of a workspace's folders and files, where Request files expand into their requests.
+Other files are listed only while the **Show all files** switch (one app setting, off by default) is on; listing a file never makes it part of the collection.
+_Avoid_: file tree, sidebar, navigator
+
 ### Editing
 
 **Layout**:
