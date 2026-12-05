@@ -214,3 +214,130 @@ fn a_single_request_reads_as_the_first_request_of_a_file() {
 
     assert_eq!(parse_request("# only a comment\n").request, None);
 }
+
+// ---------------------------------------------------------------- header-only edits (#303)
+
+fn pick(lines: &[&'static str], range: std::ops::Range<usize>) -> impl Strategy<Value = Vec<String>> {
+    prop::collection::vec(prop::sample::select(lines.to_vec()).prop_map(str::to_string), range)
+}
+
+/// A request block as people write it, in any style: a preamble, a request line with
+/// query continuation lines, a header area of headers, turned-off lines and comments,
+/// and a body.
+fn request_lines() -> impl Strategy<Value = Vec<String>> {
+    let preamble = pick(
+        &["// comment", "# comment", "# @name foo", "@v = 1", "# @header Accept: doc", "# @httpdesk-disabled query"],
+        0..4,
+    );
+    let request_line = pick(&["GET https://x", "POST {{host}}/p HTTP/1.1", "https://bare"], 1..2);
+    let continuation = pick(&["    ?x=1", "  &y=2"], 0..3);
+    let area = pick(
+        &[
+            "Accept: */*",
+            "X-A: 1",
+            "X-A: 2",
+            "Name:no-space",
+            "  X-Indented:  1",
+            "#~ X-Off: y",
+            "#~~ X-Off: z",
+            "#~ &q=1",
+            "# comment",
+            "// comment",
+            "#~ not a header",
+            "Authorization: Bearer t",
+            "Authorization: Digest d",
+        ],
+        0..8,
+    );
+    let body = prop_oneof![Just(vec![]), Just(vec!["".to_string(), "{".into(), "  \"a\": 1".into(), "}".into()])];
+    (pick(&["###", "### Named", "###"], 1..2), preamble, request_line, continuation, area, body)
+        .prop_map(|(sep, pre, rl, cont, area, body)| [sep, pre, rl, cont, area, body].concat())
+}
+
+/// One to three request blocks, with LF, CRLF or mixed line endings and perhaps no final line break.
+fn requests_text() -> impl Strategy<Value = String> {
+    prop::collection::vec(request_lines(), 1..4)
+        .prop_flat_map(|blocks| {
+            let lines: Vec<String> = blocks.concat();
+            let n = lines.len();
+            let line_breaks = prop_oneof![
+                Just(vec!["\n"; n]),
+                Just(vec!["\r\n"; n]),
+                prop::collection::vec(prop::sample::select(vec!["\n", "\r\n"]), n),
+            ];
+            (Just(lines), line_breaks, any::<bool>())
+        })
+        .prop_map(|(lines, endings, final_ending)| join(&lines, &endings, false, final_ending))
+}
+
+/// A header-only edit: change the value of, turn off or on, or remove the header at an
+/// index, or add one.
+#[derive(Debug, Clone)]
+enum HeaderEdit {
+    Value(prop::sample::Index),
+    Toggle(prop::sample::Index),
+    Remove(prop::sample::Index),
+    Add,
+}
+
+fn header_edit() -> impl Strategy<Value = HeaderEdit> {
+    prop_oneof![
+        any::<prop::sample::Index>().prop_map(HeaderEdit::Value),
+        any::<prop::sample::Index>().prop_map(HeaderEdit::Toggle),
+        any::<prop::sample::Index>().prop_map(HeaderEdit::Remove),
+        Just(HeaderEdit::Add),
+    ]
+}
+
+/// `text`'s lines, without their line breaks.
+fn lines_of(text: &str) -> Vec<&str> {
+    text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()
+}
+
+/// Whether `longer` is `shorter` with one line more.
+fn one_line_more(longer: &[&str], shorter: &[&str]) -> bool {
+    longer.len() == shorter.len() + 1
+        && (0..longer.len()).any(|i| longer[..i] == shorter[..i] && longer[i + 1..] == shorter[i..])
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2000))]
+
+    /// Removing the changed lines from both texts leaves them identical.
+    #[test]
+    fn a_header_only_edit_changes_only_the_lines_it_is_about(
+        text in requests_text(),
+        which in any::<prop::sample::Index>(),
+        edit in header_edit(),
+    ) {
+        let mut file = parse(&text);
+        let at = which.index(file.requests.len());
+        let items = &mut file.requests[at].headers.items;
+        let n = items.len();
+        let edited = |i: &prop::sample::Index| i.index(n);
+        match &edit {
+            HeaderEdit::Add => items.push(KeyValue::new("X-Added", "v")),
+            _ if items.is_empty() => return Ok(()),
+            // Its `# @header` description line goes too, above the request line: the request is rendered.
+            HeaderEdit::Remove(i) if !items[edited(i)].description.is_empty() => return Ok(()),
+            HeaderEdit::Value(i) => { let i = edited(i); items[i].value = "edited".into() }
+            HeaderEdit::Toggle(i) => { let i = edited(i); items[i].enabled = !items[i].enabled }
+            HeaderEdit::Remove(i) => { let i = edited(i); items.remove(i); }
+        }
+        let out = serialize(&file);
+        let (before, after) = (lines_of(&text), lines_of(&out));
+        match edit {
+            HeaderEdit::Value(_) | HeaderEdit::Toggle(_) => {
+                prop_assert_eq!(before.len(), after.len(), "{:?}\n{:?}", text, out);
+                let changed = before.iter().zip(&after).filter(|(b, a)| b != a).count();
+                prop_assert_eq!(changed, 1, "{:?}\n{:?}", text, out);
+            }
+            HeaderEdit::Remove(_) => prop_assert!(one_line_more(&before, &after), "{:?}\n{:?}", text, out),
+            HeaderEdit::Add => prop_assert!(one_line_more(&after, &before), "{:?}\n{:?}", text, out),
+        }
+        // Line endings: every line kept keeps its own.
+        let breaks = |t: &str| t.matches("\r\n").count();
+        let diff = breaks(&out).abs_diff(breaks(&text));
+        prop_assert!(diff <= 1, "{:?}\n{:?}", text, out);
+    }
+}
