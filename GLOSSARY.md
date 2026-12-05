@@ -148,10 +148,10 @@ It and the file's request tabs edit the same document, so each shows the other's
 While its text doesn't parse, the file's request tabs are read-only and say why; while a request's Source view holds text that doesn't parse, the file view and the rest of that request's tab are. Either way nothing else may change what the text stands for: actions such as Rename request or Rename variable are refused, saying why, until it parses, is saved as written or is reverted.
 _Avoid_: file tab, raw view, file source
 
-**Bulk edit**:
+**Multi-request edit**:
 One change made to many requests at once: every request of a Request file, of a folder and the folders below it, or of a selection.
-It is written into each request, so the files mean the same in VS Code and Rider; nothing above a request holds it. Set authorization and Set header are the Bulk edits.
-_Avoid_: batch edit, mass update, apply to all, inherited auth, default headers
+It is written into each request, so the files mean the same in VS Code and Rider; nothing above a request holds it. Set authorization and Set header are the Multi-request edits.
+_Avoid_: bulk edit (that is a grid's edit-as-text mode), batch edit, mass update, apply to all, inherited auth, default headers
 
 **Shared authorization**:
 The authorization that the other requests of a Request file agree on: every one that has an authorization has the same one, turned on.

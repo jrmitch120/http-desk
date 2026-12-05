@@ -1,6 +1,6 @@
 # Shared auth and headers are written into each request, never inherited
 
-A user who wants the same authorization or header on many requests has to repeat it in each one, and the obvious fix, a file- or folder-level default that HttpDesk applies when sending, is what other HTTP clients do. We decided against it: every request carries its own `Authorization` and header lines, and HttpDesk only helps write them, in bulk and when a request is created. Neither Rider nor VS Code has inherited auth or headers, so an inherited value would not be sent when the same file is run there, and the core principle is that files keep working unmodified in both editors.
+A user who wants the same authorization or header on many requests has to repeat it in each one, and the obvious fix, a file- or folder-level default that HttpDesk applies when sending, is what other HTTP clients do. We decided against it: every request carries its own `Authorization` and header lines, and HttpDesk only helps write them, across many requests at once and when a request is created. Neither Rider nor VS Code has inherited auth or headers, so an inherited value would not be sent when the same file is run there, and the core principle is that files keep working unmodified in both editors.
 
 ## Considered options
 
@@ -9,5 +9,5 @@ A user who wants the same authorization or header on many requests has to repeat
 
 ## Consequences
 
-- Changing a shared value later is another edit of many requests, so the bulk edit must be cheap and reviewable, and a value that changes often belongs in a variable the requests refer to.
+- Changing a shared value later is another edit of many requests, so a Multi-request edit must be cheap and reviewable, and a value that changes often belongs in a variable the requests refer to.
 - Renaming an Auth configuration must be able to update the `{{$auth.token("name")}}` references to it, since those are now written in many requests.
