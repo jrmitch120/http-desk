@@ -352,7 +352,12 @@ paths), File variable values and environment values.
   passes `cell`). The text colour is inherited too, so a grid's disabled row dims it.
 - Marks are the editors' `cm-var` classes: `cm-var-ok` (defined), `cm-var-bad`
   (Undefined variable, red with a wavy underline), `cm-var-dyn` (dynamic), `cm-var-circular` (a circular
-  reference), `cm-var-prompt` (an unanswered Prompt variable), plus `cm-var-secret` on a defined value with a Secret in it. The hover card is `varCard` in `setup.ts`, shared with the URL bar and the
+  reference), `cm-var-prompt` (an unanswered Prompt variable), plus `cm-var-secret` on a defined value with a Secret in it
+  and `cm-var-partial` (a quiet dotted underline) on a defined one that only some of the files it is
+  written into define. That last one is for a Multi-request edit's dialog, whose fields complete and
+  check against every target file's variables (`filesScope` in `vars.ts`): a name is an Undefined
+  variable there only where no target file defines it, and a name some files lack says which on its
+  hover card ("Undefined in api/pets.http"). The hover card is `varCard` in `setup.ts`, shared with the URL bar and the
   body editor, so change it there.
 - The hover card sizes itself to its content (`width: max-content`, never to what
   contains it: in WebKit, the macOS webview, CodeMirror positions its tooltips
@@ -714,9 +719,9 @@ variables, form-urlencoded fields, multipart parts and environment variables.
 `Summary.svelte`, with `type SummaryRow` from its module script. What an edit will do,
 shown in its form before anything is written: a bordered card (`--panel-2`) with a row
 per group of things that isn't empty, a heading only where there is a total worth adding
-up, and below them the files that will change ([FileCounts](#filecounts), `flush`). The
-Multi-request edits' forms (through `MultiEditPlan.svelte`) and both renames' Update
-references use it.
+up, and, for a rename's preview, the files below them ([FileCounts](#filecounts),
+`flush`). The Multi-request edits' forms (through `MultiEditPlan.svelte`) and both
+renames' Update references use it.
 
 - Props: `heading?` (the total, "3 requests in 2 files will change."; a `status`), `tone?`
   (`muted` while nothing will change), `rows?`, `files?` (`{ files, label }`, FileCounts'
@@ -734,11 +739,15 @@ references use it.
   the row's tooltip.
 - `items` (the things themselves, by file: `{ path, names }[]`) makes the count a
   [DisclosureButton](#disclosurebutton) that lists them below the row, under their file's
-  path where there are several files. The list scrolls past about eight lines.
+  path where there are several files. The whole row is its click target, with a list
+  row's hover fill across the card (`.disclosure-row`); the row's option stays its own
+  target. The list scrolls past about eight lines.
 - Leave empty groups out: never a "0 requests …" row.
 - Say each thing once. With one group that changes, its row is the whole story: no
-  heading (the primary button repeats the count). A Multi-request edit gives the total
-  only when several rows change (`PlanRow.changes` in `MultiEditPlan.svelte`).
+  heading (the primary button repeats the count), and where its requests are in several
+  files its count says how many ("5 requests in 3 files"). A Multi-request edit gives the
+  total ("7 requests in 3 files will change.") only when several rows change
+  (`PlanRow.changes` in `MultiEditPlan.svelte`).
 - Every row is one line high (`--control-h`), cut off with an ellipsis. The card fits
   its content (no reserved room): it sits below every control of a top-anchored form,
   so a row that appears grows the dialog downward ([stable layout](#stable-layout)).
@@ -746,7 +755,9 @@ references use it.
 - No placeholder: while nothing can be worked out yet (no header name, no Auth
   configuration picked, no new name), the form shows no Summary at all, and its primary
   button says what to do first ("Enter a header name").
-- Leave `files` out where only one file will change; the heading or row names it.
+- `files` is for a preview that is per file (the renames'). A Multi-request edit has no
+  list of files: its rows open to their requests' names, by file, and the total or the
+  changing row's count says how many files. Never list the same files twice.
 
 ### FileCounts
 
@@ -761,10 +772,10 @@ Paths are shown relative to the workspace.
   renames' previews give them.
 - It fits its rows, and scrolls past 240px.
 - It is bordered on its own; `flush` drops the border, for its place at the bottom of a
-  [Summary](#summary), which is where the dialogs show it.
+  [Summary](#summary), which is where the renames show it.
 - A Multi-request edit's form puts its plan in `MultiEditPlan.svelte` (a Summary with
-  the plan's rows, the total, the unsaved-edits row and the files); a new Multi-request
-  edit uses that rather than arranging them again.
+  the plan's rows, the total and the unsaved-edits row; no FileCounts); a new
+  Multi-request edit uses that rather than arranging them again.
 
 ### DisclosureButton
 
@@ -774,7 +785,18 @@ down while shown). Inline, so it can start a line of text: a [Summary](#summary)
 count, a [FileCounts](#filecounts) file. Props: `expanded`, `controls` (the shown part's
 id), `ontoggle(expanded)`, `label?` and its label as children. The part it shows is
 rendered by its owner, after it (`NameList.svelte` lists names, by file where there are
-several). Hover is the row hover fill; focus is the usual ring.
+several).
+
+- The whole line it starts is its click target: give that line the `.disclosure-row`
+  class (app.css), which positions it; the button's cover (`::after`) spans it. The line
+  runs the full width of its list (its own padding, `--space-3`, not the list's), so the
+  hover fill reaches both edges.
+- Hover: the line takes the list rows' `--row-hover` fill and the chevron brightens to
+  `--text`, as a [`.list-row`](#buttons-inputs-and-links) does. No box of its own around the chevron and label.
+- Focus (while focus marks are on): the list rows' ring (`--focus-ring-row`) around the
+  whole line, drawn by the cover; never the webview's own outline.
+- Controls in the line (a Summary row's option [Checkbox](#checkbox)) sit above the
+  cover and stay their own targets.
 
 ### ColumnResizer
 

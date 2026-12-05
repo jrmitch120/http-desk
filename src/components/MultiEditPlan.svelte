@@ -59,10 +59,13 @@
   /** The Auth configurations of the env files of `files`, in any environment: for several env files, the union. */
   export const filesConfigurations = (files: readonly string[]) => [...new Set(files.flatMap((path) => anyAuthConfigurationNames(app.envSetFor(path))))];
 
-  /** What `{{` completes from in a Multi-request edit's form: the variables of every one of `files` (`filesScope`). */
+  /** A Request file as a Multi-request edit's form names it: relative to the workspace. */
+  export const fileLabel = (path: string) => (app.root ? relativePath(app.root, path).replace(/^\.\//, "") : path);
+
+  /** What `{{` completes from in a Multi-request edit's form: the variables of every one of `files` (`filesScope`); undefined only where none defines it. */
   export function filesVariables(files: readonly string[]) {
     const scope = filesScope(
-      files.map((path) => ({ envSet: app.envSetFor(path), file: app.docs[path]?.file ?? null })),
+      files.map((path) => ({ label: fileLabel(path), envSet: app.envSetFor(path), file: app.docs[path]?.file ?? null })),
       app.envName,
       filesConfigurations(files),
     );
@@ -74,11 +77,12 @@
   // The plan of a Multi-request edit (Set authorization…, Set header…), below its form, as
   // a Summary (docs/controls.md): a row per group of requests that isn't empty (`rows`,
   // the form's own, each with its option and the requests' names behind its count), a
-  // row for the files with unsaved edits when there are some, and where the targets span
-  // several files the files that will change with how many requests in each. The total
-  // heads it only where several groups will change, to add up: otherwise the one row
-  // that changes says it all, and the primary button repeats the count. The form leaves it out until there is a
-  // plan to show (no header name, no Auth configuration picked yet).
+  // row for the files with unsaved edits when there are some. No list of files: a row's
+  // count opens its requests' names, by file. The total ("7 requests in 3 files will
+  // change.") heads it only where several groups will change, to add up: otherwise the
+  // one row that changes says it all, its count naming the files where there are several
+  // ("5 requests in 3 files"), and the primary button repeats the count. The form leaves
+  // it out until there is a plan to show (no header name, no Auth configuration picked yet).
   import Summary from "./Summary.svelte";
 
   interface Props {
@@ -104,14 +108,9 @@
     const into = changes.length === 1 ? basename(changes[0].path) : counted(changes.length, "file");
     return `${counted(chosen.length, "request")} in ${into} will change.`;
   });
+  /** Without a heading, the row that changes says how many files it spans, where that is several: "5 requests in 3 files". */
+  const shown = $derived(heading ? rows : rows.map((r) => (r.changes && (r.items?.length ?? 0) > 1 ? { ...r, count: `${r.count} in ${counted(r.items!.length, "file")}` } : r)));
   const unsaved = $derived(unsavedRow(changes.map((c) => c.path)));
 </script>
 
-<Summary
-  {heading}
-  tone={!chosen.length ? "muted" : undefined}
-  rows={unsaved ? [...rows, unsaved] : rows}
-  label="What will change"
-  rowsLabel="Requests"
-  files={changes.length < 2 ? null : { files: changes, label: "Files that will change" }}
-/>
+<Summary {heading} tone={!chosen.length ? "muted" : undefined} rows={unsaved ? [...shown, unsaved] : shown} label="What will change" rowsLabel="Requests" />

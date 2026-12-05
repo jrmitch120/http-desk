@@ -23,7 +23,9 @@
   // bordered card with a row per group that isn't empty, each one line high with its
   // option at its end, and its count a disclosure that lists what is in it; a heading
   // (the total, announced as a status) only where there is more than one group to add
-  // up; and below them the files with their counts (FileCounts, flush). It fits its
+  // up; and, for a rename's preview (per file), the files with their counts below them
+  // (FileCounts, flush). A row whose count opens is a `.disclosure-row`: the whole row is
+  // the click target, with a list row's hover fill. It fits its
   // content: the form's Modal is anchored at the top, so a row that appears grows the
   // window downward and moves nothing above it.
   import Checkbox from "./Checkbox.svelte";
@@ -40,7 +42,7 @@
     tone?: "muted";
     /** The groups to show (empty ones left out). */
     rows?: readonly SummaryRow[];
-    /** The files, below the rows; leave out where there is only one file. */
+    /** The files, below the rows (a rename's preview, per file); leave out where the rows' names already give them, by file. */
     files?: { files: readonly { path: string; detail: string; items?: readonly string[] }[]; label: string } | null;
     /** The Summary's accessible name. */
     label?: string;
@@ -62,7 +64,7 @@
       {#each rows as row (row.key)}
         {@const shown = !!row.items?.length && open.includes(row.key)}
         <!-- Each row on one line of markup: its text is its count and sentence, with no stray spaces. -->
-        <li class="group {row.tone ?? ''}"><div class="line">{#if row.tone === "warning"}<span class="mark"><Icon name="alert" size={14} /></span>{:else if row.tone === "info"}<span class="mark info"><Icon name="info" size={14} /></span>{/if}<span class="what" use:tooltip={row.detail ?? null}>{#if row.items?.length}<DisclosureButton expanded={shown} controls="summary-{uid}-{row.key}" ontoggle={(on) => toggle(row.key, on)}><strong>{row.count}</strong></DisclosureButton>{:else}<strong>{row.count}</strong>{/if} {row.text}</span>{#if row.option}<Checkbox class="option" checked={row.option.checked} onchange={row.option.onchange}>{row.option.label}</Checkbox>{/if}</div>{#if shown}<NameList id="summary-{uid}-{row.key}" groups={row.items ?? []} label={row.count} />{/if}</li>
+        <li class="group {row.tone ?? ''}"><div class="line" class:disclosure-row={!!row.items?.length}>{#if row.tone === "warning"}<span class="mark"><Icon name="alert" size={14} /></span>{:else if row.tone === "info"}<span class="mark info"><Icon name="info" size={14} /></span>{/if}<span class="what" use:tooltip={row.detail ?? null}>{#if row.items?.length}<DisclosureButton expanded={shown} controls="summary-{uid}-{row.key}" ontoggle={(on) => toggle(row.key, on)}><strong>{row.count}</strong></DisclosureButton>{:else}<strong>{row.count}</strong>{/if} {row.text}</span>{#if row.option}<Checkbox class="option" checked={row.option.checked} onchange={row.option.onchange}>{row.option.label}</Checkbox>{/if}</div>{#if shown}<NameList id="summary-{uid}-{row.key}" groups={row.items ?? []} label={row.count} />{/if}</li>
       {/each}
     </ul>
   {/if}
@@ -95,10 +97,11 @@
     font-weight: 400;
     color: var(--muted);
   }
+  /* The rows run the card's full width, so a row's hover fill does; each pads its own content. */
   .rows {
     list-style: none;
     margin: 0;
-    padding: var(--space-1) var(--space-3);
+    padding: var(--space-1) 0;
     max-height: 320px;
     overflow: auto;
   }
@@ -110,6 +113,7 @@
     align-items: center;
     gap: var(--space-2);
     height: var(--row);
+    padding: 0 var(--space-3);
   }
   .what {
     flex: 1;
@@ -126,10 +130,11 @@
   }
   /* The names line up under the count, past the chevron (and the row's mark). */
   .group :global(.names) {
-    margin-left: calc(12px + var(--space-1));
+    padding-right: var(--space-3);
+    padding-left: calc(var(--space-3) + 12px + var(--space-1));
   }
   .group:is(.warning, .info) :global(.names) {
-    margin-left: calc(14px + var(--space-2) + 12px + var(--space-1));
+    padding-left: calc(var(--space-3) + 14px + var(--space-2) + 12px + var(--space-1));
   }
   .mark {
     display: flex;

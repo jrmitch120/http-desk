@@ -492,6 +492,24 @@ textarea.input {
   outline: none;
   box-shadow: var(--focus-ring-row-inside);
 }
+/* A line a DisclosureButton starts (a Summary row, a FileCounts file): the whole line
+   opens and closes it, with a list row's hover fill (the chevron brightens too) and,
+   focused, its ring (drawn by the button, over the line). The line's own controls (a
+   Summary row's option) sit above the button's cover and stay their own targets. */
+.disclosure-row {
+  position: relative;
+  cursor: pointer;
+}
+.disclosure-row:hover {
+  background-image: linear-gradient(var(--row-hover), var(--row-hover));
+}
+.disclosure-row:hover .disclosure svg {
+  color: var(--text);
+}
+.disclosure-row :is(.checkbox, a, input, select, button:not(.disclosure)) {
+  position: relative;
+  z-index: 1;
+}
 /* A table's row as a list's row (the Session panel's): it stays a table row, with the
    row's hover and focus ring. */
 tr.list-row {
@@ -707,6 +725,13 @@ kbd {
   color: var(--var-prompt);
   background: color-mix(in srgb, var(--var-prompt) 12%, transparent);
   text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+/* Written into requests of several files and defined for some of them only (cm-var-ok
+   cm-var-partial): not undefined, so no wavy line; a quiet dotted one, and its hover
+   card names the files where it is undefined. */
+.cm-var-partial {
+  text-decoration: underline dotted var(--warning);
   text-underline-offset: 2px;
 }
 /* A defined value with a Secret in it (cm-var-ok cm-var-secret): a Secret, or a

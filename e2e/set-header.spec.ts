@@ -240,15 +240,17 @@ test("a folder: Set across files, one with unsaved edits left unsaved; then Remo
   await name(form).fill("X-Tenant");
   await value(form).click();
   await page.keyboard.type("{{tenant}}");
-  // One group, and a row for the file with unsaved edits; the files below.
+  // One group, its count naming the files, and a row for the file with unsaved edits.
   await expect(rows(form)).toHaveText([
-    "5 requests have no X-Tenant, and get it.",
+    "5 requests in 2 files have no X-Tenant, and get it.",
     "invoices.http has unsaved edits: it gets the change and stays unsaved.",
   ]);
-  await expect(files(form)).toHaveText([
-    /api\/billing\/invoices\.http\s*2 requests/,
-    /api\/pets\.http\s*3 requests/,
-  ]);
+  // No list of files below: the row opens to its requests' names, by file.
+  await expect(files(form)).toHaveCount(0);
+  await rows(form).first().click();
+  await expect(rows(form).first().getByRole("group", { name: "5 requests in 2 files" })).toHaveText(
+    /api\/billing\/invoices\.http\s*List invoices\s*Create invoice\s*api\/pets\.http/,
+  );
   await apply(form).click();
   await expect(page.locator(".toast")).toContainText(
     "Set X-Tenant on 5 requests in 2 files. invoices.http had unsaved edits, so it was left unsaved.",
@@ -386,6 +388,24 @@ test("the value completes the variables of every file of a folder, not only the 
   for (let i = 0; i < 3; i++) await page.keyboard.press("Backspace");
   await page.keyboard.type("tok");
   await expect(list).toContainText("token");
+});
+
+test("a variable only some of the files define isn't marked undefined: its card names the files that don't", async ({
+  page,
+}) => {
+  await openApp(page, "?billing=1");
+  const form = await openSetHeader(page, "api");
+  await name(form).fill("X-Tenant");
+  await value(form).click();
+  // `account` is only in api/billing/'s env file (invoices.http); `nope` is in none.
+  await page.keyboard.type("{{account}} {{nope}}");
+  await page.keyboard.press("Escape");
+  await expect(value(form).locator(".cm-var-bad")).toHaveText("{{nope}}");
+  const account = value(form).locator(".cm-var-partial");
+  await expect(account).toHaveText("{{account}}");
+  await expect(account).not.toHaveClass(/cm-var-bad/);
+  await account.hover();
+  await expect(page.locator(".var-card .var-card-partial")).toHaveText("Undefined in api/pets.http");
 });
 
 test("typing the name, or switching to Remove, moves nothing above or beside it: the error and the Summary grow the form downward", async ({

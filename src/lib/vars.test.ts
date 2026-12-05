@@ -511,4 +511,22 @@ describe("filesScope (a value written into the requests of several files)", () =
     expect(provider.info("tenant")).toMatchObject({ value: "acme" });
     expect(scope.authConfigurations).toEqual(["api"]);
   });
+
+  it("marks a variable undefined only where no file defines it, and names the files that don't where some do", () => {
+    const provider = makeVarProvider(
+      filesScope(
+        [
+          { label: "api/pets.http", envSet: env("baseUrl", "https://api"), file: file("tenant", "acme") },
+          { label: "api/billing/invoices.http", envSet: env("account", "acme"), file: file("tenant", "globex") },
+        ],
+        "dev",
+        [],
+      ),
+    );
+    expect(provider.info("tenant")).toMatchObject({ state: "ok" });
+    expect(provider.info("tenant").missing).toBeUndefined();
+    expect(provider.info("account")).toMatchObject({ state: "ok", missing: ["api/pets.http"] });
+    expect(varSegments("{{account}}", provider)[0].cls).toBe("cm-var cm-var-ok cm-var-partial");
+    expect(provider.info("user")).toMatchObject({ state: "bad" });
+  });
 });

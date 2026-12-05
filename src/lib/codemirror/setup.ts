@@ -10,7 +10,7 @@ import { bracketMatching, foldGutter, foldKeymap, HighlightStyle, indentOnInput,
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { EditorState, Facet, RangeSetBuilder, Transaction, type Extension } from "@codemirror/state";
 import { authReference } from "../authReference";
-import { bodySyntaxWarnings, segments } from "../http";
+import { bodySyntaxWarnings, joinAnd, segments } from "../http";
 import { dynamicUsage, dynamicVariable, MASK, requestVariable, varClass } from "../vars";
 import type { PathCompletion } from "../requestPaths";
 import {
@@ -173,6 +173,8 @@ export interface VarInfo {
   chain?: string[];
   /** Where the definition in use can be edited, if the app has a row for it. */
   definition?: Definition;
+  /** Written into requests of several files: those (labels) where it is not defined, while others define it (`filesScope`). */
+  missing?: string[];
 }
 
 /**
@@ -385,6 +387,8 @@ export function varCard(
       reads.classList.toggle("var-card-bad", read.bad);
     });
   }
+  // Defined for the requests of some of the files it is written into, not all: say which don't.
+  if (info.missing?.length) dom.append(div("var-card-note var-card-partial", `Undefined in ${joinAnd(info.missing)}`));
   // The note on portability (ADR-0007): quiet, and on every Request variable.
   if (requestVariable(name)) dom.append(div("var-card-note", "Rider refuses to send a request containing this"));
 
