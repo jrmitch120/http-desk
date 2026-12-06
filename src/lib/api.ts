@@ -147,9 +147,10 @@ export const api = {
    *  with a script in a workspace that isn't trusted fails `untrustedWorkspace`, unsent. */
   sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean }) => invoke<HttpResponse>("send_request", args),
   /**
-   * Get token for an Auth configuration: "Acquire or refresh" leaves a valid Acquired
-   * token alone, "Force acquire" (`force`) always obtains a new one (the core keeps both;
-   * the app offers only the first). Answers
+   * Acquires a token for an Auth configuration: "Acquire or refresh" leaves a valid
+   * Acquired token alone (the Get token of a send that "Acquire Automatically": false
+   * blocked), "Force acquire" (`force`) always obtains a new one, replacing the one held
+   * (the Auth editor's Get token). Answers
    * with the status of the token then held; rejects like `sendRequest`, with a
    * classified send error. `cancelRequest(runId)` stops the token request.
    */

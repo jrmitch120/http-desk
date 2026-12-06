@@ -41,7 +41,7 @@ export interface TokenView {
   readonly signInHost: string | null;
   /** Why the last Acquire action failed; null once another starts or succeeds. */
   readonly error: SendError | null;
-  /** Get token: "Acquire or refresh" (a valid token is left alone). Does nothing while one is under way. */
+  /** Get token: "Force acquire", a new token from the identity provider even while one is valid, replacing the one held. Does nothing while one is under way. */
   acquire(): Promise<void>;
   /** Stops the Acquire action under way. */
   cancel(): void;
@@ -138,7 +138,7 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     error = null;
     const id = (runId = uid());
     try {
-      await api.acquireAuthToken({ ...of, runId: id, force: false });
+      await api.acquireAuthToken({ ...of, runId: id, force: true });
     } catch (e) {
       // One the user stopped isn't a failure to explain.
       if (runId === id) error = toSendError(e);

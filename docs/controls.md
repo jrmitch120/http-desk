@@ -1021,9 +1021,9 @@ info-toned (`li.note`), or as warnings at the warning level (Settings → Portab
 
 `AuthConfigurationStatus.svelte`, under the Auth configuration a request refers to (the
 Auth editor's OAuth 2.0 pane): the status (held, until when, expired, none), one token
-action, *Get token* (reuses a valid token, refreshes an expired one, else gets a new
-one), a `.btn.small` *Cancel* in its place, at its width, while it runs, and the *Last
-token request* link (`TokenRequestView.svelte`). A failure takes the status's slot, red,
+action, *Get token* (always asks the identity provider for a new token, replacing the one
+held; sends still reuse or refresh it), a `.btn.small` *Cancel* in its place, at its
+width, while it runs, and the *Last token request* link (`TokenRequestView.svelte`). A failure takes the status's slot, red,
 as an `alert`; an identity provider's refusal is read out by its OAuth error code
 (`tokenFailureText`: "Unknown client (invalid_client)").
 
