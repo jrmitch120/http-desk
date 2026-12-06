@@ -797,6 +797,10 @@ several).
   hover fill reaches both edges.
 - Hover: the line takes the list rows' `--row-hover` fill and the chevron brightens to
   `--text`, as a [`.list-row`](#buttons-inputs-and-links) does. No box of its own around the chevron and label.
+  The fill is as deep above the text as below: `.disclosure-row` pads both sides
+  (`--space-1`), and a line either keeps that or has a height with its content centred
+  (Summary, FileCounts), never padding on one side alone (the Auth configuration form's
+  *Custom request parameters* heading pads its top to match the rule under it).
 - Focus (while focus marks are on): the list rows' ring (`--focus-ring-row`) around the
   whole line, drawn by the cover; never the webview's own outline.
 - Controls in the line (a Summary row's option [Checkbox](#checkbox)) sit above the

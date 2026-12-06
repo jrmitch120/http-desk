@@ -599,3 +599,17 @@ test("a configuration HttpDesk only shows offers no Get token", async ({ page })
   await names(page).filter({ hasText: "password" }).click();
   await expect(modal(page).getByRole("group", { name: "Acquired token" })).toHaveCount(0);
 });
+
+test("the Custom request parameters row's hover fill is as deep above its line as below", async ({ page }) => {
+  await authConfigurations(page);
+  const row = form(page, "api").locator(".disclosure-row", { hasText: "Custom request parameters" });
+  await row.hover();
+  const { above, below } = await row.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const line = el.querySelector(".disclosure")!.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return { above: line.top - r.top - parseFloat(s.borderTopWidth), below: r.bottom - parseFloat(s.borderBottomWidth) - line.bottom };
+  });
+  expect(above).toBeGreaterThan(0);
+  expect(Math.abs(above - below)).toBeLessThan(0.5);
+});

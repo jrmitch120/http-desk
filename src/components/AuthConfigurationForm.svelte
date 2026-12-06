@@ -333,6 +333,12 @@
     padding-bottom: var(--space-1);
     border-bottom: 1px solid var(--border);
   }
+  /* The parameters' heading opens them: its hover fill reaches as far above the text as
+     below (`.disclosure-row`), and the margin keeps the text where the other headings' is. */
+  h3.disclosure-row {
+    padding-top: var(--space-1);
+    margin-top: calc(-1 * var(--space-1));
+  }
   h3 .count {
     margin-left: var(--space-1);
     color: var(--faint);
