@@ -60,6 +60,18 @@ struct Harness {
     trash_bin: tempfile::TempDir,
 }
 
+/// Stops the workspace watcher when a test's app goes. The watcher's callback holds an
+/// `AppHandle`, which holds the state that holds the watcher, so dropping the app alone
+/// never frees it: each test would keep an inotify instance (Linux allows 128 per user
+/// by default) and a root-check thread until the test binary exits.
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if let Ok(mut watcher) = self.app.state::<super::AppState>().watcher.lock() {
+            watcher.take();
+        }
+    }
+}
+
 impl Harness {
     fn new() -> Self {
         Self::with(mock_builder(), mock_context(noop_assets()))
@@ -71,10 +83,9 @@ impl Harness {
     }
 
     /// Quits this app and starts another on the same config folder, as a restart does.
-    fn restart(self) -> Self {
-        let Harness { app, webview, cfg, trash_bin: _ } = self;
-        drop(webview);
-        drop(app);
+    fn restart(mut self) -> Self {
+        let cfg = std::mem::replace(&mut self.cfg, tempfile::tempdir().unwrap());
+        drop(self);
         Self::in_config(mock_builder(), mock_context(noop_assets()), cfg)
     }
 
