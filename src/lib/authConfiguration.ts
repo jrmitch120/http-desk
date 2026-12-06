@@ -166,7 +166,7 @@ const AUTOMATIC: ToggleField = {
   label: "Acquire automatically",
   default: true,
   booleanOnly: true,
-  hint: "On: a send gets a token when it has none. Off: only Get token does.",
+  hint: "Fetch a new token if missing or expired.",
 };
 
 /** The client credentials grant: the keys HttpDesk honours for it. */

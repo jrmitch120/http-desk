@@ -77,6 +77,7 @@ test("each environment of the folder lists its own Auth configurations, and the 
   await expect(form(page, "api").getByRole("combobox", { name: "Grant type" })).toHaveText("Client credentials");
   await expect(form(page, "api").getByRole("combobox", { name: "Send client credentials" })).toHaveText("As a Basic Authorization header");
   await expect(form(page, "api").getByRole("switch", { name: "Acquire automatically" })).toBeChecked();
+  await expect(form(page, "api")).toContainText("Fetch a new token if missing or expired.");
   await expect(modal(page)).toContainText('Used in a request as {{$auth.token("api")}}');
   // Looking changes nothing.
   await expect(save(page)).toBeDisabled();
