@@ -9,7 +9,8 @@
   //
   // Stable layout: the status line and the actions are always there, and Cancel takes
   // Get token's place at its width; the last token request opens below them, last.
-  import { configurationProblem, tokenFailureText, tokenStatusText } from "../lib/authStatus";
+  import { configurationProblem, signInWaitingText, tokenFailureText, tokenStatusText } from "../lib/authStatus";
+  import SignInWaiting from "./SignInWaiting.svelte";
   import { tokenView } from "../lib/authTokens.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import { app } from "../lib/store.svelte";
@@ -42,7 +43,7 @@
   /** The status line as text (a sign-in's host is shown in monospace in it). */
   const shown = $derived.by(() => {
     if (problem) return problem;
-    if (token.signInHost) return `Waiting for sign-in at ${token.signInHost} in your browser…`;
+    if (token.signInHost) return signInWaitingText(token.signInHost);
     if (token.acquiring) return "Getting a token…";
     if (token.error) return tokenFailureText(token.error, false);
     if (token.status) return tokenStatusText(token.status);
@@ -54,7 +55,7 @@
   <!-- The status line, and a failure in its place: one slot, so either moves nothing. -->
   <div class="status" class:warning={!!problem} class:error={failed} role={failed ? "alert" : "status"}>
     {#if token.signInHost && !problem}
-      Waiting for sign-in at <span class="mono">{token.signInHost}</span> in your browser…
+      <SignInWaiting host={token.signInHost} />
     {:else}
       {shown}
     {/if}
