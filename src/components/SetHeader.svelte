@@ -52,24 +52,23 @@
   /** The plan's groups, as the Summary's rows: empty ones left out. Remove has no Replace: its `set` are the requests that lose the header. */
   const rows = $derived.by((): PlanRow[] => {
     const rows: PlanRow[] = [];
-    const n = (list: readonly unknown[]) => counted(list.length, "request");
-    const k = (list: readonly unknown[]) => list.length;
+    const requests = (list: readonly unknown[]) => counted(list.length, "request");
     if (plan.set.length)
       rows.push({
         key: "set",
         changes: true,
-        count: n(plan.set),
+        count: requests(plan.set),
         items: itemsOf(plan.set),
-        text: removing ? verb(k(plan.set), `has ${header}, and loses every line of it, turned on or off.`, `have ${header}, and lose every line of it, turned on or off.`) : verb(k(plan.set), `has no ${header}, and gets it.`, `have no ${header}, and get it.`),
+        text: removing ? verb(plan.set.length, `has ${header}, and loses every line of it, turned on or off.`, `have ${header}, and lose every line of it, turned on or off.`) : verb(plan.set.length, `has no ${header}, and gets it.`, `have no ${header}, and get it.`),
       });
     if (plan.replace.length) {
-      const m = k(plan.replace);
+      const replacing = plan.replace.length;
       rows.push({
         key: "replace",
         changes: replace,
-        count: n(plan.replace),
+        count: requests(plan.replace),
         items: itemsOf(plan.replace),
-        text: `${verb(m, "has", "have")} another value, and ${replace ? verb(m, "is changed to this one", "are changed to this one") : verb(m, "is left as it is", "are left as they are")}.`,
+        text: `${verb(replacing, "has", "have")} another value, and ${replace ? verb(replacing, "is changed to this one", "are changed to this one") : verb(replacing, "is left as it is", "are left as they are")}.`,
         detail: `A different value, turned off, repeated or in a turned-off Headers section. Each request ends with exactly one ${header}, turned on, in its own place and casing.`,
         option: { label: "Replace", checked: replace, onchange: (on) => (replace = on) },
       });
@@ -78,9 +77,9 @@
       rows.push({
         key: "unchanged",
         tone: "muted",
-        count: n(plan.unchanged),
+        count: requests(plan.unchanged),
         items: itemsOf(plan.unchanged),
-        text: removing ? verb(k(plan.unchanged), `has no ${header}, and is left as it is.`, `have no ${header}, and are left as they are.`) : verb(k(plan.unchanged), "already has it, and is left as it is.", "already have it, and are left as they are."),
+        text: removing ? verb(plan.unchanged.length, `has no ${header}, and is left as it is.`, `have no ${header}, and are left as they are.`) : verb(plan.unchanged.length, "already has it, and is left as it is.", "already have it, and are left as they are."),
       });
     return rows;
   });

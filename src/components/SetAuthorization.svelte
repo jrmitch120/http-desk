@@ -61,35 +61,35 @@
   /** The plan's groups, as the Summary's rows: empty ones left out. */
   const rows = $derived.by((): PlanRow[] => {
     const rows: PlanRow[] = [];
-    const n = (list: readonly unknown[]) => counted(list.length, "request");
+    const requests = (list: readonly unknown[]) => counted(list.length, "request");
     if (plan.set.length)
       rows.push(
         removing
-          ? { key: "set", changes: true, count: n(plan.set), items: itemsOf(plan.set), text: verb(plan.set.length, "has authorization, and loses it.", "have authorization, and lose it."), detail: "Turned on or off, hand-written (such as Digest …) included." }
-          : { key: "set", changes: true, count: n(plan.set), items: itemsOf(plan.set), text: verb(plan.set.length, "has no authorization, and gets it.", "have no authorization, and get it.") },
+          ? { key: "set", changes: true, count: requests(plan.set), items: itemsOf(plan.set), text: verb(plan.set.length, "has authorization, and loses it.", "have authorization, and lose it."), detail: "Turned on or off, hand-written (such as Digest …) included." }
+          : { key: "set", changes: true, count: requests(plan.set), items: itemsOf(plan.set), text: verb(plan.set.length, "has no authorization, and gets it.", "have no authorization, and get it.") },
       );
     if (plan.replace.length) {
-      const k = plan.replace.length;
-      const fate = replace ? verb(k, "is replaced with this one", "are replaced with this one") : verb(k, "is left as it is", "are left as they are");
+      const replacing = plan.replace.length;
+      const fate = replace ? verb(replacing, "is replaced with this one", "are replaced with this one") : verb(replacing, "is left as it is", "are left as they are");
       rows.push({
         key: "replace",
         changes: replace,
-        count: n(plan.replace),
+        count: requests(plan.replace),
         items: itemsOf(plan.replace),
-        text: `${verb(k, "has another authorization", "have another authorization")}, and ${fate}.`,
+        text: `${verb(replacing, "has another authorization", "have another authorization")}, and ${fate}.`,
         detail: "Turned off, hand-written (such as Digest …) or different. Each request ends with exactly one authorization.",
         option: { label: "Replace", checked: replace, onchange: (on) => (replace = on) },
       });
     }
     for (const group of groups) {
-      const k = group.targets.length;
+      const warned = group.targets.length;
       rows.push({
         key: `warned:${group.folder}`,
         tone: "warning",
         changes: ticked.includes(group.folder),
-        count: counted(k, "request"),
+        count: counted(warned, "request"),
         items: itemsOf(group.targets),
-        text: `in ${folderLabel(group.folder)} ${verb(k, "has", "have")} no Auth configuration named ${configuration}.`,
+        text: `in ${folderLabel(group.folder)} ${verb(warned, "has", "have")} no Auth configuration named ${configuration}.`,
         option: { label: "Set anyway", checked: ticked.includes(group.folder), onchange: (on) => tick(group.folder, on) },
       });
     }
@@ -97,7 +97,7 @@
       rows.push({
         key: "unchanged",
         tone: "muted",
-        count: n(plan.unchanged),
+        count: requests(plan.unchanged),
         items: itemsOf(plan.unchanged),
         text: removing ? verb(plan.unchanged.length, "has none, and is left as it is.", "have none, and are left as they are.") : verb(plan.unchanged.length, "already has it, and is left as it is.", "already have it, and are left as they are."),
       });
