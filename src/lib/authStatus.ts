@@ -26,14 +26,57 @@ export function tokenStatusText(status: TokenStatus, now: Date = new Date()): st
   if (!status.held) {
     if (!status.acquiredBySend) {
       return status.refreshable
-        ? `The Acquired token has expired. A send doesn't refresh it ${NOT_BY_SEND}: use Acquire or refresh.`
-        : `No Acquired token. A send doesn't acquire one ${NOT_BY_SEND}: use Acquire or refresh.`;
+        ? `The Acquired token has expired. A send doesn't refresh it ${NOT_BY_SEND}: use Get token.`
+        : `No Acquired token. A send doesn't acquire one ${NOT_BY_SEND}: use Get token.`;
     }
     return status.refreshable ? "The Acquired token has expired. Sending the request refreshes it, without a new sign-in." : "No Acquired token. Sending the request acquires one.";
   }
   if (status.expiresAt === null) return "Acquired token held for this Session. The identity provider gave it no expiry.";
   // Like History's times: the time alone today, with its date on another day.
   return `Acquired token held. It expires at ${timeOrDate(status.expiresAt, now)}.`;
+}
+
+/** The Environments window's short line for `status`, read at `now`: whether a token is held and until when. */
+export function tokenStatusShort(status: TokenStatus, now: Date = new Date()): string {
+  if (!status.held) return status.refreshable ? "The Acquired token has expired" : "No Acquired token";
+  if (status.expiresAt === null) return "Acquired token held for this Session";
+  return `Acquired token held until ${timeOrDate(status.expiresAt, now)}`;
+}
+
+/** What the standard error codes of a token endpoint mean (RFC 6749, 5.2), for a refusal that gives no description. */
+const PROVIDER_ERRORS: Record<string, string> = {
+  invalid_request: "The token request was malformed",
+  invalid_client: "The client was not recognised",
+  invalid_grant: "The grant or code was refused",
+  unauthorized_client: "The client may not use this grant",
+  unsupported_grant_type: "The grant type is not supported",
+  invalid_scope: "The scope was refused",
+};
+
+/**
+ * An identity provider's refusal of a token request, readable: its description and code
+ * ("Unknown client (invalid_client)"), read from a JSON or form-encoded body (RFC 6749,
+ * 5.2). Null for a body that isn't such an error: it is then shown as it is.
+ */
+export function providerError(body: string): string | null {
+  let error: unknown;
+  let description: unknown;
+  const text = body.trim();
+  if (text.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      ({ error, error_description: description } = parsed);
+    } catch {
+      return null;
+    }
+  } else if (/^[\w.~%+-]+=/.test(text)) {
+    const params = new URLSearchParams(text);
+    [error, description] = [params.get("error"), params.get("error_description")];
+  }
+  if (typeof error !== "string" || !error.trim()) return null;
+  const code = error.trim();
+  const said = typeof description === "string" && description.trim() ? description.trim() : PROVIDER_ERRORS[code];
+  return said ? `${said} (${code})` : code;
 }
 
 /**
@@ -58,7 +101,7 @@ export function authTokenCard(name: string, envName: string | null, names: reado
   if (problem) return { text: problem, bad: true };
   if (!status?.held) {
     const none = status?.refreshable ? `The Acquired token of \`${name}\` has expired` : `No Acquired token for \`${name}\``;
-    if (status && !status.acquiredBySend) return { text: `${none}: a send doesn't acquire one ${NOT_BY_SEND}. Use Acquire or refresh on the Authorization tab`, bad: false };
+    if (status && !status.acquiredBySend) return { text: `${none}: a send doesn't acquire one ${NOT_BY_SEND}. Use Get token on the Authorization tab`, bad: false };
     return { text: status?.refreshable ? `${none}: sending the request refreshes it` : `${none} yet: sending the request acquires one`, bad: false };
   }
   const until = status.expiresAt === null ? "for this Session" : `until ${timeOrDate(status.expiresAt, now)}`;

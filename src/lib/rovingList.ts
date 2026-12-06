@@ -29,10 +29,16 @@ export interface RovingListOptions {
   activate?(row: HTMLElement): void;
   /** Space on a row, in place of `activate` (History ticks the row's Compare box). */
   space?(row: HTMLElement): void;
+  /**
+   * Selection follows focus: a row the arrow keys (or Home/End) move to is activated
+   * too. For a `role="listbox"` of `role="option"` rows, whose selected row
+   * (`aria-selected`) is what the pane beside it shows (the Auth configurations).
+   */
+  followFocus?: boolean;
 }
 
-/** A row of a list. */
-export const ROW = '[role="listitem"]';
+/** A row of a list: a list item, or a listbox's option (one compound selector, so `${ROW}[…]` narrows both). */
+export const ROW = ':is([role="listitem"], [role="option"])';
 /** Marks an element `use:rovingList` is on: the list a row is in is `row.closest(LIST)`. */
 export const LIST = "[data-roving-list]";
 /** Lists `focusList` focused before they had rows: the first row to come takes focus. */
@@ -68,7 +74,7 @@ export function rovingList(list: HTMLElement, options: RovingListOptions = {}) {
   /** The rows focus can land on. */
   const rows = () => [...list.querySelectorAll<HTMLElement>(ROW)].filter((r) => r.getAttribute("aria-disabled") !== "true");
   const isRow = (t: EventTarget | null): t is HTMLElement => t instanceof HTMLElement && t.matches(ROW) && list.contains(t);
-  const currentRow = (all: HTMLElement[]) => all.find((r) => (r.getAttribute("aria-current") ?? "false") !== "false") ?? null;
+  const currentRow = (all: HTMLElement[]) => all.find((r) => (r.getAttribute("aria-current") ?? "false") !== "false" || r.getAttribute("aria-selected") === "true") ?? null;
 
   function setStop(row: HTMLElement | null, all = rows()) {
     stop = row;
@@ -108,7 +114,10 @@ export function rovingList(list: HTMLElement, options: RovingListOptions = {}) {
     else if (e.key === " ") (opts.space ?? opts.activate ?? click)(row);
     else return;
     e.preventDefault();
-    if (to && to !== row) to.focus();
+    if (to && to !== row) {
+      to.focus();
+      if (opts.followFocus) (opts.activate ?? click)(to);
+    }
   }
 
   function onfocusin(e: FocusEvent) {
@@ -122,7 +131,7 @@ export function rovingList(list: HTMLElement, options: RovingListOptions = {}) {
   list.addEventListener("keydown", onkeydown);
   list.addEventListener("focusin", onfocusin);
   const observer = new MutationObserver(settle);
-  observer.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current", "aria-disabled"] });
+  observer.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current", "aria-selected", "aria-disabled"] });
   settle();
 
   return {

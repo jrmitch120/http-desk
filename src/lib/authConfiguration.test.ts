@@ -8,8 +8,14 @@ import {
   GRANTS,
   KEYS,
   choiceOf,
+  configurationErrors,
+  saveProblems,
+  saveProblemsText,
+  configurationKind,
   copyConfiguration,
   fieldProblem,
+  problemTone,
+  SECTIONS,
   grantOf,
   nameError,
   newConfiguration,
@@ -97,7 +103,7 @@ describe("the keys the form writes", () => {
   });
 
   it("the client-credentials form offers the keys HttpDesk honours for that grant", () => {
-    expect(CLIENT_CREDENTIALS.fields.map((f) => f.key)).toEqual(["Token URL", "Client ID", "Client Secret", "Scope", "Client Credentials", "Acquire Automatically", "Custom Request Parameters"]);
+    expect(CLIENT_CREDENTIALS.fields.map((f) => f.key)).toEqual(["Token URL", "Client ID", "Client Secret", "Client Credentials", "Scope", "Acquire Automatically", "Custom Request Parameters"]);
   });
 });
 
@@ -351,10 +357,10 @@ describe("the authorization code grant", () => {
       "Redirect URL",
       "Client ID",
       "Client Secret",
+      "Client Credentials",
       "Scope",
       "PKCE",
       "Use ID Token",
-      "Client Credentials",
       "Acquire Automatically",
       "Custom Request Parameters",
     ]);
@@ -565,5 +571,99 @@ describe("an optional client secret (a public client)", () => {
     second.value["Client Secret"] = "{{clientSecret}}";
     writeSecret(both, [], first, "", KEYS.clientSecret, true);
     expect(both.variables).toEqual([{ name: "clientSecret", value: "s", secret: true }]);
+  });
+});
+
+describe("the form's sections", () => {
+  it("group each grant's fields as Endpoints, Client, Token and Custom request parameters, in that order", () => {
+    const sectionsOf = (fields: Field[]) => SECTIONS.map((s) => ({ section: s.label, keys: fields.filter((f) => f.section === s.id).map((f) => f.key) })).filter((s) => s.keys.length);
+    expect(sectionsOf(CLIENT_CREDENTIALS.fields)).toEqual([
+      { section: "Endpoints", keys: ["Token URL"] },
+      { section: "Client", keys: ["Client ID", "Client Secret", "Client Credentials"] },
+      { section: "Token", keys: ["Scope", "Acquire Automatically"] },
+      { section: "Custom request parameters", keys: ["Custom Request Parameters"] },
+    ]);
+    expect(sectionsOf(AUTHORIZATION_CODE.fields)).toEqual([
+      { section: "Endpoints", keys: ["Auth URL", "Token URL", "Redirect URL"] },
+      { section: "Client", keys: ["Client ID", "Client Secret", "Client Credentials"] },
+      { section: "Token", keys: ["Scope", "PKCE", "Use ID Token", "Acquire Automatically"] },
+      { section: "Custom request parameters", keys: ["Custom Request Parameters"] },
+    ]);
+  });
+
+  it("label Use ID Token for what it does", () => {
+    const useIdToken = AUTHORIZATION_CODE.fields.find((f) => f.key === KEYS.useIdToken)!;
+    expect(useIdToken.label).toBe("$auth.token returns the ID token");
+    expect(useIdToken.help).toContain("$auth.idToken");
+  });
+});
+
+describe("what keeps a configuration from being saved", () => {
+  it("is every field the form flags as an error, in the form's order, and no switch the file wrote its own way", () => {
+    const value = { Type: "OAuth2", "Grant Type": "Authorization Code", "Redirect URL": "https://app.example.com/cb", "Acquire Automatically": "false" };
+    expect(configurationErrors(value, asWritten).map((e) => e.label)).toEqual(["Auth URL", "Token URL", "Redirect URL", "Client ID"]);
+    expect(configurationErrors(value, asWritten)[2]).toMatchObject({ key: "Redirect URL", text: expect.stringContaining("over plain http") });
+    expect(configurationErrors(SIGN_IN, asWritten)).toEqual([]);
+  });
+
+  it("is nothing for a configuration the form doesn't edit: it is kept as written", () => {
+    expect(configurationErrors({ Type: "OAuth2", "Grant Type": "Password" }, asWritten)).toEqual([]);
+    expect(configurationErrors({ Type: "Mock" }, asWritten)).toEqual([]);
+  });
+
+  it("is an error in red; what the file wrote its own way is a warning in amber", () => {
+    expect(problemTone(field("text", KEYS.tokenUrl))).toBe("error");
+    expect(problemTone(field("secret", KEYS.clientSecret))).toBe("error");
+    expect(problemTone(automatic)).toBe("warning");
+  });
+});
+
+describe("what a configuration's row in the list says", () => {
+  it("names its grant, or why the form only shows it", () => {
+    expect(configurationKind({ Type: "OAuth2", "Grant Type": "Client Credentials" })).toEqual({ text: "Client credentials", readOnly: false, usable: true });
+    expect(configurationKind({ Type: "oauth2", "Grant Type": "authorization code" })).toEqual({ text: "Authorization code", readOnly: false, usable: true });
+    expect(configurationKind({ Type: "Mock", Token: "t" })).toEqual({ text: "Mock token", readOnly: true, usable: true });
+    expect(configurationKind({ Type: "OAuth2", "Grant Type": "Password" })).toEqual({
+      text: "Password (unsupported)",
+      readOnly: true,
+      usable: false,
+      reason: "HttpDesk doesn't support Grant Type Password",
+    });
+    expect(configurationKind({ Type: "SAML" })).toEqual({ text: "SAML (unsupported)", readOnly: true, usable: false, reason: "HttpDesk doesn't support Type SAML" });
+    expect(configurationKind({})).toEqual({ text: "No Type (unsupported)", readOnly: true, usable: false, reason: "it has no Type" });
+  });
+});
+
+describe("what Save refuses", () => {
+  const complete = { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "https://id/token", "Client ID": "c", "Client Credentials": "none" };
+  const incomplete = { Type: "OAuth2", "Grant Type": "Client Credentials" };
+  const set = (configurations: Record<string, AuthConfigurationEntry[]>) => ({
+    shared: [],
+    environments: Object.entries(configurations).map(([name, authConfigurations]) => ({ name, variables: [], authConfigurations })),
+    privateFileIgnored: null,
+  });
+
+  it("is a new or edited configuration with errors; one saved as it is now is left alone, whatever it has", () => {
+    const saved = set({ dev: [{ name: "old", value: incomplete }, { name: "kept", value: complete }] });
+    const edited = set({
+      dev: [
+        { name: "old", value: incomplete },
+        { name: "kept", value: { ...complete, "Token URL": "" } },
+        { name: "new", value: incomplete },
+      ],
+      prod: [{ name: "fine", value: complete }],
+    });
+    const problems = saveProblems(edited, saved, () => asWritten);
+    expect(problems.map((p) => [p.environment, p.name, p.errors.map((e) => e.label)])).toEqual([
+      ["dev", "kept", ["Token URL"]],
+      ["dev", "new", ["Token URL", "Client ID", "Client Secret"]],
+    ]);
+  });
+
+  it("says how many problems, and where", () => {
+    const one = { environment: "dev", name: "api", errors: [{ key: "Token URL", label: "Token URL", text: "" }, { key: "Client ID", label: "Client ID", text: "" }] };
+    expect(saveProblemsText([one])).toBe("2 problems in api: Token URL, Client ID");
+    expect(saveProblemsText([{ ...one, errors: one.errors.slice(1) }])).toBe("1 problem in api: Client ID");
+    expect(saveProblemsText([one, { ...one, name: "login" }])).toBe("4 problems in 2 Auth configurations. In api: Token URL, Client ID");
   });
 });

@@ -112,9 +112,10 @@
 <svelte:window
   onkeydowncapture={submitShortcut}
   onkeydown={(e) => {
-    // Not when a field in the modal took the Escape (e.g. to close its autocomplete list).
+    // Not when a field in the modal took the Escape (e.g. to close its autocomplete list),
+    // nor when another modal is over this one (a form opened from it): that one closes.
     if (e.key === "Escape") {
-      if (!(e.defaultPrevented && box?.contains(e.target as Node))) close();
+      if (!(e.defaultPrevented && box?.contains(e.target as Node)) && topmost()) close();
     }
     else if (e.key === "Enter") submitKey(e);
     else trapTab(e);

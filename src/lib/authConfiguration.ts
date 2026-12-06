@@ -15,7 +15,7 @@
 
 import { NOT_IN_A_CONFIGURATION_NAME } from "./authReference";
 import { segments } from "./http";
-import type { AuthConfigurationEntry, EnvVar, Environment } from "./types";
+import type { AuthConfigurationEntry, EnvVar, Environment, EnvironmentSet } from "./types";
 
 /** An entry of `Security.Auth`: an Auth configuration's keys, as written. */
 export type AuthConfigurationValue = Record<string, unknown>;
@@ -42,13 +42,31 @@ export const TYPE_OAUTH2 = "OAuth2";
 /** The `Type` JetBrains documents for a fixed token in place of an identity provider: used by requests, shown here, never edited. */
 export const TYPE_MOCK = "Mock";
 
+/** A section of the form: the fields are shown grouped under these headings, in this order (`SECTIONS`). */
+export type SectionId = "endpoints" | "client" | "token" | "parameters";
+
+/** The form's sections, top to bottom. A section no field of the grant is in isn't shown. */
+export const SECTIONS: { id: SectionId; label: string }[] = [
+  { id: "endpoints", label: "Endpoints" },
+  { id: "client", label: "Client" },
+  { id: "token", label: "Token" },
+  { id: "parameters", label: "Custom request parameters" },
+];
+
 interface FieldBase {
   /** The entry's key the field reads and writes. */
   key: string;
   /** The field's label, and its accessible name. */
   label: string;
-  /** One line under the field: what the key does, and its default. */
+  /** The section it is shown in. */
+  section: SectionId;
+  /** What the key does, and its default: the field's ⓘ (InfoTip). */
   help?: string;
+  /**
+   * One short line under a field that can be flagged, in the room its flag takes
+   * (`fieldProblem`), so the room is never blank: what the field is for.
+   */
+  hint?: string;
 }
 
 /** A line of text that may hold `{{variables}}`. */
@@ -109,21 +127,47 @@ export interface Grant {
 // The fields both grants have: the same key under both, so a switch of grant keeps the value.
 // Neither grant can do without the first two (the core's rule, `client_credentials` and
 // `authorization_code` in auth/config.rs).
-const TOKEN_URL: TextField = { kind: "text", key: KEYS.tokenUrl, label: "Token URL", placeholder: "https://id.example.com/oauth/token", required: true, help: "Where the token is asked for." };
-const CLIENT_ID: TextField = { kind: "text", key: KEYS.clientId, label: "Client ID", placeholder: "{{clientId}}", required: true, help: "The client registered with the identity provider." };
-const SCOPE: TextField = { kind: "text", key: KEYS.scope, label: "Scope", placeholder: "read write", help: "Optional. Separate scopes with spaces." };
+const TOKEN_URL: TextField = {
+  kind: "text",
+  section: "endpoints",
+  key: KEYS.tokenUrl,
+  label: "Token URL",
+  placeholder: "https://id.example.com/oauth/token",
+  required: true,
+  hint: "Where the token is asked for.",
+};
+const CLIENT_ID: TextField = {
+  kind: "text",
+  section: "client",
+  key: KEYS.clientId,
+  label: "Client ID",
+  placeholder: "{{clientId}}",
+  required: true,
+  hint: "As registered with the identity provider.",
+};
+const SCOPE: TextField = { kind: "text", section: "token", key: KEYS.scope, label: "Scope", placeholder: "read write", help: "Optional. Separate scopes with spaces." };
 const PLACEMENT: ChoiceField = {
   kind: "choice",
+  section: "client",
   key: KEYS.clientCredentials,
   label: "Send client credentials",
   default: "basic",
+  help: "How the Client ID and Client Secret go with the token request.",
   options: [
     { value: "basic", label: "As a Basic Authorization header" },
     { value: "in body", label: "In the request body" },
     { value: "none", label: "Not at all" },
   ],
 };
-const AUTOMATIC: ToggleField = { kind: "toggle", key: KEYS.acquireAutomatically, label: "Acquire automatically", default: true, booleanOnly: true, help: "A send acquires a token when it has no valid one." };
+const AUTOMATIC: ToggleField = {
+  kind: "toggle",
+  section: "token",
+  key: KEYS.acquireAutomatically,
+  label: "Acquire automatically",
+  default: true,
+  booleanOnly: true,
+  help: "On: a send acquires a token when it has no valid one. Off: only Get token does.",
+};
 
 /** The client credentials grant: the keys HttpDesk honours for it. */
 export const CLIENT_CREDENTIALS: Grant = {
@@ -133,11 +177,11 @@ export const CLIENT_CREDENTIALS: Grant = {
     TOKEN_URL,
     CLIENT_ID,
     // Needed unless nothing would send it.
-    { kind: "secret", key: KEYS.clientSecret, label: "Client Secret", requiredUnless: { key: KEYS.clientCredentials, value: "none" } },
-    SCOPE,
+    { kind: "secret", section: "client", key: KEYS.clientSecret, label: "Client Secret", requiredUnless: { key: KEYS.clientCredentials, value: "none" } },
     PLACEMENT,
+    SCOPE,
     AUTOMATIC,
-    { kind: "parameters", key: KEYS.customRequestParameters, label: "Custom request parameters", help: "Sent with the token request, e.g. audience." },
+    { kind: "parameters", section: "parameters", key: KEYS.customRequestParameters, label: "Custom request parameters", help: "Sent with the token request, e.g. audience." },
   ],
 };
 
@@ -150,25 +194,55 @@ export const AUTHORIZATION_CODE: Grant = {
   value: "Authorization Code",
   label: "Authorization code",
   fields: [
-    { kind: "text", key: KEYS.authUrl, label: "Auth URL", placeholder: "https://id.example.com/oauth/authorize", required: true, help: "Where the browser goes for the sign-in." },
-    { ...TOKEN_URL, help: "Where the sign-in's code is exchanged for a token." },
     {
       kind: "text",
+      section: "endpoints",
+      key: KEYS.authUrl,
+      label: "Auth URL",
+      placeholder: "https://id.example.com/oauth/authorize",
+      required: true,
+      hint: "Where the browser goes for the sign-in.",
+    },
+    { ...TOKEN_URL, hint: "Where the sign-in's code is exchanged for a token." },
+    {
+      kind: "text",
+      section: "endpoints",
       key: KEYS.redirectUrl,
       label: "Redirect URL",
       placeholder: "http://localhost:8765/callback",
       required: true,
       loopback: true,
-      help: "Where the browser comes back to. HttpDesk listens there: http://localhost or http://127.0.0.1, with a port.",
+      // Two lines, the room its longest flag takes.
+      hint: "Where the browser comes back to. HttpDesk listens there: http://localhost or http://127.0.0.1, with a port.",
     },
     CLIENT_ID,
-    { kind: "secret", key: KEYS.clientSecret, label: "Client Secret", optional: true },
-    SCOPE,
-    { kind: "toggle", key: KEYS.pkce, label: "PKCE", default: true, help: "Proves the token request comes from the app that began the sign-in. Turn it off only for a provider that refuses it." },
-    { kind: "toggle", key: KEYS.useIdToken, label: "Use ID Token", default: false, help: "Requests get the ID token in place of the access token." },
+    { kind: "secret", section: "client", key: KEYS.clientSecret, label: "Client Secret", optional: true, help: "Optional: leave it empty for a public client." },
     PLACEMENT,
+    SCOPE,
+    {
+      kind: "toggle",
+      section: "token",
+      key: KEYS.pkce,
+      label: "PKCE",
+      default: true,
+      help: "Proves the token request comes from the app that began the sign-in. Turn it off only for a provider that refuses it.",
+    },
+    {
+      kind: "toggle",
+      section: "token",
+      key: KEYS.useIdToken,
+      label: "$auth.token returns the ID token",
+      default: false,
+      help: 'The file\'s "Use ID Token", as JetBrains reads it: every $auth.token of this configuration gets the ID token in place of the access token.\nA request can choose the ID token itself instead: Send: ID token writes $auth.idToken.',
+    },
     AUTOMATIC,
-    { kind: "parameters", key: KEYS.customRequestParameters, label: "Custom request parameters", help: "Sent with the sign-in and the token request, e.g. audience." },
+    {
+      kind: "parameters",
+      section: "parameters",
+      key: KEYS.customRequestParameters,
+      label: "Custom request parameters",
+      help: "Sent with the sign-in and the token request, e.g. audience.",
+    },
   ],
 };
 
@@ -378,6 +452,87 @@ export function fieldProblem(value: AuthConfigurationValue, field: Field, resolv
   }
 }
 
+/** How the form shows a field's problem: an error (red, keeps the configuration from being saved), or a warning (amber) about what the file wrote its own way. */
+export function problemTone(field: Field): "error" | "warning" {
+  return field.kind === "toggle" ? "warning" : "error";
+}
+
+/** A field's error: what keeps a configuration from being saved. */
+export interface FieldError {
+  key: string;
+  label: string;
+  text: string;
+}
+
+/**
+ * The errors of `value` (`fieldProblem`s of `problemTone` error), in the form's order:
+ * Save refuses a new or edited configuration with any. None for a configuration the form
+ * doesn't edit, which is kept as written.
+ */
+export function configurationErrors(value: AuthConfigurationValue, resolve: (text: string) => string | null): FieldError[] {
+  const grant = grantOf(value);
+  if (!grant) return [];
+  return grant.fields.flatMap((field) => {
+    const text = problemTone(field) === "error" ? fieldProblem(value, field, resolve) : null;
+    return text ? [{ key: field.key, label: field.label, text }] : [];
+  });
+}
+
+/**
+ * What a configuration is, as its row in the list says under its name: its grant, or
+ * what makes it one the form only shows (`readOnly`); `usable` says whether requests
+ * can use it (a Mock can), and `reason` why not when they can't.
+ */
+export function configurationKind(value: AuthConfigurationValue): { text: string; readOnly: boolean; usable: boolean; reason?: string } {
+  const grant = grantOf(value);
+  if (grant) return { text: grant.label, readOnly: false, usable: true };
+  if (usableAsWritten(value)) return { text: "Mock token", readOnly: true, usable: true };
+  const type = textOf(value, KEYS.type).trim();
+  if (!same(type, TYPE_OAUTH2)) return { text: `${type || "No Type"} (unsupported)`, readOnly: true, usable: false, reason: type ? `HttpDesk doesn't support Type ${type}` : "it has no Type" };
+  const written = textOf(value, KEYS.grantType).trim();
+  return {
+    text: `${written || "No Grant Type"} (unsupported)`,
+    readOnly: true,
+    usable: false,
+    reason: written ? `HttpDesk doesn't support Grant Type ${written}` : "it has no Grant Type",
+  };
+}
+
+/** A configuration Save refuses, and why. */
+export interface SaveProblem {
+  environment: string;
+  name: string;
+  errors: FieldError[];
+}
+
+/**
+ * What keeps the Environments window from saving `edited`: each Auth configuration that
+ * is new or changed since `saved` and has errors (`configurationErrors`, judged with
+ * `resolver(environment)`). One saved as it is now is left alone, whatever it has: the
+ * user may not be editing it, and Save must not be held up by a file written by hand.
+ */
+export function saveProblems(edited: EnvironmentSet, saved: EnvironmentSet, resolver: (environment: string) => (text: string) => string | null): SaveProblem[] {
+  const problems: SaveProblem[] = [];
+  for (const environment of edited.environments) {
+    const before = saved.environments.find((e) => e.name === environment.name)?.authConfigurations ?? [];
+    for (const configuration of environment.authConfigurations ?? []) {
+      const was = before.find((c) => c.name === configuration.name);
+      if (was && JSON.stringify(was.value) === JSON.stringify(configuration.value)) continue;
+      const errors = configurationErrors(configuration.value, resolver(environment.name));
+      if (errors.length) problems.push({ environment: environment.name, name: configuration.name, errors });
+    }
+  }
+  return problems;
+}
+
+/** Save's line about `problems`: how many, and the fields of the first configuration ("2 problems in api: Token URL, Client ID"). */
+export function saveProblemsText(problems: SaveProblem[]): string {
+  const count = problems.reduce((n, p) => n + p.errors.length, 0);
+  const counted = `${count} ${count === 1 ? "problem" : "problems"}`;
+  const first = `${problems[0].name}: ${problems[0].errors.map((e) => e.label).join(", ")}`;
+  return problems.length === 1 ? `${counted} in ${first}` : `${counted} in ${problems.length} Auth configurations. In ${first}`;
+}
+
 // ------------------------------------------------------------------ the client secret
 
 /** What the shared file has as a configuration's secret. */
@@ -529,6 +684,9 @@ export function parametersValue(rows: ParameterRow[]): Record<string, unknown> |
 }
 
 // ------------------------------------------------------------------ names and copies
+
+/** How the Environments window keys a configuration it created and hasn't saved yet: by environment and name. */
+export const freshKey = (environment: string, name: string): string => `${environment}\u0000${name}`;
 
 /** Why `name` can't be a configuration's name beside `others` (its environment's other configurations), or null. */
 export function nameError(name: string, others: string[]): string | null {
