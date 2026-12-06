@@ -9,13 +9,13 @@
 -->
 <script lang="ts">
   import { app } from "../lib/store.svelte";
-  import { relativePath } from "../lib/http";
+  import { workspaceLabel } from "../lib/http";
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import { rovingList } from "../lib/rovingList";
 
   const files = $derived(app.problems.list);
-  const label = (path: string) => (app.root ? relativePath(app.root, path).replace(/^\.\//, "") : path);
+  const label = (path: string) => workspaceLabel(app.root, path);
   const TONES = { error: "Error", warning: "Warning", note: "Note" };
   /** A row's whole message as its tooltip, only while the row cuts it short. */
   const clipped = (row: HTMLElement, message: string) =>

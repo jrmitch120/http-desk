@@ -51,7 +51,7 @@
   }
   let { heading = null, tone, rows = [], files = null, label = "Summary", rowsLabel = "Groups" }: Props = $props();
 
-  const uid = Math.random().toString(36).slice(2);
+  const uid = $props.id();
   /** The rows whose items are shown, by key. */
   let open = $state<string[]>([]);
   const toggle = (key: string, on: boolean) => (open = on ? [...open, key] : open.filter((k) => k !== key));

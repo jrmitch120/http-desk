@@ -38,7 +38,7 @@
     onsubmit?: () => void;
   }
   let { title, target, heading, onclose, width = "560px", size, height, children, footer, note, anchor = "center", onsubmit }: Props = $props();
-  const targetId = `modal-target-${Math.random().toString(36).slice(2)}`;
+  const targetId = $props.id();
 
   let box: HTMLDivElement | undefined = $state();
 

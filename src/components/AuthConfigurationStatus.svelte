@@ -36,7 +36,7 @@
     () => [app.envSet, app.envFolders],
   );
   let showRequest = $state(false);
-  const lastId = `last-token-request-${Math.random().toString(36).slice(2)}`;
+  const lastId = $props.id();
 
   const failed = $derived(!problem && !token.acquiring && !!token.error);
   /** The status line as text (a sign-in's host is shown in monospace in it). */

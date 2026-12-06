@@ -137,7 +137,7 @@
   });
 
   let showRequest = $state(false);
-  const lastId = `last-token-request-${Math.random().toString(36).slice(2)}`;
+  const lastId = $props.id();
 </script>
 
 <div class="token" role="group" aria-label="Acquired token">
