@@ -175,3 +175,47 @@ async fn discarding_one_token_has_the_next_send_acquire_another_and_leaves_the_r
     assert_eq!(header(&me, "authorization").as_deref(), Some("Bearer tok-2"));
     assert_eq!(used(&rows(&ws, &session)), [true, false]);
 }
+
+#[tokio::test]
+async fn a_token_of_a_folder_whose_own_private_file_gives_other_values_is_one_its_sends_use() {
+    let server = server(&[token("tok-root"), token("tok-deep")]).await;
+    let ws = workspace(&server);
+    // `deep/` takes `dev` from the root's shared file, with a client secret of its own.
+    ws.private_env("deep", json!({ "dev": { "clientSecret": "deep-secret" } }));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+    let request = bearer(&server.uri(), "api");
+    send_one(&ctx, &ws.file("a.http"), &request, 0).await.unwrap();
+    send_one(&ctx, &ws.file("deep/b.http"), &request, 0).await.unwrap();
+    assert_eq!(token_requests(&server).await.len(), 2);
+
+    // One configuration, two sets of values, each used by the sends of its folder.
+    assert_eq!(used(&rows(&ws, &session)), [true, true]);
+
+    ws.private_env("deep", json!({ "dev": { "clientSecret": "changed" } }));
+    assert_eq!(used(&rows(&ws, &session)), [true, false]);
+}
+
+#[tokio::test]
+async fn a_token_whose_environment_is_gone_is_marked_and_a_mock_configurations_token_is_listed_like_any_other() {
+    let server = server(&[token("tok")]).await;
+    let ws = Workspace::new();
+    let mock = json!({ "Type": "Mock", "Token": "mock-value" });
+    ws.public_env("", json!({ "dev": with_auth("fake", mock) }));
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), Some("dev"), &session);
+    send_one(&ctx, &ws.file("a.http"), &bearer(&server.uri(), "fake"), 0).await.unwrap();
+
+    let listed = rows(&ws, &session);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(
+        (&listed[0]["name"], &listed[0]["usable"], &listed[0]["expiresAt"]),
+        (&json!("fake"), &json!(true), &Value::Null)
+    );
+    assert_eq!(used(&listed), [true]);
+    assert!(!listed[0].to_string().contains("mock-value"));
+
+    // The environment is renamed in the file: nothing supplies `dev` any more.
+    ws.public_env("", json!({ "development": with_auth("fake", json!({ "Type": "Mock", "Token": "mock-value" })) }));
+    assert_eq!(used(&rows(&ws, &session)), [false]);
+}

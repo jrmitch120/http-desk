@@ -1274,7 +1274,8 @@ Decisions made during implementation, beyond the plan above:
   token the Session holds, one row per fingerprint, without any token value
   (`session_acquired_tokens` → `auth::actions::held_tokens`, which also says whether a send
   uses each: its configuration, resolved from the files as they are now for the folder of
-  its env file, still has the fingerprint it was acquired with). Discard drops one token
+  its env file or a folder below with env files of its own, still has the fingerprint it
+  was acquired with). Discard drops one token
   by the number the Session gave it (`discard_acquired_token` → `AcquiredTokens::discard`:
   the configuration's last token request and an acquisition in progress are left alone);
   Clear Acquired tokens is `AcquiredTokens::clear`, exactly what Clear session does to

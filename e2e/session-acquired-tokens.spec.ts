@@ -83,8 +83,14 @@ test("Discard drops one token, which the configuration then has to acquire again
   await modal(page).getByRole("button", { name: "Cancel" }).click();
   await expect(rows(page)).toHaveCount(2);
 
-  // Delete on a focused row discards it, like the other sections' rows.
+  // A row's menu has Discard alone: there is nothing of a token to open or copy.
   await rows(page).nth(1).focus();
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Discard"]);
+  await expect(page.getByRole("menu").getByRole("separator")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Delete on a focused row discards it, like the other sections' rows.
   await page.keyboard.press("Delete");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).nth(0)).not.toContainText("not used by sends");

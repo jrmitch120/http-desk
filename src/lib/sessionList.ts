@@ -63,12 +63,12 @@ function activate(node: HTMLElement) {
 }
 
 function items(node: HTMLElement, row: SessionRowActions): MenuItem[] {
-  return [
+  const first: MenuItem[] = [
     ...(row.open ? [{ label: "Open", icon: "reveal", action: row.open }] : []),
     ...(row.copy ? [{ label: "Copy value", icon: "copy", action: () => void copy(row.copy!) }] : []),
-    { separator: true },
-    { label: row.remove.label, icon: "trash", danger: true, action: () => void remove(node) },
   ];
+  // A row with nothing to open or copy (an Acquired token) has no group to set its removal apart from.
+  return [...first, ...(first.length ? [{ separator: true }] : []), { label: row.remove.label, icon: "trash", danger: true, action: () => void remove(node) }];
 }
 
 async function copy({ value, copied }: { value: string; copied: string }) {

@@ -195,60 +195,71 @@ pub struct HeldToken {
     /// Whether a refresh token is held with it: once expired, a new one is had without
     /// a sign-in.
     pub refreshable: bool,
-    /// Whether a send uses it (refreshed, once expired): its configuration, as saved,
-    /// still resolves to the values it was acquired with (ADR-0014). Not so for a token
-    /// of a Test whose edits weren't saved, of values since edited, or of a
-    /// configuration that is no longer there.
+    /// Whether it is the token a send starts from (used, or once expired refreshed or
+    /// replaced): its configuration, as saved, still resolves to the values it was
+    /// acquired with (ADR-0014). Not so for a token of a Test whose edits weren't
+    /// saved, of values since edited, or of a configuration that is no longer there.
     pub used_by_sends: bool,
 }
 
 /// Every Acquired token `session` holds for workspace `root`, expired ones included:
-/// the tokens of one Auth configuration together, the one a send uses first and then
+/// the tokens of one Auth configuration together, those a send uses first and then
 /// the others, latest first.
 ///
 /// Whether a send uses a token is read from the files as they are now: its
-/// configuration resolved as the requests beside its environment file get it. (A
-/// request in a deeper folder whose own private file gives the configuration's
-/// variables other values acquires a token of its own, which is listed as not used.)
+/// configuration resolved as a send resolves it, for the folder of its environment
+/// file and for each folder below with env files of its own (whose private file may
+/// give the configuration's variables other values, ADR-0004).
 pub fn held_tokens(root: Option<&Path>, session: &Session) -> Vec<HeldToken> {
-    let mut saved: HashMap<ConfigurationKey, Option<Configuration>> = HashMap::new();
-    let mut rows: Vec<HeldToken> = Vec::new();
-    // Oldest first within a configuration: reversed below, group by group.
-    for token in session.acquired_tokens().list() {
-        let key = &token.configuration.key;
-        let now = saved.entry(key.clone()).or_insert_with(|| root.and_then(|root| as_saved(root, key)));
-        let used_by_sends = now.as_ref().is_some_and(|now| now.fingerprint() == token.configuration.fingerprint());
-        rows.push(HeldToken {
-            id: token.id,
-            env_file: key.env_file.clone(),
-            environment: key.environment.clone(),
-            name: key.name.clone(),
-            usable: token.usable,
-            expires_at: token.expires_at,
-            refreshable: token.refreshable,
-            used_by_sends,
-        });
-    }
-    for group in
-        rows.chunk_by_mut(|a, b| (&a.env_file, &a.environment, &a.name) == (&b.env_file, &b.environment, &b.name))
-    {
-        group.reverse();
+    let listed = session.acquired_tokens().list();
+    // Read once, and only with tokens to say it of: it walks the workspace.
+    let folders = match (root, listed.is_empty()) {
+        (Some(root), false) => env::folders(root).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let mut rows = Vec::with_capacity(listed.len());
+    for of_one in listed.chunk_by(|a, b| a.configuration.key == b.configuration.key) {
+        let key = &of_one[0].configuration.key;
+        let saved = root.map(|root| as_saved(root, &folders, key)).unwrap_or_default();
+        // Oldest first as listed: latest first here, then those a send uses before the others.
+        let mut group: Vec<HeldToken> = of_one
+            .iter()
+            .rev()
+            .map(|token| HeldToken {
+                id: token.id,
+                env_file: key.env_file.clone(),
+                environment: key.environment.clone(),
+                name: key.name.clone(),
+                usable: token.usable,
+                expires_at: token.expires_at.clone(),
+                refreshable: token.refreshable,
+                used_by_sends: saved.iter().any(|saved| saved.fingerprint() == token.configuration.fingerprint()),
+            })
+            .collect();
         group.sort_by_key(|row| !row.used_by_sends);
+        rows.extend(group);
     }
     rows
 }
 
-/// The Auth configuration kept under `key` as the files have it now, resolved for the
-/// requests of its environment file's folder; `None` when that file no longer supplies
-/// it or it can't be used.
-fn as_saved(root: &Path, key: &ConfigurationKey) -> Option<Configuration> {
-    let dir = key.env_file.parent()?;
-    let configurations = configurations(root, dir, &key.environment);
-    if configurations.key(&key.name) != *key {
-        return None;
-    }
-    let variables = variables(root, dir, &key.environment).ok()?;
-    configurations.resolve(&key.name, &variables).ok()
+/// The Auth configuration kept under `key` as the files have it now, as each folder
+/// that takes it from that environment file resolves it: the file's own folder, and
+/// those of `folders` (the workspace's folders with env files) below it. None when the
+/// file no longer supplies it or it can't be used.
+fn as_saved(root: &Path, folders: &[PathBuf], key: &ConfigurationKey) -> Vec<Configuration> {
+    let Some(own) = key.env_file.parent() else { return Vec::new() };
+    let below = folders.iter().map(PathBuf::as_path).filter(|dir| *dir != own && dir.starts_with(own));
+    std::iter::once(own)
+        .chain(below)
+        .filter_map(|dir| {
+            let configurations = configurations(root, dir, &key.environment);
+            if configurations.key(&key.name) != *key {
+                return None;
+            }
+            let variables = variables(root, dir, &key.environment).ok()?;
+            configurations.resolve(&key.name, &variables).ok()
+        })
+        .collect()
 }
 
 /// The latest token request `session` keeps for the Auth configuration `of` names, its

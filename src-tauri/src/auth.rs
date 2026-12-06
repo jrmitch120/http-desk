@@ -5,9 +5,10 @@
 //! The Session panel's Acquired tokens section (#312) lists every token held, discards
 //! one and clears them all; it never gets a token.
 //!
-//! Each of the editor's commands names the configuration as the request's tab does: the request's file (its
-//! folder decides which environment file supplies the configuration, ADR-0004), the
-//! selected environment and the configuration's name. The core does the rest
+//! Each of the editor's commands names the configuration as the request's tab does:
+//! the request's file (its folder decides which environment file supplies the
+//! configuration, ADR-0004), the selected environment and the configuration's name.
+//! The core does the rest
 //! (`httpdesk_core::auth::actions`); nothing here is written anywhere.
 
 use std::future::Future;
