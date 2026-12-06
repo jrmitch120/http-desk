@@ -1,5 +1,5 @@
 // The Session panel's rows (#194): one list across its sections (Named exchanges,
-// Global variables, Cookies), through `use:rovingList`. Each section's table is a
+// Global variables, Acquired tokens, Cookies), through `use:rovingList`. Each section's table is a
 // `role="list"` whose rows spread `sessionRow({ … })`, saying what the row can do:
 //
 //   <tr {...sessionRow({ open, remove: { label: "Forget", run } })}>…</tr>
@@ -20,7 +20,7 @@ export interface SessionRowActions {
   open?: () => void;
   /** The row's value, copied by Enter where there's nothing to open, with the toast `copied`. */
   copy?: { value: string; copied: string };
-  /** Takes the row out of the Session: "Forget" (a named exchange) or "Delete". */
+  /** Takes the row out of the Session: "Forget" (a named exchange), "Discard" (an Acquired token) or "Delete". */
   remove: { label: string; run: () => Promise<void> };
 }
 

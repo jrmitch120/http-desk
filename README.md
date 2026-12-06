@@ -346,6 +346,18 @@ are masked in History and in a Run's export like a secret. *Clear session*
 discards them; a sign-in still open in the browser at that moment leaves no
 token behind, and the send that was waiting on it fails saying so.
 
+**Seeing what is held.** The Session panel (View → Show Session) lists every
+Acquired token under *Acquired tokens*: its Auth configuration, its
+environment (and the folder of its env file, when folders have their own),
+and how long it still lasts ("Expires in 42 min", "Expired · refreshable").
+The token itself is never shown. A token marked *not used by sends* was
+acquired with values the saved configuration doesn't have now: a *Test* of
+edits you never saved, or values you have since changed. Up to eight are kept
+per configuration. *Discard* on a row drops that one token, so the next send
+that needs it acquires another (and signs you in again, for authorization
+code); *Clear Acquired tokens* drops them all, with each configuration's last
+token request, and leaves cookies and the rest of the session alone.
+
 **The `Redirect URL` must be `http://localhost:port/…` or
 `http://127.0.0.1:port/…`**, with the port written, and registered with the
 identity provider exactly as written. HttpDesk listens on that port of your

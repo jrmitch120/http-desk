@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
   import { app } from "../lib/store.svelte";
+  import SessionAcquiredTokens from "./SessionAcquiredTokens.svelte";
   import SessionCookies from "./SessionCookies.svelte";
   import SessionGlobals from "./SessionGlobals.svelte";
   import SessionNamedExchanges from "./SessionNamedExchanges.svelte";
@@ -21,6 +22,7 @@
   <div class="sections" use:sessionList>
     <SessionNamedExchanges />
     <SessionGlobals />
+    <SessionAcquiredTokens />
     <SessionCookies />
   </div>
 </div>

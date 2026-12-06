@@ -303,6 +303,27 @@ export interface TokenStatus {
 }
 
 /**
+ * One Acquired token of the Session, as the Session panel lists it (core
+ * `auth::actions::HeldToken`). Never the token itself.
+ */
+export interface HeldToken {
+  /** What names it to Discard. A refreshed token has another. */
+  id: number;
+  /** Its Auth configuration: the shared environment file that supplied it, the environment and the name. */
+  envFile: string;
+  environment: string;
+  name: string;
+  /** Whether it hasn't expired. */
+  usable: boolean;
+  /** When it expires (RFC 3339, UTC); null for one that lasts for the Session. */
+  expiresAt: string | null;
+  /** Whether a refresh token is held with it. */
+  refreshable: boolean;
+  /** Whether a send uses it: the saved configuration still resolves to the values it was acquired with. */
+  usedBySends: boolean;
+}
+
+/**
  * The latest token request of an Auth configuration, kept in the Session only (core
  * `auth::TokenRequestRecord`). It never holds a token: the identity provider's answer is
  * kept only when the request failed.

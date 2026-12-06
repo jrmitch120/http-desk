@@ -3,6 +3,7 @@ import { invoke, type Channel } from "@tauri-apps/api/core";
 import type {
   AuthConfigurationRef,
   TokenRequestRecord,
+  HeldToken,
   TokenStatus,
   TokenTest,
   AppInfo,
@@ -189,6 +190,12 @@ export const api = {
     invoke<RunSummary>("run_requests", args),
   /** Writes a run's results (`RunSummary.requests`) to `path`, picked in the save dialog, as JUnit XML or JSON. */
   exportRun: (requests: RunRequestReport[], format: RunExportFormat, path: string) => invoke<void>("export_run", { requests, format, path }),
+  /** Every Acquired token the Session holds, expired ones included: each configuration's together, the one a send uses first. Never a token. */
+  sessionAcquiredTokens: () => invoke<HeldToken[]>("session_acquired_tokens"),
+  /** Discards one Acquired token, by the id `sessionAcquiredTokens` gave it. False if it was no longer held. */
+  discardAcquiredToken: (id: number) => invoke<boolean>("discard_acquired_token", { id }),
+  /** Discards every Acquired token and every token request kept; a sign-in under way keeps nothing of what it obtains. */
+  clearAcquiredTokens: () => invoke<void>("clear_acquired_tokens"),
   /** The answers the workspace's Session holds for a request's Prompt variables, by name. */
   promptAnswers: (requestKey: string) => invoke<Record<string, string>>("prompt_answers", { requestKey }),
   /** Has the Session remember answers to a request's Prompt variables (in memory only). */

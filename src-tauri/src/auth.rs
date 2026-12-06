@@ -2,7 +2,10 @@
 //! Auth configuration and its latest token request (GLOSSARY "Auth configuration",
 //! "Acquired token"; ADR-0014).
 //!
-//! Each names the configuration as the request's tab does: the request's file (its
+//! The Session panel's Acquired tokens section (#312) lists every token held, discards
+//! one and clears them all; it never gets a token.
+//!
+//! Each of the editor's commands names the configuration as the request's tab does: the request's file (its
 //! folder decides which environment file supplies the configuration, ADR-0004), the
 //! selected environment and the configuration's name. The core does the rest
 //! (`httpdesk_core::auth::actions`); nothing here is written anywhere.
@@ -10,7 +13,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
-use httpdesk_core::auth::actions::{self, ConfigurationRef, TokenTest};
+use httpdesk_core::auth::actions::{self, ConfigurationRef, HeldToken, TokenTest};
 use httpdesk_core::auth::{Acquire, TokenRequestRecord, TokenStatus};
 use httpdesk_core::env::EnvironmentSet;
 use httpdesk_core::exec::ExecError;
@@ -150,4 +153,30 @@ pub async fn last_token_request<R: tauri::Runtime>(
     name: String,
 ) -> CmdResult<Option<TokenRequestRecord>> {
     read(app, file_path, environment, name, actions::last_token_request).await
+}
+
+/// Every Acquired token the Session holds, for the Session panel: its Auth
+/// configuration, whether it has expired and whether a send uses it, never the token.
+/// Off the main thread, since saying whether a send uses one reads the environment files.
+#[tauri::command]
+pub async fn session_acquired_tokens<R: tauri::Runtime>(app: AppHandle<R>) -> CmdResult<Vec<HeldToken>> {
+    off_main(app, move |state| {
+        let root = state.root.lock().unwrap().clone();
+        Ok(actions::held_tokens(root.as_deref(), &state.session()))
+    })
+    .await
+}
+
+/// Discards the one Acquired token `session_acquired_tokens` listed as `id`, so the
+/// next send that would have used it acquires another. False if it was no longer held.
+#[tauri::command]
+pub fn discard_acquired_token(state: State<'_, AppState>, id: u64) -> bool {
+    state.session().acquired_tokens().discard(id)
+}
+
+/// Discards every Acquired token and every token request kept, as Clear session does
+/// to them: a sign-in still under way keeps nothing of what it obtains.
+#[tauri::command]
+pub fn clear_acquired_tokens(state: State<'_, AppState>) {
+    state.session().acquired_tokens().clear();
 }

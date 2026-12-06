@@ -74,6 +74,16 @@ export class SessionStore {
     await this.change(() => api.clearGlobals());
   }
 
+  /** Discards one Acquired token, so the next send that would have used it acquires another. */
+  async discardAcquiredToken(id: number) {
+    await this.change(() => api.discardAcquiredToken(id));
+  }
+
+  /** Discards every Acquired token, and the token requests kept with them. */
+  async clearAcquiredTokens() {
+    await this.change(() => api.clearAcquiredTokens());
+  }
+
   /** Deletes one cookie from the Session's jar, so later sends don't carry it. */
   async deleteCookie(c: Pick<StoredCookie, "domain" | "path" | "name">) {
     await this.change(() => api.deleteCookie(c.domain, c.path, c.name));
@@ -154,7 +164,7 @@ export class SessionStore {
   async clear() {
     const r = await this.host.choose(
       "Clear the session?",
-      "HttpDesk forgets what it remembers for this workspace between sends: Global variables, cookies, prompt answers, the latest exchange of each named request and test results. Files and environments aren't changed.",
+      "HttpDesk forgets what it remembers for this workspace between sends: Global variables, cookies, Acquired tokens, prompt answers, the latest exchange of each named request and test results. Files and environments aren't changed.",
       [
         { ...CANCEL, focus: true },
         { label: "Clear session", value: "clear", role: "primary", danger: true },

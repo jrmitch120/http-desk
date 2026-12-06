@@ -10,12 +10,17 @@
 //!
 //! [`test`] is the Environments window's Test (#300): "Force acquire" for the
 //! configuration as the form has it, edits not saved.
+//!
+//! [`held_tokens`] is the Session panel's look at every Acquired token (#312).
 
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::{configurations, Acquire, Acquirer, AuthConfigurations, AuthProblem, TokenRequestRecord, TokenStatus};
+use super::{
+    configurations, Acquire, Acquirer, AuthConfigurations, AuthProblem, Configuration, ConfigurationKey,
+    TokenRequestRecord, TokenStatus,
+};
 use crate::env::{self, EnvironmentSet};
 use crate::exec::ExecError;
 use crate::send::SendContext;
@@ -169,6 +174,81 @@ pub fn token_status(of: ConfigurationRef<'_>, session: &Session) -> TokenStatus 
         Ok(configuration) => session.acquired_tokens().status_of(&configuration),
         Err(_) => TokenStatus::none(),
     }
+}
+
+/// One Acquired token of the Session, as the Session panel lists it: `HeldToken` in
+/// `src/lib/types.ts`. Never the token itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldToken {
+    /// What names it to [`super::AcquiredTokens::discard`]. Not kept across a refresh.
+    pub id: u64,
+    /// Its Auth configuration: the shared environment file that supplied it, the
+    /// environment and the name.
+    pub env_file: PathBuf,
+    pub environment: String,
+    pub name: String,
+    /// Whether it hasn't expired.
+    pub usable: bool,
+    /// When it expires (RFC 3339, UTC); `None` for one that lasts for the Session.
+    pub expires_at: Option<String>,
+    /// Whether a refresh token is held with it: once expired, a new one is had without
+    /// a sign-in.
+    pub refreshable: bool,
+    /// Whether a send uses it (refreshed, once expired): its configuration, as saved,
+    /// still resolves to the values it was acquired with (ADR-0014). Not so for a token
+    /// of a Test whose edits weren't saved, of values since edited, or of a
+    /// configuration that is no longer there.
+    pub used_by_sends: bool,
+}
+
+/// Every Acquired token `session` holds for workspace `root`, expired ones included:
+/// the tokens of one Auth configuration together, the one a send uses first and then
+/// the others, latest first.
+///
+/// Whether a send uses a token is read from the files as they are now: its
+/// configuration resolved as the requests beside its environment file get it. (A
+/// request in a deeper folder whose own private file gives the configuration's
+/// variables other values acquires a token of its own, which is listed as not used.)
+pub fn held_tokens(root: Option<&Path>, session: &Session) -> Vec<HeldToken> {
+    let mut saved: HashMap<ConfigurationKey, Option<Configuration>> = HashMap::new();
+    let mut rows: Vec<HeldToken> = Vec::new();
+    // Oldest first within a configuration: reversed below, group by group.
+    for token in session.acquired_tokens().list() {
+        let key = &token.configuration.key;
+        let now = saved.entry(key.clone()).or_insert_with(|| root.and_then(|root| as_saved(root, key)));
+        let used_by_sends = now.as_ref().is_some_and(|now| now.fingerprint() == token.configuration.fingerprint());
+        rows.push(HeldToken {
+            id: token.id,
+            env_file: key.env_file.clone(),
+            environment: key.environment.clone(),
+            name: key.name.clone(),
+            usable: token.usable,
+            expires_at: token.expires_at,
+            refreshable: token.refreshable,
+            used_by_sends,
+        });
+    }
+    for group in
+        rows.chunk_by_mut(|a, b| (&a.env_file, &a.environment, &a.name) == (&b.env_file, &b.environment, &b.name))
+    {
+        group.reverse();
+        group.sort_by_key(|row| !row.used_by_sends);
+    }
+    rows
+}
+
+/// The Auth configuration kept under `key` as the files have it now, resolved for the
+/// requests of its environment file's folder; `None` when that file no longer supplies
+/// it or it can't be used.
+fn as_saved(root: &Path, key: &ConfigurationKey) -> Option<Configuration> {
+    let dir = key.env_file.parent()?;
+    let configurations = configurations(root, dir, &key.environment);
+    if configurations.key(&key.name) != *key {
+        return None;
+    }
+    let variables = variables(root, dir, &key.environment).ok()?;
+    configurations.resolve(&key.name, &variables).ok()
 }
 
 /// The latest token request `session` keeps for the Auth configuration `of` names, its
