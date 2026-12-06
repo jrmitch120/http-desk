@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import tokens from "../../crates/httpdesk-core/src/auth/tokens.rs?raw";
-import { authTokenCard, configurationProblem, EXPIRY_MARGIN_MS, nextStatusCheck, tokenRequestText, tokenStatusText } from "./authStatus";
+import { authTokenCard, configurationProblem, EXPIRY_MARGIN_MS, nextStatusCheck, providerError, tokenRequestText, tokenStatusShort, tokenStatusText } from "./authStatus";
 import type { TokenStatus } from "./types";
 
 /** No token, for a configuration a send acquires one for: what `but` doesn't say otherwise. */
@@ -18,9 +18,9 @@ describe("tokenStatusText (what the Auth editor says of the Acquired token)", ()
   });
 
   it("doesn't say a send acquires or refreshes one for a configuration with Acquire Automatically off", () => {
-    expect(tokenStatusText(status({ acquiredBySend: false }), now)).toBe('No Acquired token. A send doesn\'t acquire one ("Acquire Automatically": false): use Acquire or refresh.');
+    expect(tokenStatusText(status({ acquiredBySend: false }), now)).toBe('No Acquired token. A send doesn\'t acquire one ("Acquire Automatically": false): use Get token.');
     expect(tokenStatusText(status({ acquiredBySend: false, refreshable: true }), now)).toBe(
-      'The Acquired token has expired. A send doesn\'t refresh it ("Acquire Automatically": false): use Acquire or refresh.',
+      'The Acquired token has expired. A send doesn\'t refresh it ("Acquire Automatically": false): use Get token.',
     );
     // A held token is held, whoever acquired it.
     expect(tokenStatusText(status({ held: true, acquiredBySend: false }), now)).toBe("Acquired token held for this Session. The identity provider gave it no expiry.");
@@ -114,7 +114,7 @@ describe("authTokenCard (what a reference's hover card says it reads)", () => {
 
   it("says an expired token is refreshed by a send, and when a send acquires none at all", () => {
     expect(authTokenCard("api", "dev", ["api"], status({ refreshable: true }), now)).toEqual({ text: "The Acquired token of `api` has expired: sending the request refreshes it", bad: false });
-    const off = 'a send doesn\'t acquire one ("Acquire Automatically": false). Use Acquire or refresh on the Authorization tab';
+    const off = 'a send doesn\'t acquire one ("Acquire Automatically": false). Use Get token on the Authorization tab';
     expect(authTokenCard("api", "dev", ["api"], status({ acquiredBySend: false }), now)).toEqual({ text: `No Acquired token for \`api\`: ${off}`, bad: false });
     expect(authTokenCard("api", "dev", ["api"], status({ acquiredBySend: false, refreshable: true }), now)).toEqual({ text: `The Acquired token of \`api\` has expired: ${off}`, bad: false });
   });
@@ -130,5 +130,34 @@ describe("EXPIRY_MARGIN_MS", () => {
     const seconds = /pub const EXPIRY_MARGIN: Duration = Duration::from_secs\((\d+)\);/.exec(tokens);
     expect(seconds, "the core no longer writes EXPIRY_MARGIN that way").not.toBeNull();
     expect(EXPIRY_MARGIN_MS).toBe(Number(seconds![1]) * 1000);
+  });
+});
+
+describe("tokenStatusShort (the Environments window's line about a configuration's token)", () => {
+  const now = new Date(2026, 11, 1, 9, 0, 0);
+  it("says whether a token is held, and until when, without speaking of a request", () => {
+    expect(tokenStatusShort(status(), now)).toBe("No Acquired token");
+    expect(tokenStatusShort(status({ refreshable: true }), now)).toBe("The Acquired token has expired");
+    expect(tokenStatusShort(status({ held: true, expiresAt: null }), now)).toBe("Acquired token held for this Session");
+    expect(tokenStatusShort(status({ held: true, expiresAt: new Date(2026, 11, 1, 9, 59, 30).toISOString() }), now)).toMatch(/^Acquired token held until 9:59:30/);
+  });
+});
+
+describe("providerError (an identity provider's refusal, readable)", () => {
+  it("reads RFC 6749's error and its description from a JSON body", () => {
+    expect(providerError('{"error":"invalid_client","error_description":"Unknown client"}')).toBe("Unknown client (invalid_client)");
+  });
+  it("says what a standard error means when no description is given", () => {
+    expect(providerError('{"error":"invalid_scope"}')).toBe("The scope was refused (invalid_scope)");
+    expect(providerError('{"error":"invalid_grant"}')).toBe("The grant or code was refused (invalid_grant)");
+    expect(providerError('{"error":"custom_thing"}')).toBe("custom_thing");
+  });
+  it("reads a form-encoded body too", () => {
+    expect(providerError("error=unauthorized_client&error_description=Not+allowed+here")).toBe("Not allowed here (unauthorized_client)");
+  });
+  it("is null for a body that isn't an OAuth error", () => {
+    expect(providerError("<html>Bad gateway</html>")).toBeNull();
+    expect(providerError('{"message":"nope"}')).toBeNull();
+    expect(providerError("")).toBeNull();
   });
 });

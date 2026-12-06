@@ -146,9 +146,9 @@ export function authErrorFix(details: AuthErrorDetails): SendErrorFix | null {
     // Where the configuration is, or is missing: its environment's Auth configurations.
     case "noConfiguration":
       return { label: "Open Environments", run: (actions, tabId) => actions.openAuthConfigurationsFor(tabId, details.environment) };
-    // What a send won't do for this configuration: the Auth editor's "Acquire or refresh", from here.
+    // What a send won't do for this configuration: the Auth editor's Get token, from here.
     case "automaticAcquisitionOff":
-      return { label: "Acquire token", run: (actions, tabId) => void actions.acquireTokenFor(tabId, details.name) };
+      return { label: "Get token", run: (actions, tabId) => void actions.acquireTokenFor(tabId, details.name) };
     default:
       return null;
   }

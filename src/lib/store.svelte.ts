@@ -130,7 +130,13 @@ export interface Toast {
 export { CANCEL, type DialogButton, type DialogField, type DialogState } from "./dialog";
 
 /** A definition's row to open; with `add`, one with an empty value is added if there's none. */
-export type WantedDefinition = Definition & { add?: boolean; auth?: boolean };
+/**
+ * A definition the Environments modal is asked to show (`definitionWanted`): `add` adds
+ * the variable, empty, where it is missing; `auth` shows the environment's Auth
+ * configurations, and `create` opens the New Auth configuration dialog there, calling
+ * it with the name of the one created.
+ */
+export type WantedDefinition = Definition & { add?: boolean; auth?: boolean; create?: (name: string) => void };
 
 /** The user's answer to the Rename variable form: the new name, and the usages
  *  whose references to update (null: rename it in the environments only). */
@@ -2672,9 +2678,10 @@ class AppStore {
 
   /** Opens the Environments modal on environment `env`'s Auth configurations, in the
    *  pair of env files of folder `dir` (without it, the folder the modal would open on):
-   *  where to add the one a `{{$auth.…}}` reference names in vain. */
-  openAuthConfigurations(env: string, dir?: string) {
-    this.definitionWanted = { kind: "env", env, name: "", ...(dir !== undefined ? { dir } : {}), auth: true };
+   *  where to add the one a `{{$auth.…}}` reference names in vain. With `create`, the New
+   *  Auth configuration dialog opens there, and `create` gets the name of the one made. */
+  openAuthConfigurations(env: string, dir?: string, create?: (name: string) => void) {
+    this.definitionWanted = { kind: "env", env, name: "", ...(dir !== undefined ? { dir } : {}), auth: true, ...(create ? { create } : {}) };
     this.modal = "env";
   }
 

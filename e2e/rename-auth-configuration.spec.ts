@@ -15,7 +15,7 @@ const ref = (name: string) => `{{$auth.token("${name}")}}`;
 const idRef = (name: string) => `{{$auth.idToken("${name}")}}`;
 
 const modal = (page: Page) => dialog(page, "Environments");
-const names = (page: Page) => modal(page).getByRole("list", { name: "Auth configurations" }).getByRole("listitem");
+const names = (page: Page) => modal(page).getByRole("listbox", { name: "Auth configurations" }).getByRole("option");
 const files = (form: Locator) => form.getByRole("list", { name: "Files to update" });
 
 /**
@@ -79,7 +79,7 @@ test("Rename lists the files to update, and renames the configuration and both k
   expect(await savedAuth(page, "local")).toEqual({ pets: LOCAL_SECURITY.Security.Auth.api });
   for (const path of [PETS, JETBRAINS]) expect(await fileText(page, path)).toBe(before[path].replaceAll('("api")', '("pets")'));
   // The modal shows the renamed configuration, saved.
-  await expect(names(page)).toHaveText(["pets"]);
+  await expect(names(page).locator(".config-name")).toHaveText(["pets"]);
   await expect(modal(page)).toContainText(`Used in a request as ${ref("pets")}`);
   await expect(modal(page).getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 });
@@ -187,7 +187,7 @@ test("the rename is refused, with nothing changed, while a file it would rewrite
   await expect(page.getByText(/doesn't parse.*Fix the text, or save the file and choose what to keep\./)).toBeVisible();
   expect(await savedAuth(page, "local")).toEqual({ api: LOCAL_SECURITY.Security.Auth.api });
   expect(await fileText(page, JETBRAINS)).toBe(before[JETBRAINS]);
-  await expect(names(page)).toHaveText(["api"]);
+  await expect(names(page).locator(".config-name")).toHaveText(["api"]);
 });
 
 test("when the env file can't be saved, nothing else changes", async ({ page }) => {
@@ -200,7 +200,7 @@ test("when the env file can't be saved, nothing else changes", async ({ page }) 
   await expect(form).toHaveCount(0);
   await expect(page.getByText(/Could not save environments: .*Permission denied/)).toBeVisible();
   for (const path of [PETS, JETBRAINS]) expect(await fileText(page, path)).toBe(before[path]);
-  await expect(names(page)).toHaveText(["api"]);
+  await expect(names(page).locator(".config-name")).toHaveText(["api"]);
 });
 
 test("unsaved environment changes are saved first, if the user agrees", async ({ page }) => {
@@ -210,9 +210,15 @@ test("unsaved environment changes are saved first, if the user agrees", async ({
   await modal(page).getByRole("radio", { name: /^Auth configurations/ }).click();
   await modal(page).getByRole("button", { name: "New Auth configuration" }).click();
   const ask = dialog(page, "New Auth configuration");
-  await ask.getByRole("textbox").fill("orders");
-  await ask.getByRole("button", { name: "OK" }).click();
-  await expect(names(page)).toHaveText(["api", "orders"]);
+  await ask.getByRole("textbox", { name: "Name" }).fill("orders");
+  await ask.getByRole("button", { name: "Create" }).click();
+  await expect(names(page).locator(".config-name")).toHaveText(["api", "orders"]);
+  // Complete, so Save takes it.
+  const fields = modal(page).getByRole("group", { name: "Auth configuration orders", exact: true });
+  for (const [label, text] of [["Token URL", "https://id.example.com/token"], ["Client ID", "orders"], ["Client Secret", "s3cr3t"]]) {
+    await fields.getByRole("textbox", { name: label, exact: true }).click();
+    await page.keyboard.type(text);
+  }
 
   await modal(page).getByRole("button", { name: "Rename Auth configuration" }).click();
   await dialog(page, "Save changes first?").getByRole("button", { name: "Cancel" }).click();
@@ -227,8 +233,8 @@ test("unsaved environment changes are saved first, if the user agrees", async ({
   await form.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(form).toHaveCount(0);
   // The renamed one stays shown.
-  await expect(names(page)).toHaveText(["api", "shop"]);
-  await expect(modal(page).locator(".list-row.current")).toHaveText("shop");
+  await expect(names(page).locator(".config-name")).toHaveText(["api", "shop"]);
+  await expect(modal(page).locator(".list-row.current .config-name")).toHaveText("shop");
   expect(Object.keys((await savedAuth(page, "local")) ?? {})).toEqual(["api", "shop"]);
 });
 

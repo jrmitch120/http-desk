@@ -13,10 +13,21 @@
   // Secret of the environment and the entry gets a `{{variable}}` reference
   // (`writeSecret`). A literal found there is shown with a warning and a way to move it.
   //
+  // The fields are grouped in sections (`SECTIONS`: Endpoints, Client, Token, Custom
+  // request parameters, the last collapsed while it has no rows), each with a short label
+  // and its help behind an ⓘ. A field's problem shows in the slot under it once the user
+  // has left the field, after a Save attempt (`attempted`), or at once for a
+  // configuration that wasn't just created (`fresh`): a new one doesn't open in red.
+  // Errors are red and keep the configuration from being saved (`configurationErrors`);
+  // what the file wrote its own way is a warning, in amber.
+  //
   // Its owner renders one form per configuration (`{#key}`), so what a form remembers
-  // (a revealed secret, the parameter rows) never carries over to another.
+  // (a revealed secret, the parameter rows, the fields left) never carries over to another.
   import { untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import Banner from "./Banner.svelte";
+  import DisclosureButton from "./DisclosureButton.svelte";
+  import InfoTip from "./InfoTip.svelte";
   import Icon from "./Icon.svelte";
   import KeyValueGrid from "./KeyValueGrid.svelte";
   import Select from "./Select.svelte";
@@ -27,11 +38,13 @@
   import {
     GRANTS,
     KEYS,
+    SECTIONS,
     choiceOf,
     fieldProblem,
     grantOf,
     parameterRows,
     parametersValue,
+    problemTone,
     readOnlyRows,
     secretState,
     setChoice,
@@ -45,6 +58,7 @@
     usableAsWritten,
     writeSecret,
     type ChoiceField,
+    type Field,
     type ParameterRow,
     type SecretField,
   } from "../lib/authConfiguration";
@@ -62,13 +76,33 @@
     variables: VarProvider;
     /** Where the folder's files are, for the hints: `api/` (nothing at the root). */
     filePrefix: string;
+    /** Just created in this window: its problems wait until a field is left or Save is tried. */
+    fresh?: boolean;
+    /** Save was tried with problems: every field shows its own. */
+    attempted?: boolean;
   }
-  let { configuration = $bindable(), environment = $bindable(), shared, variables, filePrefix }: Props = $props();
+  let { configuration = $bindable(), environment = $bindable(), shared, variables, filePrefix, fresh = false, attempted = false }: Props = $props();
+
+  /** The fields the user has left (focus went out of them): their problems show. */
+  const left = new SvelteSet<string>();
+  /** `field`'s problem, when it is to be shown yet. */
+  function shownProblem(field: Field): string | null {
+    if (fresh && !attempted && !left.has(field.key)) return null;
+    return fieldProblem(value, field, resolved);
+  }
+  /** The fields of the grant in section `id`, in the grant's order. */
+  const inSection = (id: string) => grant?.fields.filter((f) => f.section === id) ?? [];
+  /** The custom request parameters, shown while there are rows or the user opened them. */
+  let parametersOpen = $state(untrack(() => parameterRows($state.snapshot(configuration.value)[KEYS.customRequestParameters])?.length !== 0));
 
   const value = $derived(configuration.value);
   const grant = $derived(grantOf(value));
   const unknown = $derived(grant ? unknownKeys(value, grant) : []);
   const grantOptions = GRANTS.map((g) => ({ value: g.value, label: g.label }));
+  /** The switches the file wrote its own way as the form opened: their note's line stays when the note goes, so using the switch moves nothing. */
+  const notedSwitches = untrack(() =>
+    (grant?.fields ?? []).filter((f) => f.kind === "toggle" && (fieldProblem(value, f, () => null) !== null || (typeof value[f.key] === "object" && value[f.key] !== null))).map((f) => f.key),
+  );
 
   /** Another grant keeps the values both have; the old grant's own keys come back with it (`switchGrant`). */
   function setGrant(next: string) {
@@ -111,6 +145,85 @@
   }
 </script>
 
+{#snippet label(field: Field)}
+  <span class="label-row"><span class="label">{field.label}</span>{#if field.help}<InfoTip label="About {field.label}" text={field.help} />{/if}</span>
+{/snippet}
+
+{#snippet problemLine(field: Field, problem: string | null)}
+  <!-- A field that can be flagged has a line for it, holding its hint until then: a flag appearing as the user moves on moves nothing below. -->
+  {#if problem}
+    <small class="problem {problemTone(field)} slot" class:two-lines={field.kind === "text" && field.loopback} role="status">{problem}</small>
+  {:else if field.hint}
+    <small class="muted slot" class:two-lines={field.kind === "text" && field.loopback}>{field.hint}</small>
+  {/if}
+{/snippet}
+
+{#snippet fieldOf(field: Field)}
+  {#if field.kind === "text"}
+    <div class="field" data-key={field.key} onfocusout={() => left.add(field.key)}>
+      {@render label(field)}
+      <VarField class="input mono" value={textOf(value, field.key)} onchange={(v) => setText(value, field.key, v)} placeholder={field.placeholder} label={field.label} invalid={!!shownProblem(field)} {variables} />
+      {@render problemLine(field, shownProblem(field))}
+    </div>
+  {:else if field.kind === "secret"}
+    {@const state = secretState(value, field.key)}
+    {@const problem = shownProblem(field)}
+    <div class="field" data-key={field.key} onfocusout={() => left.add(field.key)}>
+      {@render label(field)}
+      <div class="with-btn">
+        <VarField class="input mono" value={secretText(field)} onchange={(v) => writeSecret(environment, shared, configuration, v, field.key, field.optional)} placeholder={field.optional ? "No secret: a public client" : "Secret value"} label={field.label} masked={!revealed} invalid={!!problem} />
+        <button class="icon-btn" aria-label={revealed ? `Hide ${field.label}` : `Show ${field.label}`} use:tooltip onclick={() => (revealed = !revealed)}>
+          <Icon name={revealed ? "eye-off" : "eye"} size={14} />
+        </button>
+      </div>
+      <!-- One slot, two lines of room (the warning's), for where the secret is kept, the warning and the flag alike: one replacing another moves nothing. -->
+      {#if state.kind === "literal"}
+        <small class="problem warning secret-room" role="status">
+          The {field.label} is written in <span class="mono">{filePrefix}http-client.env.json</span>, the shared file, where it can be committed.
+          <button class="link" onclick={() => writeSecret(environment, shared, configuration, state.value, field.key)}>Move to private file</button>
+        </small>
+      {:else if problem}
+        <small class="problem error secret-room" role="status">{problem}</small>
+      {:else if state.kind === "reference"}
+        <small class="muted secret-room">
+          {#if ownVariable(state.variable)}
+            Kept as Secret <code>{state.variable}</code> in <span class="mono">{filePrefix}http-client.private.env.json</span>; the shared file has only
+            <code>{`{{${state.variable}}}`}</code>.
+          {:else}
+            The shared file has <code>{`{{${state.variable}}}`}</code>, which this environment doesn't define itself. A value typed here is kept as Secret <code>{state.variable}</code>.
+          {/if}
+        </small>
+      {:else if state.kind === "expression"}
+        <small class="muted secret-room">The shared file has <code>{state.text}</code> here. A value typed here replaces it with a Secret.</small>
+      {:else}
+        <small class="muted secret-room">Kept as a Secret in <span class="mono">{filePrefix}http-client.private.env.json</span>, never in the shared file.</small>
+      {/if}
+    </div>
+  {:else if field.kind === "choice"}
+    <div class="field" data-key={field.key}>
+      {@render label(field)}
+      <Select class="auth-config-select" options={choiceOptions(field)} value={choiceOf(value, field)} onchange={(v) => setChoice(value, field, v)} label={field.label} />
+    </div>
+  {:else if field.kind === "toggle"}
+    {@const problem = shownProblem(field)}
+    {@const ownSettings = typeof value[field.key] === "object" && value[field.key] !== null}
+    <div class="field" data-key={field.key}>
+      <div class="switch-row">
+        {@render label(field)}
+        <Toggle checked={toggleOf(value, field)} onchange={(on) => setToggle(value, field, on)} ariaLabel={field.label} />
+      </div>
+      <!-- What the file wrote its own way: below the switch, which using moves nothing. -->
+      {#if problem}
+        <small class="problem {problemTone(field)} slot" role="status">{problem}</small>
+      {:else if ownSettings}
+        <small class="muted slot">The file gives <code>{field.key}</code> settings of its own, kept as written while it stays on.</small>
+      {:else if notedSwitches.includes(field.key)}
+        <small class="slot" aria-hidden="true"></small>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
 <div class="form" role="group" aria-label="Auth configuration {configuration.name}">
   {#if !grant}
     <Banner severity="info" inline>
@@ -125,94 +238,46 @@
     </dl>
   {:else}
     <div class="field">
-      <span>Grant type</span>
+      <span class="label-row"><span class="label">Grant type</span></span>
       <Select class="auth-config-select" options={grantOptions} value={grant.value} onchange={setGrant} label="Grant type" />
     </div>
 
-    {#each grant.fields as field (field.key)}
-      {#if field.kind === "text"}
-        {@const problem = fieldProblem(value, field, resolved)}
-        <div class="field">
-          <span>{field.label}</span>
-          <VarField class="input mono" value={textOf(value, field.key)} onchange={(v) => setText(value, field.key, v)} placeholder={field.placeholder} label={field.label} {variables} />
-          <!-- In the help line's place, so flagging a field moves nothing. -->
-          {#if problem}<small class="problem" class:two-lines={field.loopback} role="status">{problem}</small>{:else if field.help}<small class="muted" class:two-lines={field.loopback}>{field.help}</small>{/if}
-        </div>
-      {:else if field.kind === "secret"}
-        {@const state = secretState(value, field.key)}
-        {@const problem = fieldProblem(value, field, resolved)}
-        <div class="field">
-          <span>{field.label}</span>
-          <div class="with-btn">
-            <VarField class="input mono" value={secretText(field)} onchange={(v) => writeSecret(environment, shared, configuration, v, field.key, field.optional)} placeholder={field.optional ? "No secret: a public client" : "Secret value"} label={field.label} masked={!revealed} />
-            <button class="icon-btn" aria-label={revealed ? `Hide ${field.label}` : `Show ${field.label}`} use:tooltip onclick={() => (revealed = !revealed)}>
-              <Icon name={revealed ? "eye-off" : "eye"} size={14} />
-            </button>
+    {#each SECTIONS as section (section.id)}
+      {@const fields = inSection(section.id)}
+      {#if fields.length && section.id === "parameters"}
+        {@const field = fields[0]}
+        <section class="group" aria-labelledby="auth-section-{section.id}">
+          <h3 class="disclosure-row" id="auth-section-{section.id}">
+            <DisclosureButton expanded={parametersOpen} controls="auth-parameters" ontoggle={(open) => (parametersOpen = open)}>
+              {section.label}{#if parameters?.length}<span class="count" aria-hidden="true">{parameters.filter((r) => r.name.trim()).length}</span>{/if}
+            </DisclosureButton>
+            {#if field.help}<InfoTip label="About {field.label}" text={field.help} />{/if}
+          </h3>
+          <div id="auth-parameters" hidden={!parametersOpen}>
+            {#if parameters}
+              <KeyValueGrid
+                bind:items={() => parameters ?? [], (rows) => setParameters(field.key, rows)}
+                columns={[{ id: "name", width: "40%" }, "value", "delete"]}
+                blank={(): ParameterRow => ({ name: "", value: "" })}
+                carry={["use"]}
+                label={field.label}
+                bulkEdit={false}
+                namePlaceholder="Parameter"
+                onchange={(rows) => setParameters(field.key, rows)}
+                {variables}
+              />
+            {:else}
+              <small class="muted">Written in a form this grid can't show; kept as written in <span class="mono">{filePrefix}http-client.env.json</span>.</small>
+            {/if}
           </div>
-          <!-- One line of text in a room that is always there (three lines, the longest note), so the warning, the flag and the hints replace one another without moving a field. -->
-          {#if state.kind === "literal"}
-            <small class="problem three-lines" role="status">
-              The {field.label} is written in <span class="mono">{filePrefix}http-client.env.json</span>, the shared file, where it can be committed.
-              <button class="link" onclick={() => writeSecret(environment, shared, configuration, state.value, field.key)}>Move to private file</button>
-            </small>
-          {:else if problem}
-            <small class="problem three-lines" role="status">{problem}</small>
-          {:else if state.kind === "reference"}
-            <small class="muted three-lines">
-              {#if ownVariable(state.variable)}
-                Kept as Secret <code>{state.variable}</code> in <span class="mono">{filePrefix}http-client.private.env.json</span>; the shared file has only
-                <code>{`{{${state.variable}}}`}</code>.
-              {:else}
-                The shared file has <code>{`{{${state.variable}}}`}</code>, which this environment doesn't define itself. A value typed above is kept as Secret
-                <code>{state.variable}</code> in <span class="mono">{filePrefix}http-client.private.env.json</span>.
-              {/if}
-            </small>
-          {:else if state.kind === "expression"}
-            <small class="muted three-lines">The shared file has <code>{state.text}</code> here. A value typed above replaces it with a Secret.</small>
-          {:else}
-            <small class="muted three-lines">{#if field.optional}Optional: leave it empty for a public client.{/if} Saved as a Secret in <span class="mono">{filePrefix}http-client.private.env.json</span>; the shared file gets only a reference to it.</small>
-          {/if}
-        </div>
-      {:else if field.kind === "choice"}
-        <div class="field">
-          <span>{field.label}</span>
-          <Select class="auth-config-select" options={choiceOptions(field)} value={choiceOf(value, field)} onchange={(v) => setChoice(value, field, v)} label={field.label} />
-          {#if field.help}<small class="muted">{field.help}</small>{/if}
-        </div>
-      {:else if field.kind === "toggle"}
-        {@const problem = fieldProblem(value, field, resolved)}
-        {@const ownSettings = typeof value[field.key] === "object" && value[field.key] !== null}
-        <div class="field row">
-          <Toggle checked={toggleOf(value, field)} onchange={(on) => setToggle(value, field, on)} label={field.label} title={field.help} />
-          <!-- What the file wrote its own way is said in the help line's room, which is always two lines: using the switch moves nothing. -->
-          {#if problem}
-            <small class="problem two-lines" role="status">{problem}</small>
-          {:else if ownSettings}
-            <small class="muted two-lines">The file gives <code>{field.key}</code> settings of its own, kept as written while it stays on.</small>
-          {:else}
-            <small class="muted two-lines">{field.help ?? ""}</small>
-          {/if}
-        </div>
-      {:else if field.kind === "parameters"}
-        <div class="field">
-          <span>{field.label}</span>
-          {#if field.help}<small class="muted">{field.help}</small>{/if}
-          {#if parameters}
-            <KeyValueGrid
-              bind:items={() => parameters ?? [], (rows) => setParameters(field.key, rows)}
-              columns={[{ id: "name", width: "40%" }, "value", "delete"]}
-              blank={(): ParameterRow => ({ name: "", value: "" })}
-              carry={["use"]}
-              label={field.label}
-              bulkEdit={false}
-              namePlaceholder="Parameter"
-              onchange={(rows) => setParameters(field.key, rows)}
-              {variables}
-            />
-          {:else}
-            <small class="muted">Written in a form this grid can't show; kept as written in <span class="mono">{filePrefix}http-client.env.json</span>.</small>
-          {/if}
-        </div>
+        </section>
+      {:else if fields.length}
+        <section class="group" aria-labelledby="auth-section-{section.id}">
+          <h3 id="auth-section-{section.id}">{section.label}</h3>
+          {#each fields as field (field.key)}
+            {@render fieldOf(field)}
+          {/each}
+        </section>
       {/if}
     {/each}
 
@@ -229,26 +294,61 @@
   .form {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--space-4);
     min-width: 0;
+    /* Lines of a readable length in a wide window; the switches stay near their labels. */
+    max-width: 600px;
+  }
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  h3 {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    padding-bottom: var(--space-1);
+    border-bottom: 1px solid var(--border);
+  }
+  h3 .count {
+    margin-left: var(--space-1);
+    color: var(--faint);
+    font-weight: 400;
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: var(--space-1);
     font-size: 12px;
     color: var(--muted);
     min-width: 0;
   }
-  .field.row {
-    flex-direction: row;
+  .label-row {
+    display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-1);
+  }
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
   }
   .field :global(.var-field),
   .field :global(.auth-config-select) {
     width: 100%;
     color: var(--text);
+  }
+  .field :global(.var-field:has([aria-invalid="true"])) {
+    border-color: var(--danger);
   }
   .with-btn {
     display: flex;
@@ -267,19 +367,22 @@
     font-family: var(--mono);
     font-size: 11.5px;
   }
-  .problem {
+  .problem.error {
+    color: var(--danger);
+  }
+  .problem.warning {
     color: var(--warning);
   }
-  /* Room for the longest reason and for the help line alike, so one replacing the other moves nothing. */
+  /* The line under a field that can be flagged: its hint, or its flag (a Redirect URL's reason can take two lines). */
+  .slot {
+    min-height: 1.5em;
+  }
   .two-lines {
     min-height: 3em;
   }
-  .three-lines {
-    min-height: 4.5em;
-  }
-  .field.row small {
-    flex: 1;
-    min-width: 0;
+  /* Two lines: the longest of what it says (the warning, with its button). */
+  .secret-room {
+    min-height: 3em;
   }
   small .link {
     font-size: inherit;

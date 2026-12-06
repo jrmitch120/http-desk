@@ -93,7 +93,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Set a header on many requests | Right-click a Request file, a folder, a request or a request of a selection in the Explorer → *Set header…*: choose *Set* or *Remove* and a header name (suggested as you type; any case matches, and an existing line keeps its own casing). *Set* takes a value (`{{variable}}` completion from every file involved) and adds the header after the last header where it is missing; a request with a different value, the header turned off, the header more than once or its Headers section turned off is replaced unless you untick *Replace*, and ends with exactly one line of it, turned on (its Headers section too), where the first one was. *Remove* takes every line of the header, turned on or off, from every request that has it; it has no *Replace*. `Authorization` is refused, and so is a header a request's API Key auth is sent in: use *Set authorization…*. Counts, the files that will change, saving, refusal when a file's text doesn't parse and no undo are as for *Set authorization…*; only that header's lines change |
 | Switch environment | Top-right selector, or `⌘⌥E` (macOS) / `Ctrl Alt E` (Windows, Linux), then type to filter and `Enter`; the window title names the active one |
 | Edit environments | Layers icon next to the selector, or `⌘/Ctrl E` |
-| Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create, rename, delete or *Copy to another environment*, and fill in the form (see [OAuth 2.0](#oauth-20)) |
+| Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create (name and grant type), rename, delete or *Copy to another environment*, fill in the form, and *Get token* from its header (see [OAuth 2.0](#oauth-20)) |
 | Rename an Auth configuration | Its *Rename* button in the Environments modal's *Auth configurations*; renames it in every environment of that folder's env file that has it, saved at once, and, optionally, every `$auth.token("name")` and `$auth.idToken("name")` reference in the requests that get it from that env file (files with unsaved edits stay unsaved) |
 | Extract to variable | Select text in the URL bar or a value field, then right-click → *Extract to variable…* or `⌘⌥V` (macOS) / `Ctrl Alt V` (Windows, Linux); name it and pick File variable, the selected environment or all environments |
 | Settings | Gear icon in the top bar, or `⌘/Ctrl ,` |
@@ -145,7 +145,15 @@ filled in from the same environment, so put the value in
 
 You don't have to write this by hand. In the Environments modal, pick an
 environment and *Auth configurations*: a form creates and edits the entries of
-the folder whose files the modal is showing. What you type as *Client Secret*
+the folder whose files the modal is showing. *New Auth configuration* asks for
+the name and the grant type; the list shows each configuration's grant, and
+marks one with problems or one HttpDesk can only show (with why requests can't
+use it). The form is grouped into Endpoints, Client, Token and Custom request
+parameters, each field's help behind its ⓘ. A key the core needs and that is
+missing is flagged under its field (in a configuration you just created, once
+you leave the field), and *Save* refuses while a new or edited configuration
+has such problems, naming them and taking you to the first; ones written by
+hand and not edited don't block it. What you type as *Client Secret*
 is saved as a Secret in the private file, and the shared file gets only the
 `{{clientSecret}}` reference. A client secret someone wrote into the shared
 file is shown with a warning and a *Move to private file* button. Keys the form
@@ -208,10 +216,15 @@ Token* pane is just the token.
 
 The OAuth 2.0 pane shows whether a token is held for the selected environment
 and when it expires, or that it has expired and the next send refreshes it, or
-that a send won't acquire one (`"Acquire Automatically": false`); *Acquire or
-refresh* (gets a token if none is valid) and *Force acquire* (always gets a new
-one, signing you in again where the configuration asks for it), and the last
-token request with its secrets masked, for when the identity provider refuses. A
+that a send won't acquire one (`"Acquire Automatically": false`); *Get token*
+(gets a token if none is valid) with *Get a new token* in the menu beside it
+(always gets a new one, signing you in again where the configuration asks for
+it), and the last token request with its secrets masked, for when the identity
+provider refuses; a refusal is read out by its OAuth error code ("Unknown client
+(invalid_client)"). The same status and actions are in the configuration's
+header in the Environments modal, where, with edits not saved yet, the action is
+*Save & get token*. The note beside the configuration shows the reference as it
+is written (`{{$auth.token("api")}}`), which works in Rider and not in VS Code. A
 reference to a configuration the selected environment lacks still shows as OAuth
 2.0, with that name and the problem. Autocomplete offers the names after
 `{{$auth.token(`.
@@ -246,7 +259,7 @@ Nothing is sent, to the identity provider or to your API, when a request's
   error says so. The same goes for an unknown `Client Credentials`, `Use` or
   code challenge method.
 - **A token only you acquire.** With `"Acquire Automatically": false` and no
-  valid token held, the error has an *Acquire token* button: it gets the token
+  valid token held, the error has a *Get token* button: it gets the token
   (signing you in where the configuration asks for it), and you send again.
 - **A variable that reads from your computer.** `{{$processEnv NAME}}`,
   `{{$env.NAME}}` and `{{$dotenv NAME}}` are not resolved inside an Auth
@@ -311,7 +324,7 @@ access token (many do only when the `Scope` includes `offline_access`), the
 next send after the access token expires gets a new one with it, with no
 browser. A new refresh token in the answer replaces the one held. If there is
 no refresh token, or the identity provider no longer takes it, the send signs
-you in again. *Force acquire* uses neither the held token nor the refresh
+you in again. *Get a new token* uses neither the held token nor the refresh
 token: it always signs you in, which is how you sign in as someone else.
 
 **ID tokens.** `{{$auth.idToken("user")}}` gives the ID token that came with

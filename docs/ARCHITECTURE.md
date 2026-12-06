@@ -768,7 +768,8 @@ Decisions made during implementation, beyond the plan above:
   quick fix carries `dir`) and Extract to an environment or all of them (each folder's
   pair is loaded, changed and saved).
 * **Production environments and colours.** An environment can be marked production and
-  given a colour in the Environments modal. Both are stored in the app settings
+  given a colour in the Environments modal (in the environment's title row, with an ⓘ
+  saying where they are kept). Both are stored in the app settings
   (`environmentSettings`, keyed by workspace root, then environment name), never in the
   env files, so other tools don't see extra keys they'd read as variables. Renaming an
   environment in the modal carries them over, deleting it drops them, and duplicating it
@@ -1576,9 +1577,14 @@ Decisions made during implementation, beyond the plan above:
   `$shared`'s and the private file's `Security` are kept as the file has them; entries
   edited in place keep their position, and an `Auth` left empty is removed (with a
   `Security` that held nothing else). The Environments modal edits them in its List
-  view, per environment, beside the variables (`AuthConfigurations.svelte`: the list, `.list-row` rows under `use:rovingList` like every other list,
-  create, rename, delete and "Copy to another environment";
-  `AuthConfigurationForm.svelte`: the fields). They are part of the modal's edited set,
+  view, per environment, beside the variables (`AuthConfigurations.svelte`: the list, a
+  `role="listbox"` of `.list-row` options under `use:rovingList` with `followFocus`, each
+  the name, the grant and a mark (`configurationKind`: the grant's label, whether it is
+  read-only and why requests can't use it; `configurationErrors`); a header naming the
+  shared env file and the reference, with `AuthConfigurationStatus` `compact` for the
+  token; create through `NewAuthConfiguration.svelte` (name and grant), rename, delete
+  and "Copy to another environment"; `AuthConfigurationForm.svelte`: the fields, in
+  `SECTIONS`, each with its `help` behind an ⓘ and a `hint` in its slot). They are part of the modal's edited set,
   so its Save, dirty state and discard prompt cover them (`clean` includes them). The
   form is data-driven from `src/lib/authConfiguration.ts`: `GRANTS` lists each grant
   with its `Field`s (text, secret, choice, toggle, parameters), each kind with a reader
@@ -1608,7 +1614,14 @@ Decisions made during implementation, beyond the plan above:
   and `Client ID` always, `Auth URL` and `Redirect URL` for authorization code, and
   for client credentials the `Client Secret` (`SecretField.requiredUnless`) unless
   `"Client Credentials"` is `"none"`, an emptied Secret behind the reference
-  included. The flags don't block a save. A `Type` or `Grant Type`
+  included. An error is shown at once on a configuration the window didn't create; on
+  one it created (`fresh`), once its field is left or Save is tried. Save is refused
+  (`saveProblems`, only the configurations new or changed against the saved set, so a
+  hand-written one left alone never blocks it) with "N problems in …"
+  (`saveProblemsText`) in the footer, focusing the first field
+  (`AuthConfigurations.showField`). The Environments modal's *Save & get token* goes
+  through the same Save, then acquires with the saved files (the core reads only those).
+  A `Type` or `Grant Type`
   HttpDesk doesn't support, and a `"Type": "Mock"` (which requests do use, #268:
   `usableAsWritten`), is shown read-only with
   `unsupportedReason` and its keys as written (`readOnlyRows`, a literal credential
@@ -1750,8 +1763,11 @@ Decisions made during implementation, beyond the plan above:
   it), beside a note that the reference works in Rider and not in VS Code (ADR-0007)
   and a link to the Environments modal, or with none, a *Create Auth configuration…*
   link to them; under it
-  `AuthConfigurationStatus.svelte` shows the Acquired token's status, the two Acquire
-  actions and, on demand, the last token request. Three commands in
+  `AuthConfigurationStatus.svelte` shows the Acquired token's status, the token action
+  (*Get token*: `OrRefresh`; *Get a new token* in its menu: `Force`), a provider's refusal
+  read out by its OAuth `error` (`providerError`) and, on demand, the last token request.
+  The Environments modal's configuration header shows the same control, naming the
+  env file itself as `filePath` (the core takes its folder). Three commands in
   `src-tauri/src/auth.rs` back it, each naming the configuration as the tab does (the
   request's file, the selected environment, the name) and each a call into
   `auth::actions` in the core, which finds the configuration exactly as a send would:

@@ -79,7 +79,7 @@ describe("a send blocked by an Auth configuration", () => {
       hint: "Nothing was sent. A send doesn't acquire a token for Auth configuration `api`, which has \"Acquire Automatically\": false. Acquire one, then send again.",
     });
     const fix = sendErrorFix(e)!;
-    expect(fix.label).toBe("Acquire token");
+    expect(fix.label).toBe("Get token");
     const actions = { openSettings: vi.fn(), showRequestSettings: vi.fn(), chooseEnvironment: vi.fn(), sendFirst: vi.fn(), openAuthConfigurationsFor: vi.fn(), acquireTokenFor: vi.fn() };
     fix.run(actions, "tab-1");
     expect(actions.acquireTokenFor).toHaveBeenCalledExactlyOnceWith("tab-1", "api");

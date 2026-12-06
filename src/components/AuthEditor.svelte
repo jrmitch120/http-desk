@@ -117,7 +117,12 @@
     app.modal = "env";
   }
 
-  /** The empty state's link: the Environments modal on the selected environment's Auth configurations, where the request's folder gets it. */
+  /**
+   * The empty state's link: the New Auth configuration dialog, over the Environments
+   * window on the selected environment's Auth configurations in the env file that
+   * governs the request (its folder's, ADR-0004). The one created is picked here: the
+   * request gets its reference at once, and its fields are filled in and saved there.
+   */
   function createConfiguration() {
     onleave?.();
     if (envName === null) {
@@ -125,7 +130,8 @@
       return;
     }
     const set = filePath ? app.envSetFor(filePath) : null;
-    app.openAuthConfigurations(envName, set?.environments.find((e) => e.name === envName)?.source?.public ?? undefined);
+    // A Set authorization… dialog (`onleave`) has closed: there is no request here to pick it for.
+    app.openAuthConfigurations(envName, set?.environments.find((e) => e.name === envName)?.source?.public ?? undefined, onleave ? () => {} : useConfiguration);
   }
 
   // A header key is written as a header line; either way the name goes on the `# @httpdesk-auth` line, which splits at spaces.
@@ -156,7 +162,11 @@
       ? `The token is the ${reference.member === "idToken" ? "ID token" : "Acquired token"} of Auth configuration ${reference.name}: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.`
       : "An Auth configuration of the environment says how to obtain a token: HttpDesk acquires it when the request is sent, and sends it as a Bearer token in the Authorization header.",
   );
-  const referenceNote = $derived(`Choosing one writes ${authReferenceText("name", member)} as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.`);
+  /** The reference written, or the one choosing a configuration writes (the first's, for an example). */
+  const written = $derived(reference ? authReferenceText(reference.name, member) : authReferenceText(configurations[0] ?? "api", member));
+  const referenceNote = $derived(
+    `${reference ? `Written as ${written}` : `Choosing one writes ${written}`} as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.`,
+  );
 
   const preview = $derived.by(() => {
     switch (auth.kind) {
@@ -178,7 +188,7 @@
 
 {#snippet note()}
   <span class="note">
-    Choosing one writes <code>{authReferenceText("name", member)}</code> as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
+    {reference ? "Written as" : "Choosing one writes"} <code>{written}</code> as the Bearer token. It works in Rider, and not in VS Code, whose REST Client sends it as written.
     <button class="link" onclick={openEnvironments}>Open Environments</button>
   </span>
 {/snippet}
@@ -224,7 +234,14 @@
         {/if}
       </p>
     {/if}
-    {#if preview}
+    {#if type === "oauth2" && !reference}
+      <!-- OAuth 2.0 chosen with nothing to write yet: the file keeps what it has until a configuration is picked. -->
+      <div class="preview">
+        <span class="muted">In the .http file</span>
+        <span class="muted pending">{preview ? "Unchanged until an Auth configuration is chosen:" : "Written when an Auth configuration is chosen."}</span>
+        {#if preview}<code class="selectable">{auth.enabled ? "" : "#~ "}{preview}</code>{/if}
+      </div>
+    {:else if preview}
       <div class="preview">
         <span class="muted">In the .http file</span>
         <code class="selectable">{auth.enabled ? "" : "#~ "}{preview}</code>
@@ -400,6 +417,9 @@
   }
   .compact .right.empty-pane {
     display: none;
+  }
+  .pending {
+    font-size: 11.5px;
   }
   .preview code {
     padding: 6px 8px;

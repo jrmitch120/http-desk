@@ -561,10 +561,14 @@ file view's outline, History, the Session panel, Problems, the Runner and Find u
   `role="list"` with an `aria-label`. Put the action on that list, or on an element
   holding several lists (one per section, with headings and their buttons between,
   outside the lists) to move through them as one. Rows can hold buttons of their own;
-  give those `tabindex="-1"`, so the list stays one Tab stop.
-- `{ activate?(row), space?(row) }`: Enter activates the row, and Space too unless the list
+  give those `tabindex="-1"`, so the list stays one Tab stop. A list one row of which is
+  picked (the Environments modal's Auth configurations) is a `role="listbox"` of
+  `role="option"` rows marked `aria-selected`, which the action treats as current.
+- `{ activate?(row), space?(row), followFocus? }`: Enter activates the row, and Space too unless the list
   gives `space` (History ticks Compare). Activating clicks the row; give `activate` for
   something else (the outline's Enter goes into the text, its click doesn't).
+  `followFocus` activates the row each arrow, Home or End lands on, for a listbox
+  whose pick shows beside it (selection follows focus).
 - One Tab stop: the row last focused, else the list's current row (the one marked
   `aria-current`), else the first. When the current row changes while focus is
   elsewhere, the stop goes to it (the outline's stop follows the text cursor). When the
@@ -869,7 +873,8 @@ goes, its owner calls `handFocusOver(el, focus)` (`src/lib/modal.svelte.ts`), as
 Explorer does for a row that Show all files turned off removes.
 Closing it (Escape, the backdrop, the close button) blurs the focused field first, so a
 field that applies on blur keeps what was typed.
-Popups opened inside a modal close first on Escape.
+Popups opened inside a modal close first on Escape, and a modal opened from another (New
+Auth configuration over the Environments modal) closes alone: Escape goes to the topmost.
 
 For a question or a confirmation, don't build a modal: call `app.choose(title, message,
 buttons)` or `app.prompt(title, value, placeholder?)`, which render `Dialog.svelte`.
@@ -1012,6 +1017,37 @@ info-toned (`li.note`), or as warnings at the warning level (Settings → Portab
 - A new kind of check is a new `Check` variant, rendered in its own `{#if check.kind}`
   branch, with its own fixes.
 
+### Acquired token
+
+`AuthConfigurationStatus.svelte`. An Auth configuration's Acquired token where it is
+acted on, the same control in both places: under the configuration a request refers to
+(the Auth editor's OAuth 2.0 pane) and, `compact`, on one line in the configuration's
+header in the Environments modal. It holds the status (held, until when, expired, none;
+in the header the short form, `tokenStatusShort`, with the whole in its tooltip), one
+token action, *Get token* (gets one unless a valid one is held), with *Get a new token*
+(always gets one, signing in again where the configuration asks for it) in the menu of
+the chevron beside it, a `.btn.small` *Cancel* in its place, at its width, while it runs,
+and the *Last token request* link. A failure takes the status's slot, red, as an
+`alert`; an identity provider's refusal is read out by its OAuth error code
+(`providerError`: "Unknown client (invalid_client)"). Given `saveFirst` (the
+Environments modal with edits not saved), the action reads *Save & get token* and saves
+first, refused like Save when a configuration has problems.
+
+### Auth configuration form
+
+`AuthConfigurationForm.svelte`, in the Environments modal beside the list of an
+environment's Auth configurations (a `role="listbox"`, each option the name, the grant
+and a mark for problems or read-only, its reason in the tooltip). Its fields come in
+sections (`SECTIONS` in `src/lib/authConfiguration.ts`: Endpoints, Client, Token, Custom
+request parameters, the last a [DisclosureButton](#disclosurebutton)), each label with
+an [InfoTip](#infotip) holding the field's `help`; the line under a field is its slot:
+a muted `hint`, or the problem over it, red for an error and amber for a warning
+(`problemTone`), so a problem moves nothing. A configuration created in this window
+shows its problems only once a field is left or Save is tried; Save refuses while a new
+or edited configuration has errors, saying "N problems in …" in the footer and focusing
+the first. *New Auth configuration* (`NewAuthConfiguration.svelte`) is a Modal shaped
+like Rename: the name, checked as typed in its slot, and the grant.
+
 ## Floating UI
 
 ### Popup layer
@@ -1061,7 +1097,8 @@ and at once on a click (`revealTooltip`). The text is also its description (a hi
 node), so a screen reader hears it with the name. Props: `text` (`\n` starts a new line)
 and `label` (its accessible name, "About OAuth 2.0"). Use it where a dialog's help would
 otherwise run to several lines (the compact Authorization editor's OAuth 2.0 and Bearer
-Token help); never for something the user must read to get the task done, and keep a
+Token help, each field label of the Auth configuration form, Production and Colour in
+the Environments modal); never for something the user must read to get the task done, and keep a
 link (Open Environments) on the line itself, not in the tip.
 
 ## Tokens
