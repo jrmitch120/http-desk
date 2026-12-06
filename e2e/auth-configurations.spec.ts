@@ -77,6 +77,7 @@ test("each environment of the folder lists its own Auth configurations, and the 
   await expect(form(page, "api").getByRole("combobox", { name: "Grant type" })).toHaveText("Client credentials");
   await expect(form(page, "api").getByRole("combobox", { name: "Send client credentials" })).toHaveText("As a Basic Authorization header");
   await expect(form(page, "api").getByRole("switch", { name: "Acquire automatically" })).toBeChecked();
+  await expect(form(page, "api")).toContainText("Fetch a new token if missing or expired.");
   await expect(modal(page)).toContainText('Used in a request as {{$auth.token("api")}}');
   // Looking changes nothing.
   await expect(save(page)).toBeDisabled();
@@ -597,4 +598,18 @@ test("a configuration HttpDesk only shows offers no Get token", async ({ page })
   await authConfigurations(page, "local", "?handWrittenAuth=1");
   await names(page).filter({ hasText: "password" }).click();
   await expect(modal(page).getByRole("group", { name: "Acquired token" })).toHaveCount(0);
+});
+
+test("the Custom request parameters row's hover fill is as deep above its line as below", async ({ page }) => {
+  await authConfigurations(page);
+  const row = form(page, "api").locator(".disclosure-row", { hasText: "Custom request parameters" });
+  await row.hover();
+  const { above, below } = await row.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const line = el.querySelector(".disclosure")!.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return { above: line.top - r.top - parseFloat(s.borderTopWidth), below: r.bottom - parseFloat(s.borderBottomWidth) - line.bottom };
+  });
+  expect(above).toBeGreaterThan(0);
+  expect(Math.abs(above - below)).toBeLessThan(0.5);
 });

@@ -495,10 +495,14 @@ textarea.input {
 /* A line a DisclosureButton starts (a Summary row, a FileCounts file): the whole line
    opens and closes it, with a list row's hover fill (the chevron brightens too) and,
    focused, its ring (drawn by the button, over the line). The line's own controls (a
-   Summary row's option) sit above the button's cover and stay their own targets. */
+   Summary row's option) sit above the button's cover and stay their own targets.
+   The fill is as deep above the line as below it: a row has the same padding above as
+   below (this, or a height with its content centred, as Summary and FileCounts rows
+   have), never one side's alone. */
 .disclosure-row {
   position: relative;
   cursor: pointer;
+  padding-block: var(--space-1);
 }
 .disclosure-row:hover {
   background-image: linear-gradient(var(--row-hover), var(--row-hover));

@@ -1773,7 +1773,7 @@ Decisions made during implementation, beyond the plan above:
   and a link to the Environments modal, or with none, a *Create Auth configuration…*
   link to them; under it
   `AuthConfigurationStatus.svelte` shows the Acquired token's status, the token action
-  (*Get token*: `OrRefresh`), a provider's refusal read out by its OAuth `error`
+  (*Get token*: `Force`, a new token replacing the one held), a provider's refusal read out by its OAuth `error`
   (`tokenFailureText`, `providerError`) and, on demand, the last token request
   (`TokenRequestView.svelte`). The Environments modal's configuration header has
   `AuthConfigurationTest.svelte` instead: *Test* calls `test_auth_configuration` with

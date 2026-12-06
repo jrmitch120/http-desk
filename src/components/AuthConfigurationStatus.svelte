@@ -1,8 +1,8 @@
 <script lang="ts">
   // An Auth configuration's Acquired token, under the Auth configuration a request refers
   // to (the Auth editor's OAuth 2.0 pane, #270, #301): whether a token is held for the
-  // environment and when it expires, Get token (which reuses a valid token or refreshes
-  // it, else asks for a new one), Cancel while it runs, why it failed (an identity
+  // environment and when it expires, Get token (which always asks the identity provider
+  // for a new token, replacing the one held), Cancel while it runs, why it failed (an identity
   // provider's refusal read out, `tokenFailureText`) and the last token request on
   // demand. All of it is the Session's: nothing here is saved. The Environments window's
   // header has Test instead (AuthConfigurationTest.svelte).
@@ -63,7 +63,7 @@
     {#if token.acquiring}
       <button class="btn small" onclick={() => token.cancel()}><SizedLabel text="Cancel" widest={["Get token"]} /></button>
     {:else}
-      <button class="btn small" disabled={!!problem} use:tooltip={"Uses the token held while it is valid, refreshes it, or gets a new one"} onclick={() => void token.acquire()}>
+      <button class="btn small" disabled={!!problem} use:tooltip={"Asks the identity provider for a new token, replacing the one held"} onclick={() => void token.acquire()}>
         <SizedLabel text="Get token" widest={["Cancel"]} />
       </button>
     {/if}

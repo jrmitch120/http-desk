@@ -217,7 +217,8 @@ Token* pane is just the token.
 The OAuth 2.0 pane shows whether a token is held for the selected environment
 and when it expires, or that it has expired and the next send refreshes it, or
 that a send won't acquire one (`"Acquire Automatically": false`); *Get token*
-(uses the token held while it is valid, refreshes it, or gets a new one), and
+(always asks the identity provider for a new token, which replaces the one held;
+a send still uses the token held while it is valid, or refreshes it), and
 the last token request with its secrets masked, for when the identity provider
 refuses; a refusal is read out by its OAuth error code ("Unknown client
 (invalid_client)"). In the Environments modal the configuration's header has

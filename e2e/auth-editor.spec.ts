@@ -3,7 +3,7 @@
 // 2.0, however it was written, its Send choice Access token or ID token by the member,
 // though the file still says Bearer: its pane picks the configuration, says where the
 // reference works, shows whether an Acquired token is held for the selected environment
-// and when it expires, offers Get token (one action: it reuses or refreshes), shows the last
+// and when it expires, offers Get token (one action: it always asks for a new token), shows the last
 // token request on demand, and links to the Environments modal. The Bearer Token pane is
 // only the token. Autocomplete offers the names in scope after `$auth.token(`.
 //
@@ -300,7 +300,7 @@ test("switching from OAuth 2.0 with ID token to Bearer Token keeps the $auth.idT
   await expect(inFile(page)).toHaveText(`Authorization: Bearer ${ID_REFERENCE}`);
 });
 
-test("the editor shows whether an Acquired token is held and when it expires; Get token obtains one only when none is valid", async ({ page }) => {
+test("the editor shows whether an Acquired token is held and when it expires; Get token always asks for a new one", async ({ page }) => {
   await authorizationUsingApi(page);
   await expect(status(page)).toHaveText("No Acquired token. Sending the request acquires one.");
   const before = await acquire(page).boundingBox();
@@ -311,10 +311,10 @@ test("the editor shows whether an Acquired token is held and when it expires; Ge
   // The status line was there all along: getting a token moved nothing.
   expect(await acquire(page).boundingBox()).toEqual(before);
 
-  // One is held and valid: nothing more is asked of the identity provider.
+  // One is held and valid: Get token still asks the identity provider for a new one, which replaces it.
   await acquire(page).click();
+  await expect.poll(() => tokenRequests(page)).toHaveLength(2);
   await expect(status(page)).toHaveText(/^Acquired token held/);
-  expect(await tokenRequests(page)).toHaveLength(1);
 
   // One action: no menu of others.
   await expect(token(page).getByRole("button", { name: "More token actions" })).toHaveCount(0);
@@ -322,11 +322,11 @@ test("the editor shows whether an Acquired token is held and when it expires; Ge
   // The send uses the token the action acquired.
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => sentRequests(page).then((s) => s.length)).toBe(1);
-  expect(await tokenRequests(page)).toHaveLength(1);
+  expect(await tokenRequests(page)).toHaveLength(2);
   await page.getByRole("button", { name: "Resolved", exact: true }).click();
   const preview = page.getByRole("region", { name: "Resolved request" });
   await preview.getByRole("button", { name: "Reveal Secrets" }).click();
-  await expect(preview).toContainText("Bearer mock-token-1");
+  await expect(preview).toContainText("Bearer mock-token-2");
 });
 
 test("a token a send acquired is shown as held, and Clear session discards it", async ({ page }) => {
@@ -458,6 +458,12 @@ test("an Acquire action holds the token once the user has signed in", async ({ p
   await expect(status(page)).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
   await expect(status(page)).toHaveText(/^Acquired token held\. It expires at /);
   expect(await tokenRequests(page)).toEqual([{ name: "user", environment: "local", ok: true }]);
+
+  // With that token held, Get token signs the user in again for a new one.
+  await acquire(page).click();
+  await expect(status(page)).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
+  await expect(status(page)).toHaveText(/^Acquired token held\. It expires at /);
+  expect(await tokenRequests(page)).toHaveLength(2);
 });
 
 test("leaving the Auth editor while an Acquire action waits on a sign-in cancels it", async ({ page }) => {
