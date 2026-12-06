@@ -611,6 +611,11 @@ export function requestNames(file: HttpFile): string[] {
 
 // ------------------------------------------------------------------ formatting
 
+/** `n` and `noun`, plural unless one: "1 request", "3 requests". */
+export function counted(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
 /** "A", "A and B", "A, B and C". */
 export function joinAnd(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
@@ -657,6 +662,12 @@ export function nameError(name: string): string | null {
 
 // ------------------------------------------------------------------ field safety
 // Mirrors the save-time checks in crates/httpdesk-core/src/serializer.rs.
+
+/** A test for header lines named `name`: names match in any case, around any spaces (as the core's `eq_ignore_ascii_case`). */
+export function headerNamed(name: string): (h: { name: string }) => boolean {
+  const wanted = name.trim().toLowerCase();
+  return (h) => h.name.trim().toLowerCase() === wanted;
+}
 
 /** Why a header line with this name would read back as something else, or null. */
 export function headerNameError(name: string): string | null {
@@ -733,6 +744,9 @@ export function relativePath(from: string, target: string): string {
   const rel = [...up, ...b.slice(i)].join("/");
   return up.length ? rel : `./${rel}`;
 }
+
+/** How a file is named in the UI: its path in workspace folder `root` ("api/pets.http"), or in full with no workspace. */
+export const workspaceLabel = (root: string | null, path: string) => (root ? relativePath(root, path).replace(/^\.\//, "") : path);
 
 /**
  * `path` relative to workspace folder `root`, keeping the path's own (the OS's)

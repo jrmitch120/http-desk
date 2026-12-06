@@ -6,6 +6,7 @@
   import { applyUrlText, basename, composeUrl, displayName, fileVariables, headerNameError, HEADER_NAMES, methodClass, customMethod, requestNames, requestPrompts, STANDARD_METHODS } from "../lib/http";
   import { envVariables, makeVarProvider } from "../lib/vars";
   import { authConfigurationNames } from "../lib/authReference";
+  import { authType, type AuthType } from "../lib/authorization";
   import { authTokenCard } from "../lib/authStatus";
   import { promptAnswersOf } from "../lib/promptAnswers.svelte";
   import { sessionView } from "../lib/sessionView.svelte";
@@ -289,7 +290,11 @@
 
   const qCount = $derived(req ? req.query.items.filter((i) => i.enabled && i.name).length : 0);
   const hCount = $derived(req ? req.headers.items.filter((i) => i.enabled && i.name).length : 0);
-  const authLabel = $derived(req ? { none: "", basic: "Basic", bearer: "Bearer", apiKey: "API key" }[req.auth.kind] : "");
+  /** The type the Authorization tab's Type list shows while it is open: OAuth 2.0 chosen with no configuration picked yet writes nothing, and the tab says OAuth 2.0 all the same. */
+  let shownAuthType = $state<AuthType>();
+  const authLabel = $derived(
+    req ? { none: "", basic: "Basic", bearer: "Bearer", oauth2: "OAuth 2.0", apiKey: "API key" }[(section === "auth" ? shownAuthType : undefined) ?? authType(req.auth)] : "",
+  );
   const bodyLabel = $derived(
     req && req.body.mode !== "none"
       ? { json: "JSON", xml: "XML", text: "Text", formUrlEncoded: "Form", multipart: "Multipart", file: "File", raw: "Raw", none: "" }[req.body.mode]
@@ -459,8 +464,10 @@
             {#if req.auth.kind !== "none" && req.auth.enabled}
               <p class="hint muted">An authorization {req.auth.kind === "apiKey" && req.auth.keyLocation === "query" ? "query parameter" : "header"} is added from the Authorization tab.</p>
             {/if}
+            {#if app.prefilledSections(tab).includes("headers")}<p class="hint muted taken" role="note">Taken from the other requests in this file</p>{/if}
           {:else if section === "auth"}
-            <AuthEditor bind:auth={req.auth} {variables} filePath={tab.path} envName={app.envName} configurations={authConfigurationNames(envSet, app.envName)} />
+            <AuthEditor bind:auth={req.auth} bind:shownType={shownAuthType} {variables} filePath={tab.path} envName={app.envName} configurations={authConfigurationNames(envSet, app.envName)} />
+            {#if app.prefilledSections(tab).includes("auth")}<p class="hint muted taken" role="note">Taken from the other requests in this file</p>{/if}
           {:else if section === "body"}
             <BodyEditor {req} filePath={tab.path} {variables} onsend={() => app.send(tab.id)} />
           {:else}

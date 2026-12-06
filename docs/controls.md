@@ -61,6 +61,13 @@ float it over the layout (absolutely positioned). A control that gains such a st
 gets an e2e test that measures the boxes around it before and after and expects them
 unchanged.
 
+One relaxation, for a form in a [Modal](#modal-and-dialog) anchored at the top
+(`anchor="top"`): content that appears below every control (a field's error under the
+last row of fields, a [Summary](#summary) of what will happen) may grow the dialog
+downward, pushing only the footer. Nothing above or beside what the user is working on
+may move: the window's top, the fields, and what sits beside the field being edited.
+Its e2e test measures those, and may expect the dialog to grow.
+
 ## Picking a control
 
 | You need | Use |
@@ -77,6 +84,9 @@ unchanged.
 | Text with suggested values from a fixed list | [`use:suggestions`](#usesuggestions) |
 | A box that narrows what a panel shows | [FilterField](#filterfield) |
 | A list of name/value rows | [KeyValueGrid](#keyvaluegrid) |
+| What an edit will do, shown before it is written (a line per group, a total when several change, the files) | [Summary](#summary) |
+| A count or a name that opens to what is behind it (the requests of a group, of a file) | [DisclosureButton](#disclosurebutton) |
+| The files an edit across files will change, each with a count | [FileCounts](#filecounts) |
 | A list of rows that each open or show what they name | [`use:rovingList`](#userovinglist), rows styled [`.list-row`](#buttons-inputs-and-links) |
 | A column of categories beside the one page shown (the Settings rail) | [`use:rovingTabs`](#userovingtabs), tabs styled [`.list-row`](#buttons-inputs-and-links) |
 | An icon button with a count beside it | [`.icon-btn.counted`](#buttons-inputs-and-links) |
@@ -84,8 +94,9 @@ unchanged.
 | A grid column the user can resize | a [KeyValueGrid](#keyvaluegrid) column's `resize` ([ColumnResizer](#columnresizer)) |
 | A short label next to an item (method, status, OFF, version) | [Badge](#badge) |
 | A message about the state of a screen | [Banner](#banner) |
-| The outcome of something the user just did | toast (`app.toast(kind, message)`) |
+| The outcome of something the user just did | toast (`app.toast(kind, message, action?)`; `action` is one button that follows it up, "Show files") |
 | Extra text on hover or focus, or the label of an icon-only button | [Tooltip](#tooltip) |
+| Help too long for a short line under its field, behind an ⓘ (short help is the line itself) | [InfoTip](#infotip) |
 | A window over the app | [Modal](#modal-and-dialog), or `app.choose` / `app.prompt` |
 | Anything else that floats | [`use:popup`](#popup-layer) |
 
@@ -123,7 +134,7 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
 
 - Props: `options` (`{ value, label, color?, note?, badge? }[]`), `value`, `onchange(value)`, `label`
   (accessible name of the trigger and the list, required), `create?`, `size?`, `mono?`,
-  `tooltip?`, `class?`.
+  `tooltip?`, `class?`, `placeholder?`.
 - Variants:
   - `size="md"` (default, `--control-h`) for toolbars and forms; `size="sm"`
     (`--control-h-sm`) inside grid cells (multipart part type).
@@ -152,6 +163,9 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
   the app's Send shortcut.
 - A value that matches no option still shows (as its raw text), so a stale or custom
   value is visible.
+- `placeholder?` is shown, muted, while `value` is empty and no option's: nothing is
+  picked yet. The Auth editor's OAuth 2.0 pane shows "Choose…" until an Auth
+  configuration is picked.
 
 ### Menu
 
@@ -338,7 +352,12 @@ paths), File variable values and environment values.
   passes `cell`). The text colour is inherited too, so a grid's disabled row dims it.
 - Marks are the editors' `cm-var` classes: `cm-var-ok` (defined), `cm-var-bad`
   (Undefined variable, red with a wavy underline), `cm-var-dyn` (dynamic), `cm-var-circular` (a circular
-  reference), `cm-var-prompt` (an unanswered Prompt variable), plus `cm-var-secret` on a defined value with a Secret in it. The hover card is `varCard` in `setup.ts`, shared with the URL bar and the
+  reference), `cm-var-prompt` (an unanswered Prompt variable), plus `cm-var-secret` on a defined value with a Secret in it
+  and `cm-var-partial` (a quiet dotted underline) on a defined one that only some of the files it is
+  written into define. That last one is for a Multi-request edit's dialog, whose fields complete and
+  check against every target file's variables (`filesScope` in `vars.ts`): a name is an Undefined
+  variable there only where no target file defines it, and a name some files lack says which on its
+  hover card ("Undefined in api/pets.http"). The hover card is `varCard` in `setup.ts`, shared with the URL bar and the
   body editor, so change it there.
 - The hover card sizes itself to its content (`width: max-content`, never to what
   contains it: in WebKit, the macOS webview, CodeMirror positions its tooltips
@@ -452,7 +471,9 @@ gets `invalid` plus an inline message named by `describedby`, like the JSONPath 
 
 Global classes in `src/app.css`, not components:
 
-- `.btn`: a text button. Variants: `.primary` (the main action of a dialog or form; one
+- `.btn`: a text button. Disabled, it dims, except a `.primary` or `.solid` one, which
+  takes the plain button's fill and border with muted text at full opacity: it reads as
+  "not yet", not as a faded accent. Variants: `.primary` (the main action of a dialog or form; one
   per footer), `.danger` (red text), `.danger.solid` (confirming something
   irreversible), `.ghost` (no border or background, for toolbars), `.small`
   (`--control-h-sm`, for rows and banners). A `.btn.small.ghost` with `.on` and
@@ -540,10 +561,14 @@ file view's outline, History, the Session panel, Problems, the Runner and Find u
   `role="list"` with an `aria-label`. Put the action on that list, or on an element
   holding several lists (one per section, with headings and their buttons between,
   outside the lists) to move through them as one. Rows can hold buttons of their own;
-  give those `tabindex="-1"`, so the list stays one Tab stop.
-- `{ activate?(row), space?(row) }`: Enter activates the row, and Space too unless the list
+  give those `tabindex="-1"`, so the list stays one Tab stop. A list one row of which is
+  picked (the Environments modal's Auth configurations) is a `role="listbox"` of
+  `role="option"` rows marked `aria-selected`, which the action treats as current.
+- `{ activate?(row), space?(row), followFocus? }`: Enter activates the row, and Space too unless the list
   gives `space` (History ticks Compare). Activating clicks the row; give `activate` for
   something else (the outline's Enter goes into the text, its click doesn't).
+  `followFocus` activates the row each arrow, Home or End lands on, for a listbox
+  whose pick shows beside it (selection follows focus).
 - One Tab stop: the row last focused, else the list's current row (the one marked
   `aria-current`), else the first. When the current row changes while focus is
   elsewhere, the stop goes to it (the outline's stop follows the text cursor). When the
@@ -693,6 +718,94 @@ variables, form-urlencoded fields, multipart parts and environment variables.
   Settings' "Show parameter descriptions". Focusing it (Tab, Shift+Tab or a click) edits
   it, caret at the end. It runs to the grid's clipping right edge, so its ring is inset.
 
+### Summary
+
+`Summary.svelte`, with `type SummaryRow` from its module script. What an edit will do,
+shown in its form before anything is written: a bordered card (`--panel-2`) with a row
+per group of things that isn't empty, a heading only where there is a total worth adding
+up, and, for a rename's preview, the files below them ([FileCounts](#filecounts),
+`flush`). The Multi-request edits' forms (through `MultiEditPlan.svelte`) and both
+renames' Update references use it.
+
+- Props: `heading?` (the total, "3 requests in 2 files will change."; a `status`), `tone?`
+  (`muted` while nothing will change), `rows?`, `files?` (`{ files, label }`, FileCounts'
+  props), `label?` (the card's accessible name) and `rowsLabel?` (the rows' list's).
+- A row is `{ key, count, text, tone?, detail?, items?, option? }`: `count` bold at its
+  start ("2 requests"), then `text`, a sentence saying what happens to them, its verb
+  agreeing with the count, and saying what the option does as it is now ("…, and are
+  replaced with this one." / "…, and are left as they are."). `tone` `muted` is for what
+  is left as it is, `warning` adds the alert icon (a group warned about), `info` the info
+  icon (a note on the edit: the files with unsaved edits, which get the change and stay
+  unsaved). `option` is a [Checkbox](#checkbox) at the row's end that decides whether the
+  group is written (Replace, Set anyway); give a row one only when there is something to
+  decide. A removal (Set header…'s Remove, Set authorization…'s No Auth) has nothing to
+  decide: its row says plainly that those things lose it, with no option. `detail` is
+  the row's tooltip.
+- `items` (the things themselves, by file: `{ path, names }[]`) makes the count a
+  [DisclosureButton](#disclosurebutton) that lists them below the row, under their file's
+  path where there are several files. The whole row is its click target, with a list
+  row's hover fill across the card (`.disclosure-row`); the row's option stays its own
+  target. The list scrolls past about eight lines.
+- Leave empty groups out: never a "0 requests …" row.
+- Say each thing once. With one group that changes, its row is the whole story: no
+  heading (the primary button repeats the count), and where its requests are in several
+  files its count says how many ("5 requests in 3 files"). A Multi-request edit gives the
+  total ("7 requests in 3 files will change.") only when several rows change
+  (`PlanRow.changes` in `MultiEditPlan.svelte`).
+- Every row is one line high (`--control-h`), cut off with an ellipsis. The card fits
+  its content (no reserved room): it sits below every control of a top-anchored form,
+  so a row that appears grows the dialog downward ([stable layout](#stable-layout)).
+  The rows scroll past 320px.
+- No placeholder: while nothing can be worked out yet (no header name, no Auth
+  configuration picked, no new name), the form shows no Summary at all, and its primary
+  button says what to do first ("Enter a header name").
+- `files` is for a preview that is per file (the renames'). A Multi-request edit has no
+  list of files: its rows open to their requests' names, by file, and the total or the
+  changing row's count says how many files. Never list the same files twice.
+
+### FileCounts
+
+`FileCounts.svelte`. A scrolling list of files, each with a short muted detail after it
+("3 requests"): what an edit across files changes, shown before anything is written.
+Paths are shown relative to the workspace.
+
+- Props: `files` (`{ path, detail, items? }[]`, absolute paths), `label` (the list's
+  accessible name, "Files to update"), `flush?`.
+- A file with `items` (what its detail counts, by name: request names, `@name` for a
+  File variable) is a [DisclosureButton](#disclosurebutton) that lists them below it: the
+  renames' previews give them.
+- It fits its rows, and scrolls past 240px.
+- It is bordered on its own; `flush` drops the border, for its place at the bottom of a
+  [Summary](#summary), which is where the renames show it.
+- A Multi-request edit's form puts its plan in `MultiEditPlan.svelte` (a Summary with
+  the plan's rows, the total and the unsaved-edits row; no FileCounts); a new
+  Multi-request edit uses that rather than arranging them again.
+
+### DisclosureButton
+
+`DisclosureButton.svelte`. A button that shows or hides the part it controls
+(`aria-expanded`, `aria-controls`), with a chevron before its label (right while hidden,
+down while shown). Inline, so it can start a line of text: a [Summary](#summary) row's
+count, a [FileCounts](#filecounts) file. Props: `expanded`, `controls` (the shown part's
+id), `ontoggle(expanded)`, `label?` and its label as children. The part it shows is
+rendered by its owner, after it (`NameList.svelte` lists names, by file where there are
+several).
+
+- The whole line it starts is its click target: give that line the `.disclosure-row`
+  class (app.css), which positions it; the button's cover (`::after`) spans it. The line
+  runs the full width of its list (its own padding, `--space-3`, not the list's), so the
+  hover fill reaches both edges.
+- Hover: the line takes the list rows' `--row-hover` fill and the chevron brightens to
+  `--text`, as a [`.list-row`](#buttons-inputs-and-links) does. No box of its own around the chevron and label.
+  The fill is as deep above the text as below: `.disclosure-row` pads both sides
+  (`--space-1`), and a line either keeps that or has a height with its content centred
+  (Summary, FileCounts), never padding on one side alone (the Auth configuration form's
+  *Custom request parameters* heading pads its top to match the rule under it).
+- Focus (while focus marks are on): the list rows' ring (`--focus-ring-row`) around the
+  whole line, drawn by the cover; never the webview's own outline.
+- Controls in the line (a Summary row's option [Checkbox](#checkbox)) sit above the
+  cover and stay their own targets.
+
 ### ColumnResizer
 
 `ColumnResizer.svelte`. The resize handle at the right edge of a resizable
@@ -736,16 +849,36 @@ request/response split.
 ### Modal and Dialog
 
 `Modal.svelte` is the window for Settings, Environments, OpenAPI import, About and
-Keyboard Shortcuts: props `title` (also its accessible name), `heading?` (a snippet the
-header shows in place of `title`, which still names the dialog: Keyboard Shortcuts'
-title with its key caps), `onclose`, `width?`, `height?`, `children`, `footer?`. Escape closes it (unless a field inside it took the key, e.g. to close its
+Keyboard Shortcuts: props `title` (also its accessible name), `target?`, `heading?` (a
+snippet the header shows in place of `title`, which still names the dialog: Keyboard
+Shortcuts' title with its key caps), `onclose`, `width?`, `size?`, `height?`, `children`,
+`footer?`, `note?`, `anchor?`, `onsubmit?`. `target` is what the form acts on, shown
+muted after the title ("Set header · api/ and below", "Rename variable · baseUrl") and
+read out as the dialog's description; don't repeat it in the body. `size="form"` is the
+one width (`--modal-w-form`) of the forms that edit across files: Set authorization…,
+Set header…, Rename variable and Rename Auth configuration. `note` is a short muted line
+at the footer's start, beside the buttons it qualifies: "Saves immediately · no undo"
+for an edit across files, said once there rather than in the body (unsaved edits are a
+[Summary](#summary) row, only when a file has some). `onsubmit` is the form's primary
+action: ⌘Enter / Ctrl+Enter anywhere in the topmost modal calls it (caught before a field
+or the app's shortcuts take the key), and so does Enter in a text field that didn't take
+the key itself (a suggestion list's pick); it checks for itself whether it can apply. A
+[VarField](#varfield) in such a form passes the same action as its `onenter`. Focus
+starts at the first field that needs an answer (the form focuses it on mount: Set
+header…'s name, a rename's new name, Set authorization…'s Type, then its Auth
+configuration once OAuth 2.0 is chosen with several to pick from). `anchor="top"` holds the window's top edge in place
+rather than centring it, for a form whose content below its controls changes as the
+user chooses (a [Summary](#summary)): what appears grows the window downward and
+moves nothing above it. A form's body is inset `--space-4` on every side, as the header
+and footer are. Escape closes it (unless a field inside it took the key, e.g. to close its
 `{{` list), Tab stays inside it, and focus returns to where it was. If that element
 has left the page meanwhile, whatever took its place can take focus instead: before it
 goes, its owner calls `handFocusOver(el, focus)` (`src/lib/modal.svelte.ts`), as the
 Explorer does for a row that Show all files turned off removes.
 Closing it (Escape, the backdrop, the close button) blurs the focused field first, so a
 field that applies on blur keeps what was typed.
-Popups opened inside a modal close first on Escape.
+Popups opened inside a modal close first on Escape, and a modal opened from another (New
+Auth configuration over the Environments modal) closes alone: Escape goes to the topmost.
 
 For a question or a confirmation, don't build a modal: call `app.choose(title, message,
 buttons)` or `app.prompt(title, value, placeholder?)`, which render `Dialog.svelte`.
@@ -763,6 +896,24 @@ A form that needs a choice or checks its input as you type (Extract to variable:
 a name, a [SegmentedControl](#segmentedcontrol) for where it goes, an inline error and a
 warning Banner) is its own small `Modal` with Cancel and a primary button that stays
 disabled until the input is valid; Enter in its text field picks the primary button.
+The primary button names the action; for an edit of many things, the action and how
+many ("Set on 3 requests", "Remove from 4 requests"). When nothing would change it says
+so ("Nothing to change"), disabled, and the form says why; before there is anything to
+apply it says what to do first ("Enter a header name", "Choose a type", "Choose an Auth
+configuration", "Enter a new name"), disabled; never an unexplained disabled button. A form
+never opens on a choice that already applies something destructive: Set authorization…
+opens with no type chosen (its Type list reads "Choose…"), so No Auth's removal is only
+ever planned once picked. Its label is a [SizedLabel](#sizedlabel), so the buttons don't move
+as it changes.
+
+### SizedLabel
+
+`SizedLabel.svelte`. A label that changes with what its button will do, kept as wide as
+the widest it can read: props `text` and `widest` (every other text it can show, laid
+out unseen in the same cell). Only `text` is read out, so tests read the button's
+accessible name, not its text. A hint shown before there is anything to apply ("Choose
+an Auth configuration") stays out of `widest`: the button is wider only until the first
+answer, rather than wide for good.
 
 ## Status
 
@@ -873,6 +1024,44 @@ info-toned (`li.note`), or as warnings at the warning level (Settings → Portab
 - A new kind of check is a new `Check` variant, rendered in its own `{#if check.kind}`
   branch, with its own fixes.
 
+### Acquired token
+
+`AuthConfigurationStatus.svelte`, under the Auth configuration a request refers to (the
+Auth editor's OAuth 2.0 pane): the status (held, until when, expired, none), one token
+action, *Get token* (always asks the identity provider for a new token, replacing the one
+held; sends still reuse or refresh it), a `.btn.small` *Cancel* in its place, at its
+width, while it runs, and the *Last token request* link (`TokenRequestView.svelte`). A failure takes the status's slot, red,
+as an `alert`; an identity provider's refusal is read out by its OAuth error code
+(`tokenFailureText`: "Unknown client (invalid_client)").
+
+`AuthConfigurationTest.svelte`, the configuration's header in the Environments modal:
+one line, cut short with the whole in its tooltip, then *Last token request* and *Test*.
+*Test* gets a new token with the values in the form, saved or not, and saves nothing;
+the line then says what it found ("Works · access token · expires in 1 h", "…
+· save to use it" when tested with edits, a refusal in red) until the form changes, and
+otherwise whether a token is held for the saved configuration, or for the edits ("Works
+with these edits · save to use it"). With problems in the form, *Test* points at them as
+Save does ("1 problem in api: Token URL", focus in the field) and asks nothing.
+
+### Auth configuration form
+
+`AuthConfigurationForm.svelte`, in the Environments modal beside the list of an
+environment's Auth configurations (a `role="listbox"`, each option the name, the grant
+and a mark for problems or read-only, its reason in the tooltip). Its fields come in
+sections (`SECTIONS` in `src/lib/authConfiguration.ts`: Endpoints, Client, Token, Custom
+request parameters, the last a [DisclosureButton](#disclosurebutton)). Under each field
+is one line, its slot: a short muted `hint` (what the field is for), or the problem over
+it, red for an error and amber for a warning (`problemTone`), so a problem moves
+nothing. An [InfoTip](#infotip) on the label (`help`) only where the hint can't say it
+all (*$auth.token returns the ID token*). The rhythm: a label `--space-1` from its
+field and the field from its hint, fields `--space-4` apart, sections `--space-6`, so a
+hint never runs into the next field's label; switches follow it too (label and switch
+on one row, the hint under them). A configuration created in this window
+shows its problems only once a field is left or Save is tried; Save refuses while a new
+or edited configuration has errors, saying "N problems in …" in the footer and focusing
+the first. *New Auth configuration* (`NewAuthConfiguration.svelte`) is a Modal shaped
+like Rename: the name, checked as typed in its slot, and the grant.
+
 ## Floating UI
 
 ### Popup layer
@@ -914,11 +1103,26 @@ keyboard handling, the open flag and focus. See the comments in `popup.ts` and
 - A tooltip on an element that can't take focus (a span) is only reachable with a
   pointer, so don't put anything essential only there.
 
+### InfoTip
+
+`InfoTip.svelte`. An ⓘ button (`.icon-btn.small`) at the end of a short help line,
+holding the rest of the help: its [Tooltip](#tooltip) shows on hover or keyboard focus,
+and at once on a click (`revealTooltip`). The text is also its description (a hidden
+node), so a screen reader hears it with the name. Props: `text` (`\n` starts a new line)
+and `label` (its accessible name, "About OAuth 2.0"). Reserve it for long help: what
+can be said in a short line goes in that line, under the field, muted, with no ⓘ. Use
+it where the help can't be cut to a line and would otherwise run to several (the
+compact Authorization editor's OAuth 2.0 and Bearer Token help, the Auth configuration
+form's *$auth.token returns the ID token*, Production and Colour in the Environments
+modal); never for something the user must read to get the task done, and keep a link
+(Open Environments) on the line itself, not in the tip.
+
 ## Tokens
 
 New controls use the tokens in `src/app.css` `:root` rather than literal sizes:
 `--control-h` (30px), `--control-h-sm` (24px), `--control-h-icon` (26px) and
 `--control-h-icon-sm` (22px) for heights; `--input-pad-x` (9px) for a text field's inset;
+`--modal-w-form` (640px) for the width of a Modal `size="form"`;
 `--space-1` to `--space-6` and `--space-8` (4px to 32px on a 4px grid) for spacing, and
 also for the size of small fixed elements that are not controls (a badge's height, a
 Toggle's track); `--bar-pad-y`, `--bar-pad-start` and `--bar-pad-end` for the inset shared

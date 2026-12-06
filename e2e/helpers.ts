@@ -134,6 +134,7 @@ export interface MockState {
     showResolved: boolean;
     showSource: boolean;
     showAllFiles: boolean;
+    newRequestsTakeShared: boolean;
     portabilityEditors: { vscode: boolean; rider: boolean };
     portabilityWarnings: boolean;
     envView: "matrix" | "list";
@@ -351,6 +352,44 @@ export function tab(page: Page, name: string): Locator {
 /** A confirm/prompt dialog (or any modal) by its title. */
 export function dialog(page: Page, title: string): Locator {
   return page.getByRole("dialog", { name: title, exact: true });
+}
+
+/** Waits for a dialog's opening animation (it scales in), so its boxes can be measured. */
+export async function dialogSettled(form: Locator): Promise<void> {
+  await form.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+}
+
+/**
+ * Waits until a CodeMirror completion list (`.cm-tooltip-autocomplete`) takes Enter
+ * or Tab, so a test can press them once and expect the selected option applied.
+ * CodeMirror leaves both keys alone while the list is disabled (it shows the last
+ * results greyed out while a query for what was typed since is pending) and for its
+ * interactionDelay, 75 ms after the list opened. Nothing in the DOM says when it
+ * opened, so this notes when it first sees the list element (no earlier than that)
+ * and waits until 100 ms have passed since. A list that closed and opened again is a
+ * new element, so it waits again.
+ *
+ * Call it once typing is done, before asserting the options. A key press either
+ * filters results still valid for what's typed (`validFor`) or disables or closes
+ * the list until its sources are queried again, so the enabled list this waits for
+ * reflects everything typed. Before that, a disabled list still shows results for
+ * earlier text, which an assertion can read (and fail on at once, as a strict-mode
+ * violation, when it has more rows than the assertion expects).
+ */
+export async function completionReady(list: Locator): Promise<void> {
+  await expect(list).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        list.evaluate((el) => {
+          const w = window as unknown as { __completionSeen?: WeakMap<Element, number> };
+          const seen = (w.__completionSeen ??= new WeakMap());
+          if (!seen.has(el)) seen.set(el, Date.now());
+          return !el.classList.contains("cm-tooltip-autocomplete-disabled") && Date.now() - seen.get(el)! >= 100;
+        }),
+      { message: "the completion list takes Enter", intervals: [50] },
+    )
+    .toBe(true);
 }
 
 /** A category's page in the open Settings modal: its tabpanel, named by its tab in the rail. */

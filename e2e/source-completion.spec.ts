@@ -2,7 +2,7 @@
 // header line, variables inside `{{`, directives after `# @`. What's offered
 // where is unit-tested in src/lib/codemirror/httpCompletion.test.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { openApp, openRequest } from "./helpers";
+import { completionReady, openApp, openRequest } from "./helpers";
 
 const toggle = (page: Page) => page.getByRole("button", { name: ".http", exact: true });
 const source = (page: Page) => page.locator(".source-code");
@@ -18,13 +18,12 @@ async function openSourceAt(page: Page, line: string): Promise<void> {
 }
 
 /**
- * Accepts `option` once it's selected. CodeMirror leaves Enter alone for 75 ms
- * after the list changes, and in the source an Enter it leaves alone breaks the line,
- * so this waits that out rather than retrying.
+ * Accepts `option` once it's selected. In the source an Enter the list doesn't take
+ * breaks the line, so this waits until the list takes it rather than retrying.
  */
 async function accept(page: Page, option: string): Promise<void> {
+  await completionReady(list(page));
   await expect(list(page).locator("li[aria-selected]")).toHaveText(new RegExp(`^${option}`));
-  await page.waitForTimeout(150);
   await page.keyboard.press("Enter");
   await expect(list(page)).toBeHidden();
 }

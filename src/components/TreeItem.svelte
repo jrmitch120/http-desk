@@ -72,6 +72,9 @@
     { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
     { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
     { separator: true },
+    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "folder", path: node.path }) },
+    { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "folder", path: node.path }) },
+    { separator: true },
     ...pathItems(openInTerminal()),
   ];
   const requestFileMenu = (): MenuItem[] => [
@@ -79,6 +82,9 @@
     { label: "Run file", icon: "send", disabled: app.running, action: () => app.runFile(node.path) },
     { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
     { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
+    { separator: true },
+    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "file", path: node.path }) },
+    { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "file", path: node.path }) },
     { separator: true },
     ...pathItems(openInTerminal()),
   ];
@@ -153,12 +159,21 @@
     const runSelection: MenuItem[] = app.isTreeSelected(node.path, key)
       ? [{ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() }]
       : [];
+    // A Multi-request edit takes the selection as the menu opened, when the request is in
+    // it; else the request alone (a selection of one).
+    const picked = app.isTreeSelected(node.path, key) ? [...app.selectedRequests] : [{ path: node.path, key }];
+    const selectionEdits: MenuItem[] = [
+      { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "selection", requests: picked }) },
+      { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "selection", requests: picked }) },
+      { separator: true },
+    ];
     menu.show(e, [
       { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) },
       ...runSelection,
       { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) },
       { label: "Duplicate", icon: "copy", action: () => app.duplicateRequest(node.path, key) },
       { separator: true },
+      ...selectionEdits,
       ...copyItems(),
       { separator: true },
       { label: "Delete", icon: "trash", danger: true, action: () => app.deleteRequest(node.path, key) },

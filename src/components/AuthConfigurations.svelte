@@ -4,15 +4,28 @@
   // environment", and the form of the one selected (AuthConfigurationForm.svelte).
   // Everything here edits the modal's copy of the environment set in place: nothing is
   // written until the modal saves, and its dirty state sees these edits like any other.
+  // Rename is the exception (#305): it saves at once and updates the references, as
+  // Rename variable does (`rename`, RenameAuthConfiguration.svelte).
+  //
+  // The list is a listbox: the arrow keys select (selection follows focus), and each row
+  // says under its name what the configuration is (`configurationKind`), with a mark for
+  // one that has problems or that the form only shows. The selected one's header says
+  // which env file it is in and how requests use it, and offers Test (#300): a new token
+  // with the values in the form, with its status (AuthConfigurationTest.svelte).
+  // New Auth configuration is a dialog (NewAuthConfiguration.svelte): a name and a grant.
   import { app, CANCEL } from "../lib/store.svelte";
-  import { copyConfiguration, nameError, newConfiguration } from "../lib/authConfiguration";
+  import { tick } from "svelte";
+  import { configurationErrors, configurationKind, copyConfiguration, GRANTS, newConfiguration, saveProblemsText, type FieldError } from "../lib/authConfiguration";
   import { authReferenceText } from "../lib/authReference";
+  import { freshKey } from "../lib/authConfiguration";
   import type { VarProvider } from "../lib/codemirror/setup";
   import { menu, type MenuItem } from "../lib/menu.svelte";
   import { rovingList } from "../lib/rovingList";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import type { AuthConfigurationEntry, EnvironmentSet, Environment } from "../lib/types";
   import AuthConfigurationForm from "./AuthConfigurationForm.svelte";
+  import AuthConfigurationTest from "./AuthConfigurationTest.svelte";
+  import NewAuthConfiguration from "./NewAuthConfiguration.svelte";
   import Icon from "./Icon.svelte";
 
   interface Props {
@@ -24,38 +37,109 @@
     variables: VarProvider;
     /** Where the folder's files are, for the hints: `api/` (nothing at the root). */
     filePrefix: string;
+    /** Renames configuration `name` of environment `environment`, saving it and updating the references to it. */
+    rename: (name: string, environment: string) => void;
+    /** The configuration to show first, by name (the one just renamed); else the first. */
+    first?: string | null;
+    /** The configurations created in this window and not saved yet, by `freshKey`: their problems wait for the user. */
+    fresh: Set<string>;
+    /** Save was tried with problems: every problem shows. */
+    attempted?: boolean;
+    /** The window has edits not saved yet. */
+    edited?: boolean;
+    /**
+     * Opens the New Auth configuration dialog when set (a request's "Create Auth
+     * configuration…"), and is called with the name of the one created. Bound: it is
+     * taken (set back to null) as the dialog opens.
+     */
+    create?: ((name: string) => void) | null;
   }
-  let { environment = $bindable(), set = $bindable(), variables, filePrefix }: Props = $props();
+  let {
+    environment = $bindable(),
+    set = $bindable(),
+    variables,
+    filePrefix,
+    rename,
+    first = null,
+    fresh,
+    attempted = false,
+    edited = false,
+    create = $bindable(null),
+  }: Props = $props();
 
   const configurations = $derived(environment.authConfigurations ?? []);
-  /** The configuration whose form shows: the one picked, else the first. Held by object, so a rename keeps it. */
+  /** The configuration whose form shows: the one picked, else `first`, else the first. Held by object. */
   let picked = $state.raw<AuthConfigurationEntry | null>(null);
-  const selected = $derived(configurations.find((c) => c === picked) ?? configurations[0] ?? null);
+  const selected = $derived(configurations.find((c) => c === picked) ?? configurations.find((c) => c.name === first) ?? configurations[0] ?? null);
   const others = $derived(set.environments.filter((e) => e !== environment));
 
-  /** Asks for a name until it can be one (or the user gives up): null then. */
-  async function askName(title: string, initial: string, taken: string[]): Promise<string | null> {
-    const name = (await app.prompt(title, initial, "e.g. api"))?.trim();
-    if (name === undefined || name === initial) return null;
-    const error = nameError(name, taken);
-    if (error) {
-      app.toast("error", error);
-      return null;
-    }
-    return name;
+  /** What a configuration's values resolve to here, for judging them; null where a variable isn't known. */
+  function resolved(text: string): string | null {
+    const resolution = variables.resolve(text);
+    return resolution.undefined.length || resolution.circular.length || resolution.asked.length ? null : resolution.value;
+  }
+  const isFresh = (c: AuthConfigurationEntry) => fresh.has(freshKey(environment.name, c.name));
+  /** Test was tried while the configuration shown had problems: they all show, as after a Save attempt. Per configuration shown. */
+  let testAttempted = $state(false);
+  $effect(() => {
+    void selected;
+    testAttempted = false;
+  });
+  const shownAttempted = $derived(attempted || testAttempted);
+  /** The problems a row is marked for: none yet for one just created, until the user has had a go. */
+  const rowErrors = (c: AuthConfigurationEntry) => (isFresh(c) && !(attempted || (testAttempted && c === selected)) ? [] : configurationErrors(c.value, resolved));
+
+  /** Test refused for `errors` of the configuration shown: shows them as Save does, focus in the first. */
+  function testProblems(errors: FieldError[]): string {
+    testAttempted = true;
+    if (selected) void showField(selected.name, errors[0].key);
+    return saveProblemsText([{ environment: environment.name, name: selected?.name ?? "", errors }]);
   }
 
-  async function add() {
-    const name = await askName("New Auth configuration", "", configurations.map((c) => c.name));
-    if (!name) return;
-    environment.authConfigurations = [...configurations, { name, value: newConfiguration() }];
+  /** The New Auth configuration dialog, while it is open; `made` is told the name of the one created. */
+  let creating = $state<{ made: ((name: string) => void) | null } | null>(null);
+  function add() {
+    creating = { made: null };
+  }
+  // A request's "Create Auth configuration…": the dialog, at once.
+  $effect(() => {
+    if (!create) return;
+    creating = { made: create };
+    create = null;
+  });
+  function created(choice: { name: string; grant: string } | null) {
+    const made = creating?.made ?? null;
+    creating = null;
+    if (!choice) return;
+    const grant = GRANTS.find((g) => g.value === choice.grant) ?? GRANTS[0];
+    environment.authConfigurations = [...configurations, { name: choice.name, value: newConfiguration(grant) }];
+    fresh.add(freshKey(environment.name, choice.name));
     picked = environment.authConfigurations.at(-1) ?? null;
+    made?.(choice.name);
   }
 
-  async function rename(configuration: AuthConfigurationEntry) {
-    const name = await askName("Rename Auth configuration", configuration.name, configurations.filter((c) => c !== configuration).map((c) => c.name));
-    if (name) configuration.name = name;
+  // A configuration opens at its top: the pane's scroll doesn't carry over from the last one.
+  let detailBody = $state<HTMLElement>();
+  $effect(() => {
+    void selected;
+    if (detailBody) detailBody.scrollTop = 0;
+  });
+
+  /** Shows configuration `name` with focus in its field `key` (Save's "2 problems: …"). */
+  export async function showField(name: string, key: string) {
+    const configuration = configurations.find((c) => c.name === name);
+    if (!configuration) return;
+    picked = configuration;
+    await tick();
+    const field = detailBody?.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    const control = field?.querySelector<HTMLElement>('[role="textbox"], input, button');
+    control?.focus();
+    field?.scrollIntoView({ block: "nearest" });
   }
+
+  /** The env file a configuration is in, and a file of its folder, which tells the core whose configurations to use. */
+  const sharedFile = $derived(`${filePrefix}http-client.env.json`);
+  const tokenFile = $derived(app.root ? `${app.root}/${sharedFile}` : null);
 
   async function remove(configuration: AuthConfigurationEntry) {
     const r = await app.choose("Delete Auth configuration", `Delete Auth configuration "${configuration.name}" from ${environment.name}? Requests that use it can't be sent with this environment until it exists again.`, [
@@ -93,13 +177,26 @@
       <span class="muted">Auth configurations</span>
       <button class="icon-btn" aria-label="New Auth configuration" use:tooltip onclick={add}><Icon name="plus" /></button>
     </div>
-    <!-- A list (`use:rovingList`): one Tab stop, the arrow keys move, Enter shows the row's configuration. -->
-    <div class="names-list" role="list" aria-label="Auth configurations" use:rovingList>
+    <!-- A listbox (`use:rovingList`, selection follows focus): one Tab stop, the arrow keys select. -->
+    <div class="names-list" role="listbox" aria-label="Auth configurations" use:rovingList={{ followFocus: true }}>
       {#each configurations as configuration (configuration)}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-        <div role="listitem" tabindex="-1" class="list-row" class:current={configuration === selected} aria-current={configuration === selected ? "true" : undefined} onclick={() => (picked = configuration)}>
-          <Icon name="lock" size={13} />
-          <span class="ellipsis">{configuration.name}</span>
+        {@const kind = configurationKind(configuration.value)}
+        {@const errors = rowErrors(configuration)}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div role="option" tabindex="-1" class="list-row config" class:current={configuration === selected} aria-selected={configuration === selected} onclick={() => (picked = configuration)}>
+          <span class="config-text">
+            <span class="ellipsis config-name">{configuration.name}</span>
+            <span class="ellipsis config-kind">{kind.text}</span>
+          </span>
+          {#if errors.length}
+            <span class="mark error" role="img" aria-label="{errors.length === 1 ? "1 problem" : `${errors.length} problems`}: {errors.map((e) => e.label).join(", ")}" use:tooltip={`${errors.length === 1 ? "1 problem" : `${errors.length} problems`}: ${errors.map((e) => e.label).join(", ")}`}>
+              <Icon name="alert" size={14} />
+            </span>
+          {:else if kind.readOnly}
+            <span class="mark" role="img" aria-label={kind.usable ? "Read-only" : "Read-only; requests can't use it"} use:tooltip={kind.usable ? "Read-only: kept as written" : "Read-only, and requests can't use it"}>
+              <Icon name="lock" size={13} />
+            </span>
+          {/if}
         </div>
       {/each}
     </div>
@@ -107,41 +204,63 @@
 
   <div class="detail">
     {#if selected}
-      <div class="detail-head">
-        <div class="title">
-          <strong class="ellipsis">{selected.name}</strong>
-          <span class="muted">Used in a request as <code>{authReferenceText(selected.name)}</code></span>
+      {@const kind = configurationKind(selected.value)}
+      {#key selected}
+        <div class="detail-head">
+          <div class="title-row">
+            <strong class="ellipsis">{selected.name}</strong>
+            <div class="spacer"></div>
+            <button class="icon-btn" aria-label="Rename Auth configuration" use:tooltip onclick={() => rename(selected.name, environment.name)}><Icon name="edit" size={14} /></button>
+            <button
+              bind:this={copyButton}
+              class="icon-btn"
+              aria-label="Copy to another environment"
+              aria-haspopup="menu"
+              aria-expanded={menu.isOpenFrom(copyButton)}
+              disabled={!others.length}
+              use:tooltip
+              onclick={(e) => copyMenu(e, selected)}
+            >
+              <Icon name="copy" size={14} />
+            </button>
+            <button class="icon-btn danger-hover" aria-label="Delete Auth configuration" use:tooltip onclick={() => remove(selected)}><Icon name="trash" size={14} /></button>
+          </div>
+          <div class="meta muted">
+            In <span class="mono">{sharedFile}</span> ·
+            {#if kind.usable}
+              Used in a request as <code>{authReferenceText(selected.name)}</code>
+            {:else}
+              Requests can't use it: {kind.reason}
+            {/if}
+          </div>
+          {#if !kind.readOnly}
+            <AuthConfigurationTest
+              name={selected.name}
+              filePath={tokenFile}
+              environment={environment.name}
+              {set}
+              {edited}
+              problems={() => configurationErrors(selected.value, resolved)}
+              onproblems={testProblems}
+            />
+          {/if}
         </div>
-        <div class="spacer"></div>
-        <button class="icon-btn" aria-label="Rename Auth configuration" use:tooltip onclick={() => rename(selected)}><Icon name="edit" size={14} /></button>
-        <button
-          bind:this={copyButton}
-          class="icon-btn"
-          aria-label="Copy to another environment"
-          aria-haspopup="menu"
-          aria-expanded={menu.isOpenFrom(copyButton)}
-          disabled={!others.length}
-          use:tooltip
-          onclick={(e) => copyMenu(e, selected)}
-        >
-          <Icon name="copy" size={14} />
-        </button>
-        <button class="icon-btn danger-hover" aria-label="Delete Auth configuration" use:tooltip onclick={() => remove(selected)}><Icon name="trash" size={14} /></button>
-      </div>
-      <div class="detail-body">
-        {#key selected}
-          <AuthConfigurationForm bind:configuration={() => selected, () => {}} bind:environment shared={set.shared} {variables} {filePrefix} />
-        {/key}
-      </div>
+        <div class="detail-body" bind:this={detailBody}>
+          <AuthConfigurationForm bind:configuration={() => selected, () => {}} bind:environment shared={set.shared} {variables} {filePrefix} fresh={isFresh(selected)} attempted={shownAttempted} />
+        </div>
+      {/key}
     {:else}
       <div class="none muted">
-        {environment.name} has no Auth configurations.<br />
-        An Auth configuration says how to get an OAuth token; a request uses it as <code>{authReferenceText("name")}</code>.<br />
-        <button class="link" onclick={add}>Create one</button>
+        <p>{environment.name} has no Auth configurations.</p>
+        <p>An Auth configuration says how to get an OAuth token; a request uses it as <code>{authReferenceText("name")}</code>. <button class="link" onclick={add}>Create one</button></p>
       </div>
     {/if}
   </div>
 </div>
+
+{#if creating}
+  <NewAuthConfiguration environment={environment.name} taken={configurations.map((c) => c.name)} onclose={created} />
+{/if}
 
 <style>
   .auth-configurations {
@@ -172,9 +291,27 @@
     padding: 0 0 8px;
     flex: 1;
   }
-  .names-list :global(svg) {
+  .config {
+    padding-block: var(--space-1);
+  }
+  .config-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    line-height: 1.35;
+  }
+  .config-kind {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .mark {
+    display: flex;
     flex: none;
     color: var(--muted);
+  }
+  .mark.error {
+    color: var(--danger);
   }
   .detail {
     flex: 1;
@@ -185,19 +322,23 @@
   }
   .detail-head {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 14px;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: 8px 14px 10px;
     border-bottom: 1px solid var(--border);
   }
-  .title {
+  .title-row {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
   }
-  .title .muted {
+  .meta {
     font-size: 11.5px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .detail-body {
     flex: 1;
@@ -210,7 +351,10 @@
   .none {
     padding: 18px 14px;
     font-size: 12px;
-    line-height: 1.7;
+    line-height: 1.6;
+  }
+  .none p {
+    margin: 0 0 var(--space-2);
   }
   code {
     font-family: var(--mono);

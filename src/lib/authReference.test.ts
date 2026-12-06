@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import vars from "../../crates/httpdesk-core/src/vars.rs?raw";
-import { authConfigurationNames, authNameCompletion, authReference,authReferenceText, authReferencesIn, NOT_IN_A_CONFIGURATION_NAME, requestAuthReferences, wholeAuthReference } from "./authReference";
+import { anyAuthConfigurationNames, authConfigurationNames, authNameCompletion, authReference, authReferenceText, authReferencesIn, NOT_IN_A_CONFIGURATION_NAME, requestAuthReferences, wholeAuthReference } from "./authReference";
 import { newRequest } from "./http";
 
 const api = { name: "api", member: "token" };
@@ -28,8 +28,15 @@ describe("a reference to an Auth configuration's ID token", () => {
     ]);
   });
 
-  it("is not what the Auth editor shows as a Bearer token using a configuration", () => {
-    expect(wholeAuthReference(`{{$auth.idToken("api")}}`)).toBeNull();
+  it("is, when whole, a Bearer token that is an Auth configuration's, like one to its token", () => {
+    expect(wholeAuthReference(`{{$auth.idToken("api")}}`)).toEqual({ name: "api", member: "idToken" });
+    expect(wholeAuthReference(` {{ $auth.idToken('my api') }} `)).toEqual({ name: "my api", member: "idToken" });
+  });
+
+  it("is written by the Send choice ID token, and Access token writes one to the token", () => {
+    expect(authReferenceText("api", "idToken")).toBe(`{{$auth.idToken("api")}}`);
+    expect(authReferenceText("api", "token")).toBe(`{{$auth.token("api")}}`);
+    expect(wholeAuthReference(authReferenceText("api", "idToken"))).toEqual({ name: "api", member: "idToken" });
   });
 });
 
@@ -40,7 +47,7 @@ describe("wholeAuthReference (a Bearer token that is an Auth configuration's)", 
     expect(wholeAuthReference(`  {{ $auth.token("my api") }} `)).toEqual({ name: "my api", member: "token" });
   });
 
-  it.each([`x{{$auth.token("api")}}`, `{{$auth.token("api")}}{{$auth.token("b")}}`, "{{token}}", "abc", ""])("%s is not one", (text) => {
+  it.each([`x{{$auth.token("api")}}`, `{{$auth.token("api")}}{{$auth.token("b")}}`, `x{{$auth.idToken("api")}}`, `{{$auth.idToken("a")}}{{$auth.token("b")}}`, "{{token}}", "abc", ""])("%s is not one", (text) => {
     expect(wholeAuthReference(text)).toBeNull();
   });
 });
@@ -124,6 +131,12 @@ describe("authConfigurationNames (the configurations in scope for a request)", (
     expect(authConfigurationNames(set, "prod")).toEqual([]);
     expect(authConfigurationNames(set, null)).toEqual([]);
     expect(authConfigurationNames(null, "dev")).toEqual([]);
+  });
+
+  it("of any environment are each name once, in file order (Set authorization… across a folder)", () => {
+    const more = { ...set, environments: [...set.environments, { name: "qa", variables: [], authConfigurations: [entry("api"), entry("billing")] }] };
+    expect(anyAuthConfigurationNames(more)).toEqual(["zeta", "api", "billing"]);
+    expect(anyAuthConfigurationNames(null)).toEqual([]);
   });
 });
 

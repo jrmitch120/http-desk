@@ -1,5 +1,5 @@
-// `{{$auth.token("name")}}`: a reference to an Auth configuration's Acquired token
-// (the JetBrains convention; GLOSSARY "Auth configuration"). Recognising one in a
+// `{{$auth.token("name")}}`: a reference to an Auth configuration's Acquired token, and
+// `{{$auth.idToken("name")}}` to its ID token (the JetBrains convention; GLOSSARY "Auth configuration"). Recognising one in a
 // string, writing one, and listing the ones a request makes, as the core's Resolver
 // reads them (`vars.rs`, `auth_token`): the name is the first argument, its quotes
 // (single or double) optional. Also what autocomplete offers where a name goes.
@@ -7,7 +7,7 @@
 import { segments } from "./http";
 import type { PathCompletion } from "./requestPaths";
 import { matchSuggestions } from "./suggest";
-import type { EnvironmentSet, Request, Variable } from "./types";
+import type { Auth, EnvironmentSet, Request, Variable } from "./types";
 
 /** Which token of the Auth configuration a reference reads (the core's `vars::AuthMember`). */
 export type AuthMember = "token" | "idToken";
@@ -29,11 +29,10 @@ export function authReference(reference: string): AuthReference | null {
   return name ? { name, member: call[1] as AuthMember } : null;
 }
 
-/** The reference `text` consists of, when it is exactly one `$auth.token` and nothing else: a Bearer token that is an Auth configuration's. */
+/** The reference `text` consists of, when it is exactly one `$auth.token` or `$auth.idToken` and nothing else: a Bearer token that is an Auth configuration's. */
 export function wholeAuthReference(text: string): AuthReference | null {
   const parts = segments(text.trim());
-  const reference = parts.length === 1 && parts[0].ref !== undefined ? authReference(parts[0].ref) : null;
-  return reference?.member === "token" ? reference : null;
+  return parts.length === 1 && parts[0].ref !== undefined ? authReference(parts[0].ref) : null;
 }
 
 /**
@@ -43,9 +42,9 @@ export function wholeAuthReference(text: string): AuthReference | null {
  */
 export const NOT_IN_A_CONFIGURATION_NAME = ['"', "'", ",", "(", ")", "{", "}"];
 
-/** A reference to Auth configuration `name`, as written in a request. */
-export function authReferenceText(name: string): string {
-  return `{{$auth.token("${name}")}}`;
+/** A reference to Auth configuration `name`, as written in a request: to its access token, or with `member` "idToken" to its ID token (the OAuth 2.0 pane's Send choice). */
+export function authReferenceText(name: string, member: AuthMember = "token"): string {
+  return `{{$auth.${member}("${name}")}}`;
 }
 
 /** The references in `text`, in order, each configuration once. */
@@ -112,4 +111,9 @@ export function authNameCompletion(typed: string, names: readonly string[], envN
 export function authConfigurationNames(set: EnvironmentSet | null, envName: string | null): string[] {
   const environment = envName === null ? undefined : set?.environments.find((e) => e.name === envName);
   return (environment?.authConfigurations ?? []).map((c) => c.name);
+}
+
+/** The names of the Auth configurations any environment of `set` has (a folder's environments, `app.envSetFor`), each once, in file order. */
+export function anyAuthConfigurationNames(set: EnvironmentSet | null): string[] {
+  return [...new Set((set?.environments ?? []).flatMap((e) => (e.authConfigurations ?? []).map((c) => c.name)))];
 }

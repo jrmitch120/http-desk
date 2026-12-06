@@ -44,8 +44,10 @@
     class?: string;
     /** Shows the value but can't be opened (a read-only request tab, #174). */
     disabled?: boolean;
+    /** Shown, muted, while `value` is no option's (nothing picked yet: the OAuth 2.0 pane's "Choose…"). */
+    placeholder?: string;
   }
-  let { options, value, onchange, label, create, size = "md", mono = false, tooltip: tooltipText, class: className = "", disabled = false }: Props = $props();
+  let { options, value, onchange, label, create, size = "md", mono = false, tooltip: tooltipText, class: className = "", disabled = false, placeholder }: Props = $props();
 
   type Item = SelectOption<T> & { created?: boolean };
 
@@ -78,6 +80,11 @@
     open = true;
     active = text ? 0 : Math.max(0, options.findIndex((o) => o.value === value));
     // WebKit doesn't focus a clicked button; the trigger must have focus to take the keys.
+    trigger?.focus();
+  }
+
+  /** Focuses the trigger without opening the list (a dialog's first field). */
+  export function focus() {
     trigger?.focus();
   }
 
@@ -155,7 +162,7 @@
   {onkeydown}
   onblur={close}
 >
-  <span class="value" style:color={current?.color}>{current?.label ?? value}</span>
+  <span class="value" class:placeholder={!current && placeholder !== undefined} style:color={current?.color}>{current?.label ?? (placeholder !== undefined && !value ? placeholder : value)}</span>
   {#if current?.badge}<Badge tone={current.badge.tone}>{current.badge.text}</Badge>{/if}
   <Icon name="chevron-down" size={size === "sm" ? 11 : 12} />
 </button>
@@ -237,6 +244,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .value.placeholder {
+    color: var(--muted);
   }
   .mono {
     font-family: var(--mono);

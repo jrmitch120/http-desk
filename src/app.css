@@ -104,6 +104,9 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
+  /* the one width of the forms that edit across files (Modal size="form"): Set
+     authorization…, Set header…, Rename variable, Rename Auth configuration */
+  --modal-w-form: 640px;
   /* the inset of the bars above the response body (its toolbar, the JSONPath
      filter row and the editor's find bar), so their edges line up */
   --bar-pad-y: 6px;
@@ -352,6 +355,14 @@ textarea.input {
 .btn.primary:hover:not(:disabled) {
   background: var(--accent-hover);
 }
+/* A primary or solid button that can't act yet reads as "not yet", not as a dimmed
+   colour: the plain button's fill and border, muted text, at full opacity. */
+.btn:is(.primary, .solid):disabled {
+  background: var(--panel-2);
+  border-color: var(--border);
+  color: var(--muted);
+  opacity: 1;
+}
 .btn.danger {
   color: var(--danger);
 }
@@ -480,6 +491,28 @@ textarea.input {
 :root[data-focus-marks] .list-row.current:focus {
   outline: none;
   box-shadow: var(--focus-ring-row-inside);
+}
+/* A line a DisclosureButton starts (a Summary row, a FileCounts file): the whole line
+   opens and closes it, with a list row's hover fill (the chevron brightens too) and,
+   focused, its ring (drawn by the button, over the line). The line's own controls (a
+   Summary row's option) sit above the button's cover and stay their own targets.
+   The fill is as deep above the line as below it: a row has the same padding above as
+   below (this, or a height with its content centred, as Summary and FileCounts rows
+   have), never one side's alone. */
+.disclosure-row {
+  position: relative;
+  cursor: pointer;
+  padding-block: var(--space-1);
+}
+.disclosure-row:hover {
+  background-image: linear-gradient(var(--row-hover), var(--row-hover));
+}
+.disclosure-row:hover .disclosure svg {
+  color: var(--text);
+}
+.disclosure-row :is(.checkbox, a, input, select, button:not(.disclosure)) {
+  position: relative;
+  z-index: 1;
 }
 /* A table's row as a list's row (the Session panel's): it stays a table row, with the
    row's hover and focus ring. */
@@ -696,6 +729,13 @@ kbd {
   color: var(--var-prompt);
   background: color-mix(in srgb, var(--var-prompt) 12%, transparent);
   text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+/* Written into requests of several files and defined for some of them only (cm-var-ok
+   cm-var-partial): not undefined, so no wavy line; a quiet dotted one, and its hover
+   card names the files where it is undefined. */
+.cm-var-partial {
+  text-decoration: underline dotted var(--warning);
   text-underline-offset: 2px;
 }
 /* A defined value with a Secret in it (cm-var-ok cm-var-secret): a Secret, or a

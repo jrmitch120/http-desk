@@ -1,30 +1,35 @@
 <script lang="ts">
-  // What the Auth editor shows under a Bearer token that is a reference to an Auth
-  // configuration (#270): whether an Acquired token is held for the selected
-  // environment and when it expires, the two Acquire actions, and the last token
-  // request on demand (status, the request with its secrets masked, the identity
-  // provider's error body). All of it is the Session's: nothing here is saved.
+  // An Auth configuration's Acquired token, under the Auth configuration a request refers
+  // to (the Auth editor's OAuth 2.0 pane, #270, #301): whether a token is held for the
+  // environment and when it expires, Get token (which always asks the identity provider
+  // for a new token, replacing the one held), Cancel while it runs, why it failed (an identity
+  // provider's refusal read out, `tokenFailureText`) and the last token request on
+  // demand. All of it is the Session's: nothing here is saved. The Environments window's
+  // header has Test instead (AuthConfigurationTest.svelte).
   //
-  // Stable layout: the status line and the actions are always there; what comes and
-  // goes (an action's failure, the last token request) is below them, last in the editor.
-  import { configurationProblem, tokenRequestText, tokenStatusText } from "../lib/authStatus";
+  // Stable layout: the status line and the actions are always there, and Cancel takes
+  // Get token's place at its width; the last token request opens below them, last.
+  import { configurationProblem, signInWaitingText, tokenFailureText, tokenStatusText } from "../lib/authStatus";
+  import SignInWaiting from "./SignInWaiting.svelte";
   import { tokenView } from "../lib/authTokens.svelte";
+  import { tooltip } from "../lib/popup/tooltip.svelte";
   import { app } from "../lib/store.svelte";
-  import Badge from "./Badge.svelte";
+  import SizedLabel from "./SizedLabel.svelte";
+  import TokenRequestView from "./TokenRequestView.svelte";
 
   interface Props {
-    /** The Auth configuration the token refers to. */
+    /** The Auth configuration the token is of. */
     name: string;
-    /** The request's file: its folder decides which environment file supplies the configuration. */
+    /** The request's file, whose folder's env files supply the configuration. */
     filePath: string | null;
-    /** The selected environment. */
+    /** The environment whose configuration it is. */
     envName: string | null;
-    /** The names of the Auth configurations in scope for the request. */
+    /** The names of the Auth configurations in scope (`authConfigurationNames`). */
     configurations: readonly string[];
   }
   let { name, filePath, envName, configurations }: Props = $props();
 
-  /** Why there is nothing to acquire a token with, if so: then the actions are off. */
+  /** Why there is nothing to acquire a token with, if so: then the action is off. */
   const problem = $derived(configurationProblem(name, envName, configurations));
   const token = tokenView(
     () => (problem ? null : { filePath, environment: envName, name }),
@@ -32,53 +37,41 @@
     () => [app.envSet, app.envFolders],
   );
   let showRequest = $state(false);
-  const last = $derived(token.lastRequest);
+  const lastId = $props.id();
+
+  const failed = $derived(!problem && !token.acquiring && !!token.error);
+  /** The status line as text (a sign-in's host is shown in monospace in it). */
+  const shown = $derived.by(() => {
+    if (problem) return problem;
+    if (token.signInHost) return signInWaitingText(token.signInHost);
+    if (token.acquiring) return "Getting a token…";
+    if (token.error) return tokenFailureText(token.error, false);
+    if (token.status) return tokenStatusText(token.status);
+    return "";
+  });
 </script>
 
 <div class="token" role="group" aria-label="Acquired token">
-  <div class="status" class:problem={!!problem} role="status">
-    {#if problem}
-      {problem}
-    {:else if token.signInHost}
-      Waiting for sign-in at <span class="mono">{token.signInHost}</span> in your browser…
-    {:else if token.acquiring}
-      Acquiring a token…
-    {:else if token.status}
-      {tokenStatusText(token.status)}
+  <!-- The status line, and a failure in its place: one slot, so either moves nothing. -->
+  <div class="status" class:warning={!!problem} class:error={failed} role={failed ? "alert" : "status"}>
+    {#if token.signInHost && !problem}
+      <SignInWaiting host={token.signInHost} />
+    {:else}
+      {shown}
     {/if}
   </div>
-  <div class="actions">
-    <button class="btn small" disabled={!!problem || token.acquiring} onclick={() => token.acquire(false)}>Acquire or refresh</button>
-    <button class="btn small" disabled={!!problem || token.acquiring} onclick={() => token.acquire(true)}>Force acquire</button>
-    <button class="link" aria-expanded={showRequest} onclick={() => (showRequest = !showRequest)}>Last token request</button>
-    {#if token.acquiring}<button class="btn small ghost" onclick={() => token.cancel()}>Cancel</button>{/if}
+  <div class="line">
+    {#if token.acquiring}
+      <button class="btn small" onclick={() => token.cancel()}><SizedLabel text="Cancel" widest={["Get token"]} /></button>
+    {:else}
+      <button class="btn small" disabled={!!problem} use:tooltip={"Asks the identity provider for a new token, replacing the one held"} onclick={() => void token.acquire()}>
+        <SizedLabel text="Get token" widest={["Cancel"]} />
+      </button>
+    {/if}
+    <button class="link" aria-expanded={showRequest} aria-controls={lastId} onclick={() => (showRequest = !showRequest)}>Last token request</button>
   </div>
-  {#if token.error}
-    <div class="failure selectable mono" role="alert">{token.error.message}</div>
-  {/if}
   {#if showRequest}
-    <div class="last" role="group" aria-label="Last token request">
-      {#if !last}
-        <span class="muted">No token request for this Auth configuration in this Session.</span>
-      {:else}
-        <div class="answer">
-          <span class="muted">Status</span>
-          {#if last.status === null}
-            <span>No answer</span>
-          {:else}
-            <Badge status={last.status}>{last.status}</Badge>
-          {/if}
-        </div>
-        <span class="muted">Request, with its secrets masked</span>
-        <pre class="selectable">{tokenRequestText(last.request)}</pre>
-        {#if last.error !== null}
-          <span class="muted">{last.status === null ? "Error" : "The identity provider's answer"}</span>
-          <pre class="selectable">{last.error}</pre>
-        {:else}
-          <span class="muted">The identity provider gave a token, which is held in the Session and not shown here.</span>
-        {/if}
-      {/if}
-    </div>
+    <TokenRequestView id={lastId} last={token.lastRequest} />
   {/if}
 </div>
 
@@ -86,52 +79,31 @@
   .token {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
     font-size: 12px;
+    min-width: 0;
+  }
+  .line {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
   }
   .status {
-    /* Three lines are reserved (what the longest status takes in a narrow editor), so the first answer from the shell and a token coming or going move nothing. */
+    /* Three lines are reserved (what the longest status takes in a narrow editor), so the first answer from the shell, a token coming or going and a failure move nothing. */
     min-height: 4.5em;
     line-height: 1.5;
     color: var(--text-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
-  .status.problem {
+  .status.warning {
     color: var(--warning);
   }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  .failure {
+  .status.error {
     color: var(--danger);
-    font-size: 11.5px;
-    word-break: break-word;
-    /* An identity provider's error body keeps its lines. */
-    white-space: pre-wrap;
   }
-  .last {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 11.5px;
-  }
-  .answer {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  pre {
-    margin: 0 0 4px;
-    padding: 6px 8px;
-    border-radius: var(--radius-sm);
-    background: var(--panel-2);
-    border: 1px solid var(--border);
-    color: var(--text-2);
-    font-family: var(--mono);
-    font-size: 11.5px;
-    white-space: pre-wrap;
-    word-break: break-all;
+  .line > .link {
+    flex: none;
   }
 </style>

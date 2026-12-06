@@ -52,12 +52,14 @@ _Avoid_: live environment, protected environment
 **Auth configuration**:
 A named entry under an environment's `Security.Auth` in the environment file, describing how to obtain an OAuth 2.0 token; a request refers to it as `{{$auth.token("name")}}`.
 It is the JetBrains convention, and belongs to the environment, not to a request.
+A request that sends its token, access or ID, as its whole Bearer token has the authorization type **OAuth 2.0**.
 _Avoid_: OAuth profile, auth provider, token config
 
 **Acquired token**:
 What HttpDesk obtained from an identity provider for one Auth configuration.
 It is the access token together with the ID token and the refresh token that came with it, when they did.
 It is held in the Session, never written to disk, and masked wherever a Secret is.
+It is held for the values its Auth configuration resolved to when it was acquired (grant, URLs, client, scope, parameters, PKCE, Use ID Token): a send uses it only while the saved configuration still resolves to those values, and otherwise acquires another.
 _Avoid_: cached token, access token (for the concept), OAuth secret
 
 ### Bodies
@@ -146,6 +148,16 @@ A tab showing a whole `.http` file as one editable text: file variables, comment
 It and the file's request tabs edit the same document, so each shows the other's edits; text that doesn't parse leaves the document as it last read.
 While its text doesn't parse, the file's request tabs are read-only and say why; while a request's Source view holds text that doesn't parse, the file view and the rest of that request's tab are. Either way nothing else may change what the text stands for: actions such as Rename request or Rename variable are refused, saying why, until it parses, is saved as written or is reverted.
 _Avoid_: file tab, raw view, file source
+
+**Multi-request edit**:
+One change made to many requests at once: every request of a Request file, of a folder and the folders below it, or of a selection.
+It is written into each request, so the files mean the same in VS Code and Rider; nothing above a request holds it. Set authorization and Set header are the Multi-request edits.
+_Avoid_: bulk edit (that is a grid's edit-as-text mode), batch edit, mass update, apply to all, inherited auth, default headers
+
+**Shared authorization**:
+The authorization that the other requests of a Request file agree on: every one that has an authorization has the same one, turned on.
+A new request in that file starts with it, and with each **Shared header**, a header every other request of the file has with the same value. It is read from the file each time, never stored.
+_Avoid_: default authorization, inherited auth, folder default
 
 **Orphaned tab**:
 An open tab whose request no longer exists in the file on disk (the file was deleted, or the request was changed beyond recognition by another editor).

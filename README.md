@@ -79,6 +79,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Open a workspace | Welcome screen → *Open folder…* (the last workspace reopens on start) |
 | New file / folder / request | Explorer toolbar, right-click menus, or `+` next to a file |
 | New request | `⌘/Ctrl T` (in the current tab's file; a new file if no tab is open) |
+| A new request's authorization and headers | A request added to a file starts with the authorization the file's other authorized requests all have, turned on, written into it as an ordinary `Authorization` line; in an empty file, or one whose requests disagree, it starts with No Auth. It also starts with each header every other request of the file has, turned on, with the same value, when the file has at least two other requests; `Content-Type`, `Content-Length` and `Content-Encoding` are never taken. Each section it took says *Taken from the other requests in this file* until you edit or save the request. *Settings → Requests → New requests take the file's shared authorization and headers* turns this off. Duplicate copies its request as it is |
 | Send | **Send** button, `Enter` in the URL bar, or `⌘/Ctrl Enter` |
 | Save / save all | `⌘/Ctrl S` / `⌘/Ctrl ⇧ S` |
 | Close tab / close window | `⌘/Ctrl W` / `⌘/Ctrl ⇧ W` (unsaved edits are asked about first) |
@@ -87,10 +88,13 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Hide / show the sidebar | `⌘/Ctrl B`, *View → Show Sidebar*, or the sidebar icon in the top bar; it comes back at the width it had, and stays hidden after a restart |
 | Zoom in / out / actual size | `⌘/Ctrl =` (or `+`) / `⌘/Ctrl -` / `⌘/Ctrl 0`, or *View → Zoom In / Zoom Out / Actual Size*; 50% to 150%, kept after a restart |
 | Find usages of a variable | Hover a `{{variable}}` → *Find usages*, or a variable's menu in the Environments modal (List or Matrix); results open in the explorer (shown if it's hidden) |
-| Rename a variable | A variable's menu in the Environments modal (List or Matrix) → *Rename everywhere…*; renames it in every environment and, optionally, every `{{reference}}` (files with unsaved edits stay unsaved) |
+| Rename a variable | A variable's menu in the Environments modal (List or Matrix) → *Rename everywhere…*; renames it in every environment and, optionally, every `{{reference}}` (files with unsaved edits stay unsaved). Once you type a new name, it lists the files to update; each opens to the requests that change in it |
+| Set authorization on many requests | Right-click a Request file, a folder (every request in it and the folders below it, files that aren't open included), a request, or a request of a selection (`⌘/Ctrl`-click or Shift-click; across files) in the Explorer → *Set authorization…* (its title names what it acts on: "Set authorization · api/ and below"): the Authorization editor, every type, with none chosen yet ("Choose…"); once you choose one, a summary of what will change appears below it: one line per group of requests (those that get it, those that have another one, replaced unless you untick *Replace* on that line, and those that already have it, left untouched), with empty groups left out, and a total above them only when several groups change ("7 requests in 3 files will change."); a single line that changes names the files itself ("5 requests in 3 files"). Click a line's count to see its requests, by file. A file with unsaved edits gets a line saying it stays unsaved. *OAuth 2.0* offers the Auth configurations of every env file involved; requests whose env file has no configuration of that name in any environment get a warning line, one per env file, each left out unless you tick its *Set anyway*. *No Auth* removes the authorization from every request that has any, turned off or hand-written (`Authorization: Digest …`) included, and leaves the others alone; it has no *Replace*. The button says what it will do ("Set on 3 requests", "Remove from 15 requests"), "Nothing to change", or what to do first ("Choose a type", "Choose an Auth configuration"); `⌘/Ctrl Enter`, or Enter in a field, applies it. Each request ends with exactly one authorization, written as its own lines; nothing else in the files changes. If a file's text doesn't parse, nothing is changed. Files without unsaved edits are saved at once; one with unsaved edits gets the change and stays unsaved, and so does one that can't be saved (the closing message names both; its *Show files* opens the changed requests in the Explorer, selected). There is no undo: use version control |
+| Set a header on many requests | Right-click a Request file, a folder, a request or a request of a selection in the Explorer → *Set header…*: choose *Set* or *Remove* and a header name (suggested as you type; any case matches, and an existing line keeps its own casing). *Set* takes a value (`{{variable}}` completion from every file involved) and adds the header after the last header where it is missing; a request with a different value, the header turned off, the header more than once or its Headers section turned off is replaced unless you untick *Replace*, and ends with exactly one line of it, turned on (its Headers section too), where the first one was. *Remove* takes every line of the header, turned on or off, from every request that has it; it has no *Replace*. `Authorization` is refused, and so is a header a request's API Key auth is sent in: use *Set authorization…*. Counts, saving, refusal when a file's text doesn't parse and no undo are as for *Set authorization…*; only that header's lines change |
 | Switch environment | Top-right selector, or `⌘⌥E` (macOS) / `Ctrl Alt E` (Windows, Linux), then type to filter and `Enter`; the window title names the active one |
 | Edit environments | Layers icon next to the selector, or `⌘/Ctrl E` |
-| Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create, rename, delete or *Copy to another environment*, and fill in the form (see [OAuth 2.0](#oauth-20)) |
+| Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create (name and grant type), rename, delete or *Copy to another environment*, fill in the form, and *Test* it from its header (see [OAuth 2.0](#oauth-20)) |
+| Rename an Auth configuration | Its *Rename* button in the Environments modal's *Auth configurations*; renames it in every environment of that folder's env file that has it, saved at once, and, optionally, every `$auth.token("name")` and `$auth.idToken("name")` reference in the requests that get it from that env file (files with unsaved edits stay unsaved) |
 | Extract to variable | Select text in the URL bar or a value field, then right-click → *Extract to variable…* or `⌘⌥V` (macOS) / `Ctrl Alt V` (Windows, Linux); name it and pick File variable, the selected environment or all environments |
 | Settings | Gear icon in the top bar, or `⌘/Ctrl ,` |
 | Import OpenAPI | Top bar → *Import OpenAPI* |
@@ -141,11 +145,29 @@ filled in from the same environment, so put the value in
 
 You don't have to write this by hand. In the Environments modal, pick an
 environment and *Auth configurations*: a form creates and edits the entries of
-the folder whose files the modal is showing. What you type as *Client Secret*
+the folder whose files the modal is showing. *New Auth configuration* asks for
+the name and the grant type; the list shows each configuration's grant, and
+marks one with problems or one HttpDesk can only show (with why requests can't
+use it). The form is grouped into Endpoints, Client, Token and Custom request
+parameters, each field with a short hint line under it (an ⓘ only where the
+help is too long for one line, as for *Use ID Token*). A key the core needs and that is
+missing is flagged under its field (in a configuration you just created, once
+you leave the field), and *Save* refuses while a new or edited configuration
+has such problems, naming them and taking you to the first; ones written by
+hand and not edited don't block it. What you type as *Client Secret*
 is saved as a Secret in the private file, and the shared file gets only the
 `{{clientSecret}}` reference. A client secret someone wrote into the shared
 file is shown with a warning and a *Move to private file* button. Keys the form
 has no field for, and everything else in the file, are saved as they were.
+
+*Rename* works like *Rename everywhere…* for a variable: it renames the
+configuration in every environment of that folder's env file that has it, and,
+with *Update references* (on by default), rewrites each `$auth.token("name")`
+and `$auth.idToken("name")` in the requests that get the configuration from that
+env file, after listing the files and how many requests in each. A same-named
+configuration in a nearer folder's env file is another one, and the requests
+using it are left alone. The rename is saved at once; files with unsaved edits
+get it and stay unsaved. There is no undo: use version control to go back.
 
 *Grant type* chooses between *Client credentials* and *Authorization code* (a
 sign-in in your browser), and the form shows the fields of the one chosen;
@@ -177,16 +199,41 @@ identity provider refuses, nothing is sent and its answer is shown as the error.
 A 401 from your API is shown as it is: HttpDesk doesn't ask for another token
 and send again.
 
-In a request tab, **Authorization** shows a Bearer token written this way as
-using the Auth configuration (it is still a Bearer token, and the file is
-unchanged): whether a token is held for the selected environment and when it
-expires, or that it has expired and the next send refreshes it, or that a send
-won't acquire one (`"Acquire Automatically": false`); *Acquire or refresh*
-(gets a token if none is valid) and *Force
-acquire* (always gets a new one, signing you in again where the configuration
-asks for it), and the last token request with its secrets
-masked, for when the identity provider refuses. Its *Auth configuration* list
-writes the reference for you, and autocomplete offers the names after
+In a request tab, **Authorization** has the type **OAuth 2.0** (between *Bearer
+Token* and *API Key*). Choosing it shows an *Auth configuration* list of the
+configurations of the request's environment, and picking one writes
+`Authorization: Bearer {{$auth.token("name")}}`; with only one, choosing OAuth
+2.0 picks it. Nothing is written until one is picked, and an environment with
+none says so, with a *Create Auth configuration…* link into Environments.
+Beside the list, *Send* chooses *Access token* (the default) or *ID token*, which
+writes `{{$auth.idToken("name")}}` instead (see **ID tokens** below).
+Nothing new is stored in the file: a request shows as OAuth 2.0 exactly when its
+Bearer token is one whole `{{$auth.token("name")}}` or
+`{{$auth.idToken("name")}}` reference, however it was
+written (typed by hand, or into the *Bearer Token* field), and as *Bearer Token*
+otherwise, such as with other text around the reference. Switching an OAuth 2.0
+request to *Bearer Token* keeps the reference as the token's text. The *Bearer
+Token* pane is just the token.
+
+The OAuth 2.0 pane shows whether a token is held for the selected environment
+and when it expires, or that it has expired and the next send refreshes it, or
+that a send won't acquire one (`"Acquire Automatically": false`); *Get token*
+(always asks the identity provider for a new token, which replaces the one held;
+a send still uses the token held while it is valid, or refreshes it), and
+the last token request with its secrets masked, for when the identity provider
+refuses; a refusal is read out by its OAuth error code ("Unknown client
+(invalid_client)"). In the Environments modal the configuration's header has
+*Test*: it gets a new token with the values in the form, saved or not, and saves
+nothing, then says whether it worked ("Works · access token · expires in
+1 h") or why not. The token it gets is the Session's, for those values: tested
+without edits, requests use it at once; with edits, once you save them
+("save to use it"); discard the edits and the next send gets a token for the
+saved configuration. A token is always for the values the configuration had
+when it was acquired: edit its Token URL, client, scope or any other value (in
+HttpDesk or in another editor) and the next send gets a new one. The note beside the configuration shows the reference as it
+is written (`{{$auth.token("api")}}`), which works in Rider and not in VS Code. A
+reference to a configuration the selected environment lacks still shows as OAuth
+2.0, with that name and the problem. Autocomplete offers the names after
 `{{$auth.token(`.
 
 A configuration belongs to a named environment of the shared file (not
@@ -219,7 +266,7 @@ Nothing is sent, to the identity provider or to your API, when a request's
   error says so. The same goes for an unknown `Client Credentials`, `Use` or
   code challenge method.
 - **A token only you acquire.** With `"Acquire Automatically": false` and no
-  valid token held, the error has an *Acquire token* button: it gets the token
+  valid token held, the error has a *Get token* button: it gets the token
   (signing you in where the configuration asks for it), and you send again.
 - **A variable that reads from your computer.** `{{$processEnv NAME}}`,
   `{{$env.NAME}}` and `{{$dotenv NAME}}` are not resolved inside an Auth
@@ -284,8 +331,9 @@ access token (many do only when the `Scope` includes `offline_access`), the
 next send after the access token expires gets a new one with it, with no
 browser. A new refresh token in the answer replaces the one held. If there is
 no refresh token, or the identity provider no longer takes it, the send signs
-you in again. *Force acquire* uses neither the held token nor the refresh
-token: it always signs you in, which is how you sign in as someone else.
+you in again. *Test* in the Environments modal uses neither the held token nor
+the refresh token: it always signs you in, which is how you sign in as someone
+else (or use Clear session).
 
 **ID tokens.** `{{$auth.idToken("user")}}` gives the ID token that came with
 the access token (an OpenID Connect provider gives one when the `Scope`

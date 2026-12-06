@@ -60,6 +60,18 @@ struct Harness {
     trash_bin: tempfile::TempDir,
 }
 
+/// Stops the workspace watcher when a test's app goes. The watcher's callback holds an
+/// `AppHandle`, which holds the state that holds the watcher, so dropping the app alone
+/// never frees it: each test would keep an inotify instance (Linux allows 128 per user
+/// by default) and a root-check thread until the test binary exits.
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if let Ok(mut watcher) = self.app.state::<super::AppState>().watcher.lock() {
+            watcher.take();
+        }
+    }
+}
+
 impl Harness {
     fn new() -> Self {
         Self::with(mock_builder(), mock_context(noop_assets()))
@@ -71,10 +83,9 @@ impl Harness {
     }
 
     /// Quits this app and starts another on the same config folder, as a restart does.
-    fn restart(self) -> Self {
-        let Harness { app, webview, cfg, trash_bin: _ } = self;
-        drop(webview);
-        drop(app);
+    fn restart(mut self) -> Self {
+        let cfg = std::mem::replace(&mut self.cfg, tempfile::tempdir().unwrap());
+        drop(self);
         Self::in_config(mock_builder(), mock_context(noop_assets()), cfg)
     }
 
@@ -693,6 +704,27 @@ fn the_preview_tabs_switch_is_on_unless_saved_off() {
     settings["previewTabs"] = json!(false);
     h.ok("save_settings", json!({ "settings": settings }));
     assert_eq!(h.ok("get_settings", json!({}))["previewTabs"], false);
+}
+
+/// #309: "New requests take the file's shared authorization and headers" is on by default,
+/// in settings saved before it existed too, and only a saved `false` turns it off.
+#[test]
+fn new_requests_take_the_files_shared_lines_unless_saved_off() {
+    let read = |json: &str| {
+        serde_json::to_value(serde_json::from_str::<super::AppSettings>(json).unwrap()).unwrap()
+            ["newRequestsTakeShared"]
+            .clone()
+    };
+    assert_eq!(serde_json::to_value(super::AppSettings::default()).unwrap()["newRequestsTakeShared"], true);
+    assert_eq!(read(r#"{"theme":"light"}"#), true);
+    assert_eq!(read(r#"{"newRequestsTakeShared":"no"}"#), true);
+    assert_eq!(read(r#"{"newRequestsTakeShared":false}"#), false);
+
+    let h = Harness::new();
+    let mut settings = h.ok("get_settings", json!({}));
+    settings["newRequestsTakeShared"] = json!(false);
+    h.ok("save_settings", json!({ "settings": settings }));
+    assert_eq!(h.ok("get_settings", json!({}))["newRequestsTakeShared"], false);
 }
 
 /// #288: Show all files is off unless saved `true`, and the tree follows it: off, only

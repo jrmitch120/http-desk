@@ -9,7 +9,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, LOCAL_SECURITY, mockState, openApp, openRequest } from "./helpers";
 
 const modal = (page: Page) => page.getByRole("dialog", { name: "Environments" });
-const names = (page: Page) => modal(page).getByRole("list", { name: "Auth configurations" }).getByRole("listitem");
+const names = (page: Page) => modal(page).getByRole("listbox", { name: "Auth configurations" }).getByRole("option");
+/** The switch of the file's "Use ID Token", labelled for what it does. */
+const USE_ID_TOKEN = "$auth.token returns the ID token";
 const form = (page: Page, name: string) => modal(page).getByRole("group", { name: `Auth configuration ${name}`, exact: true });
 const field = (page: Page, name: string, label: string) => form(page, name).getByRole("textbox", { name: label, exact: true });
 const toggle = (page: Page, name: string, label: string) => form(page, name).getByRole("switch", { name: label, exact: true });
@@ -37,9 +39,14 @@ async function newConfiguration(page: Page, name: string, query = ""): Promise<v
   await modal(page).getByRole("radio", { name: /^Auth configurations/ }).click();
   await modal(page).getByRole("button", { name: "New Auth configuration" }).click();
   const ask = dialog(page, "New Auth configuration");
-  await ask.getByRole("textbox").fill(name);
-  await ask.getByRole("button", { name: "OK" }).click();
+  await ask.getByRole("textbox", { name: "Name" }).fill(name);
+  await ask.getByRole("button", { name: "Create" }).click();
   await expect(form(page, name)).toBeVisible();
+}
+
+/** Leaves the field being edited in configuration `name`'s form: its flag shows then (a new configuration's flags wait for that). */
+async function leave(page: Page, name: string): Promise<void> {
+  await form(page, name).getByRole("heading", { name: "Endpoints" }).click();
 }
 
 /** `Security.Auth` of `local` in the shared file as last saved. */
@@ -54,13 +61,13 @@ test("the grant picker shows only the fields of the chosen grant", async ({ page
   await newConfiguration(page, "login");
   await expect(form(page, "login").getByRole("combobox", { name: "Grant type" })).toHaveText("Client credentials");
   for (const label of ["Auth URL", "Redirect URL"]) await expect(field(page, "login", label)).toHaveCount(0);
-  for (const label of ["PKCE", "Use ID Token"]) await expect(toggle(page, "login", label)).toHaveCount(0);
+  for (const label of ["PKCE", USE_ID_TOKEN]) await expect(toggle(page, "login", label)).toHaveCount(0);
 
   await pickGrant(page, "login", "Authorization code");
   for (const label of ["Auth URL", "Token URL", "Redirect URL", "Client ID", "Client Secret", "Scope"]) await expect(field(page, "login", label)).toBeVisible();
   // PKCE is on unless the file turns it off; the ID token is used only when asked for.
   await expect(toggle(page, "login", "PKCE")).toBeChecked();
-  await expect(toggle(page, "login", "Use ID Token")).not.toBeChecked();
+  await expect(toggle(page, "login", USE_ID_TOKEN)).not.toBeChecked();
   await expect(form(page, "login")).toContainText("Optional: leave it empty for a public client.");
 
   await pickGrant(page, "login", "Client credentials");
@@ -81,7 +88,7 @@ test("a public client set up in the form is saved without a Client Secret, signs
   await retype(page, field(page, "login", "Client Secret"), "");
   await retype(page, field(page, "login", "Scope"), "openid pets:read");
   await toggle(page, "login", "PKCE").click();
-  await toggle(page, "login", "Use ID Token").click();
+  await toggle(page, "login", USE_ID_TOKEN).click();
   await expect(form(page, "login").getByRole("status")).toHaveCount(0);
 
   await save(page).click();
@@ -107,7 +114,7 @@ test("a public client set up in the form is saved without a Client Secret, signs
   await names(page).filter({ hasText: "login" }).click();
   await expect(form(page, "login").getByRole("combobox", { name: "Grant type" })).toHaveText("Authorization code");
   await expect(toggle(page, "login", "PKCE")).not.toBeChecked();
-  await expect(toggle(page, "login", "Use ID Token")).toBeChecked();
+  await expect(toggle(page, "login", USE_ID_TOKEN)).toBeChecked();
   await toggle(page, "login", "PKCE").click();
   await save(page).click();
   await expect(modal(page)).toBeHidden();
@@ -128,9 +135,13 @@ test("a public client set up in the form is saved without a Client Secret, signs
 test("a confidential client's Client Secret is kept as a Secret, like a client-credentials one", async ({ page }) => {
   await newConfiguration(page, "login");
   await pickGrant(page, "login", "Authorization code");
+  await retype(page, field(page, "login", "Auth URL"), "https://login.example.com/authorize");
+  await retype(page, field(page, "login", "Token URL"), "https://login.example.com/token");
+  await retype(page, field(page, "login", "Redirect URL"), "http://127.0.0.1:8765/cb");
+  await retype(page, field(page, "login", "Client ID"), "web");
   await retype(page, field(page, "login", "Client Secret"), "s3cr3t-value");
   await page.keyboard.press("Tab");
-  await expect(form(page, "login")).toContainText("Kept as Secret clientSecret in http-client.private.env.json; the shared file has only {{clientSecret}}.");
+  await expect(form(page, "login")).toContainText("Kept in the private env file; the shared file has {{clientSecret}}.");
   await save(page).click();
   await expect(modal(page)).toBeHidden();
   const files = await mockState(page, "envFiles");
@@ -143,6 +154,10 @@ test("a missing Redirect URL is flagged as required, and one that isn't a loopba
   await newConfiguration(page, "login");
   await pickGrant(page, "login", "Authorization code");
   const flags = form(page, "login").getByRole("status");
+  // A new configuration's field is flagged once the user has left it.
+  await expect(flags).toHaveCount(0);
+  await field(page, "login", "Redirect URL").click();
+  await leave(page, "login");
   await expect(flags.filter({ hasText: "Redirect URL is required." })).toBeVisible();
 
   await retype(page, field(page, "login", "Redirect URL"), "https://app.example.com/callback");
@@ -158,22 +173,25 @@ test("a missing Redirect URL is flagged as required, and one that isn't a loopba
   // One the environment's variables resolve is judged by what it resolves to.
   await retype(page, field(page, "login", "Redirect URL"), "{{baseUrl}}/callback");
   await expect(flags.filter({ hasText: /Redirect URL|loopback|port|plain http/ })).toHaveCount(0);
-  await expect(form(page, "login")).toContainText("Where the browser comes back to.");
+  await expect(form(page, "login")).toContainText("Where HttpDesk listens for the browser");
 
-  // The flags don't stop a save: the file can be finished later.
-  await expect(save(page)).toBeEnabled();
+  // Save is refused while the others are flagged.
+  await save(page).click();
+  await expect(modal(page).getByRole("alert")).toHaveText("3 problems in login: Auth URL, Token URL, Client ID");
 });
 
 test("flagging a field doesn't move the fields under it", async ({ page }) => {
   await newConfiguration(page, "login");
   await pickGrant(page, "login", "Authorization code");
   await retype(page, field(page, "login", "Redirect URL"), "http://localhost:8765/callback");
+  await leave(page, "login");
   const below = field(page, "login", "Client ID");
   const before = await below.boundingBox();
   await retype(page, field(page, "login", "Redirect URL"), "");
   await expect(form(page, "login").getByRole("status").filter({ hasText: "Redirect URL is required." })).toBeVisible();
   expect(await below.boundingBox()).toEqual(before);
   await retype(page, field(page, "login", "Redirect URL"), "http://app.example.com:8765/callback");
+  await leave(page, "login");
   await expect(form(page, "login").getByRole("status").filter({ hasText: "is not a loopback address" })).toBeVisible();
   expect(await below.boundingBox()).toEqual(before);
 });
@@ -202,11 +220,19 @@ test("switching grant keeps the values both grants have, and the other grant's k
 
   // Saved as client credentials, the entry has that grant's keys only.
   await pickGrant(page, "login", "Client credentials");
+  await retype(page, field(page, "login", "Client Secret"), "s3cr3t");
   await save(page).click();
   await expect(modal(page)).toBeHidden();
   expect(await savedAuth(page)).toEqual({
     api: API,
-    login: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "https://login.example.com/token", "Client ID": "desk-app", Scope: "pets:read" },
+    login: {
+      Type: "OAuth2",
+      "Grant Type": "Client Credentials",
+      "Token URL": "https://login.example.com/token",
+      "Client ID": "desk-app",
+      Scope: "pets:read",
+      "Client Secret": "{{clientSecret}}",
+    },
   });
 });
 

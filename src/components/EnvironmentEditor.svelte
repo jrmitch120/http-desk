@@ -28,6 +28,8 @@
   import type { MenuItem } from "../lib/menu.svelte";
   import { environmentsFor, folderLabel, workspaceFolders } from "../lib/envFolders";
   import { textFieldAttrs } from "../lib/textField";
+  import InfoTip from "./InfoTip.svelte";
+  import { saveProblems, saveProblemsText, type SaveProblem } from "../lib/authConfiguration";
 
   /** List (one environment at a time) unless the user picked the matrix; remembered in the app settings. */
   const view = $derived(app.settings?.envView === "matrix" ? "matrix" : "list");
@@ -74,6 +76,12 @@
   /** Secrets whose value is shown in plain text. */
   const revealed = new SvelteSet<EnvVar>();
   let saving = $state(false);
+  /** Auth configurations created in this window and not saved yet (`freshKey`): their problems wait until the user has had a go. */
+  const freshAuth = new SvelteSet<string>();
+  /** Save was tried while an Auth configuration had problems: they all show, and the footer says which until they are gone. */
+  let attempted = $state(false);
+  /** The Auth configurations pane, to show a field Save refused. */
+  let authPane = $state<AuthConfigurations>();
 
   const selectedEnv = $derived(selected === SHARED ? undefined : set.environments.find((e) => e.name === selected));
   const vars = $derived(selectedEnv?.variables ?? set.shared);
@@ -210,7 +218,33 @@
     await app.selectEnvironment(name);
   }
 
+  /** What a value resolves to in environment `env` as edited, or null where a variable isn't known: for judging an Auth configuration. */
+  const resolverFor = (env: string) => (text: string) => {
+    const r = envValueProvider(set, inherited, env).resolve(text);
+    return r.undefined.length || r.circular.length || r.asked.length ? null : r.value;
+  };
+  /** The new or edited Auth configurations Save refuses, once it was tried. */
+  const problems = $derived<SaveProblem[]>(attempted ? saveProblems($state.snapshot(set) as EnvironmentSet, JSON.parse(savedJson) as EnvironmentSet, resolverFor) : []);
+
+  /**
+   * Refuses to save while a new or edited Auth configuration has errors: shows them all,
+   * and the first of them, with focus in its field. True when there are none.
+   */
+  async function checkAuth(): Promise<boolean> {
+    const found = saveProblems($state.snapshot(set) as EnvironmentSet, JSON.parse(savedJson) as EnvironmentSet, resolverFor);
+    if (!found.length) return true;
+    attempted = true;
+    const [{ environment, name, errors }] = found;
+    if (view === "matrix") await app.updateSettings({ envView: "list" });
+    selected = environment;
+    pane = "auth";
+    await tick();
+    await authPane?.showField(name, errors[0].key);
+    return false;
+  }
+
   async function persist(): Promise<boolean> {
+    if (!(await checkAuth())) return false;
     saving = true;
     try {
       const cleaned = clean($state.snapshot(set) as EnvironmentSet);
@@ -223,6 +257,8 @@
       // So do the matrix's column widths, kept for the environments still in the workspace.
       if (!(await app.keepMatrixWidths(metaNames()))) return false;
       app.toast("success", "Environments saved");
+      freshAuth.clear();
+      attempted = false;
       return true;
     } finally {
       saving = false;
@@ -267,12 +303,14 @@
     if (!want || loading) return;
     if (want.auth) {
       // An Auth configuration problem's "Open Environments": that environment's Auth
-      // configurations, which only the List view shows.
+      // configurations, which only the List view shows. A request's "Create Auth
+      // configuration…" opens the New Auth configuration dialog there too.
       wanted = null;
       if (!set.environments.some((e) => e.name === want.env)) return;
       if (view === "matrix") void app.updateSettings({ envView: "list" });
       selected = want.env;
       pane = "auth";
+      if (want.create) createAuth = want.create;
       return;
     }
     if (!(grid || matrix)) return;
@@ -318,6 +356,8 @@
       set = next;
       savedJson = JSON.stringify(clean(next));
       selected = firstSelected(next);
+      freshAuth.clear();
+      attempted = false;
       filter = "";
       revealed.clear();
       resetMeta();
@@ -352,7 +392,7 @@
 
   /** Closes the modal, asking first about unsaved changes; false if it stays open. */
   async function requestClose(): Promise<boolean> {
-    if (app.dialog || app.renaming) return false; // a nested prompt/confirm/form is handling this keypress
+    if (app.dialog || app.renaming || app.authRenaming) return false; // a nested prompt/confirm/form is handling this keypress
     if (dirty) {
       const r = await app.choose("Discard changes?", "You have unsaved environment changes.", [
         CANCEL,
@@ -376,6 +416,29 @@
       if (r.button !== "save" || !(await persist())) return;
     }
     if (!(await app.renameVariable(name, folder))) return;
+    await reloadFolder();
+  }
+
+  /** A request's "Create Auth configuration…": the dialog opens over the Auth configurations, and this is told the name made. */
+  let createAuth = $state<((name: string) => void) | null>(null);
+
+  /** The Auth configuration just renamed: the Auth configurations show it, as saved. */
+  let renamedAuth = $state<string | null>(null);
+
+  /** Rename on an Auth configuration of environment `environment`: like Rename variable, it
+   *  saves the env file (and the files referring to it), so unsaved edits here are saved
+   *  first, if the user agrees. Afterwards the modal shows the environments as saved. */
+  async function renameAuthConfiguration(name: string, environment: string) {
+    if (dirty) {
+      const r = await app.choose("Save changes first?", "Renaming an Auth configuration saves the environments. Your unsaved changes to them will be saved too.", [
+        CANCEL,
+        { label: "Save", value: "save", role: "primary" },
+      ]);
+      if (r.button !== "save" || !(await persist())) return;
+    }
+    const next = await app.renameAuthConfiguration(name, folder, environment);
+    if (next === null) return;
+    renamedAuth = next;
     await reloadFolder();
   }
 
@@ -447,6 +510,13 @@
   {/if}
 {/snippet}
 
+{#snippet filterField()}
+  <div class="filter">
+    <Icon name="search" size={13} />
+    <input {...textFieldAttrs} class="input" placeholder="Filter variables" bind:value={filter} />
+  </div>
+{/snippet}
+
 {#snippet secretsWarning()}
   {#each set.authNotices ?? [] as notice (notice)}
     <Banner severity="warning">{notice}</Banner>
@@ -458,7 +528,8 @@
   {/if}
 {/snippet}
 
-<Modal title="Environments" width="860px" height="560px" onclose={requestClose}>
+<!-- As tall as the app allows, less a margin (up to a limit): an Auth configuration's form needs the room. -->
+<Modal title="Environments" width="960px" height="min(1000px, calc(100vh - 48px))" onclose={requestClose}>
   <div class="frame">
     <div class="view-bar">
       <Select
@@ -528,6 +599,28 @@
                 <strong class="ellipsis">{selected}</strong>
               {/if}
             </div>
+            {#if selectedEnv}
+              {@const name = selectedEnv.name}
+              <!-- The environment's settings, in its title row: kept in HttpDesk's settings, not in the env files (the ⓘ). -->
+              <div class="env-options">
+                <Checkbox
+                  checked={!!meta[name]?.production}
+                  onchange={(on) => setMeta(name, { production: on })}
+                  tooltip="Ask before sending anything but GET, HEAD or OPTIONS with this environment"
+                >
+                  Production
+                </Checkbox>
+                <Select
+                  class="env-color"
+                  options={colorOptions}
+                  value={envColor(meta[name]?.color) ?? ""}
+                  onchange={(v) => setMeta(name, { color: v || null })}
+                  label="Colour"
+                  tooltip="Tints the environment picker in the top bar"
+                />
+                <InfoTip label="About Production and Colour" text="Production and Colour are kept in HttpDesk's settings, not in the env files." />
+              </div>
+            {/if}
             <div class="spacer"></div>
             {#if selected !== SHARED}
               {@const inUse = activeEnv === selected && app.envName === selected}
@@ -543,37 +636,18 @@
               <button class="icon-btn" aria-label="Duplicate" use:tooltip onclick={() => duplicateEnv(selected)}><Icon name="copy" size={14} /></button>
               <button class="icon-btn danger-hover" aria-label="Delete" use:tooltip onclick={() => deleteEnv(selected)}><Icon name="trash" size={14} /></button>
             {/if}
-            {#if showing === "variables"}
-              <div class="filter">
-                <Icon name="search" size={13} />
-                <input {...textFieldAttrs} class="input" placeholder="Filter variables" bind:value={filter} />
-              </div>
+            {#if selected === SHARED}
+              {@render filterField()}
             {/if}
           </div>
 
           {#if selectedEnv}
-            {@const name = selectedEnv.name}
-            <div class="env-options">
-              <Checkbox
-                checked={!!meta[name]?.production}
-                onchange={(on) => setMeta(name, { production: on })}
-                tooltip="Ask before sending anything but GET, HEAD or OPTIONS with this environment"
-              >
-                Production
-              </Checkbox>
-              <span class="muted">Colour</span>
-              <Select
-                class="env-color"
-                options={colorOptions}
-                value={envColor(meta[name]?.color) ?? ""}
-                onchange={(v) => setMeta(name, { color: v || null })}
-                label="Colour"
-                tooltip="Tints the environment picker in the top bar"
-              />
-              <span class="hint muted">Kept in HttpDesk's settings, not in the env files</span>
-            </div>
             <div class="panes">
               <SegmentedControl options={paneOptions} value={showing} onchange={(v) => (pane = v)} label="Show" />
+              {#if showing === "variables"}
+                <div class="spacer"></div>
+                {@render filterField()}
+              {/if}
             </div>
           {/if}
 
@@ -581,7 +655,19 @@
 
           {#if selectedEnv && showing === "auth"}
             {#key selectedEnv}
-              <AuthConfigurations bind:environment={() => selectedEnv, () => {}} bind:set {variables} {filePrefix} />
+              <AuthConfigurations
+                bind:this={authPane}
+                bind:environment={() => selectedEnv, () => {}}
+                bind:set
+                bind:create={createAuth}
+                {variables}
+                {filePrefix}
+                rename={renameAuthConfiguration}
+                first={renamedAuth}
+                fresh={freshAuth}
+                {attempted}
+                edited={filesDirty}
+              />
             {/key}
           {/if}
           <div class="vars" hidden={showing !== "variables"}>
@@ -603,9 +689,14 @@
   </div>
 
   {#snippet footer()}
-    <span class="hint muted">
-      Saved to <span class="mono">{filePrefix}http-client.env.json</span> (shared) and <span class="mono">{filePrefix}http-client.private.env.json</span> (secrets)
-    </span>
+    {#if problems.length}
+      <!-- Save refused: what to fix, in the hint's place, until it is fixed. -->
+      <span class="hint save-problems" role="alert"><Icon name="alert" size={13} />{saveProblemsText(problems)}</span>
+    {:else}
+      <span class="hint muted">
+        Saved to <span class="mono">{filePrefix}http-client.env.json</span> (shared) and <span class="mono">{filePrefix}http-client.private.env.json</span> (secrets)
+      </span>
+    {/if}
     <div class="spacer"></div>
     <button class="btn" onclick={requestClose}>Cancel</button>
     <button class="btn primary" disabled={saving || !dirty} onclick={save}>{saving ? "Saving…" : "Save"}</button>
@@ -705,23 +796,28 @@
   .env-options {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 8px 14px;
-    border-bottom: 1px solid var(--border);
-  }
-  .env-options > .muted {
-    margin-left: 10px;
+    gap: var(--space-2);
+    margin-left: var(--space-3);
+    min-width: 0;
   }
   .env-options :global(.env-color) {
-    min-width: 130px;
-  }
-  .env-options .hint {
-    margin-left: auto;
+    min-width: 120px;
   }
   .panes {
     display: flex;
+    align-items: center;
     padding: 8px 14px;
     border-bottom: 1px solid var(--border);
+  }
+  .save-problems {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--danger);
+    min-width: 0;
+  }
+  .save-problems :global(svg) {
+    flex: none;
   }
   .vars[hidden] {
     display: none;

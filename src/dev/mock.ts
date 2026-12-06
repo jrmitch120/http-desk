@@ -11,7 +11,7 @@ import { displayName, hasScripts, promptMasked, requestPrompts, segments } from 
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
 import { authReference } from "../lib/authReference";
-import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, tokenRequests, tokenStatus } from "./mockAuth";
+import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, signInForTest, testConfiguration, tokenRequests, tokenStatus } from "./mockAuth";
 import { environmentMissing, unreadSharedAuth, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
 import { bmpImage, largeHttpFile, largeJson, toBase64 } from "./perfFixtures";
 import type { BodyFetchView } from "../lib/api";
@@ -387,12 +387,53 @@ const folderPairs: Record<string, MockSet> = folderEnvs
       },
     }
   : {};
+// `?folderAuth=1` (with `?folderEnvs=1`): api/'s `local` also has an Auth configuration
+// `api` of its own, another configuration than the root's `api`, which api/'s requests don't get.
+if (folderEnvs && new URLSearchParams(location.search).get("folderAuth") === "1") {
+  (folderPairs.api.environments[0] as Environment).authConfigurations = [
+    { name: "api", value: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "http://127.0.0.1:9001/token", "Client ID": "api-client", Scope: "pets:write" } },
+  ];
+}
 // ...and the tree lists api/'s pair of files (shown while Show all files is on).
 if (folderEnvs) {
   tree.children[0].children!.push(
     { name: "http-client.env.json", path: `${ROOT}/api/http-client.env.json`, kind: "file" },
     { name: "http-client.private.env.json", path: `${ROOT}/api/http-client.private.env.json`, kind: "file" },
   );
+}
+// `?billing=1`: api/billing/ has env files of its own (its `local` adds `account`) and a Request file, invoices.http
+// (List invoices, Create invoice), shown first in api/ (folders go first). Its `local`
+// has no Auth configurations and its `qa` has one, `billing`, so its requests get no
+// `api` in any environment (`staging` comes from the root's file, which has none).
+if (new URLSearchParams(location.search).get("billing") === "1") {
+  folderPairs["api/billing"] = {
+    shared: [],
+    environments: [
+      {
+        name: "local",
+        variables: [
+          { name: "baseUrl", value: "http://127.0.0.1:9002", secret: false },
+          { name: "account", value: "acme", secret: false },
+        ],
+      },
+      {
+        name: "qa",
+        variables: [{ name: "baseUrl", value: "https://billing.qa.example.com", secret: false }],
+        authConfigurations: [{ name: "billing", value: { Type: "OAuth2", "Grant Type": "Client Credentials", "Token URL": "https://billing.qa.example.com/token", "Client ID": "billing" } }],
+      } as Environment,
+    ],
+    privateFileIgnored: true,
+  } as MockSet;
+  files[`${ROOT}/api/billing/invoices.http`] = invokeCore<HttpFile>("parse_file", { text: "### List invoices\nGET {{baseUrl}}/invoices\n\n### Create invoice\nPOST {{baseUrl}}/invoices\n" });
+  tree.children[0].children!.unshift({
+    name: "billing",
+    path: `${ROOT}/api/billing`,
+    kind: "dir",
+    children: [
+      { name: "http-client.env.json", path: `${ROOT}/api/billing/http-client.env.json`, kind: "file" },
+      { name: "invoices.http", path: `${ROOT}/api/billing/invoices.http`, kind: "file" },
+    ],
+  } as never);
 }
 const pairOf = (dir: string): MockSet | undefined => (dir ? folderPairs[dir] : envSet);
 /**
@@ -648,6 +689,7 @@ let settings = {
   previewTabs: true,
   // `?allFiles=1` starts with Show all files on, as if the user had turned it on.
   showAllFiles: new URLSearchParams(location.search).get("allFiles") === "1",
+  newRequestsTakeShared: true,
   sidebarWidth: 280,
   sidebarHidden: false,
   panelHeight: 260,
@@ -794,6 +836,10 @@ let filePick: string | null = null;
 const clipboardWrites: string[] = [];
 /** Whether the clipboard plugin's writes fail (a test sets it). */
 let clipboardFails = false;
+/** Set by a test: saving env files fails, as when they can't be written. */
+let envSaveFails = false;
+/** Set by a test: the `.http` files whose save fails, as when they can't be written. */
+let httpSaveFails: string[] = [];
 /**
  * Like the shell's opener: only URLs its capability's scope allows (globs, `*`
  * matching anything), so a link the capability doesn't cover fails here too.
@@ -978,6 +1024,14 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   /** Makes the clipboard plugin's writes fail, or succeed again. */
   set clipboardFails(fails: boolean) {
     clipboardFails = fails;
+  },
+  /** Makes saving env files fail, or succeed again. */
+  set envSaveFails(fails: boolean) {
+    envSaveFails = fails;
+  },
+  /** Makes saving these `.http` files fail (none: every save succeeds again). */
+  set httpSaveFails(paths: string[]) {
+    httpSaveFails = paths;
   },
   /** The window title the app last set. */
   get title() {
@@ -2079,6 +2133,7 @@ mockIPC(
       case "load_folder_environments":
         return clone(folderEnvironments());
       case "save_environments": {
+        if (envSaveFails) throw "Could not write http-client.env.json: Permission denied (os error 13)";
         // Sources are what loading reports; saving ignores them.
         const set = clone(args.set) as MockSet & { sharedSource?: unknown; authNotices?: unknown; environments: { source?: unknown }[] };
         delete set.sharedSource;
@@ -2101,6 +2156,7 @@ mockIPC(
         if (fileAt(args.path) === undefined) throw `Could not read ${args.path}: No such file or directory (os error 2)`;
         return clone(fileAt(args.path));
       case "save_http_file": {
+        if (httpSaveFails.includes(args.path)) throw `Could not write ${args.path}: Permission denied (os error 13)`;
         // Like the shell: the file is written as text, then read back.
         const text = invokeCore<string>("file_text", { file: args.file });
         savedPaths.push(args.path);
@@ -2201,8 +2257,18 @@ mockIPC(
           throw { kind: "other", message: "Token request cancelled", details: null };
         }
         return acquireToken(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, sendError?.kind === "auth" ? sendError : null);
+      case "test_auth_configuration": {
+        const tested = args.set as EnvironmentSet;
+        for (let waited = 0; waited < tokenRequestMs && !cancelledRuns.has(args.runId); waited += 25) await delay(25);
+        if (cancelledRuns.has(args.runId) || !(await signInForTest(args.runId, tested, args.environment, args.name, () => cancelledRuns.has(args.runId)))) {
+          cancelledRuns.delete(args.runId);
+          throw { kind: "other", message: "Token request cancelled", details: null };
+        }
+        return testConfiguration(tested, args.environment, args.name, sendError?.kind === "auth" ? sendError : null);
+      }
       case "auth_token_status":
-        return tokenStatus(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name);
+        // With `set`: the Environments window's edits, as the core's `token_status_in_set`.
+        return tokenStatus((args.set ?? envSetFor(args.filePath)) as EnvironmentSet, args.environment ?? null, args.name);
       case "last_token_request":
         return clone(lastTokenRequest(args.environment ?? null, args.name));
       case "session_globals":

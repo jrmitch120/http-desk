@@ -13,7 +13,7 @@ import { emit } from "@tauri-apps/api/event";
 import { requestAuthReferences } from "../lib/authReference";
 import { MASK } from "../lib/vars";
 import { automaticAcquisitionOff, noAuthConfiguration, noAuthEnvironment } from "./coreMessages";
-import type { AuthConfigurationEntry, EnvironmentSet, Request, SendError, TokenRequestRecord, TokenStatus, Variable } from "../lib/types";
+import type { AuthConfigurationEntry, EnvironmentSet, Request, SendError, TokenRequestRecord, TokenStatus, TokenTest, Variable } from "../lib/types";
 
 /** How long a made-up token lasts. */
 const LIFETIME_MS = 60 * 60 * 1000;
@@ -21,12 +21,14 @@ const LIFETIME_MS = 60 * 60 * 1000;
 /** An Acquired token of the mock's Session. */
 interface Held {
   token: string;
+  /** The `fingerprint` of the entry it was acquired with: like the core, a token is used only while the configuration's values are the same. */
+  entry: string;
   /** When it expires (epoch ms). */
   expiresAt: number;
 }
 
-/** The Acquired tokens of the mock's Session, by environment and configuration name. */
-let tokens = new Map<string, Held>();
+/** The Acquired tokens of the mock's Session, by environment and configuration name: like the core, one per set of values (entry) acquired with, latest last. */
+let tokens = new Map<string, Held[]>();
 /** The last token request of each configuration, by the same key. */
 let lastRequests = new Map<string, TokenRequestRecord>();
 /** How many tokens the mock has made up: each is different, so a test can tell a reuse from a new one. */
@@ -76,9 +78,16 @@ function tokenRequest(entry: Record<string, unknown>): TokenRequestRecord["reque
 /** Whether `entry` is of the authorization code grant: its token takes a sign-in. */
 const signsIn = (entry: Record<string, unknown>) => String(entry["Grant Type"] ?? "").toLowerCase() === "authorization code";
 
-/** The held token of `key`, unless it has expired. */
-function valid(key: string): Held | undefined {
-  const held = tokens.get(key);
+/** Like the core's `Fingerprint`: what decides which token an entry gets (all of it but `Acquire Automatically`). */
+function fingerprint(entry: Record<string, unknown>): string {
+  const { "Acquire Automatically": _, ...rest } = entry;
+  return JSON.stringify(rest);
+}
+
+/** The held token of `key` acquired with `entry` (the configuration's entry now; without one, the latest), unless it has expired. */
+function valid(key: string, entry?: Record<string, unknown>): Held | undefined {
+  const all = tokens.get(key) ?? [];
+  const held = entry ? all.find((h) => h.entry === fingerprint(entry)) : all.at(-1);
   return held && held.expiresAt > Date.now() ? held : undefined;
 }
 
@@ -96,7 +105,8 @@ function request(environment: string, name: string, entry: Record<string, unknow
     throw structuredClone(refusal);
   }
   lastRequests.set(key, { status: 200, request: tokenRequest(entry), error: null });
-  tokens.set(key, { token: `mock-token-${++acquired}`, expiresAt: Date.now() + LIFETIME_MS });
+  const others = (tokens.get(key) ?? []).filter((h) => h.entry !== fingerprint(entry));
+  tokens.set(key, [...others, { token: `mock-token-${++acquired}`, entry: fingerprint(entry), expiresAt: Date.now() + LIFETIME_MS }]);
 }
 
 /**
@@ -110,7 +120,7 @@ export function acquireForSend(sent: Request, fileVariables: Variable[], set: En
   const newly: string[] = [];
   for (const { name } of references(sent, fileVariables, set, environment)) {
     const entry = environment === null ? undefined : configuration(set, environment, name);
-    if (environment === null || !entry || valid(tokenKey(environment, name))) continue;
+    if (environment === null || !entry || valid(tokenKey(environment, name), entry)) continue;
     request(environment, name, entry, refusal);
     newly.push(name);
   }
@@ -131,7 +141,8 @@ export function authProblemForSend(sent: Request, fileVariables: Variable[], set
     if (!configuration(set, environment, name)) {
       return { kind: "auth", message: noAuthConfiguration(name, environment), details: { name, reason: "noConfiguration", environment } };
     }
-    if (configuration(set, environment, name)?.["Acquire Automatically"] === false && !valid(tokenKey(environment, name))) {
+    const entry = configuration(set, environment, name);
+    if (entry?.["Acquire Automatically"] === false && !valid(tokenKey(environment, name), entry)) {
       return { kind: "auth", message: automaticAcquisitionOff(name), details: { name, reason: "automaticAcquisitionOff" } };
     }
   }
@@ -147,8 +158,28 @@ export function acquireToken(set: EnvironmentSet, environment: string | null, na
   const entry = environment === null ? undefined : configuration(set, environment, name);
   // The Auth editor turns its actions off without a configuration, so the mock doesn't word the core's errors for it.
   if (environment === null || !entry) throw `The mock has no Auth configuration ${name} in environment ${environment}`;
-  if (force || !valid(tokenKey(environment, name))) request(environment, name, entry, refusal);
+  if (force || !valid(tokenKey(environment, name), entry)) request(environment, name, entry, refusal);
   return tokenStatus(set, environment, name);
+}
+
+/**
+ * Like the core's Test (`auth::actions::test`): a new token for configuration `name` of
+ * `environment` as `set` (the Environments window's edits) has it, kept in the Session
+ * like any acquired, or the refusal (`refusal`) with the request beside it. The token
+ * comes with an ID token when the Scope asks for `openid`.
+ */
+export function testConfiguration(set: EnvironmentSet, environment: string, name: string, refusal: SendError | null): TokenTest {
+  const entry = configuration(set, environment, name);
+  if (!entry) throw `The mock has no Auth configuration ${name} in environment ${environment}`;
+  const record = () => lastRequests.get(tokenKey(environment, name)) ?? null;
+  try {
+    request(environment, name, entry, refusal);
+  } catch (e) {
+    return { token: null, error: e as SendError, request: record() };
+  }
+  const held = valid(tokenKey(environment, name), entry)!;
+  const idToken = /(^|\s)openid(\s|$)/.test(String(entry.Scope ?? ""));
+  return { token: { expiresAt: new Date(held.expiresAt).toISOString(), idToken }, error: null, request: record() };
 }
 
 /**
@@ -157,7 +188,7 @@ export function acquireToken(set: EnvironmentSet, environment: string | null, na
  * The mock has no refresh tokens, so an expired one is never `refreshable`.
  */
 export function tokenStatus(set: EnvironmentSet, environment: string | null, name: string): TokenStatus {
-  const held = environment === null ? undefined : valid(tokenKey(environment, name));
+  const held = environment === null ? undefined : valid(tokenKey(environment, name), configuration(set, environment, name));
   const acquiredBySend = environment === null || configuration(set, environment, name)?.["Acquire Automatically"] !== false;
   return { held: !!held, expiresAt: held ? new Date(held.expiresAt).toISOString() : null, refreshable: false, acquiredBySend };
 }
@@ -213,7 +244,7 @@ export async function signInForSend(
   const configurations = set.environments.find((e) => e.name === environment)?.authConfigurations ?? [];
   for (const { name } of references(request, fileVariables, set, environment)) {
     const value = configurations.find((c) => c.name === name)?.value;
-    if (environment === null || !value || !signsIn(value) || valid(tokenKey(environment, name))) continue;
+    if (environment === null || !value || !signsIn(value) || valid(tokenKey(environment, name), value)) continue;
     if (!(await userSignsIn(runId, value, cancelled))) return false;
   }
   return true;
@@ -235,6 +266,12 @@ async function userSignsIn(runId: string, entry: Record<string, unknown>, cancel
  */
 export async function signInForAction(runId: string, set: EnvironmentSet, environment: string | null, name: string, force: boolean, cancelled: () => boolean): Promise<boolean> {
   const entry = environment === null ? undefined : configuration(set, environment, name);
-  if (environment === null || !entry || !signsIn(entry) || (!force && valid(tokenKey(environment, name)))) return true;
+  if (environment === null || !entry || !signsIn(entry) || (!force && valid(tokenKey(environment, name), entry))) return true;
   return userSignsIn(runId, entry, cancelled);
+}
+
+/** Like the core's sign-in for Test: an authorization-code configuration of `set` waits for the mock's user to sign in. False when cancelled meanwhile. */
+export async function signInForTest(runId: string, set: EnvironmentSet, environment: string, name: string, cancelled: () => boolean): Promise<boolean> {
+  const entry = configuration(set, environment, name);
+  return !entry || !signsIn(entry) || userSignsIn(runId, entry, cancelled);
 }

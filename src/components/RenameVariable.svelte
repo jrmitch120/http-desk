@@ -3,18 +3,22 @@
   // folder's env files and, with "Update references", a preview of exactly the
   // files the rename changes (`app.renamePlan`: that folder's env values, and the
   // `.http` files in or below it that don't get the name from a nearer folder's
-  // env files). There is no undo beyond version control, so the preview is shown
-  // before anything is written.
+  // env files), shown once a new name is typed, each file opening to what changes in
+  // it. There is no undo beyond version control, so the preview is shown before
+  // anything is written.
   import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
   import { errorMessage } from "../lib/api";
-  import { relativePath } from "../lib/http";
   import { folderLabel } from "../lib/envFolders";
   import { renameNameError, renamePreview } from "../lib/rename";
   import type { EnvironmentSet, Usage } from "../lib/types";
   import Modal from "./Modal.svelte";
   import Checkbox from "./Checkbox.svelte";
   import Banner from "./Banner.svelte";
+  import Summary from "./Summary.svelte";
+  import SizedLabel from "./SizedLabel.svelte";
+  import { SAVE_NOTE, unsavedRow } from "./MultiEditPlan.svelte";
+  import { counted } from "../lib/http";
   import { textFieldAttrs } from "../lib/textField";
 
   const { name: old, dir } = app.renaming!;
@@ -29,8 +33,14 @@
 
   const error = $derived(renameNameError(name.trim(), old, pair));
   const preview = $derived(usages ? renamePreview(usages) : []);
-  const ready = $derived(!!name.trim() && name.trim() !== old && !error && pair !== null && (!references || usages !== null));
-  const where = (path: string) => (app.root ? relativePath(app.root, path) : path);
+  const written = `{{${old}}}`;
+  /** What Update references will do, as the Summary's heading. */
+  const heading = $derived(usages === null ? `Searching for ${written}…` : !preview.length ? `Nothing references ${written}.` : `Every ${written} is updated in ${counted(preview.length, "file")}.`);
+  /** A new name is given: not empty, and not the old one. Until then there is nothing to preview. */
+  const given = $derived(!!name.trim() && name.trim() !== old);
+  const ready = $derived(given && !error && pair !== null && (!references || usages !== null));
+  /** The Request files to update that have unsaved edits: they get the rename and stay unsaved. */
+  const unsaved = $derived(unsavedRow(preview.map((f) => f.path)));
 
   onMount(() => {
     input?.select();
@@ -46,7 +56,7 @@
   }
 </script>
 
-<Modal title="Rename variable" width="480px" onclose={() => app.closeRenaming(null)}>
+<Modal title="Rename variable" target={old} size="form" anchor="top" note={SAVE_NOTE} onsubmit={submit} onclose={() => app.closeRenaming(null)}>
   <div class="body">
     <div class="field">
       <label class="label" for="rename-name">New name</label>
@@ -58,54 +68,45 @@
         bind:value={name}
         aria-invalid={error ? "true" : undefined}
         aria-describedby={error ? "rename-name-error" : undefined}
-        onkeydown={(e) => {
-          if (e.key !== "Enter") return;
-          e.preventDefault();
-          submit();
-        }}
       />
-      {#if error}<span class="field-error" id="rename-name-error" role="alert">{error}</span>{/if}
-      <span class="help">Renamed in Shared and every environment that has it, in the env files of {folderLabel(dir)}.</span>
+      <!-- One slot for the help and the error over it, so an error moves nothing (stable layout). -->
+      <div class="slot">
+        <span class="help" class:hidden={!!error}>Renamed in Shared and every environment of {folderLabel(dir)}.</span>
+        <span class="field-error" id="rename-name-error" role="alert">{error ?? ""}</span>
+      </div>
     </div>
     <div class="field">
       <Checkbox checked={references} onchange={(on) => (references = on)}>Update references</Checkbox>
-      {#if references}
+      {#if references && given}
         {#if searchError}
           <Banner severity="error" inline>Could not search for references: {searchError}</Banner>
-        {:else if usages === null}
-          <span class="help">Searching for <span class="mono">{`{{${old}}}`}</span>…</span>
-        {:else if !preview.length}
-          <span class="help">Nothing references <span class="mono">{`{{${old}}}`}</span>.</span>
         {:else}
-          <span class="help">Every <span class="mono">{`{{${old}}}`}</span> in:</span>
-          <ul class="files" aria-label="Files to update">
-            {#each preview as row (row.path)}
-              <li><span class="mono ellipsis">{where(row.path)}</span><span class="count">{row.detail}</span></li>
-            {/each}
-          </ul>
-          <span class="help">Files are saved at once, except those with unsaved edits: they get the change and stay unsaved. There is no undo; use version control to go back.</span>
+          <Summary {heading} tone={preview.length ? undefined : "muted"} rows={unsaved ? [unsaved] : []} rowsLabel="Notes" files={preview.length ? { files: preview, label: "Files to update" } : null} label="References to update" />
         {/if}
       {/if}
     </div>
   </div>
   {#snippet footer()}
     <button class="btn" onclick={() => app.closeRenaming(null)}>Cancel</button>
-    <button class="btn primary" disabled={!ready} onclick={submit}>Rename</button>
+    <button class="btn primary" disabled={!ready} onclick={submit}><SizedLabel text={given ? "Rename" : "Enter a new name"} widest={["Rename", "Enter a new name"]} /></button>
   {/snippet}
 </Modal>
 
 <style>
   .body {
-    padding: 16px 18px;
+    padding: var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-4);
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-2);
     align-items: flex-start;
+  }
+  .field > :global(.summary) {
+    align-self: stretch;
   }
   .label {
     font-size: 12px;
@@ -122,29 +123,14 @@
     font-size: 12px;
     color: var(--danger);
   }
-  .files {
-    list-style: none;
-    margin: 0;
-    padding: 4px 0;
+  .slot {
+    display: grid;
     width: 100%;
-    max-height: 180px;
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: 5px;
   }
-  .files li {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    padding: 3px 10px;
+  .slot > * {
+    grid-area: 1 / 1;
   }
-  .files .mono {
-    flex: 1;
-    min-width: 0;
-  }
-  .count {
-    flex: none;
-    font-size: 12px;
-    color: var(--muted);
+  .hidden {
+    visibility: hidden;
   }
 </style>

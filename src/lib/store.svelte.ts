@@ -5,14 +5,15 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
-import { basename, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf } from "./http";
+import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf } from "./http";
 import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
 import { toSendError } from "./sendError";
-import { requestAuthReferences } from "./authReference";
+import { anyAuthConfigurationNames, requestAuthReferences } from "./authReference";
 import { dropDocs } from "./responseDocs";
-import { definesVariable, renameInEnvironments, renameInFile, renameScope } from "./rename";
+import { definesVariable, renameInEnvironments, renameInFile, renameScope, type RenamePreviewRow } from "./rename";
+import { authRenamePreview, governsAuthConfiguration, renameAuthInEnvironments, renameAuthInFile } from "./authRename";
 import { environmentNames, environmentsFor, folderLabel, folderOf, nearestEnvFolder, within, writeFolder } from "./envFolders";
 import { extractToEnvironments, extractToFile, targetEnvironments, type ExtractTarget } from "./extract";
 import type { Definition } from "./codemirror/setup";
@@ -34,9 +35,12 @@ import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type 
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
 import type { FileFact } from "./fileFacts";
+import { sharedAuthorization, sharedHeaders } from "./sharedLines";
+import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
   AppSettings,
+  Auth,
   ResponsePosition,
   EnvironmentSet,
   EnvVar,
@@ -117,6 +121,8 @@ export interface Toast {
   id: string;
   kind: "info" | "success" | "error";
   message: string;
+  /** A button on the toast that follows up on what it reports ("Show files"); clicking it dismisses the toast. */
+  action?: { label: string; run: () => void };
   /** Hovered or has selected text: not auto-dismissed (see `holdToast`). */
   held?: boolean;
 }
@@ -124,7 +130,13 @@ export interface Toast {
 export { CANCEL, type DialogButton, type DialogField, type DialogState } from "./dialog";
 
 /** A definition's row to open; with `add`, one with an empty value is added if there's none. */
-export type WantedDefinition = Definition & { add?: boolean; auth?: boolean };
+/**
+ * A definition the Environments modal is asked to show (`definitionWanted`): `add` adds
+ * the variable, empty, where it is missing; `auth` shows the environment's Auth
+ * configurations, and `create` opens the New Auth configuration dialog there, calling
+ * it with the name of the one created.
+ */
+export type WantedDefinition = Definition & { add?: boolean; auth?: boolean; create?: (name: string) => void };
 
 /** The user's answer to the Rename variable form: the new name, and the usages
  *  whose references to update (null: rename it in the environments only). */
@@ -137,6 +149,58 @@ export interface RenameChoice {
 export interface Renaming {
   name: string;
   dir: string;
+}
+
+/**
+ * What a Multi-request edit is aimed at: every request of a Request file, every request
+ * in a folder and the folders below it (files not open included), or the requests
+ * selected in the Explorer, which may span files.
+ */
+export type MultiEditScope = { kind: "file"; path: string } | { kind: "folder"; path: string } | { kind: "selection"; requests: RequestRef[] };
+
+/** A Multi-request edit's form (Set authorization…, Set header…), for the requests of `scope`. */
+export interface MultiEditForm {
+  scope: MultiEditScope;
+}
+
+/**
+ * The user's answer to the Set authorization… form: the authorization, whether it
+ * replaces another one, and the warning groups ticked (by the folder of their env file):
+ * the requests warned about in those get it too.
+ */
+export interface AuthorizationChoice {
+  auth: Auth;
+  replace: boolean;
+  warned: string[];
+}
+
+/** The user's answer to the Set header… form: the change, and for Set whether it replaces another value (Remove has no Replace: it takes the header from every request that has it). */
+export interface HeaderChoice {
+  change: HeaderChange;
+  replace: boolean;
+}
+
+/** A Rename Auth configuration form, for configuration `name` of folder `dir`'s env file,
+ *  opened from environment `environment`'s Auth configurations. */
+export interface AuthRenaming {
+  name: string;
+  dir: string;
+  environment: string;
+}
+
+/** The user's answer to the Rename Auth configuration form: the new name, and whether to update the references to it. */
+export interface AuthRenameChoice {
+  name: string;
+  references: boolean;
+}
+
+/** What an edit across files did (`editFiles`): how many files it changed, and the names of those left unsaved: with unsaved edits of their own, or whose save failed. */
+interface FilesEdited {
+  edited: number;
+  /** The files edited, in order. */
+  paths: string[];
+  dirty: string[];
+  failed: string[];
 }
 
 /** The user's answer to the Extract to variable form. */
@@ -266,6 +330,13 @@ class AppStore {
   setPreviewTabs(on: boolean): Promise<boolean> {
     return this.updateSettings({ previewTabs: on });
   }
+  /** The switch "New requests take the file's shared authorization and headers": on unless a
+   *  saved `newRequestsTakeShared: false` turns it off (as lib.rs reads it). */
+  newRequestsTakeShared = $derived(this.settings?.newRequestsTakeShared !== false);
+  /** Turns that switch on or off, for every workspace, and keeps the choice in settings. */
+  setNewRequestsTakeShared(on: boolean): Promise<boolean> {
+    return this.updateSettings({ newRequestsTakeShared: on });
+  }
   /** The Show all files switch: off unless a saved `showAllFiles: true` turns it on (as lib.rs reads it). */
   showAllFiles = $derived(this.settings?.showAllFiles === true);
   /** Turns Show all files on or off, for every workspace, keeps the choice in settings and
@@ -354,6 +425,23 @@ class AppStore {
   /** The Rename variable form on screen (`RenameVariable.svelte`), if any. */
   get renaming(): Renaming | null {
     return this.renameForm.shown;
+  }
+  private authRenameForm = new PendingForm<AuthRenaming, AuthRenameChoice>();
+  /** The Rename Auth configuration form on screen (`RenameAuthConfiguration.svelte`), if any. */
+  get authRenaming(): AuthRenaming | null {
+    return this.authRenameForm.shown;
+  }
+
+  private setAuthorizationForm = new PendingForm<MultiEditForm, AuthorizationChoice>();
+  /** The Set authorization… form on screen (`SetAuthorization.svelte`), if any. */
+  get settingAuthorization(): MultiEditForm | null {
+    return this.setAuthorizationForm.shown;
+  }
+
+  private setHeaderForm = new PendingForm<MultiEditForm, HeaderChoice>();
+  /** The Set header… form on screen (`SetHeader.svelte`), if any. */
+  get settingHeader(): MultiEditForm | null {
+    return this.setHeaderForm.shown;
   }
 
   activeTab = $derived(this.tabs.find((t) => t.id === this.activeTabId) ?? null);
@@ -824,6 +912,7 @@ class AppStore {
       fresh.requests.forEach((r, i) => (r._key = keys[i] ?? uid()));
       const orphans = doc.orphans.filter((r) => !back.includes(r));
       this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, fresh, orphans, doc.saved)));
+      for (const t of this.tabs) if (t.path === path) delete this.prefills[t.id];
       return true;
     } catch (e) {
       this.toast("error", `Save failed: ${errorMessage(e)}`);
@@ -1180,6 +1269,9 @@ class AppStore {
    * other than from elsewhere, the change was made in it: it becomes a kept tab.
    */
   noteTabEdits(tabId: string) {
+    const prefill = this.prefills[tabId];
+    const req = prefill && this.requestFor(this.tabs.find((t) => t.id === tabId) ?? null);
+    if (prefill && (!req || docSnapshot(req) !== prefill.shot)) delete this.prefills[tabId];
     const shown = this.previewRequest();
     if (shown?.tab.id === tabId && docSnapshot(shown.req) !== this.previewShot) this.keepTab(tabId);
   }
@@ -1222,6 +1314,7 @@ class AppStore {
     this.unshown.delete(id);
     delete this.fileCursors[id];
     delete this.fileCarets[id];
+    delete this.prefills[id];
     this.releaseResponse(this.runs[id]?.response);
     delete this.runs[id];
     this.history.forget(id);
@@ -1509,16 +1602,51 @@ class AppStore {
     return !!why;
   }
 
-  /** Adds a request to a file and opens it. Saves immediately if the file was clean. */
-  async addRequest(path: string, req: Request = newRequest()) {
+  /**
+   * Per request tab (by id), in memory only: the sections its new request took from the
+   * other requests of its file, and the request as it was then. Each section says so
+   * (`prefilledSections`) until the request is first edited (`noteTabEdits`) or saved.
+   */
+  private prefills = $state<Record<string, { sections: RequestSection[]; shot: string }>>({});
+
+  /** The sections of tab `tab`'s request that were taken from the other requests of its file, while not yet edited or saved. */
+  prefilledSections(tab: Tab): RequestSection[] {
+    const prefill = this.prefills[tab.id];
+    const req = prefill && this.requestFor(tab);
+    return req && docSnapshot(req) === prefill.shot ? prefill.sections : [];
+  }
+
+  /**
+   * Adds a request to a file and opens it. Saves immediately if the file was clean. A
+   * blank one (no `given`) starts with the file's Shared authorization and Shared headers,
+   * written into it (ADR 0015), unless Settings turns that off.
+   */
+  async addRequest(path: string, given?: Request) {
     const doc = await this.loadDoc(path);
     if (!doc || this.refused(path)) return;
+    const req = given ?? newRequest();
+    const sections: RequestSection[] = [];
+    if (!given && this.newRequestsTakeShared) {
+      const auth = sharedAuthorization(doc.file.requests);
+      const headers = sharedHeaders(doc.file.requests);
+      if (auth) {
+        req.auth = auth;
+        sections.push("auth");
+      }
+      if (headers.length) {
+        req.headers.items = headers;
+        sections.push("headers");
+      }
+    }
     const wasClean = !this.isDocDirty(path);
     ensureKey(req);
     doc.file.requests.push(req);
     if (wasClean) await this.save(path);
     await this.openRequest(path, { key: req._key });
     this.expanded[path] = true;
+    const tab = this.activeTab;
+    const added = isRequestTab(tab) && tab.key === req._key ? this.requestFor(tab) : undefined;
+    if (sections.length && tab && added) this.prefills[tab.id] = { sections, shot: docSnapshot(added) };
   }
 
   async duplicateRequest(path: string, key: string) {
@@ -2550,9 +2678,10 @@ class AppStore {
 
   /** Opens the Environments modal on environment `env`'s Auth configurations, in the
    *  pair of env files of folder `dir` (without it, the folder the modal would open on):
-   *  where to add the one a `{{$auth.…}}` reference names in vain. */
-  openAuthConfigurations(env: string, dir?: string) {
-    this.definitionWanted = { kind: "env", env, name: "", ...(dir !== undefined ? { dir } : {}), auth: true };
+   *  where to add the one a `{{$auth.…}}` reference names in vain. With `create`, the New
+   *  Auth configuration dialog opens there, and `create` gets the name of the one made. */
+  openAuthConfigurations(env: string, dir?: string, create?: (name: string) => void) {
+    this.definitionWanted = { kind: "env", env, name: "", ...(dir !== undefined ? { dir } : {}), auth: true, ...(create ? { create } : {}) };
     this.modal = "env";
   }
 
@@ -2630,34 +2759,21 @@ class AppStore {
     const byFile = new Map<string, Usage[]>();
     for (const u of usages) if (u.kind !== "environment") byFile.set(u.path, [...(byFile.get(u.path) ?? []), u]);
     // Nothing changes if a file it would rewrite can't be (an open one's view holds text that doesn't parse).
+    const changed: RequestRef[] = [];
     for (const [path, list] of byFile) {
       const requests = this.docs[path]?.file.requests ?? [];
       const keys = list.flatMap((u) => (u.kind === "request" && requests[u.index] ? [requests[u.index]._key!] : []));
       if (this.refused(path, keys)) return false;
+      changed.push(...keys.map((key) => ({ path, key })));
     }
     const set = await this.folderPair(dir);
     if (!set) return false;
     renameInEnvironments(set, usages, name, next);
     if (!(await this.writeEnvironments(set, dir))) return false;
 
-    let edited = 0;
-    const unsaved: string[] = [];
-    for (const [path, list] of byFile) {
-      const doc = await this.loadDoc(path);
-      if (!doc || doc.missing) continue;
-      const wasClean = !this.isDocDirty(path);
-      this.fromElsewhere(() => renameInFile(doc.file, list, name, next));
-      edited++;
-      if (!wasClean) unsaved.push(basename(path));
-      else await this.save(path); // a failure is reported; the rename stays on screen, unsaved
-    }
+    const result = await this.editFiles([...byFile].map(([path, list]) => [path, (file) => renameInFile(file, list, name, next)]));
     if (this.usages?.name === name) this.closeUsages();
-
-    let message = `Renamed ${name} to ${next} in every environment${dir ? ` of ${dir}/` : ""}`;
-    if (edited) message += ` and ${edited} file${edited === 1 ? "" : "s"}`;
-    message += ".";
-    if (unsaved.length) message += ` ${joinAnd(unsaved)} had unsaved edits, so ${unsaved.length === 1 ? "it was" : "they were"} left unsaved.`;
-    this.toast("success", message);
+    this.closingToast(`Renamed ${name} to ${next} in every environment${dir ? ` of ${dir}/` : ""}${result.edited ? ` and ${counted(result.edited, "file")}` : ""}.`, result, changed);
     return true;
   }
 
@@ -2684,6 +2800,237 @@ class AppStore {
   /** Answers the Rename variable form on screen (null: cancelled). */
   closeRenaming(choice: RenameChoice | null) {
     this.renameForm.answer(choice);
+  }
+
+  // ---------------------------------------------------------------- multi-request edits
+
+  /** The Request files of a Multi-request edit's `scope`, in Explorer order. */
+  multiEditFiles(scope: MultiEditScope): string[] {
+    if (scope.kind === "file") return [scope.path];
+    if (scope.kind === "folder") {
+      const folder = this.tree && findNode(this.tree, scope.path);
+      return folder ? requestFiles(folder) : [];
+    }
+    const order = new Map((this.tree ? requestFiles(this.tree) : []).map((path, i) => [path, i]));
+    const rank = (path: string) => order.get(path) ?? order.size;
+    return [...new Set(scope.requests.map((r) => r.path))].sort((a, b) => rank(a) - rank(b));
+  }
+
+  /**
+   * The requests a Multi-request edit on `scope` is aimed at, as loaded (`multiEditLoad`),
+   * each with where its Auth configurations come from: the nearest env file's folder and
+   * the configurations any of its environments has. Requests in files only: an Orphaned
+   * tab's request is in none, so it is never a target.
+   */
+  multiEditTargets(scope: MultiEditScope): Target[] {
+    return this.multiEditFiles(scope).flatMap((path) => {
+      const doc = this.docs[path];
+      if (!doc || doc.missing) return [];
+      const picked = scope.kind === "selection" ? new Set(scope.requests.filter((r) => r.path === path).map((r) => r.key)) : null;
+      const env = { folder: this.envFolderFor(path), configurations: anyAuthConfigurationNames(this.envSetFor(path)) };
+      return doc.file.requests.filter((r) => !picked || picked.has(r._key!)).map((request) => ({ path, request, env }));
+    });
+  }
+
+  /** Loads the Request files of `scope` that aren't yet, so their requests can be planned and changed. */
+  private async multiEditLoad(scope: MultiEditScope) {
+    for (const path of this.multiEditFiles(scope)) await this.loadDoc(path);
+  }
+
+  /** Whether a Multi-request edit on `scope` is refused: a view of one of its files holds text that doesn't parse (`refused`); nothing changes then. */
+  private multiEditRefused(scope: MultiEditScope): boolean {
+    const keys = new Map<string, string[]>();
+    for (const t of this.multiEditTargets(scope)) keys.set(t.path, [...(keys.get(t.path) ?? []), t.request._key!]);
+    return [...keys].some(([path, k]) => this.refused(path, k));
+  }
+
+  /**
+   * Set authorization… on `scope` (GLOSSARY "Multi-request edit"): loads its files, asks
+   * for the authorization, whether to replace other ones and whether to write to requests warned about (`SetAuthorization.svelte`, which
+   * shows the plan), then writes it into each request the plan applies to
+   * (`planAuthorization`), as a change made elsewhere: a Preview tab stays one. As Rename
+   * variable: refused with nothing changed while a view of any of its files holds text
+   * that doesn't parse; file by file, one without unsaved edits is saved at once, one with
+   * unsaved edits is changed and left unsaved. False if refused, cancelled or nothing changed.
+   */
+  async setAuthorization(scope: MultiEditScope): Promise<boolean> {
+    if (!(await this.multiEditReady(scope))) return false;
+    const choice = await this.setAuthorizationForm.ask({ scope });
+    if (!choice || this.multiEditRefused(scope)) return false;
+    const chosen = applied(planAuthorization(this.multiEditTargets(scope), choice.auth), choice.replace, choice.warned);
+    return this.multiEditApply(chosen, (req) => setAuthorization(req, choice.auth), choice.auth.kind === "none" ? "Removed authorization from" : "Set authorization on");
+  }
+
+  /**
+   * Set header… on `scope` (GLOSSARY "Multi-request edit"): as Set authorization…, for one
+   * header. Asks for Set or Remove, the name and, for Set, the value and whether to replace
+   * another value (`SetHeader.svelte`, which shows the plan), then makes the change in each
+   * request the plan applies to (`planHeader`, `setHeader`), with Set authorization…'s
+   * refusal, save rules and closing message. False if refused, cancelled or nothing changed.
+   */
+  async setHeader(scope: MultiEditScope): Promise<boolean> {
+    if (!(await this.multiEditReady(scope))) return false;
+    const choice = await this.setHeaderForm.ask({ scope });
+    if (!choice || this.multiEditRefused(scope)) return false;
+    const { change } = choice;
+    const chosen = applied(planHeader(this.multiEditTargets(scope), change), choice.replace);
+    return this.multiEditApply(chosen, (req) => setHeader(req, change), change.op === "remove" ? `Removed ${change.name.trim()} from` : `Set ${change.name.trim()} on`);
+  }
+
+  /** Answers the Set header… form on screen (null: cancelled). */
+  closeSettingHeader(choice: HeaderChoice | null) {
+    this.setHeaderForm.answer(choice);
+  }
+
+  /** Loads `scope`'s files and says whether a Multi-request edit can start: it has requests (else a folder says so) and isn't refused. */
+  private async multiEditReady(scope: MultiEditScope): Promise<boolean> {
+    await this.multiEditLoad(scope);
+    if (!this.multiEditTargets(scope).length) {
+      if (scope.kind === "folder") this.toast("info", `There are no requests in ${basename(scope.path)}.`);
+      return false;
+    }
+    return !this.multiEditRefused(scope);
+  }
+
+  /**
+   * Writes `edit` into each of `chosen` (`editFiles`) and says so: "`done` 3 requests in
+   * 2 files.", with the files left unsaved. False when nothing was chosen.
+   */
+  private async multiEditApply(chosen: Target[], edit: (req: Request) => void, done: string): Promise<boolean> {
+    if (!chosen.length) return false;
+    const byFile = new Map<string, Target[]>();
+    for (const t of chosen) byFile.set(t.path, [...(byFile.get(t.path) ?? []), t]);
+    const result = await this.editFiles([...byFile].map(([path, targets]) => [path, () => targets.forEach((t) => edit(t.request))]));
+    const where = byFile.size === 1 ? basename([...byFile.keys()][0]) : counted(byFile.size, "file");
+    this.closingToast(`${done} ${counted(chosen.length, "request")} in ${where}.`, result, chosen.flatMap((t) => (t.request._key ? [{ path: t.path, key: t.request._key }] : [])));
+    return true;
+  }
+
+  /**
+   * An edit across files, by Rename variable's contract: file by file (loaded if need
+   * be; a missing one is skipped), `edit` is made as a change from elsewhere (a Preview
+   * tab stays one); a file without unsaved edits is saved at once, one with unsaved
+   * edits is changed and left unsaved, and one whose save fails is left unsaved too (the
+   * failure is reported).
+   */
+  private async editFiles(edits: [path: string, edit: (file: HttpFile) => void][]): Promise<FilesEdited> {
+    const result: FilesEdited = { edited: 0, paths: [], dirty: [], failed: [] };
+    for (const [path, edit] of edits) {
+      const doc = await this.loadDoc(path);
+      if (!doc || doc.missing) continue;
+      const wasClean = !this.isDocDirty(path);
+      this.fromElsewhere(() => edit(doc.file));
+      result.edited++;
+      result.paths.push(path);
+      if (!wasClean) result.dirty.push(basename(path));
+      else if (!(await this.save(path))) result.failed.push(basename(path));
+    }
+    return result;
+  }
+
+  /**
+   * The closing message of an edit across files: `message`, then the files left unsaved.
+   * An error when a save failed. Where files were edited, its Show files reveals them,
+   * with `requests` (the requests changed) selected.
+   */
+  private closingToast(message: string, { paths, dirty, failed }: FilesEdited, requests: RequestRef[] = []) {
+    const left = (files: string[], why: string) => (files.length ? ` ${joinAnd(files)} ${why}, so ${files.length === 1 ? "it was" : "they were"} left unsaved.` : "");
+    const action = paths.length ? { label: "Show files", run: () => this.showChanged(paths, requests) } : undefined;
+    this.toast(failed.length ? "error" : "success", message + left(dirty, "had unsaved edits") + left(failed, "couldn't be saved"), action);
+  }
+
+  /**
+   * Show files, on the closing message of an edit across files: the Explorer, with `paths`
+   * and the folders down to them expanded, and `requests` (the requests changed) selected.
+   */
+  showChanged(paths: readonly string[], requests: readonly RequestRef[]) {
+    this.focusSidebar("explorer");
+    for (const path of paths) {
+      for (let dir = dirname(path); this.root && dir.length > this.root.length && dir.startsWith(this.root); dir = dirname(dir)) this.expanded[dir] = true;
+      this.expanded[path] = true;
+    }
+    this.pathSelection = null;
+    this.selectionAnchor = null;
+    this.treeSelection = requests.filter((r) => this.docs[r.path]?.file.requests.some((q) => q._key === r.key));
+  }
+
+  /** Answers the Set authorization… form on screen (null: cancelled). */
+  closeSettingAuthorization(choice: AuthorizationChoice | null) {
+    this.setAuthorizationForm.answer(choice);
+  }
+
+  // ---------------------------------------------------------------- rename Auth configuration
+
+  /**
+   * Rename on Auth configuration `name` of folder `dir`'s env file, from environment
+   * `environment`'s Auth configurations in the Environments modal: asks for the new name
+   * and whether to update references (`RenameAuthConfiguration.svelte`), then renames it
+   * in every environment of that folder's pair that has it, and rewrites each
+   * `$auth.token` / `$auth.idToken` reference to it in the Request files that get it from
+   * that env file (`authRenameTargets`). As Rename variable: nothing changes if a file
+   * it would rewrite is blocked by text that doesn't parse; the env files are saved
+   * first, and if that fails nothing else changes; a file with no unsaved edits is saved
+   * at once, one with unsaved edits gets the rename in memory only. The new name, or null
+   * if cancelled or refused.
+   */
+  async renameAuthConfiguration(name: string, dir: string, environment: string): Promise<string | null> {
+    const choice = await this.authRenameForm.ask({ name, dir, environment });
+    if (!choice) return null;
+    const next = choice.name;
+    const targets = choice.references ? await this.authRenameTargets(name, dir) : [];
+    const changed: RequestRef[] = [];
+    for (const { path, file } of targets) {
+      const requests = this.docs[path]?.file.requests ?? [];
+      const keys = renameAuthInFile(structuredClone(file), name, next).requests.flatMap((i) => (requests[i] ? [requests[i]._key!] : []));
+      if (this.refused(path, keys)) return null;
+      changed.push(...keys.map((key) => ({ path, key })));
+    }
+    const set = await this.folderPair(dir);
+    if (!set) return null;
+    renameAuthInEnvironments(set, name, next);
+    if (!(await this.writeEnvironments(set, dir))) return null;
+
+    const result = await this.editFiles(targets.map(({ path }) => [path, (file) => void renameAuthInFile(file, name, next)]));
+    this.closingToast(`Renamed Auth configuration ${name} to ${next} in ${folderLabel(dir)}${result.edited ? ` and ${counted(result.edited, "file")}` : ""}.`, result, changed);
+    return next;
+  }
+
+  /** What the Rename Auth configuration form shows for `name` in folder `dir`'s env file: that
+   *  pair (for the name check), and the files renaming it would rewrite, with what in each. */
+  async authRenamePlan(name: string, dir: string): Promise<{ pair: EnvironmentSet; files: RenamePreviewRow[] }> {
+    const [pair, targets] = await Promise.all([this.folderPair(dir), this.authRenameTargets(name, dir)]);
+    if (!pair) throw new Error(`Could not read the environments of ${folderLabel(dir)}`);
+    return { pair, files: authRenamePreview(targets, name) };
+  }
+
+  /**
+   * The Request files that refer to Auth configuration `name` of folder `dir`'s env file,
+   * in Explorer order, each as the app has it (an open one with its unsaved edits) or as
+   * read from disk: those whose requests get that configuration from `dir`'s env file in
+   * some environment (`governsAuthConfiguration`). A same-named one of a nearer folder's
+   * env file is another configuration, and so are the references to it.
+   */
+  private async authRenameTargets(name: string, dir: string): Promise<{ path: string; file: HttpFile }[]> {
+    const paths = [...new Set([...(this.tree ? requestFiles(this.tree) : []), ...Object.keys(this.docs)])];
+    const targets: { path: string; file: HttpFile }[] = [];
+    for (const path of paths) {
+      if (!governsAuthConfiguration(this.envSetFor(path), dir, name)) continue;
+      const doc = this.docs[path];
+      if (doc?.missing) continue;
+      let file: HttpFile;
+      try {
+        file = doc ? ($state.snapshot(doc.file) as HttpFile) : await api.readHttpFile(path);
+      } catch {
+        continue; // gone since the tree was read
+      }
+      if (authRenamePreview([{ path, file }], name).length) targets.push({ path, file });
+    }
+    return targets;
+  }
+
+  /** Answers the Rename Auth configuration form on screen (null: cancelled). */
+  closeAuthRenaming(choice: AuthRenameChoice | null) {
+    this.authRenameForm.answer(choice);
   }
 
   // ---------------------------------------------------------------- extract to variable
@@ -2751,15 +3098,16 @@ class AppStore {
 
   // ---------------------------------------------------------------- feedback
 
-  toast(kind: Toast["kind"], message: string) {
+  toast(kind: Toast["kind"], message: string, action?: Toast["action"]) {
     const id = uid();
-    this.toasts.push({ id, kind, message });
+    this.toasts.push({ id, kind, message, action });
     const expire = () => {
       // Held toasts (hovered, or with text selected) wait until released.
       if (this.toasts.find((t) => t.id === id)?.held) setTimeout(expire, 1000);
       else this.toasts = this.toasts.filter((t) => t.id !== id);
     };
-    setTimeout(expire, kind === "error" ? 7000 : 3500);
+    // Longer with something to do on it.
+    setTimeout(expire, kind === "error" || action ? 7000 : 3500);
   }
 
   /** Keeps a toast on screen while the user hovers it or selects its text. */

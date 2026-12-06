@@ -3,18 +3,42 @@
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import { returnFocus, trackModal } from "../lib/modal.svelte";
+  import { matchesShortcut, plainEnter } from "../lib/platform";
 
   interface Props {
     title: string;
+    /**
+     * What the dialog acts on, shown after the title ("Set header · api/ and below") and
+     * read out as the dialog's description; the title alone stays its name.
+     */
+    target?: string;
     /** What the header shows in place of `title`, which still names the dialog. */
     heading?: Snippet;
     onclose: () => void;
     width?: string;
+    /** `form`: the one width of the forms that edit across files (`--modal-w-form`); wins over `width`. */
+    size?: "form";
     height?: string;
     children: Snippet;
     footer?: Snippet;
+    /** A short muted line at the footer's start, beside the buttons it qualifies ("No undo"). */
+    note?: string;
+    /**
+     * `top` holds the window's top edge in place, so what appears below a control as the
+     * user chooses or types grows the window downward and moves nothing above it (the
+     * Multi-request edits' and renames' forms, whose summary changes with the choice).
+     * `center` (the default) keeps it centred.
+     */
+    anchor?: "center" | "top";
+    /**
+     * The form's primary action: ⌘Enter / Ctrl+Enter anywhere in it, and Enter in a text
+     * field that didn't take the key itself (a suggestion list's pick), call it. It
+     * checks for itself whether it can apply.
+     */
+    onsubmit?: () => void;
   }
-  let { title, heading, onclose, width = "560px", height, children, footer }: Props = $props();
+  let { title, target, heading, onclose, width = "560px", size, height, children, footer, note, anchor = "center", onsubmit }: Props = $props();
+  const targetId = $props.id();
 
   let box: HTMLDivElement | undefined = $state();
 
@@ -39,6 +63,31 @@
 
   const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [contenteditable="true"], [tabindex]';
 
+  const topmost = () => {
+    const modals = document.querySelectorAll('[aria-modal="true"]');
+    return !!box && modals[modals.length - 1] === box;
+  };
+
+  /**
+   * ⌘Enter / Ctrl+Enter applies the form (`onsubmit`), wherever focus is: caught on the
+   * way down, before a field or the app's shortcuts (⌘Enter sends) can take it.
+   */
+  function submitShortcut(e: KeyboardEvent) {
+    if (!onsubmit || e.isComposing || !matchesShortcut(e, { mod: true, key: "Enter" }) || !topmost()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onsubmit();
+  }
+
+  /** Enter in a text field of the form applies it (`onsubmit`), unless the field took the key itself (a suggestion list's pick). */
+  function submitKey(e: KeyboardEvent) {
+    if (!onsubmit || !plainEnter(e) || e.shiftKey || e.altKey || e.defaultPrevented || e.isComposing || !topmost()) return;
+    const field = box!.contains(e.target as Node) && (e.target instanceof HTMLInputElement || (e.target instanceof HTMLElement && e.target.isContentEditable));
+    if (!field) return;
+    e.preventDefault();
+    onsubmit();
+  }
+
   /** Keeps Tab / Shift+Tab cycling inside the topmost modal. */
   function trapTab(e: KeyboardEvent) {
     if (e.key !== "Tab" || e.defaultPrevented || !box) return;
@@ -61,24 +110,27 @@
 </script>
 
 <svelte:window
+  onkeydowncapture={submitShortcut}
   onkeydown={(e) => {
-    // Not when a field in the modal took the Escape (e.g. to close its autocomplete list).
+    // Not when a field in the modal took the Escape (e.g. to close its autocomplete list),
+    // nor when another modal is over this one (a form opened from it): that one closes.
     if (e.key === "Escape") {
-      if (!(e.defaultPrevented && box?.contains(e.target as Node))) close();
+      if (!(e.defaultPrevented && box?.contains(e.target as Node)) && topmost()) close();
     }
+    else if (e.key === "Enter") submitKey(e);
     else trapTab(e);
   }}
 />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onmousedown={(e) => e.target === e.currentTarget && close()}>
-  <div class="modal" bind:this={box} style:width style:height role="dialog" aria-modal="true" aria-label={title}>
+<div class="backdrop" class:top={anchor === "top"} onmousedown={(e) => e.target === e.currentTarget && close()}>
+  <div class="modal" bind:this={box} style:width={size ? `var(--modal-w-${size})` : width} style:height role="dialog" aria-modal="true" aria-label={title} aria-describedby={target ? targetId : undefined}>
     <header>
-      <h2>{#if heading}{@render heading()}{:else}{title}{/if}</h2>
+      <h2>{#if heading}{@render heading()}{:else}{title}{#if target}{" "}<span class="target" aria-hidden="true">·</span>{" "}<span class="target" id={targetId}>{target}</span>{/if}{/if}</h2>
       <button class="icon-btn" onclick={close} aria-label="Close" use:tooltip><Icon name="x" /></button>
     </header>
     <div class="content">{@render children()}</div>
-    {#if footer}<footer>{@render footer()}</footer>{/if}
+    {#if footer}<footer>{#if note}<span class="note">{note}</span>{/if}{@render footer()}</footer>{/if}
   </div>
 </div>
 
@@ -92,6 +144,13 @@
     justify-content: center;
     z-index: 100;
     animation: fade 0.12s ease-out;
+  }
+  .backdrop.top {
+    align-items: flex-start;
+    padding-top: 12vh;
+  }
+  .top .modal {
+    max-height: calc(88vh - 24px);
   }
   .modal {
     max-width: calc(100vw - 48px);
@@ -117,6 +176,14 @@
     font-weight: 600;
     margin: 0;
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .target {
+    font-weight: 400;
+    color: var(--muted);
   }
   .content {
     flex: 1;
@@ -131,6 +198,14 @@
     padding: var(--space-3) var(--space-4);
     border-top: 1px solid var(--border);
     flex: none;
+  }
+  .note {
+    margin-right: auto;
+    min-width: 0;
+    padding-right: var(--space-2);
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
   }
   @keyframes fade {
     from { opacity: 0; }

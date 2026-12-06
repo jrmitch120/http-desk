@@ -93,6 +93,11 @@ struct AppSettings {
     /// unless saved `true`; for every workspace.
     #[serde(deserialize_with = "or_default")]
     show_all_files: bool,
+    /// The switch in Settings → Requests, "New requests take the file's shared authorization
+    /// and headers": while off, a blank request added to a Request file starts blank. On by
+    /// default, also for settings saved before it existed; for every workspace, never in one.
+    #[serde(deserialize_with = "on_unless_false")]
+    new_requests_take_shared: bool,
     /// The zoom of the whole interface, `1.0` being 100% (View → Zoom In / Zoom Out / Actual Size).
     /// Applied before the first paint (theme.rs). Out of range, or not a number: 100%.
     #[serde(deserialize_with = "zoom_or_default")]
@@ -287,6 +292,7 @@ impl Default for AppSettings {
             sidebar_width: 280.0,
             sidebar_hidden: false,
             show_all_files: false,
+            new_requests_take_shared: true,
             zoom: 1.0,
             split_ratio: SplitRatio::default(),
             panel_height: 260.0,
@@ -1778,6 +1784,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             layout::load_layout,
             layout::save_layout,
             auth::acquire_auth_token,
+            auth::test_auth_configuration,
             auth::auth_token_status,
             auth::last_token_request,
             terminals::terminal_start,

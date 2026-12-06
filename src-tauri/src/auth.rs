@@ -1,4 +1,4 @@
-//! The Auth editor's commands (#270): the two Acquire actions, the token status of an
+//! The Auth editor's commands (#270): the two Acquire actions, Test (#300), the token status of an
 //! Auth configuration and its latest token request (GLOSSARY "Auth configuration",
 //! "Acquired token"; ADR-0014).
 //!
@@ -7,10 +7,12 @@
 //! selected environment and the configuration's name. The core does the rest
 //! (`httpdesk_core::auth::actions`); nothing here is written anywhere.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 
-use httpdesk_core::auth::actions::{self, ConfigurationRef};
+use httpdesk_core::auth::actions::{self, ConfigurationRef, TokenTest};
 use httpdesk_core::auth::{Acquire, TokenRequestRecord, TokenStatus};
+use httpdesk_core::env::EnvironmentSet;
 use httpdesk_core::exec::ExecError;
 use httpdesk_core::session::Session;
 use tauri::{AppHandle, State};
@@ -24,6 +26,26 @@ fn folder(root: Option<&Path>, file_path: Option<&Path>) -> PathBuf {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .or_else(|| root.map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Runs a token request's `work` as a task `cancel_request(run_id)` can abort, and
+/// returns what it gave; a cancel is the error "Token request cancelled".
+async fn cancellable<T: Send + 'static>(
+    state: &AppState,
+    run_id: String,
+    work: impl Future<Output = T> + Send + 'static,
+) -> Result<T, ExecError> {
+    let task = tokio::spawn(work);
+    state.running.lock().unwrap().insert(run_id.clone(), task.abort_handle());
+    let result = task.await;
+    state.running.lock().unwrap().remove(&run_id);
+    result.map_err(|e| {
+        if e.is_cancelled() {
+            ExecError::Other("Token request cancelled".into())
+        } else {
+            ExecError::Other(e.to_string())
+        }
+    })
 }
 
 /// "Acquire or refresh" (`force` false: a valid Acquired token is left alone) and
@@ -48,18 +70,32 @@ pub async fn acquire_auth_token<R: tauri::Runtime>(
     let ctx = send_context(&state, environment, true, signing_in(&app, &run_id));
     let dir = folder(ctx.root.as_deref(), file_path.as_deref());
     let how = if force { Acquire::Force } else { Acquire::OrRefresh };
-    let task = tokio::spawn(async move {
+    cancellable(&state, run_id, async move {
         let of = ConfigurationRef::in_send(&ctx, &dir, &name);
         actions::acquire(&ctx, of, how).await
-    });
-    state.running.lock().unwrap().insert(run_id.clone(), task.abort_handle());
-    let result = task.await;
-    state.running.lock().unwrap().remove(&run_id);
-    match result {
-        Ok(result) => result,
-        Err(e) if e.is_cancelled() => Err(ExecError::Other("Token request cancelled".into())),
-        Err(e) => Err(ExecError::Other(e.to_string())),
-    }
+    })
+    .await?
+}
+
+/// Test, in the Environments window (#300): a new token for Auth configuration `name`
+/// of `environment` as `set` has it (the window's edits, not saved), for the env file at
+/// `file_path`, whose folder they are. Like `acquire_auth_token` with `force`, the token
+/// and the request are kept in the Session as the configuration's; it may sign the user in through their browser
+/// (`sign-in-waiting` events for `run_id`) and `cancel_request(run_id)` stops it. What
+/// was found, a failure included, is the `TokenTest`; only a cancel is an error.
+#[tauri::command]
+pub async fn test_auth_configuration<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    run_id: String,
+    file_path: Option<PathBuf>,
+    set: EnvironmentSet,
+    environment: String,
+    name: String,
+) -> Result<TokenTest, ExecError> {
+    let ctx = send_context(&state, Some(environment.clone()), true, signing_in(&app, &run_id));
+    let dir = folder(ctx.root.as_deref(), file_path.as_deref());
+    cancellable(&state, run_id, async move { actions::test(&ctx, &dir, &set, &environment, &name).await }).await
 }
 
 /// What `read` finds in the Session about Auth configuration `name` of the request in
@@ -83,15 +119,24 @@ async fn read<R: tauri::Runtime, T: Send + 'static>(
 }
 
 /// Whether the Session holds an Acquired token the next send of the request in
-/// `file_path` would use for Auth configuration `name`, and when it expires.
+/// `file_path` would use for Auth configuration `name`, and when it expires. With
+/// `set` (the Environments window's edits, `file_path` being the folder's env file):
+/// whether it holds one for the configuration as `set` has it.
 #[tauri::command]
 pub async fn auth_token_status<R: tauri::Runtime>(
     app: AppHandle<R>,
     file_path: Option<PathBuf>,
     environment: Option<String>,
     name: String,
+    set: Option<EnvironmentSet>,
 ) -> CmdResult<TokenStatus> {
-    read(app, file_path, environment, name, actions::token_status).await
+    read(app, file_path, environment, name, move |of, session| match (set, of.environment) {
+        (Some(set), Some(environment)) => {
+            actions::token_status_in_set(of.root, of.dir, &set, environment, of.name, session)
+        }
+        _ => actions::token_status(of, session),
+    })
+    .await
 }
 
 /// The latest token request the Session keeps for Auth configuration `name` of the

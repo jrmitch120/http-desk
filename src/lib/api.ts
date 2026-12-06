@@ -4,6 +4,7 @@ import type {
   AuthConfigurationRef,
   TokenRequestRecord,
   TokenStatus,
+  TokenTest,
   AppInfo,
   AppSettings,
   BodyKind,
@@ -146,14 +147,29 @@ export const api = {
    *  with a script in a workspace that isn't trusted fails `untrustedWorkspace`, unsent. */
   sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean }) => invoke<HttpResponse>("send_request", args),
   /**
-   * The Acquire actions of an Auth configuration: "Acquire or refresh" leaves a valid
-   * Acquired token alone, "Force acquire" (`force`) always obtains a new one. Answers
+   * Acquires a token for an Auth configuration: "Acquire or refresh" leaves a valid
+   * Acquired token alone (the Get token of a send that "Acquire Automatically": false
+   * blocked), "Force acquire" (`force`) always obtains a new one, replacing the one held
+   * (the Auth editor's Get token). Answers
    * with the status of the token then held; rejects like `sendRequest`, with a
    * classified send error. `cancelRequest(runId)` stops the token request.
    */
   acquireAuthToken: (args: AuthConfigurationRef & { runId: string; force: boolean }) => invoke<TokenStatus>("acquire_auth_token", { ...args }),
-  /** Whether the Session holds an Acquired token the next send would use for the Auth configuration, and when it expires. */
-  authTokenStatus: (configuration: AuthConfigurationRef) => invoke<TokenStatus>("auth_token_status", { ...configuration }),
+  /**
+   * Test, in the Environments window: a new token for Auth configuration `name` of
+   * `environment` as `set` has it (the window's edits, not saved), `filePath` being the
+   * folder's shared env file. The token is kept in the Session as acquiring keeps it.
+   * A failure is in the answer; only a cancel (`cancelRequest(runId)`) rejects.
+   */
+  testAuthConfiguration: (args: { runId: string; filePath: string | null; set: EnvironmentSet; environment: string; name: string }) =>
+    invoke<TokenTest>("test_auth_configuration", { ...args }),
+  /**
+   * Whether the Session holds an Acquired token the next send would use for the Auth
+   * configuration, and when it expires. With `set` (the Environments window's edits,
+   * `filePath` being the folder's env file): whether it holds one for the configuration
+   * as `set` has it, which a send uses once it is saved.
+   */
+  authTokenStatus: (configuration: AuthConfigurationRef & { set?: EnvironmentSet }) => invoke<TokenStatus>("auth_token_status", { ...configuration }),
   /** The Auth configuration's latest token request in this Session, its secrets masked; null when there was none. */
   lastTokenRequest: (configuration: AuthConfigurationRef) => invoke<TokenRequestRecord | null>("last_token_request", { ...configuration }),
   /** What `sendRequest` with the same arguments would send, without sending it. */

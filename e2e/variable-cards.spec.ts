@@ -2,7 +2,7 @@
 // until revealed in that card, Edit jumps to the variable's row, and `{{` lists
 // each name with its source and a value preview, then the dynamic variables.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockState, openApp, openRequest, showEnvironmentMatrix, urlBar } from "./helpers";
+import { completionReady, mockState, openApp, openRequest, showEnvironmentMatrix, urlBar } from "./helpers";
 
 /** Opens List pets (the `local` environment is selected: baseUrl, Secret token; shared: version), with the app opened with `query`. */
 async function openSection(page: Page, section: "Headers" | "Settings", query = ""): Promise<void> {
@@ -230,11 +230,10 @@ test("a dynamic variable that needs an argument leaves the caret for it", async 
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("{{$processE");
   const list = page.locator(".popup-layer .cm-tooltip-autocomplete");
-  await expect(list).toBeVisible();
-  await expect(async () => {
-    await page.keyboard.press("Enter");
-    await expect(list).toBeHidden({ timeout: 200 });
-  }).toPass();
+  await completionReady(list);
+  await expect(list.getByRole("option", { selected: true })).toContainText("$processEnv");
+  await page.keyboard.press("Enter");
+  await expect(list).toBeHidden();
   await page.keyboard.type("HOME");
   await expect(cell).toHaveText("{{$processEnv HOME}}");
 });

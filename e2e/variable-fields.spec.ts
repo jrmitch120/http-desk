@@ -2,7 +2,7 @@
 // {{variables}}, show the hover card and autocomplete them like the URL bar. A
 // row shows a static rendering and only gets an editor while its cell has focus.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openApp, openRequest, sentRequests, urlBar } from "./helpers";
+import { completionReady, openApp, openRequest, sentRequests, urlBar } from "./helpers";
 
 /** Opens List pets on a section (the `local` environment is selected: baseUrl, Secret token). */
 async function openSection(page: Page, section: "Params" | "Headers"): Promise<void> {
@@ -52,13 +52,10 @@ test("typing {{ in a param value opens variable autocomplete", async ({ page }) 
   await page.keyboard.type("{{ba");
 
   const list = page.locator(".popup-layer .cm-tooltip-autocomplete");
-  await expect(list).toBeVisible();
+  await completionReady(list);
   await expect(list.getByRole("option").first()).toHaveText(/^baseUrl/);
-  // CodeMirror ignores Enter for 75 ms after the list opens (a guard against accepting by accident).
-  await expect(async () => {
-    await page.keyboard.press("Enter");
-    await expect(list).toBeHidden({ timeout: 200 });
-  }).toPass();
+  await page.keyboard.press("Enter");
+  await expect(list).toBeHidden();
 
   // List pets has two params (limit, status), so q is the third row.
   const cell = valueCell(page, 2);

@@ -152,7 +152,7 @@ describe("renameNameError", () => {
 });
 
 describe("renamePreview", () => {
-  it("lists the affected files in the order found, with how many requests (and other places) in each", () => {
+  it("lists the affected files in the order found, with how many requests (and other places) in each, and their names", () => {
     const a = { ...newRequest("A"), url: "{{host}}" };
     const b = { ...newRequest("B"), url: "{{host}}" };
     const other = "/ws/b.http";
@@ -168,10 +168,10 @@ describe("renamePreview", () => {
         { kind: "environment", path: "/ws/http-client.private.env.json", env: "dev", name: "t", secret: true, start: 0, end: 8 },
       ]),
     ).toEqual([
-      { path: PATH, detail: "2 requests" },
-      { path: other, detail: "1 request, 1 File variable" },
-      { path: "/ws/http-client.env.json", detail: "2 environment values" },
-      { path: "/ws/http-client.private.env.json", detail: "1 environment value" },
+      { path: PATH, detail: "2 requests", items: ["A", "B"] },
+      { path: other, detail: "1 request, 1 File variable", items: ["A", "@api"] },
+      { path: "/ws/http-client.env.json", detail: "2 environment values", items: ["x in dev", "x in Shared"] },
+      { path: "/ws/http-client.private.env.json", detail: "1 environment value", items: ["t in dev"] },
     ]);
   });
 });

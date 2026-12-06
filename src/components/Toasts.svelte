@@ -7,6 +7,7 @@
   const hovered = new Set<string>();
   const selected = new Set<string>();
   const sync = (id: string) => app.holdToast(id, hovered.has(id) || selected.has(id));
+  const dismiss = (id: string) => (app.toasts = app.toasts.filter((x) => x.id !== id));
 
   function hover(id: string, on: boolean) {
     if (on) hovered.add(id);
@@ -40,7 +41,10 @@
     >
       <Icon name={t.kind === "error" ? "alert" : "check"} />
       <span class="selectable">{t.message}</span>
-      <button class="icon-btn" aria-label="Dismiss" use:tooltip onclick={() => (app.toasts = app.toasts.filter((x) => x.id !== t.id))}>
+      {#if t.action}
+        <button class="btn small action" onclick={() => (t.action!.run(), dismiss(t.id))}>{t.action.label}</button>
+      {/if}
+      <button class="icon-btn" aria-label="Dismiss" use:tooltip onclick={() => dismiss(t.id)}>
         <Icon name="x" size={14} />
       </button>
     </div>
@@ -74,6 +78,10 @@
   .toast span {
     flex: 1;
     padding-top: 1px;
+  }
+  .toast .action {
+    flex: none;
+    align-self: center;
   }
   .toast.error { border-left: 3px solid var(--danger); }
   /* The leading icon only (a child of the toast), not Dismiss's. */

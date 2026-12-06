@@ -204,7 +204,7 @@ pub fn description_line(line: &str) -> std::borrow::Cow<'_, str> {
 /// History keeps it as a request's source text at send time.
 pub fn request_text(req: &Request) -> String {
     let rendered = render_request(req);
-    written_text(req, &rendered).unwrap_or(rendered)
+    written_text(req, &rendered).map_or(rendered, Written::into_text)
 }
 
 /// A single request's text, as [`parser::parse_request`] read it: its `leading`
@@ -213,14 +213,33 @@ pub fn request_source(req: &Request) -> String {
     format!("{}{}", req.leading, request_text(req))
 }
 
+/// A request's block written into its text as read rather than rendered.
+enum Written {
+    /// With the line endings it was read with: as read, or with lines spliced in
+    /// that take the request's own endings.
+    AsRead(String),
+    /// With lines written anew with `\n`, which take the file's ending.
+    Anew(String),
+}
+
+impl Written {
+    fn into_text(self) -> String {
+        match self {
+            Written::AsRead(t) | Written::Anew(t) => t,
+        }
+    }
+}
+
 /// `req`'s text as read, where the model still matches it (`rendered`), or with
-/// only its scripts kept in place; `None` to render it.
-fn written_text(req: &Request, rendered: &str) -> Option<String> {
+/// only its scripts, or only its authorization and headers, written in place; `None` to render it.
+fn written_text(req: &Request, rendered: &str) -> Option<Written> {
     let raw = req.raw.as_deref()?;
     if rendered_as_written(raw).as_deref() == Some(rendered) {
-        Some(raw.to_string())
+        Some(Written::AsRead(raw.to_string()))
+    } else if let Some(text) = scripts_in_place(req, raw, rendered) {
+        Some(Written::Anew(text))
     } else {
-        scripts_in_place(req, raw, rendered)
+        auth_and_headers_in_place(req, raw).map(Written::AsRead)
     }
 }
 
@@ -263,7 +282,9 @@ pub fn serialize(file: &HttpFile) -> String {
         }
         let rendered = render_request(req);
         match written_text(req, &rendered) {
-            Some(raw) => {
+            Some(written) => {
+                let as_read = matches!(written, Written::AsRead(_));
+                let raw = written.into_text();
                 separate(&mut out, prev_rendered, eol);
                 // Only a file's first block may omit `###`; anywhere else it would
                 // merge into the block before it.
@@ -271,8 +292,9 @@ pub fn serialize(file: &HttpFile) -> String {
                     out.push_str("###");
                     out.push_str(eol);
                 }
-                // As read, or with only its scripts written anew.
-                if req.raw.as_deref() == Some(raw.as_str()) {
+                // As read (some lines perhaps spliced in with its own endings), or
+                // with only its scripts written anew.
+                if as_read {
                     out.push_str(&raw);
                 } else {
                     out.push_str(&anew(&raw));
@@ -372,6 +394,257 @@ fn splice_pre_script(block: &str, request_line: usize, old: Option<&str>, new: O
     };
     let new = new.map(|n| format!("{n}\n")).unwrap_or_default();
     Some(format!("{}{new}{}", &block[..at], &block[(at + len).min(block.len())..]))
+}
+
+/// `raw` with only its authorization and header lines changed, when those are all that
+/// was edited: the rest of the request keeps every byte as written. A changed line is
+/// rewritten where it stands and a removed one is deleted with its line break. A new
+/// header goes after the header before it (the last header line, for one added at the
+/// end), a new `Authorization` (or API key header) line first among the headers, and a
+/// new `# @httpdesk-auth` line where a full render puts it: after the comments above
+/// the request line. So a comment stays above the line it was above, and stays where it
+/// is when that line goes, except a removed header's own `# @header` description lines,
+/// which go with it. An API key sent in the query is a param of the request line: that
+/// line is rewritten, when it is one line as a full render writes it. New lines take
+/// the request's own line ending. `None` when anything else changed, or the edited text
+/// wouldn't read back as `req`.
+fn auth_and_headers_in_place(req: &Request, raw: &str) -> Option<String> {
+    let (parsed, layout) = parser::parse_block_layout(raw)?;
+    if parsed.headers.enabled != req.headers.enabled {
+        return None;
+    }
+    let auth_changed = render_request(&Request { auth: parsed.auth.clone(), ..req.clone() }) != render_request(req);
+    if parsed.headers == req.headers && !auth_changed {
+        return None;
+    }
+    // An API key in the query is a param of the request line: that line is rewritten
+    // when it is the request line as a full render writes it, on one line. Turned off,
+    // the key is a turned-off query param, which only a full render writes.
+    let in_query = |a: &Auth| a.kind == AuthKind::ApiKey && a.key_location == ApiKeyLocation::Query;
+    let query_changed = auth_changed && (in_query(&parsed.auth) || in_query(&req.auth));
+    if auth_changed && layout.api_key_lines.len() > 1 {
+        return None;
+    }
+    if query_changed {
+        let off = |a: &Auth| in_query(a) && !a.enabled;
+        let one_line = layout.area.start == layout.request_line + 1;
+        let canonical = raw.lines().nth(layout.request_line) == Some(request_line(&parsed).as_str());
+        if off(&parsed.auth) || off(&req.auth) || !one_line || !canonical {
+            return None;
+        }
+    }
+    let as_written = Request { raw: Some(raw.to_string()), ..parsed.clone() };
+    let unedited = Request { headers: parsed.headers.clone(), auth: parsed.auth.clone(), ..req.clone() };
+    if render_request(&unedited) != render_request(&as_written) {
+        return None;
+    }
+
+    let old = &parsed.headers.items;
+    let new: Vec<&KeyValue> = req.headers.items.iter().filter(|h| !h.name.is_empty()).collect();
+    let pairs = align_headers(old, &new);
+    let section_off = usize::from(!req.headers.enabled);
+    let header_line = |h: &KeyValue| {
+        format!("{}{}: {}", marker(usize::from(!h.enabled) + section_off), h.name, h.value).trim_end().to_string()
+    };
+
+    let lines: Vec<&str> = raw.split_inclusive('\n').collect();
+    // Each line as written, rewritten, or deleted (`None`); the lines added before the
+    // first; and the lines added after each.
+    let mut written: Vec<Option<String>> = lines.iter().map(|l| Some(l.to_string())).collect();
+    let mut first: Vec<String> = Vec::new();
+    let mut added: Vec<Vec<String>> = vec![Vec::new(); lines.len()];
+    let rewritten = |at: usize, text: &str| {
+        let line = lines[at];
+        text.to_string() + &line[line.trim_end_matches(['\r', '\n']).len()..]
+    };
+
+    // The `# @httpdesk-auth` line: rewritten, removed, or added after the comments
+    // above the request line (after its `###` line, else first, with none).
+    let new_key_line = api_key_line(&req.auth);
+    if api_key_line(&parsed.auth) != new_key_line {
+        match (layout.api_key_lines.last(), new_key_line) {
+            (Some(&at), Some(l)) => written[at] = Some(rewritten(at, &l)),
+            (Some(&at), None) => written[at] = None,
+            (None, Some(l)) => {
+                let separator = lines.first().is_some_and(|l| parser::is_separator(l));
+                match layout.last_comment.or(separator.then_some(0)) {
+                    Some(at) => added[at].push(l),
+                    None => first.push(l),
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    // The `Authorization` (or API key header) line: rewritten, removed, or added
+    // above the comments over the first header line; with no header lines, after the
+    // header area's last line that stays (a turned-off query param), else first in it.
+    let new_auth_line = auth_header_line(&req.auth).map(|(_, l)| l);
+    if auth_header_line(&parsed.auth).map(|(_, l)| l) != new_auth_line {
+        match (layout.auth_line, new_auth_line) {
+            (Some(at), Some(l)) => written[at] = Some(rewritten(at, &l)),
+            (Some(at), None) => written[at] = None,
+            (None, Some(l)) => {
+                let at = match layout.header_lines.first() {
+                    Some(&at) => above_comments(&layout, at) - 1,
+                    None => layout.anchors.last().copied().unwrap_or(layout.area.start - 1),
+                };
+                added[at].push(l);
+            }
+            (None, None) => {}
+        }
+    }
+
+    // The request line, when the API key's param on it changed.
+    if query_changed && request_line(&parsed) != request_line(req) {
+        written[layout.request_line] = Some(rewritten(layout.request_line, &request_line(req)));
+    }
+    // A removed header's description lines (`# @header`) go with it, unless a header of
+    // that name keeps a description.
+    let described = |h: &KeyValue| !h.description.trim().is_empty();
+    for (at, name) in &layout.header_doc_lines {
+        let was = old.iter().any(|h| described(h) && h.name.eq_ignore_ascii_case(name));
+        let stays = new.iter().any(|h| described(h) && h.name.eq_ignore_ascii_case(name));
+        if was && !stays {
+            written[*at] = None;
+        }
+    }
+
+    let mut paired = vec![false; old.len()];
+    for (h, i) in new.iter().zip(&pairs) {
+        let Some(i) = *i else { continue };
+        paired[i] = true;
+        let o = &old[i];
+        if (&o.name, &o.value, o.enabled) != (&h.name, &h.value, h.enabled) {
+            let at = layout.header_lines[i];
+            written[at] = Some(rewritten(at, &header_line(h)));
+        }
+    }
+    for (i, _) in paired.iter().enumerate().filter(|(_, p)| !**p) {
+        written[layout.header_lines[i]] = None;
+    }
+
+    // A header added before every kept one goes above the comments over the first of
+    // them; with none kept, after the header area's last line that stays (auth, a
+    // turned-off query param), else first in it.
+    let first_kept = pairs.iter().flatten().map(|&i| layout.header_lines[i]).next();
+    let start = match first_kept {
+        Some(at) => above_comments(&layout, at) - 1,
+        None => layout.anchors.iter().rev().find(|&&a| written[a].is_some()).copied().unwrap_or(layout.area.start - 1),
+    };
+    let mut after = start;
+    for (h, i) in new.iter().zip(&pairs) {
+        match i {
+            Some(i) => after = layout.header_lines[*i],
+            None => added[after].push(header_line(h)),
+        }
+    }
+
+    let eol = request_eol(raw);
+    let mut text: String = first.iter().map(|l| format!("{l}{eol}")).collect();
+    for (line, added) in written.iter().zip(&added) {
+        if let Some(line) = line {
+            text.push_str(line);
+        }
+        for a in added {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push_str(eol);
+            }
+            text.push_str(a);
+            text.push_str(eol);
+        }
+    }
+    // A request that ended without a line break still does, whatever its last line is now.
+    if !raw.ends_with('\n') {
+        if let Some(t) = text.strip_suffix('\n') {
+            text.truncate(t.strip_suffix('\r').unwrap_or(t).len());
+        }
+    }
+
+    let back = parser::parse_block(&text)?;
+    // Comments are where they were written, whatever line they now sit above.
+    if !back.extra_lines.iter().map(|e| &e.text).eq(req.extra_lines.iter().map(|e| &e.text)) {
+        return None;
+    }
+    let expected = render_request(&Request { extra_lines: back.extra_lines.clone(), ..req.clone() });
+    (render_request(&Request { raw: Some(text.clone()), ..back }) == expected).then_some(text)
+}
+
+/// The first of the header-area lines above `at` that are comments over it (`at` with none).
+fn above_comments(layout: &parser::Layout, mut at: usize) -> usize {
+    while at > layout.area.start && !layout.anchors.contains(&(at - 1)) {
+        at -= 1;
+    }
+    at
+}
+
+/// The line break most of `text`'s breaks are: `\r\n` when more are than bare `\n`s.
+fn request_eol(text: &str) -> &'static str {
+    let crlf = text.matches("\r\n").count();
+    if crlf > text.matches('\n').count() - crlf {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// For each of the `new` headers, the one of the `old` it is (an edit of), in order:
+/// first the ones unchanged, then between those the ones with the same name, then
+/// what's left by position. The rest of `old` were removed, the rest of `new` added.
+fn align_headers(old: &[KeyValue], new: &[&KeyValue]) -> Vec<Option<usize>> {
+    let mut pairs = vec![None; new.len()];
+    align_level(old, new, 0..old.len(), 0..new.len(), 0, &mut pairs);
+    pairs
+}
+
+fn align_level(
+    old: &[KeyValue],
+    new: &[&KeyValue],
+    o: std::ops::Range<usize>,
+    n: std::ops::Range<usize>,
+    level: u8,
+    pairs: &mut [Option<usize>],
+) {
+    if o.is_empty() || n.is_empty() {
+        return;
+    }
+    if level == 2 {
+        for (i, j) in o.zip(n) {
+            pairs[j] = Some(i);
+        }
+        return;
+    }
+    let same = |a: &KeyValue, b: &KeyValue| match level {
+        0 => (&a.name, &a.value, a.enabled) == (&b.name, &b.value, b.enabled),
+        _ => a.name.eq_ignore_ascii_case(&b.name),
+    };
+    // Longest common subsequence of the two ranges.
+    let (w, h) = (o.len(), n.len());
+    let mut len = vec![vec![0usize; h + 1]; w + 1];
+    for i in (0..w).rev() {
+        for j in (0..h).rev() {
+            len[i][j] = if same(&old[o.start + i], new[n.start + j]) {
+                len[i + 1][j + 1] + 1
+            } else {
+                len[i + 1][j].max(len[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let (mut from_i, mut from_j) = (0, 0);
+    while i < w && j < h {
+        if same(&old[o.start + i], new[n.start + j]) {
+            align_level(old, new, o.start + from_i..o.start + i, n.start + from_j..n.start + j, level + 1, pairs);
+            pairs[n.start + j] = Some(o.start + i);
+            i += 1;
+            j += 1;
+            (from_i, from_j) = (i, j);
+        } else if len[i + 1][j] >= len[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    align_level(old, new, o.start + from_i..o.end, n.start + from_j..n.end, level + 1, pairs);
 }
 
 /// Ensures `out` ends with a newline, plus a blank line when `blank` is set.
@@ -487,6 +760,41 @@ pub(crate) fn render_param(p: &KeyValue) -> String {
     }
 }
 
+/// The `# @httpdesk-auth apikey …` line above the request line, for API key auth.
+fn api_key_line(auth: &Auth) -> Option<String> {
+    if auth.kind != AuthKind::ApiKey {
+        return None;
+    }
+    let loc = match auth.key_location {
+        ApiKeyLocation::Header => "header",
+        ApiKeyLocation::Query => "query",
+    };
+    Some(format!("# @{} apikey {} {}", AUTH_DIRECTIVE, loc, auth.key_name).trim_end().to_string())
+}
+
+/// The header-area line `auth` is sent in, with the name a comment above it is
+/// attached to: its `Authorization` line (as written while it still carries the same
+/// credentials), or its API key header line. Turned off, `#~ `-marked.
+fn auth_header_line(auth: &Auth) -> Option<(&str, String)> {
+    let as_written = auth.raw.as_ref().filter(|raw| {
+        parser::parse_authorization(raw).is_some_and(|p| {
+            (p.kind, &p.username, &p.password, &p.token) == (auth.kind, &auth.username, &auth.password, &auth.token)
+        })
+    });
+    let (name, line) = match (auth.kind, as_written) {
+        (AuthKind::Basic | AuthKind::Bearer, Some(raw)) => ("Authorization", format!("Authorization: {raw}")),
+        (AuthKind::Basic, None) => ("Authorization", format!("Authorization: {}", render_basic(auth))),
+        (AuthKind::Bearer, None) => {
+            ("Authorization", format!("Authorization: Bearer {}", auth.token).trim_end().to_string())
+        }
+        (AuthKind::ApiKey, _) if auth.key_location == ApiKeyLocation::Header && !auth.key_name.is_empty() => {
+            (auth.key_name.as_str(), format!("{}: {}", auth.key_name, auth.key_value).trim_end().to_string())
+        }
+        _ => return None,
+    };
+    Some((name, format!("{}{line}", marker(usize::from(!auth.enabled)))))
+}
+
 fn render_basic(auth: &Auth) -> String {
     let (u, p) = (&auth.username, &auth.password);
     let mut v = "Basic".to_string();
@@ -533,6 +841,28 @@ fn section_line(req: &Request, unknown: &[&str]) -> Option<String> {
     Some(format!("# @{} {}", SECTION_DIRECTIVE, names.join(", ")))
 }
 
+/// The request line as a full render writes it: method, URL with the turned-on query
+/// params (and an API key in the query, turned on), HTTP version.
+fn request_line(req: &Request) -> String {
+    let auth = &req.auth;
+    let mut active: Vec<String> = req.query.active().map(render_param).collect();
+    let api_key_query =
+        auth.kind == AuthKind::ApiKey && auth.key_location == ApiKeyLocation::Query && !auth.key_name.is_empty();
+    if api_key_query && auth.enabled {
+        active.push(render_param(&KeyValue::new(&auth.key_name, &auth.key_value)));
+    }
+    let mut line = format!("{} {}", req.method.trim(), req.url.trim());
+    if !active.is_empty() {
+        line.push(if req.url.contains('?') { '&' } else { '?' });
+        line.push_str(&active.join("&"));
+    }
+    if let Some(v) = &req.http_version {
+        line.push(' ');
+        line.push_str(v);
+    }
+    line
+}
+
 /// Canonical rendering of a single request block (always starts with `###`).
 pub fn render_request(req: &Request) -> String {
     let mut lines: Vec<String> = Vec::new();
@@ -561,35 +891,15 @@ pub fn render_request(req: &Request) -> String {
     }
     lines.extend(section_line(req, &unknown));
     let auth = &req.auth;
-    if auth.kind == AuthKind::ApiKey {
-        let loc = match auth.key_location {
-            ApiKeyLocation::Header => "header",
-            ApiKeyLocation::Query => "query",
-        };
-        lines.push(format!("# @{} apikey {} {}", AUTH_DIRECTIVE, loc, auth.key_name).trim_end().to_string());
-    }
+    lines.extend(api_key_line(auth));
     lines.extend(req.variables.iter().filter(|v| !v.name.is_empty()).map(render_variable));
     if let Some(s) = &req.pre_script {
         lines.push(s.clone());
     }
 
-    // Request line with enabled query params.
-    let mut active: Vec<String> = req.query.active().map(render_param).collect();
+    lines.push(request_line(req));
     let api_key_query =
         auth.kind == AuthKind::ApiKey && auth.key_location == ApiKeyLocation::Query && !auth.key_name.is_empty();
-    if api_key_query && auth.enabled {
-        active.push(render_param(&KeyValue::new(&auth.key_name, &auth.key_value)));
-    }
-    let mut line = format!("{} {}", req.method.trim(), req.url.trim());
-    if !active.is_empty() {
-        line.push(if req.url.contains('?') { '&' } else { '?' });
-        line.push_str(&active.join("&"));
-    }
-    if let Some(v) = &req.http_version {
-        line.push(' ');
-        line.push_str(v);
-    }
-    lines.push(line);
 
     // Header area as (anchor key, line): disabled query params, auth, headers.
     let mut area: Vec<(String, String)> = Vec::new();
@@ -605,25 +915,8 @@ pub fn render_request(req: &Request) -> String {
         area.push((format!("&{}", p.name), format!("{}&{}", marker(1), render_param(&p))));
     }
 
-    // Auth header, as written while it still carries the same credentials.
-    let as_written = auth.raw.as_ref().filter(|raw| {
-        parser::parse_authorization(raw).is_some_and(|p| {
-            (p.kind, &p.username, &p.password, &p.token) == (auth.kind, &auth.username, &auth.password, &auth.token)
-        })
-    });
-    let auth_line = match (auth.kind, as_written) {
-        (AuthKind::Basic | AuthKind::Bearer, Some(raw)) => Some(("Authorization", format!("Authorization: {raw}"))),
-        (AuthKind::Basic, None) => Some(("Authorization", format!("Authorization: {}", render_basic(auth)))),
-        (AuthKind::Bearer, None) => {
-            Some(("Authorization", format!("Authorization: Bearer {}", auth.token).trim_end().to_string()))
-        }
-        (AuthKind::ApiKey, _) if auth.key_location == ApiKeyLocation::Header && !auth.key_name.is_empty() => {
-            Some((auth.key_name.as_str(), format!("{}: {}", auth.key_name, auth.key_value).trim_end().to_string()))
-        }
-        _ => None,
-    };
-    if let Some((name, l)) = auth_line {
-        area.push((name.to_string(), format!("{}{}", marker(usize::from(!auth.enabled)), l)));
+    if let Some((name, l)) = auth_header_line(auth) {
+        area.push((name.to_string(), l));
     }
 
     let section_off = usize::from(!req.headers.enabled);
