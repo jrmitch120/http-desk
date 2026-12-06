@@ -1784,6 +1784,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             layout::load_layout,
             layout::save_layout,
             auth::acquire_auth_token,
+            auth::test_auth_configuration,
             auth::auth_token_status,
             auth::last_token_request,
             terminals::terminal_start,

@@ -666,7 +666,7 @@
                 first={renamedAuth}
                 fresh={freshAuth}
                 {attempted}
-                saveFirst={filesDirty ? persist : null}
+                edited={filesDirty}
               />
             {/key}
           {/if}

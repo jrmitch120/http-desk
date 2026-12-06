@@ -101,7 +101,7 @@ test("a configuration created in the form is saved with its client secret as a S
   // Masked, and said to be kept out of the shared file.
   await page.keyboard.press("Tab");
   await expect(field(page, "orders", "Client Secret")).toHaveText("••••••••••••");
-  await expect(form(page, "orders")).toContainText("Kept as Secret clientSecret in http-client.private.env.json; the shared file has only {{clientSecret}}.");
+  await expect(form(page, "orders")).toContainText("Kept in the private env file; the shared file has {{clientSecret}}.");
   await form(page, "orders").getByRole("button", { name: "Show Client Secret" }).click();
   await expect(field(page, "orders", "Client Secret")).toHaveText("s3cr3t-value");
 
@@ -168,7 +168,7 @@ test("an edit makes the modal unsaved like a variable edit does: Save writes it,
 
 test("the Client Secret of a configuration that refers to a variable edits that Secret, never the shared file", async ({ page }) => {
   await authConfigurations(page);
-  await expect(form(page, "api")).toContainText("Kept as Secret token in http-client.private.env.json; the shared file has only {{token}}.");
+  await expect(form(page, "api")).toContainText("Kept in the private env file; the shared file has {{token}}.");
   await form(page, "api").getByRole("button", { name: "Show Client Secret" }).click();
   await expect(field(page, "api", "Client Secret")).toHaveText("dev-token-123");
 
@@ -231,7 +231,7 @@ test("Copy to another environment duplicates a configuration there, with that en
   await expect(field(page, "api", "Token URL")).toHaveText("http://127.0.0.1:8765/token");
   // local's Secret didn't come along: staging has no `token` yet, and says so.
   await expect(field(page, "api", "Client Secret")).toHaveText("");
-  await expect(form(page, "api")).toContainText("The shared file has {{token}}, which this environment doesn't define itself.");
+  await expect(form(page, "api")).toContainText("The shared file has {{token}}, not defined here; a value typed here becomes that Secret.");
   // The copy is its own: editing it leaves the original alone.
   await retype(page, field(page, "api", "Scope"), "staging:read");
   await retype(page, field(page, "api", "Client Secret"), "staging-secret");
@@ -248,7 +248,7 @@ test("a literal client secret in the shared file is warned about, and Move to pr
   await authConfigurations(page, "local", "?handWrittenAuth=1");
   await expect(nameTexts(page)).toHaveText(["api", "legacy", "password", "fixed"]);
   await names(page).nth(1).click();
-  const warning = form(page, "legacy").getByRole("status").filter({ hasText: "The Client Secret is written in http-client.env.json, the shared file, where it can be committed." });
+  const warning = form(page, "legacy").getByRole("status").filter({ hasText: "Written in the shared file, where it can be committed." });
   await expect(warning).toBeVisible();
   await expect(save(page)).toBeDisabled();
   // `api`, whose secret is a reference, has no such warning.
@@ -258,7 +258,7 @@ test("a literal client secret in the shared file is warned about, and Move to pr
   await names(page).nth(1).click();
   await warning.getByRole("button", { name: "Move to private file" }).click();
   await expect(warning).toHaveCount(0);
-  await expect(form(page, "legacy")).toContainText("Kept as Secret clientSecret in http-client.private.env.json; the shared file has only {{clientSecret}}.");
+  await expect(form(page, "legacy")).toContainText("Kept in the private env file; the shared file has {{clientSecret}}.");
   await save(page).click();
   await expect(modal(page)).toBeHidden();
 
@@ -409,7 +409,7 @@ test("what the form says under the Client Secret comes and goes without moving t
   // A literal secret: the warning with its Move to private file button.
   const before = await boxesBelow(page, "legacy", "Client Secret");
   await form(page, "legacy").getByRole("button", { name: "Move to private file" }).click();
-  await expect(form(page, "legacy")).toContainText("Kept as Secret clientSecret");
+  await expect(form(page, "legacy")).toContainText("Kept in the private env file; the shared file has {{clientSecret}}.");
   expect(await boxesBelow(page, "legacy", "Client Secret")).toEqual(before);
 
   // Emptied: the required flag; typed again: where the Secret is kept.
@@ -424,7 +424,7 @@ test("what the form says under the Client Secret comes and goes without moving t
   await createConfiguration(page, "orders");
   const empty = await boxesBelow(page, "orders", "Client Secret");
   await retype(page, field(page, "orders", "Client Secret"), "s3cr3t");
-  await expect(form(page, "orders")).toContainText("Kept as Secret");
+  await expect(form(page, "orders")).toContainText("Kept in the private env file");
   expect(await boxesBelow(page, "orders", "Client Secret")).toEqual(empty);
 });
 
@@ -500,32 +500,97 @@ test("a new configuration is created with the grant chosen in the dialog, and op
   await expect(form(page, "login").getByRole("combobox", { name: "Grant type" })).toHaveText("Authorization code");
 });
 
-test("Get token in the configuration's header gets a token with the saved configuration, and says so", async ({ page }) => {
-  await authConfigurations(page);
-  const head = modal(page).getByRole("group", { name: "Acquired token" });
-  await expect(modal(page)).toContainText("In http-client.env.json · Used in a request as {{$auth.token(\"api\")}}");
-  await expect(head.getByRole("status")).toHaveText("No Acquired token");
-  await head.getByRole("button", { name: "Get token" }).click();
-  await expect(head.getByRole("status")).toHaveText(/^Acquired token held until /);
-  expect(await mockState(page, "tokenRequests")).toEqual([{ name: "api", environment: "local", ok: true }]);
-  await head.getByRole("button", { name: "Last token request" }).click();
-  await expect(head.getByRole("group", { name: "Last token request" })).toContainText("Status 200");
+/** The selected configuration's header line: the Session's token, Test and what it found. */
+const head = (page: Page) => modal(page).getByRole("group", { name: "Acquired token" });
+const testButton = (page: Page) => head(page).getByRole("button", { name: "Test", exact: true });
 
-  // An edit not saved yet: the action saves first, and its label says so.
-  await retype(page, field(page, "api", "Scope"), "pets:write");
-  await head.getByRole("button", { name: "Save & get token" }).click();
-  await expect(head.getByRole("button", { name: "Get token" })).toBeVisible();
-  expect((await savedAuth(page, "local"))?.api.Scope).toBe("pets:write");
-  await expect(save(page)).toBeDisabled();
+test("Test gets a token with the configuration as edited, saving nothing, and saving the edits puts it to use", async ({ page }) => {
+  await authConfigurations(page);
+  await expect(modal(page)).toContainText("In http-client.env.json · Used in a request as {{$auth.token(\"api\")}}");
+  await expect(head(page).getByRole("status")).toHaveText("No Acquired token");
+  // One action: no Get token, no menu, no Save & get token.
+  await expect(head(page).getByRole("button")).toHaveCount(2);
+  await expect(head(page).getByRole("button").nth(0)).toHaveAccessibleName("Last token request");
+  await expect(head(page).getByRole("button").nth(1)).toHaveAccessibleName("Test");
+
+  await retype(page, field(page, "api", "Scope"), "openid pets:write");
+  await testButton(page).click();
+  await expect(head(page).getByRole("status")).toHaveText("Works: got an access token (expires in 1 h) and an ID token. Save to use it.");
+  expect(await mockState(page, "tokenRequests")).toEqual([{ name: "api", environment: "local", ok: true }]);
+  expect((await savedAuth(page, "local"))?.api.Scope).toBe("pets:read");
+  await expect(save(page)).toBeEnabled();
+  await head(page).getByRole("button", { name: "Last token request" }).click();
+  await expect(head(page).getByRole("group", { name: "Last token request" })).toContainText("scope=openid%20pets%3Awrite");
+
+  // Saved: the token tested is the one requests use, without asking again.
+  await save(page).click();
+  await expect(modal(page)).toBeHidden();
+  await page.getByRole("button", { name: "Manage environments" }).click();
+  await showAuth(page, "local");
+  await expect(head(page).getByRole("status")).toHaveText(/^Acquired token held until /);
+  expect(await mockState(page, "tokenRequests")).toHaveLength(1);
 });
 
-test("a refusal in the configuration's header is read out by its error code, the answer as it came behind Last token request", async ({ page }) => {
+test("a token tested with edits is held only for them: changed back or discarded, none is held for the saved configuration", async ({ page }) => {
+  await authConfigurations(page);
+  await retype(page, field(page, "api", "Scope"), "pets:write");
+  await testButton(page).click();
+  await expect(head(page).getByRole("status")).toHaveText("Works: got an access token (expires in 1 h). Save to use it.");
+
+  // Another edit: what was found belongs to the values tested.
+  await retype(page, field(page, "api", "Scope"), "pets:read");
+  await expect(head(page).getByRole("status")).toHaveText("No Acquired token");
+  await retype(page, field(page, "api", "Scope"), "pets:write");
+  await expect(head(page).getByRole("status")).toHaveText("Works with these edits. Save to use it.");
+
+  await modal(page).getByRole("button", { name: "Cancel" }).click();
+  await dialog(page, "Discard changes?").getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("button", { name: "Manage environments" }).click();
+  await showAuth(page, "local");
+  await expect(head(page).getByRole("status")).toHaveText("No Acquired token");
+});
+
+test("Test without edits gets the Session's token for the configuration; Testing… shows while it runs", async ({ page }) => {
+  await authConfigurations(page, "local", "?tokenRequest=400");
+  await testButton(page).click();
+  await expect(head(page).getByRole("status")).toHaveText("Testing…");
+  await expect(head(page).getByRole("button", { name: "Cancel" })).toBeVisible();
+  await expect(head(page).getByRole("status")).toHaveText("Works: got an access token (expires in 1 h)");
+  // Nothing to save: the window closes at once, and the token is held.
+  await modal(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(modal(page)).toBeHidden();
+  await page.getByRole("button", { name: "Manage environments" }).click();
+  await showAuth(page, "local");
+  await expect(head(page).getByRole("status")).toHaveText(/^Acquired token held until /);
+});
+
+test("a refusal of Test is read out by its error code, the answer as it came behind Last token request", async ({ page }) => {
   await authConfigurations(page, "local", "?sendError=auth");
-  const head = modal(page).getByRole("group", { name: "Acquired token" });
-  await head.getByRole("button", { name: "Get token" }).click();
-  await expect(head.getByRole("alert")).toHaveText("Refused (401): Unknown client (invalid_client)");
-  await head.getByRole("button", { name: "Last token request" }).click();
-  await expect(head.getByRole("group", { name: "Last token request" }).locator("pre").nth(1)).toHaveText('{"error":"invalid_client","error_description":"Unknown client"}');
+  await testButton(page).click();
+  await expect(head(page).getByRole("alert")).toHaveText("Refused (401): Unknown client (invalid_client)");
+  await head(page).getByRole("button", { name: "Last token request" }).click();
+  await expect(head(page).getByRole("group", { name: "Last token request" }).locator("pre").nth(1)).toHaveText('{"error":"invalid_client","error_description":"Unknown client"}');
+});
+
+test("Test with problems in the form points at them as Save does, asking and saving nothing", async ({ page }) => {
+  await authConfigurations(page);
+  await retype(page, field(page, "api", "Token URL"), "");
+  await testButton(page).click();
+  await expect(head(page).getByRole("alert")).toHaveText("1 problem in api: Token URL");
+  await expect(field(page, "api", "Token URL")).toBeFocused();
+  await expect(form(page, "api")).toContainText("Token URL is required.");
+  expect(await mockState(page, "tokenRequests")).toEqual([]);
+  expect((await savedAuth(page, "local"))?.api["Token URL"]).toBe(API["Token URL"]);
+});
+
+test("Test of an authorization code configuration signs in through the browser, with Cancel", async ({ page }) => {
+  await authConfigurations(page, "local", "?signIn=never");
+  await names(page).filter({ hasText: "user" }).click();
+  await testButton(page).click();
+  await expect(head(page).getByRole("status")).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
+  await head(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(testButton(page)).toBeVisible();
+  await expect(head(page).getByRole("status")).toHaveText("No Acquired token");
 });
 
 test("a configuration HttpDesk only shows offers no Get token", async ({ page }) => {

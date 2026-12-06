@@ -11,7 +11,7 @@ import { displayName, hasScripts, promptMasked, requestPrompts, segments } from 
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
 import { authReference } from "../lib/authReference";
-import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, tokenRequests, tokenStatus } from "./mockAuth";
+import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, signInForTest, testConfiguration, tokenRequests, tokenStatus } from "./mockAuth";
 import { environmentMissing, unreadSharedAuth, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
 import { bmpImage, largeHttpFile, largeJson, toBase64 } from "./perfFixtures";
 import type { BodyFetchView } from "../lib/api";
@@ -2257,8 +2257,18 @@ mockIPC(
           throw { kind: "other", message: "Token request cancelled", details: null };
         }
         return acquireToken(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name, args.force, sendError?.kind === "auth" ? sendError : null);
+      case "test_auth_configuration": {
+        const tested = args.set as EnvironmentSet;
+        for (let waited = 0; waited < tokenRequestMs && !cancelledRuns.has(args.runId); waited += 25) await delay(25);
+        if (cancelledRuns.has(args.runId) || !(await signInForTest(args.runId, tested, args.environment, args.name, () => cancelledRuns.has(args.runId)))) {
+          cancelledRuns.delete(args.runId);
+          throw { kind: "other", message: "Token request cancelled", details: null };
+        }
+        return testConfiguration(tested, args.environment, args.name, sendError?.kind === "auth" ? sendError : null);
+      }
       case "auth_token_status":
-        return tokenStatus(envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, args.name);
+        // With `set`: the Environments window's edits, as the core's `token_status_in_set`.
+        return tokenStatus((args.set ?? envSetFor(args.filePath)) as EnvironmentSet, args.environment ?? null, args.name);
       case "last_token_request":
         return clone(lastTokenRequest(args.environment ?? null, args.name));
       case "session_globals":

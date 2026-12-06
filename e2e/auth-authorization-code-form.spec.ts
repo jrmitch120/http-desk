@@ -141,7 +141,7 @@ test("a confidential client's Client Secret is kept as a Secret, like a client-c
   await retype(page, field(page, "login", "Client ID"), "web");
   await retype(page, field(page, "login", "Client Secret"), "s3cr3t-value");
   await page.keyboard.press("Tab");
-  await expect(form(page, "login")).toContainText("Kept as Secret clientSecret in http-client.private.env.json; the shared file has only {{clientSecret}}.");
+  await expect(form(page, "login")).toContainText("Kept in the private env file; the shared file has {{clientSecret}}.");
   await save(page).click();
   await expect(modal(page)).toBeHidden();
   const files = await mockState(page, "envFiles");
@@ -173,7 +173,7 @@ test("a missing Redirect URL is flagged as required, and one that isn't a loopba
   // One the environment's variables resolve is judged by what it resolves to.
   await retype(page, field(page, "login", "Redirect URL"), "{{baseUrl}}/callback");
   await expect(flags.filter({ hasText: /Redirect URL|loopback|port|plain http/ })).toHaveCount(0);
-  await expect(form(page, "login")).toContainText("Where the browser comes back to.");
+  await expect(form(page, "login")).toContainText("Where HttpDesk listens for the browser");
 
   // Save is refused while the others are flagged.
   await save(page).click();

@@ -6,13 +6,17 @@
 //! They find the configuration exactly as a send of that request would
 //! ([`super::configurations`], its `{{variables}}` resolved from the folder's
 //! environment), so what the editor shows is what the next send uses. Only [`acquire`]
-//! asks anything of the identity provider; the other two read the Session.
+//! and [`test`] ask anything of the identity provider; the other two read the Session.
+//!
+//! [`test`] is the Environments window's Test (#300): "Force acquire" for the
+//! configuration as the form has it, edits not saved.
 
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::{configurations, Acquire, Acquirer, AuthProblem, TokenRequestRecord, TokenStatus};
-use crate::env;
+use super::{configurations, Acquire, Acquirer, AuthConfigurations, AuthProblem, TokenRequestRecord, TokenStatus};
+use crate::env::{self, EnvironmentSet};
 use crate::exec::ExecError;
 use crate::send::SendContext;
 use crate::session::Session;
@@ -61,6 +65,96 @@ pub async fn acquire(ctx: &SendContext, of: ConfigurationRef<'_>, how: Acquire) 
     let ssl = env::ssl_config(root, of.dir, environment);
     Acquirer::new(ctx, &ssl).acquire(&configuration, how).await?;
     Ok(ctx.session.acquired_tokens().status_of(&configuration))
+}
+
+/// What a [`test`] found: `TokenTest` in `src/lib/types.ts`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenTest {
+    /// What came back, when the identity provider gave a token.
+    pub token: Option<TestedToken>,
+    /// Why no token came back: the error a send would give.
+    pub error: Option<ExecError>,
+    /// The test's token request, its secrets masked; `None` when nothing was asked
+    /// (a configuration that can't be used, or a sign-in that never finished).
+    pub request: Option<TokenRequestRecord>,
+}
+
+/// What a test's token came with. Never the token itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestedToken {
+    /// When the identity provider said it expires (RFC 3339, UTC); `None` when it didn't say.
+    pub expires_at: Option<String>,
+    /// Whether an ID token came with it.
+    pub id_token: bool,
+}
+
+/// Test: asks for a new token for Auth configuration `name` of `environment` as `set`
+/// has it (the Environments window's folder `dir`, edits not saved), its
+/// `{{variables}}` resolved from `set` too. A variable `set` doesn't have resolves as
+/// the folder's requests get it from the saved files (a farther folder's private file,
+/// say). Otherwise it is "Force acquire" ([`acquire`]): the token request goes out as a
+/// send's would, an authorization code grant signs the user in through `ctx`'s
+/// browser, and the token and the request are kept in `ctx`'s Session as the
+/// configuration's. A send uses that token while the saved configuration resolves to
+/// the values tested (ADR-0014): edits that are never saved leave a token no send uses,
+/// replaced by the next acquisition.
+pub async fn test(ctx: &SendContext, dir: &Path, set: &EnvironmentSet, environment: &str, name: &str) -> TokenTest {
+    let configuration = match in_set(ctx.root.as_deref(), dir, set, environment, name) {
+        Ok(configuration) => configuration,
+        Err(e) => return TokenTest { token: None, error: Some(e.into()), request: None },
+    };
+    let ssl = ctx.root.as_deref().map(|root| env::ssl_config(root, dir, environment)).unwrap_or_default();
+    let acquired = Acquirer::new(ctx, &ssl).acquire(&configuration, Acquire::Force).await;
+    let tokens = ctx.session.acquired_tokens();
+    let request = tokens.last_request(&configuration.key);
+    match acquired {
+        Ok(acquired) => {
+            let expires_at = tokens.status_of(&configuration).expires_at;
+            TokenTest {
+                token: Some(TestedToken { expires_at, id_token: acquired.id_token.is_some() }),
+                error: None,
+                request,
+            }
+        }
+        Err(e) => TokenTest { token: None, error: Some(e.into()), request },
+    }
+}
+
+/// [`token_status`] for Auth configuration `name` of `environment` as `set` has it,
+/// resolved as [`test`] resolves it (`root` being the workspace): whether `session` holds a token acquired with
+/// these values (the Environments window's edits, say), which a send uses once they are saved.
+pub fn token_status_in_set(
+    root: Option<&Path>,
+    dir: &Path,
+    set: &EnvironmentSet,
+    environment: &str,
+    name: &str,
+    session: &Session,
+) -> TokenStatus {
+    match in_set(root, dir, set, environment, name) {
+        Ok(configuration) => session.acquired_tokens().status_of(&configuration),
+        Err(_) => TokenStatus::none(),
+    }
+}
+
+/// Configuration `name` of `environment` as `set` (folder `dir`'s own pair, edited) has
+/// it, resolved from `set`'s variables over those the folder's requests get from the
+/// saved files (ADR-0004); a Secret of either is masked.
+fn in_set(
+    root: Option<&Path>,
+    dir: &Path,
+    set: &EnvironmentSet,
+    environment: &str,
+    name: &str,
+) -> Result<super::Configuration, super::AuthError> {
+    let saved = root.and_then(|root| env::load_for(root, dir).ok()).unwrap_or_default();
+    let mut variables = env::variables(&saved, Some(environment));
+    variables.extend(env::variables(set, Some(environment)));
+    let mut secret_names = env::secret_names(&saved, Some(environment));
+    secret_names.extend(env::secret_names(set, Some(environment)));
+    AuthConfigurations::of_set(dir.join(env::ENV_FILE), set, environment, secret_names).resolve(name, &variables)
 }
 
 /// Whether `session` holds an Acquired token that a send would use for the Auth

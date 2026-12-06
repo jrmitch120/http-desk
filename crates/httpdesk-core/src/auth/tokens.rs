@@ -6,9 +6,12 @@
 //! and the refresh token alike. Nothing here is ever written to disk, and nothing here
 //! prints a token: `Debug` is written by hand.
 //!
-//! A token is valid for the configuration it was acquired with, until it expires: once
-//! the configuration's resolved values differ (an edited key, a changed variable), the
-//! token held under its key is no longer used, and neither is its refresh token (ADR-0014).
+//! A token is held for the values its configuration was acquired with (its
+//! [`Fingerprint`]) and is valid for them until it expires: once the configuration
+//! resolves to other values (an edited key, a changed variable), it is no longer used,
+//! and neither is its refresh token (ADR-0014). One configuration may have several held,
+//! one per fingerprint (the Environments window's Test of edits not saved yet, say), up
+//! to [`HELD_PER_CONFIGURATION`]; the one for the values it has now is the one used.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -17,13 +20,17 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use super::config::{Configuration, ConfigurationKey};
+use super::config::{Configuration, ConfigurationKey, Fingerprint};
 use super::sign_in::Acquisitions;
 use crate::exec::SentRequest;
 
 /// How long before a token's stated expiry it stops being used, so one about to expire
 /// isn't sent with a request that would arrive after it has.
 pub const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
+
+/// How many tokens are held for one Auth configuration, each for other values: the
+/// oldest goes when another comes.
+pub const HELD_PER_CONFIGURATION: usize = 8;
 
 /// The Acquired tokens of a Session, and the latest token request of each Auth
 /// configuration (see the module docs).
@@ -51,8 +58,30 @@ pub(crate) struct Since(u64);
 /// What the Session keeps for one Auth configuration.
 #[derive(Default)]
 struct Entry {
-    token: Option<HeldToken>,
+    /// Oldest first, at most one per fingerprint.
+    tokens: Vec<HeldToken>,
     last_request: Option<TokenRequestRecord>,
+}
+
+impl Entry {
+    /// The token held for `configuration`'s values, if any.
+    fn token_for(&self, configuration: &Configuration) -> Option<&HeldToken> {
+        self.tokens.iter().find(|t| t.is_for(configuration.fingerprint()))
+    }
+
+    /// Takes the token held for `configuration`'s values out, if any.
+    fn take_for(&mut self, configuration: &Configuration) -> Option<HeldToken> {
+        let at = self.tokens.iter().position(|t| t.is_for(configuration.fingerprint()))?;
+        Some(self.tokens.remove(at))
+    }
+
+    /// Holds `token` (whose values have none held now), dropping the oldest past the limit.
+    fn push(&mut self, token: HeldToken) {
+        self.tokens.push(token);
+        if self.tokens.len() > HELD_PER_CONFIGURATION {
+            self.tokens.remove(0);
+        }
+    }
 }
 
 /// An Acquired token as held: the access token, with the ID token and the refresh
@@ -74,6 +103,11 @@ struct HeldToken {
 }
 
 impl HeldToken {
+    /// Whether it was acquired with the values of `fingerprint`.
+    fn is_for(&self, fingerprint: Fingerprint<'_>) -> bool {
+        self.configuration.fingerprint() == fingerprint
+    }
+
     fn usable(&self) -> bool {
         self.usable_until.is_none_or(|until| Instant::now() < until)
     }
@@ -168,8 +202,8 @@ impl AcquiredTokens {
     /// with these very values, and not expired.
     pub(crate) fn valid(&self, configuration: &Configuration) -> Option<Acquired> {
         let held = self.lock();
-        let token = held.entries.get(&configuration.key)?.token.as_ref()?;
-        (token.configuration == *configuration && token.usable()).then(|| token.acquired())
+        let token = held.entries.get(&configuration.key)?.token_for(configuration)?;
+        token.usable().then(|| token.acquired())
     }
 
     /// The refresh token held for `configuration`, if one came with its Acquired token
@@ -177,15 +211,14 @@ impl AcquiredTokens {
     /// the identity provider it was acquired from, and goes to no other `Token URL`.
     pub(crate) fn refresh_token(&self, configuration: &Configuration) -> Option<String> {
         let held = self.lock();
-        let token = held.entries.get(&configuration.key)?.token.as_ref()?;
-        (token.configuration == *configuration).then(|| token.refresh_token.clone())?
+        held.entries.get(&configuration.key)?.token_for(configuration)?.refresh_token.clone()
     }
 
     /// Forgets refresh token `spent` of `configuration`, which got no token, so that
     /// no later send tries it again.
     pub(crate) fn forget_refresh_token(&self, configuration: &Configuration, spent: &str) {
         let mut held = self.lock();
-        if let Some(token) = held.entries.get_mut(&configuration.key).and_then(|e| e.token.as_mut()) {
+        for token in held.entries.get_mut(&configuration.key).into_iter().flat_map(|e| e.tokens.iter_mut()) {
             if token.refresh_token.as_deref() == Some(spent) {
                 token.refresh_token = None;
             }
@@ -203,7 +236,7 @@ impl AcquiredTokens {
     }
 
     /// Holds what the identity provider `granted` as `configuration`'s Acquired token,
-    /// replacing any held, and gives what a request reads of it. Its `expires_in`
+    /// replacing any held for its values, and gives what a request reads of it. Its `expires_in`
     /// counts from now. `None`, and nothing is held, if the Session was cleared since
     /// `since`, when the acquisition began.
     pub(crate) fn hold(&self, configuration: &Configuration, granted: Granted, since: Since) -> Option<Acquired> {
@@ -237,8 +270,7 @@ impl AcquiredTokens {
             return None;
         }
         let entry = held.entries.entry(configuration.key.clone()).or_default();
-        let before =
-            entry.token.take().filter(|before| answer == Answer::Refresh && before.configuration == *configuration);
+        let before = entry.take_for(configuration).filter(|_| answer == Answer::Refresh);
         if let Some(before) = before {
             id_token = id_token.or(before.id_token);
             refresh_token = refresh_token.or(before.refresh_token);
@@ -256,14 +288,14 @@ impl AcquiredTokens {
                 .and_then(|d| Utc::now().checked_add_signed(d)),
         };
         let acquired = token.acquired();
-        entry.token = Some(token);
+        entry.push(token);
         Some(acquired)
     }
 
     /// Holds the tokens a `Mock` configuration stands in with as its Acquired token,
     /// replacing any held: like one an identity provider gave, they are then masked
     /// wherever a request has them, and gone when the Session is cleared. They last
-    /// while the configuration says the same.
+    /// while the configuration says the same, replacing any held for its values.
     pub(crate) fn hold_mock(&self, configuration: &Configuration, token: String, id_token: Option<String>) -> Acquired {
         let token = HeldToken {
             configuration: configuration.clone(),
@@ -274,7 +306,10 @@ impl AcquiredTokens {
             expires_at: None,
         };
         let acquired = token.acquired();
-        self.lock().entries.entry(configuration.key.clone()).or_default().token = Some(token);
+        let mut held = self.lock();
+        let entry = held.entries.entry(configuration.key.clone()).or_default();
+        entry.take_for(configuration);
+        entry.push(token);
         acquired
     }
 
@@ -288,13 +323,12 @@ impl AcquiredTokens {
     }
 
     /// What the Auth editor is told of `configuration`'s token: whether one acquired
-    /// with these very values is held and until when, or has expired with its
+    /// with its values (its fingerprint) is held and until when, or has expired with its
     /// refresh token still held, and whether a send acquires one.
     pub fn status_of(&self, configuration: &Configuration) -> TokenStatus {
         let none = TokenStatus { acquired_by_send: configuration.acquire_automatically, ..TokenStatus::none() };
         let held = self.lock();
-        let token = held.entries.get(&configuration.key).and_then(|e| e.token.as_ref());
-        match token.filter(|token| token.configuration == *configuration) {
+        match held.entries.get(&configuration.key).and_then(|e| e.token_for(configuration)) {
             Some(token) if token.usable() => TokenStatus {
                 held: true,
                 expires_at: token.expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
@@ -305,11 +339,10 @@ impl AcquiredTokens {
         }
     }
 
-    /// The status of the token held under `key`, for the configuration it was acquired
-    /// with (see [`Self::status_of`]).
+    /// The status of the token last held under `key`, for the configuration it was
+    /// acquired with (see [`Self::status_of`]).
     pub fn status(&self, key: &ConfigurationKey) -> TokenStatus {
-        let configuration =
-            self.lock().entries.get(key).and_then(|e| e.token.as_ref()).map(|t| t.configuration.clone());
+        let configuration = self.lock().entries.get(key).and_then(|e| e.tokens.last()).map(|t| t.configuration.clone());
         configuration.map(|configuration| self.status_of(&configuration)).unwrap_or_else(TokenStatus::none)
     }
 
@@ -323,7 +356,7 @@ impl AcquiredTokens {
     /// request.
     pub fn values(&self) -> Vec<String> {
         let held = self.lock();
-        let tokens = held.entries.values().filter_map(|e| e.token.as_ref());
+        let tokens = held.entries.values().flat_map(|e| e.tokens.iter());
         tokens
             .flat_map(|t| [Some(t.access_token.clone()), t.id_token.clone(), t.refresh_token.clone()])
             .flatten()

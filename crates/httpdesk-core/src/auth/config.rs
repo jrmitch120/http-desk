@@ -165,6 +165,25 @@ pub(crate) fn auth_object(environment: &Map<String, Value>) -> Option<&Map<Strin
 }
 
 impl AuthConfigurations {
+    /// The Auth configurations of `environment` as `set` has them (a folder's own pair
+    /// of env files as the Environments window holds it, edits not saved), as though
+    /// `env_file` supplied them: what Test resolves against (#300). `secret_names` are
+    /// the variables whose values are masked.
+    pub fn of_set(
+        env_file: PathBuf,
+        set: &env::EnvironmentSet,
+        environment: &str,
+        secret_names: HashSet<String>,
+    ) -> Self {
+        let raw = set
+            .environments
+            .iter()
+            .find(|e| e.name == environment)
+            .map(|e| e.auth_configurations.iter().map(|c| (c.name.clone(), Value::Object(c.value.clone()))).collect())
+            .unwrap_or_default();
+        AuthConfigurations { env_file: Some(env_file), environment: environment.to_string(), raw, secret_names }
+    }
+
     /// The names of the configurations, in file order.
     pub fn names(&self) -> Vec<String> {
         self.raw.iter().filter(|(_, entry)| entry.is_object()).map(|(name, _)| name.clone()).collect()
@@ -473,9 +492,9 @@ fn custom_parameters(entry: &Entry) -> Result<Vec<CustomParameter>, AuthError> {
     Ok(parameters)
 }
 
-/// One Auth configuration, resolved and checked: everything acquisition needs. Two are
-/// equal when every resolved value is: an Acquired token obtained with one that is no
-/// longer equal to the configuration in the file is not used (ADR-0014).
+/// One Auth configuration, resolved and checked: everything acquisition needs. An
+/// Acquired token is held for its [`Fingerprint`]: one obtained with values the
+/// configuration in the file no longer resolves to is not used (ADR-0014).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Configuration {
     pub key: ConfigurationKey,
@@ -490,6 +509,26 @@ pub struct Configuration {
     /// Keys of the entry that HttpDesk doesn't act on, in file order. They stay in the
     /// file; a request that uses the configuration is told.
     pub unsupported_keys: Vec<String>,
+}
+
+/// What decides which token a configuration gets, its `{{variables}}` resolved: the
+/// grant with every value it is asked with (URLs, client ID and secret, how the client
+/// credentials are sent, scope, PKCE, Custom Request Parameters; a Mock's tokens) and
+/// whether `$auth.token` yields the ID token. Not its name or file (the
+/// [`ConfigurationKey`] has those), nor `Acquire Automatically`, keys HttpDesk doesn't
+/// act on or which values were Secrets: none of them changes the token. The Session
+/// holds a token per fingerprint (ADR-0014), in memory only.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Fingerprint<'a> {
+    grant: &'a Grant,
+    use_id_token: bool,
+}
+
+impl Configuration {
+    /// What decides which token it gets (see [`Fingerprint`]).
+    pub fn fingerprint(&self) -> Fingerprint<'_> {
+        Fingerprint { grant: &self.grant, use_id_token: self.use_id_token }
+    }
 }
 
 /// How a configuration's token is obtained, with the resolved values that takes.
