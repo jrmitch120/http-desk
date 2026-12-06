@@ -29,7 +29,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 pub use acquire::{Acquire, Acquirer, AuthHost, OpenUrl, SignInObserver};
-pub use config::{configurations, AuthConfigurations, Configuration, ConfigurationKey, Grant};
+pub use config::{configurations, AuthConfigurations, Configuration, ConfigurationKey, Fingerprint, Grant};
 pub use tokens::{Acquired, AcquiredTokens, TokenRequestRecord, TokenStatus};
 
 use crate::env;

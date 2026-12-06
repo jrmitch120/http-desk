@@ -1,6 +1,6 @@
 // What the Auth editor knows of one Auth configuration's Acquired token (#270): its
-// status and its last token request, read from the shell and kept current, and the two
-// Acquire actions. The token itself never reaches the page.
+// status and its last token request, read from the shell and kept current, and Get
+// token (the core's "Acquire or refresh"). The token itself never reaches the page.
 //
 // The status is read again whenever the Session changes (`app.sessionVersion`: a send
 // may have acquired a token, Clear session discarded it), whenever what `changed()`
@@ -41,8 +41,8 @@ export interface TokenView {
   readonly signInHost: string | null;
   /** Why the last Acquire action failed; null once another starts or succeeds. */
   readonly error: SendError | null;
-  /** "Acquire or refresh", or "Force acquire" with `force`. Does nothing while one is under way. */
-  acquire(force: boolean): Promise<void>;
+  /** Get token: "Acquire or refresh" (a valid token is left alone). Does nothing while one is under way. */
+  acquire(): Promise<void>;
   /** Stops the Acquire action under way. */
   cancel(): void;
 }
@@ -131,14 +131,14 @@ export function tokenView(configuration: () => AuthConfigurationRef | null, chan
     return () => clearTimeout(timer);
   });
 
-  async function acquire(force: boolean): Promise<void> {
+  async function acquire(): Promise<void> {
     const of = JSON.parse(key) as AuthConfigurationRef | null;
     if (!of || acquiring) return;
     acquiring = true;
     error = null;
     const id = (runId = uid());
     try {
-      await api.acquireAuthToken({ ...of, runId: id, force });
+      await api.acquireAuthToken({ ...of, runId: id, force: false });
     } catch (e) {
       // One the user stopped isn't a failure to explain.
       if (runId === id) error = toSendError(e);

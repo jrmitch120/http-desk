@@ -15,7 +15,9 @@
   //
   // The fields are grouped in sections (`SECTIONS`: Endpoints, Client, Token, Custom
   // request parameters, the last collapsed while it has no rows), each with a short label
-  // and its help behind an ⓘ. A field's problem shows in the slot under it once the user
+  // and a short muted hint under it; an ⓘ only where more can't be cut short (`help`).
+  // Fields sit further from each other than a label from its field. A field's problem
+  // shows in the slot under it once the user
   // has left the field, after a Save attempt (`attempted`), or at once for a
   // configuration that wasn't just created (`fresh`): a new one doesn't open in red.
   // Errors are red and keep the configuration from being saved (`configurationErrors`);
@@ -150,7 +152,7 @@
 {/snippet}
 
 {#snippet problemLine(field: Field, problem: string | null)}
-  <!-- A field that can be flagged has a line for it, holding its hint until then: a flag appearing as the user moves on moves nothing below. -->
+  <!-- The line under a field holds its hint, or its flag in the hint's place: a flag appearing as the user moves on moves nothing below. -->
   {#if problem}
     <small class="problem {problemTone(field)} slot" class:two-lines={field.kind === "text" && field.loopback} role="status">{problem}</small>
   {:else if field.hint}
@@ -176,33 +178,33 @@
           <Icon name={revealed ? "eye-off" : "eye"} size={14} />
         </button>
       </div>
-      <!-- One slot, two lines of room (the warning's), for where the secret is kept, the warning and the flag alike: one replacing another moves nothing. -->
+      <!-- One slot for where the secret is kept, the warning and the flag alike: one replacing another moves nothing. -->
       {#if state.kind === "literal"}
-        <small class="problem warning secret-room" role="status">
-          The {field.label} is written in <span class="mono">{filePrefix}http-client.env.json</span>, the shared file, where it can be committed.
+        <small class="problem warning slot" role="status">
+          Written in the shared file, where it can be committed.
           <button class="link" onclick={() => writeSecret(environment, shared, configuration, state.value, field.key)}>Move to private file</button>
         </small>
       {:else if problem}
-        <small class="problem error secret-room" role="status">{problem}</small>
+        <small class="problem error slot" role="status">{problem}</small>
       {:else if state.kind === "reference"}
-        <small class="muted secret-room">
+        <small class="muted slot">
           {#if ownVariable(state.variable)}
-            Kept as Secret <code>{state.variable}</code> in <span class="mono">{filePrefix}http-client.private.env.json</span>; the shared file has only
-            <code>{`{{${state.variable}}}`}</code>.
+            Kept in the private env file; the shared file has <code>{`{{${state.variable}}}`}</code>.
           {:else}
-            The shared file has <code>{`{{${state.variable}}}`}</code>, which this environment doesn't define itself. A value typed here is kept as Secret <code>{state.variable}</code>.
+            The shared file has <code>{`{{${state.variable}}}`}</code>, not defined here; a value typed here becomes that Secret.
           {/if}
         </small>
       {:else if state.kind === "expression"}
-        <small class="muted secret-room">The shared file has <code>{state.text}</code> here. A value typed here replaces it with a Secret.</small>
+        <small class="muted slot">The shared file has <code>{state.text}</code>; a value typed here replaces it with a Secret.</small>
       {:else}
-        <small class="muted secret-room">Kept as a Secret in <span class="mono">{filePrefix}http-client.private.env.json</span>, never in the shared file.</small>
+        <small class="muted slot">{field.hint ?? "Kept in the private env file, never the shared one."}</small>
       {/if}
     </div>
   {:else if field.kind === "choice"}
     <div class="field" data-key={field.key}>
       {@render label(field)}
       <Select class="auth-config-select" options={choiceOptions(field)} value={choiceOf(value, field)} onchange={(v) => setChoice(value, field, v)} label={field.label} />
+      {#if field.hint}<small class="muted slot">{field.hint}</small>{/if}
     </div>
   {:else if field.kind === "toggle"}
     {@const problem = shownProblem(field)}
@@ -217,6 +219,8 @@
         <small class="problem {problemTone(field)} slot" role="status">{problem}</small>
       {:else if ownSettings}
         <small class="muted slot">The file gives <code>{field.key}</code> settings of its own, kept as written while it stays on.</small>
+      {:else if field.hint}
+        <small class="muted slot">{field.hint}</small>
       {:else if notedSwitches.includes(field.key)}
         <small class="slot" aria-hidden="true"></small>
       {/if}
@@ -253,7 +257,8 @@
             </DisclosureButton>
             {#if field.help}<InfoTip label="About {field.label}" text={field.help} />{/if}
           </h3>
-          <div id="auth-parameters" hidden={!parametersOpen}>
+          <div id="auth-parameters" class="parameters" hidden={!parametersOpen}>
+            {#if field.hint}<small class="muted">{field.hint}</small>{/if}
             {#if parameters}
               <KeyValueGrid
                 bind:items={() => parameters ?? [], (rows) => setParameters(field.key, rows)}
@@ -291,10 +296,12 @@
 </div>
 
 <style>
+  /* The rhythm: a label sits closest to its field (and the field to its hint), fields
+     further apart, sections further still. */
   .form {
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
+    gap: var(--space-6);
     min-width: 0;
     /* Lines of a readable length in a wide window; the switches stay near their labels. */
     max-width: 600px;
@@ -302,8 +309,16 @@
   .group {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: var(--space-4);
     min-width: 0;
+  }
+  .parameters {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .parameters[hidden] {
+    display: none;
   }
   h3 {
     margin: 0;
@@ -378,10 +393,6 @@
     min-height: 1.5em;
   }
   .two-lines {
-    min-height: 3em;
-  }
-  /* Two lines: the longest of what it says (the warning, with its button). */
-  .secret-room {
     min-height: 3em;
   }
   small .link {

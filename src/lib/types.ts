@@ -316,6 +316,19 @@ export interface TokenRequestRecord {
   error: string | null;
 }
 
+/**
+ * What Test in the Environments window found (core `auth::actions::TokenTest`): a token
+ * came back (kept in the Session as the configuration's), or why not; and the token
+ * request it made, when it made one.
+ */
+export interface TokenTest {
+  /** What came with the token; never the token itself. */
+  token: { expiresAt: string | null; idToken: boolean } | null;
+  /** Why no token came back: the error a send would give. */
+  error: SendError | null;
+  request: TokenRequestRecord | null;
+}
+
 /** Which Auth configuration the Auth editor's commands act on: named as the request in `filePath` names it with `environment` selected. */
 export interface AuthConfigurationRef {
   /** The request's file, whose folder decides which environment file supplies the configuration (ADR-0004); null for an unsaved one. */

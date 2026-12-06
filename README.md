@@ -93,7 +93,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Set a header on many requests | Right-click a Request file, a folder, a request or a request of a selection in the Explorer → *Set header…*: choose *Set* or *Remove* and a header name (suggested as you type; any case matches, and an existing line keeps its own casing). *Set* takes a value (`{{variable}}` completion from every file involved) and adds the header after the last header where it is missing; a request with a different value, the header turned off, the header more than once or its Headers section turned off is replaced unless you untick *Replace*, and ends with exactly one line of it, turned on (its Headers section too), where the first one was. *Remove* takes every line of the header, turned on or off, from every request that has it; it has no *Replace*. `Authorization` is refused, and so is a header a request's API Key auth is sent in: use *Set authorization…*. Counts, the files that will change, saving, refusal when a file's text doesn't parse and no undo are as for *Set authorization…*; only that header's lines change |
 | Switch environment | Top-right selector, or `⌘⌥E` (macOS) / `Ctrl Alt E` (Windows, Linux), then type to filter and `Enter`; the window title names the active one |
 | Edit environments | Layers icon next to the selector, or `⌘/Ctrl E` |
-| Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create (name and grant type), rename, delete or *Copy to another environment*, fill in the form, and *Get token* from its header (see [OAuth 2.0](#oauth-20)) |
+| Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create (name and grant type), rename, delete or *Copy to another environment*, fill in the form, and *Test* it from its header (see [OAuth 2.0](#oauth-20)) |
 | Rename an Auth configuration | Its *Rename* button in the Environments modal's *Auth configurations*; renames it in every environment of that folder's env file that has it, saved at once, and, optionally, every `$auth.token("name")` and `$auth.idToken("name")` reference in the requests that get it from that env file (files with unsaved edits stay unsaved) |
 | Extract to variable | Select text in the URL bar or a value field, then right-click → *Extract to variable…* or `⌘⌥V` (macOS) / `Ctrl Alt V` (Windows, Linux); name it and pick File variable, the selected environment or all environments |
 | Settings | Gear icon in the top bar, or `⌘/Ctrl ,` |
@@ -217,13 +217,18 @@ Token* pane is just the token.
 The OAuth 2.0 pane shows whether a token is held for the selected environment
 and when it expires, or that it has expired and the next send refreshes it, or
 that a send won't acquire one (`"Acquire Automatically": false`); *Get token*
-(gets a token if none is valid) with *Get a new token* in the menu beside it
-(always gets a new one, signing you in again where the configuration asks for
-it), and the last token request with its secrets masked, for when the identity
-provider refuses; a refusal is read out by its OAuth error code ("Unknown client
-(invalid_client)"). The same status and actions are in the configuration's
-header in the Environments modal, where, with edits not saved yet, the action is
-*Save & get token*. The note beside the configuration shows the reference as it
+(uses the token held while it is valid, refreshes it, or gets a new one), and
+the last token request with its secrets masked, for when the identity provider
+refuses; a refusal is read out by its OAuth error code ("Unknown client
+(invalid_client)"). In the Environments modal the configuration's header has
+*Test*: it gets a new token with the values in the form, saved or not, and saves
+nothing, then says whether it worked ("Works: got an access token (expires in
+1 h)") or why not. The token it gets is the Session's, for those values: tested
+without edits, requests use it at once; with edits, once you save them
+("Save to use it"); discard the edits and the next send gets a token for the
+saved configuration. A token is always for the values the configuration had
+when it was acquired: edit its Token URL, client, scope or any other value (in
+HttpDesk or in another editor) and the next send gets a new one. The note beside the configuration shows the reference as it
 is written (`{{$auth.token("api")}}`), which works in Rider and not in VS Code. A
 reference to a configuration the selected environment lacks still shows as OAuth
 2.0, with that name and the problem. Autocomplete offers the names after
@@ -324,8 +329,9 @@ access token (many do only when the `Scope` includes `offline_access`), the
 next send after the access token expires gets a new one with it, with no
 browser. A new refresh token in the answer replaces the one held. If there is
 no refresh token, or the identity provider no longer takes it, the send signs
-you in again. *Get a new token* uses neither the held token nor the refresh
-token: it always signs you in, which is how you sign in as someone else.
+you in again. *Test* in the Environments modal uses neither the held token nor
+the refresh token: it always signs you in, which is how you sign in as someone
+else (or use Clear session).
 
 **ID tokens.** `{{$auth.idToken("user")}}` gives the ID token that came with
 the access token (an OpenID Connect provider gives one when the `Scope`

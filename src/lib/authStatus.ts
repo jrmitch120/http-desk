@@ -5,7 +5,7 @@
 // (`authTokens.svelte.ts`).
 
 import { timeOrDate } from "./http";
-import type { SentRequest, TokenStatus } from "./types";
+import type { SendError, SentRequest, TokenStatus } from "./types";
 import { MASK } from "./vars";
 
 /**
@@ -43,6 +43,28 @@ export function tokenStatusShort(status: TokenStatus, now: Date = new Date()): s
   return `Acquired token held until ${timeOrDate(status.expiresAt, now)}`;
 }
 
+/** How long from `now` until `expiresAt`, roughly, for a sentence: "45 s", "5 min", "1 h", "3 days". */
+function roughlyUntil(expiresAt: string, now: Date): string {
+  const seconds = Math.max(0, Math.round((new Date(expiresAt).getTime() - now.getTime()) / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  return `${Math.round(hours / 24)} days`;
+}
+
+/**
+ * The Environments window's line when Test got a token (`token`, read at `now`): that it
+ * works, when the access token expires, and whether an ID token came too. `edited`: it
+ * was tested with edits not saved yet, which requests use once they are.
+ */
+export function testWorkedText(token: { expiresAt: string | null; idToken: boolean }, edited: boolean, now: Date = new Date()): string {
+  const expiry = token.expiresAt === null ? "no expiry given" : `expires in ${roughlyUntil(token.expiresAt, now)}`;
+  const worked = `Works: got an access token (${expiry})${token.idToken ? " and an ID token" : ""}`;
+  return edited ? `${worked}. Save to use it.` : worked;
+}
+
 /** What the standard error codes of a token endpoint mean (RFC 6749, 5.2), for a refusal that gives no description. */
 const PROVIDER_ERRORS: Record<string, string> = {
   invalid_request: "The token request was malformed",
@@ -77,6 +99,19 @@ export function providerError(body: string): string | null {
   const code = error.trim();
   const said = typeof description === "string" && description.trim() ? description.trim() : PROVIDER_ERRORS[code];
   return said ? `${said} (${code})` : code;
+}
+
+/**
+ * Why getting a token failed, read out: an identity provider's refusal by its error code
+ * (`providerError`), anything else as the core says it. `short`: for one line (the
+ * Environments window's header); else the sentence the request's pane has room for.
+ */
+export function tokenFailureText(error: SendError, short: boolean): string {
+  const details = error.kind === "auth" ? error.details : null;
+  if (details?.reason !== "provider") return error.message;
+  const said = providerError(details.body);
+  if (short) return `Refused (${details.status})${said ? `: ${said}` : ""}`;
+  return `The identity provider refused the token request (${details.status})${said ? `: ${said}` : "."}`;
 }
 
 /**

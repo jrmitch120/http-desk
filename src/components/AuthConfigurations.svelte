@@ -10,12 +10,12 @@
   // The list is a listbox: the arrow keys select (selection follows focus), and each row
   // says under its name what the configuration is (`configurationKind`), with a mark for
   // one that has problems or that the form only shows. The selected one's header says
-  // which env file it is in and how requests use it, and offers Get token (#300), with
-  // its status (AuthConfigurationStatus.svelte, as the request's OAuth 2.0 pane has it).
+  // which env file it is in and how requests use it, and offers Test (#300): a new token
+  // with the values in the form, with its status (AuthConfigurationTest.svelte).
   // New Auth configuration is a dialog (NewAuthConfiguration.svelte): a name and a grant.
   import { app, CANCEL } from "../lib/store.svelte";
   import { tick } from "svelte";
-  import { configurationErrors, configurationKind, copyConfiguration, GRANTS, newConfiguration } from "../lib/authConfiguration";
+  import { configurationErrors, configurationKind, copyConfiguration, GRANTS, newConfiguration, saveProblemsText, type FieldError } from "../lib/authConfiguration";
   import { authReferenceText } from "../lib/authReference";
   import { freshKey } from "../lib/authConfiguration";
   import type { VarProvider } from "../lib/codemirror/setup";
@@ -24,7 +24,7 @@
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import type { AuthConfigurationEntry, EnvironmentSet, Environment } from "../lib/types";
   import AuthConfigurationForm from "./AuthConfigurationForm.svelte";
-  import AuthConfigurationStatus from "./AuthConfigurationStatus.svelte";
+  import AuthConfigurationTest from "./AuthConfigurationTest.svelte";
   import NewAuthConfiguration from "./NewAuthConfiguration.svelte";
   import Icon from "./Icon.svelte";
 
@@ -45,8 +45,8 @@
     fresh: Set<string>;
     /** Save was tried with problems: every problem shows. */
     attempted?: boolean;
-    /** Saves the window's edits before Get token, while it has any: the core reads the saved files. Null with none. */
-    saveFirst?: (() => Promise<boolean>) | null;
+    /** The window has edits not saved yet. */
+    edited?: boolean;
     /**
      * Opens the New Auth configuration dialog when set (a request's "Create Auth
      * configuration…"), and is called with the name of the one created. Bound: it is
@@ -63,7 +63,7 @@
     first = null,
     fresh,
     attempted = false,
-    saveFirst = null,
+    edited = false,
     create = $bindable(null),
   }: Props = $props();
 
@@ -79,8 +79,22 @@
     return resolution.undefined.length || resolution.circular.length || resolution.asked.length ? null : resolution.value;
   }
   const isFresh = (c: AuthConfigurationEntry) => fresh.has(freshKey(environment.name, c.name));
+  /** Test was tried while the configuration shown had problems: they all show, as after a Save attempt. Per configuration shown. */
+  let testAttempted = $state(false);
+  $effect(() => {
+    void selected;
+    testAttempted = false;
+  });
+  const shownAttempted = $derived(attempted || testAttempted);
   /** The problems a row is marked for: none yet for one just created, until the user has had a go. */
-  const rowErrors = (c: AuthConfigurationEntry) => (isFresh(c) && !attempted ? [] : configurationErrors(c.value, resolved));
+  const rowErrors = (c: AuthConfigurationEntry) => (isFresh(c) && !(attempted || (testAttempted && c === selected)) ? [] : configurationErrors(c.value, resolved));
+
+  /** Test refused for `errors` of the configuration shown: shows them as Save does, focus in the first. */
+  function testProblems(errors: FieldError[]): string {
+    testAttempted = true;
+    if (selected) void showField(selected.name, errors[0].key);
+    return saveProblemsText([{ environment: environment.name, name: selected?.name ?? "", errors }]);
+  }
 
   /** The New Auth configuration dialog, while it is open; `made` is told the name of the one created. */
   let creating = $state<{ made: ((name: string) => void) | null } | null>(null);
@@ -220,11 +234,19 @@
             {/if}
           </div>
           {#if !kind.readOnly}
-            <AuthConfigurationStatus compact name={selected.name} filePath={tokenFile} envName={environment.name} configurations={configurations.map((c) => c.name)} {saveFirst} />
+            <AuthConfigurationTest
+              name={selected.name}
+              filePath={tokenFile}
+              environment={environment.name}
+              {set}
+              {edited}
+              problems={() => configurationErrors(selected.value, resolved)}
+              onproblems={testProblems}
+            />
           {/if}
         </div>
         <div class="detail-body" bind:this={detailBody}>
-          <AuthConfigurationForm bind:configuration={() => selected, () => {}} bind:environment shared={set.shared} {variables} {filePrefix} fresh={isFresh(selected)} {attempted} />
+          <AuthConfigurationForm bind:configuration={() => selected, () => {}} bind:environment shared={set.shared} {variables} {filePrefix} fresh={isFresh(selected)} attempted={shownAttempted} />
         </div>
       {/key}
     {:else}

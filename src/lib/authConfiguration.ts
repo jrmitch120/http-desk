@@ -60,13 +60,13 @@ interface FieldBase {
   label: string;
   /** The section it is shown in. */
   section: SectionId;
-  /** What the key does, and its default: the field's ⓘ (InfoTip). */
-  help?: string;
   /**
-   * One short line under a field that can be flagged, in the room its flag takes
-   * (`fieldProblem`), so the room is never blank: what the field is for.
+   * One short line under the field, muted: what it is for. A field that can be flagged
+   * shows its problem in this line's place (`fieldProblem`), so a flag moves nothing.
    */
   hint?: string;
+  /** More than the hint can say, only where it can't be cut short: the label's ⓘ (InfoTip). */
+  help?: string;
 }
 
 /** A line of text that may hold `{{variables}}`. */
@@ -145,14 +145,14 @@ const CLIENT_ID: TextField = {
   required: true,
   hint: "As registered with the identity provider.",
 };
-const SCOPE: TextField = { kind: "text", section: "token", key: KEYS.scope, label: "Scope", placeholder: "read write", help: "Optional. Separate scopes with spaces." };
+const SCOPE: TextField = { kind: "text", section: "token", key: KEYS.scope, label: "Scope", placeholder: "read write", hint: "Optional. Separate scopes with spaces." };
 const PLACEMENT: ChoiceField = {
   kind: "choice",
   section: "client",
   key: KEYS.clientCredentials,
   label: "Send client credentials",
   default: "basic",
-  help: "How the Client ID and Client Secret go with the token request.",
+  hint: "How the client ID and secret go with the token request.",
   options: [
     { value: "basic", label: "As a Basic Authorization header" },
     { value: "in body", label: "In the request body" },
@@ -166,7 +166,7 @@ const AUTOMATIC: ToggleField = {
   label: "Acquire automatically",
   default: true,
   booleanOnly: true,
-  help: "On: a send acquires a token when it has no valid one. Off: only Get token does.",
+  hint: "On: a send gets a token when it has none. Off: only Get token does.",
 };
 
 /** The client credentials grant: the keys HttpDesk honours for it. */
@@ -181,7 +181,7 @@ export const CLIENT_CREDENTIALS: Grant = {
     PLACEMENT,
     SCOPE,
     AUTOMATIC,
-    { kind: "parameters", section: "parameters", key: KEYS.customRequestParameters, label: "Custom request parameters", help: "Sent with the token request, e.g. audience." },
+    { kind: "parameters", section: "parameters", key: KEYS.customRequestParameters, label: "Custom request parameters", hint: "Sent with the token request, e.g. audience." },
   ],
 };
 
@@ -201,7 +201,7 @@ export const AUTHORIZATION_CODE: Grant = {
       label: "Auth URL",
       placeholder: "https://id.example.com/oauth/authorize",
       required: true,
-      hint: "Where the browser goes for the sign-in.",
+      hint: "Where the browser goes to sign in.",
     },
     { ...TOKEN_URL, hint: "Where the sign-in's code is exchanged for a token." },
     {
@@ -213,10 +213,10 @@ export const AUTHORIZATION_CODE: Grant = {
       required: true,
       loopback: true,
       // Two lines, the room its longest flag takes.
-      hint: "Where the browser comes back to. HttpDesk listens there: http://localhost or http://127.0.0.1, with a port.",
+      hint: "Where HttpDesk listens for the browser: http://localhost or http://127.0.0.1, with a port.",
     },
     CLIENT_ID,
-    { kind: "secret", section: "client", key: KEYS.clientSecret, label: "Client Secret", optional: true, help: "Optional: leave it empty for a public client." },
+    { kind: "secret", section: "client", key: KEYS.clientSecret, label: "Client Secret", optional: true, hint: "Optional: leave it empty for a public client." },
     PLACEMENT,
     SCOPE,
     {
@@ -225,7 +225,7 @@ export const AUTHORIZATION_CODE: Grant = {
       key: KEYS.pkce,
       label: "PKCE",
       default: true,
-      help: "Proves the token request comes from the app that began the sign-in. Turn it off only for a provider that refuses it.",
+      hint: "Keep it on unless the identity provider refuses it.",
     },
     {
       kind: "toggle",
@@ -233,7 +233,9 @@ export const AUTHORIZATION_CODE: Grant = {
       key: KEYS.useIdToken,
       label: "$auth.token returns the ID token",
       default: false,
-      help: 'The file\'s "Use ID Token", as JetBrains reads it: every $auth.token of this configuration gets the ID token in place of the access token.\nA request can choose the ID token itself instead: Send: ID token writes $auth.idToken.',
+      hint: "Every $auth.token of it gets the ID token, not the access token.",
+      // Kept behind the ⓘ: where the setting comes from and the other way, which the line has no room for.
+      help: 'The file\'s "Use ID Token", as JetBrains reads it.\nA request can choose the ID token itself instead: Send: ID token writes $auth.idToken.',
     },
     AUTOMATIC,
     {
@@ -241,7 +243,7 @@ export const AUTHORIZATION_CODE: Grant = {
       section: "parameters",
       key: KEYS.customRequestParameters,
       label: "Custom request parameters",
-      help: "Sent with the sign-in and the token request, e.g. audience.",
+      hint: "Sent with the sign-in and the token request, e.g. audience.",
     },
   ],
 };

@@ -96,7 +96,7 @@ Its e2e test measures those, and may expect the dialog to grow.
 | A message about the state of a screen | [Banner](#banner) |
 | The outcome of something the user just did | toast (`app.toast(kind, message, action?)`; `action` is one button that follows it up, "Show files") |
 | Extra text on hover or focus, or the label of an icon-only button | [Tooltip](#tooltip) |
-| The rest of a help line that would run long, behind an ⓘ | [InfoTip](#infotip) |
+| Help too long for a short line under its field, behind an ⓘ (short help is the line itself) | [InfoTip](#infotip) |
 | A window over the app | [Modal](#modal-and-dialog), or `app.choose` / `app.prompt` |
 | Anything else that floats | [`use:popup`](#popup-layer) |
 
@@ -1019,19 +1019,22 @@ info-toned (`li.note`), or as warnings at the warning level (Settings → Portab
 
 ### Acquired token
 
-`AuthConfigurationStatus.svelte`. An Auth configuration's Acquired token where it is
-acted on, the same control in both places: under the configuration a request refers to
-(the Auth editor's OAuth 2.0 pane) and, `compact`, on one line in the configuration's
-header in the Environments modal. It holds the status (held, until when, expired, none;
-in the header the short form, `tokenStatusShort`, with the whole in its tooltip), one
-token action, *Get token* (gets one unless a valid one is held), with *Get a new token*
-(always gets one, signing in again where the configuration asks for it) in the menu of
-the chevron beside it, a `.btn.small` *Cancel* in its place, at its width, while it runs,
-and the *Last token request* link. A failure takes the status's slot, red, as an
-`alert`; an identity provider's refusal is read out by its OAuth error code
-(`providerError`: "Unknown client (invalid_client)"). Given `saveFirst` (the
-Environments modal with edits not saved), the action reads *Save & get token* and saves
-first, refused like Save when a configuration has problems.
+`AuthConfigurationStatus.svelte`, under the Auth configuration a request refers to (the
+Auth editor's OAuth 2.0 pane): the status (held, until when, expired, none), one token
+action, *Get token* (reuses a valid token, refreshes an expired one, else gets a new
+one), a `.btn.small` *Cancel* in its place, at its width, while it runs, and the *Last
+token request* link (`TokenRequestView.svelte`). A failure takes the status's slot, red,
+as an `alert`; an identity provider's refusal is read out by its OAuth error code
+(`tokenFailureText`: "Unknown client (invalid_client)").
+
+`AuthConfigurationTest.svelte`, the configuration's header in the Environments modal:
+one line, cut short with the whole in its tooltip, then *Last token request* and *Test*.
+*Test* gets a new token with the values in the form, saved or not, and saves nothing;
+the line then says what it found ("Works: got an access token (expires in 1 h)", "…
+Save to use it." when tested with edits, a refusal in red) until the form changes, and
+otherwise whether a token is held for the saved configuration, or for the edits ("Works
+with these edits. Save to use it."). With problems in the form, *Test* points at them as
+Save does ("1 problem in api: Token URL", focus in the field) and asks nothing.
 
 ### Auth configuration form
 
@@ -1039,10 +1042,14 @@ first, refused like Save when a configuration has problems.
 environment's Auth configurations (a `role="listbox"`, each option the name, the grant
 and a mark for problems or read-only, its reason in the tooltip). Its fields come in
 sections (`SECTIONS` in `src/lib/authConfiguration.ts`: Endpoints, Client, Token, Custom
-request parameters, the last a [DisclosureButton](#disclosurebutton)), each label with
-an [InfoTip](#infotip) holding the field's `help`; the line under a field is its slot:
-a muted `hint`, or the problem over it, red for an error and amber for a warning
-(`problemTone`), so a problem moves nothing. A configuration created in this window
+request parameters, the last a [DisclosureButton](#disclosurebutton)). Under each field
+is one line, its slot: a short muted `hint` (what the field is for), or the problem over
+it, red for an error and amber for a warning (`problemTone`), so a problem moves
+nothing. An [InfoTip](#infotip) on the label (`help`) only where the hint can't say it
+all (*$auth.token returns the ID token*). The rhythm: a label `--space-1` from its
+field and the field from its hint, fields `--space-4` apart, sections `--space-6`, so a
+hint never runs into the next field's label; switches follow it too (label and switch
+on one row, the hint under them). A configuration created in this window
 shows its problems only once a field is left or Save is tried; Save refuses while a new
 or edited configuration has errors, saying "N problems in …" in the footer and focusing
 the first. *New Auth configuration* (`NewAuthConfiguration.svelte`) is a Modal shaped
@@ -1095,11 +1102,13 @@ keyboard handling, the open flag and focus. See the comments in `popup.ts` and
 holding the rest of the help: its [Tooltip](#tooltip) shows on hover or keyboard focus,
 and at once on a click (`revealTooltip`). The text is also its description (a hidden
 node), so a screen reader hears it with the name. Props: `text` (`\n` starts a new line)
-and `label` (its accessible name, "About OAuth 2.0"). Use it where a dialog's help would
-otherwise run to several lines (the compact Authorization editor's OAuth 2.0 and Bearer
-Token help, each field label of the Auth configuration form, Production and Colour in
-the Environments modal); never for something the user must read to get the task done, and keep a
-link (Open Environments) on the line itself, not in the tip.
+and `label` (its accessible name, "About OAuth 2.0"). Reserve it for long help: what
+can be said in a short line goes in that line, under the field, muted, with no ⓘ. Use
+it where the help can't be cut to a line and would otherwise run to several (the
+compact Authorization editor's OAuth 2.0 and Bearer Token help, the Auth configuration
+form's *$auth.token returns the ID token*, Production and Colour in the Environments
+modal); never for something the user must read to get the task done, and keep a link
+(Open Environments) on the line itself, not in the tip.
 
 ## Tokens
 

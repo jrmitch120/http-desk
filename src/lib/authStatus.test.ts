@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import tokens from "../../crates/httpdesk-core/src/auth/tokens.rs?raw";
-import { authTokenCard, configurationProblem, EXPIRY_MARGIN_MS, nextStatusCheck, providerError, tokenRequestText, tokenStatusShort, tokenStatusText } from "./authStatus";
+import { authTokenCard, configurationProblem, EXPIRY_MARGIN_MS, nextStatusCheck, providerError, tokenRequestText, testWorkedText, tokenStatusShort, tokenStatusText } from "./authStatus";
 import type { TokenStatus } from "./types";
 
 /** No token, for a configuration a send acquires one for: what `but` doesn't say otherwise. */
@@ -159,5 +159,27 @@ describe("providerError (an identity provider's refusal, readable)", () => {
     expect(providerError("<html>Bad gateway</html>")).toBeNull();
     expect(providerError('{"message":"nope"}')).toBeNull();
     expect(providerError("")).toBeNull();
+  });
+});
+
+describe("testWorkedText (the Environments window's line when Test got a token)", () => {
+  const now = new Date(2026, 11, 1, 9, 0, 0);
+  const at = (seconds: number) => new Date(now.getTime() + seconds * 1000).toISOString();
+
+  it("says it works and when the token expires, roughly", () => {
+    expect(testWorkedText({ expiresAt: at(3600), idToken: false }, false, now)).toBe("Works: got an access token (expires in 1 h)");
+    expect(testWorkedText({ expiresAt: at(3599.5), idToken: false }, false, now)).toBe("Works: got an access token (expires in 1 h)");
+    expect(testWorkedText({ expiresAt: at(300), idToken: false }, false, now)).toBe("Works: got an access token (expires in 5 min)");
+    expect(testWorkedText({ expiresAt: at(45), idToken: false }, false, now)).toBe("Works: got an access token (expires in 45 s)");
+    expect(testWorkedText({ expiresAt: at(3 * 86400), idToken: false }, false, now)).toBe("Works: got an access token (expires in 3 days)");
+    expect(testWorkedText({ expiresAt: null, idToken: false }, false, now)).toBe("Works: got an access token (no expiry given)");
+  });
+
+  it("names the ID token when one came back too", () => {
+    expect(testWorkedText({ expiresAt: at(7200), idToken: true }, false, now)).toBe("Works: got an access token (expires in 2 h) and an ID token");
+  });
+
+  it("says the edits it was tested with must be saved for requests to use it", () => {
+    expect(testWorkedText({ expiresAt: at(3600), idToken: false }, true, now)).toBe("Works: got an access token (expires in 1 h). Save to use it.");
   });
 });

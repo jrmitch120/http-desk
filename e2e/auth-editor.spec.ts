@@ -3,7 +3,7 @@
 // 2.0, however it was written, its Send choice Access token or ID token by the member,
 // though the file still says Bearer: its pane picks the configuration, says where the
 // reference works, shows whether an Acquired token is held for the selected environment
-// and when it expires, offers Get token (and Get a new token in its menu), shows the last
+// and when it expires, offers Get token (one action: it reuses or refreshes), shows the last
 // token request on demand, and links to the Environments modal. The Bearer Token pane is
 // only the token. Autocomplete offers the names in scope after `$auth.token(`.
 //
@@ -38,13 +38,6 @@ const configuration = (page: Page) => page.getByRole("combobox", { name: "Auth c
 const token = (page: Page) => page.getByRole("group", { name: "Acquired token" });
 const status = (page: Page) => token(page).getByRole("status");
 const acquire = (page: Page) => token(page).getByRole("button", { name: "Get token" });
-/** The token action's menu button, whose Get a new token always gets one. */
-const more = (page: Page) => token(page).getByRole("button", { name: "More token actions" });
-/** Get a new token: a new one, whatever is held. */
-async function forceAcquire(page: Page): Promise<void> {
-  await more(page).click();
-  await page.getByRole("menuitem", { name: "Get a new token" }).click();
-}
 const lastRequest = (page: Page) => token(page).getByRole("group", { name: "Last token request" });
 const tokenRequests = (page: Page) => mockState(page, "tokenRequests");
 
@@ -307,7 +300,7 @@ test("switching from OAuth 2.0 with ID token to Bearer Token keeps the $auth.idT
   await expect(inFile(page)).toHaveText(`Authorization: Bearer ${ID_REFERENCE}`);
 });
 
-test("the editor shows whether an Acquired token is held and when it expires; Get token obtains one only when none is valid, Get a new token always", async ({ page }) => {
+test("the editor shows whether an Acquired token is held and when it expires; Get token obtains one only when none is valid", async ({ page }) => {
   await authorizationUsingApi(page);
   await expect(status(page)).toHaveText("No Acquired token. Sending the request acquires one.");
   const before = await acquire(page).boundingBox();
@@ -323,18 +316,17 @@ test("the editor shows whether an Acquired token is held and when it expires; Ge
   await expect(status(page)).toHaveText(/^Acquired token held/);
   expect(await tokenRequests(page)).toHaveLength(1);
 
-  await forceAcquire(page);
-  await expect.poll(() => tokenRequests(page)).toHaveLength(2);
-  await expect(status(page)).toHaveText(/^Acquired token held/);
+  // One action: no menu of others.
+  await expect(token(page).getByRole("button", { name: "More token actions" })).toHaveCount(0);
 
   // The send uses the token the action acquired.
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => sentRequests(page).then((s) => s.length)).toBe(1);
-  expect(await tokenRequests(page)).toHaveLength(2);
+  expect(await tokenRequests(page)).toHaveLength(1);
   await page.getByRole("button", { name: "Resolved", exact: true }).click();
   const preview = page.getByRole("region", { name: "Resolved request" });
   await preview.getByRole("button", { name: "Reveal Secrets" }).click();
-  await expect(preview).toContainText("Bearer mock-token-2");
+  await expect(preview).toContainText("Bearer mock-token-1");
 });
 
 test("a token a send acquired is shown as held, and Clear session discards it", async ({ page }) => {
@@ -359,7 +351,6 @@ test("the token is the selected environment's: one without the configuration say
   await pick(page, environment, "staging");
   await expect(status(page)).toHaveText('Environment "staging" has no Auth configuration `api`.');
   await expect(acquire(page)).toBeDisabled();
-  await expect(more(page)).toBeDisabled();
   // The token still names it; the list says the environment lacks it.
   await expect(configuration(page)).toHaveText("api");
 
@@ -445,11 +436,10 @@ test("an Acquire action that needs a sign-in says which host it waits on, and ca
   await pick(page, configuration(page), "user");
   await expect(status(page)).toHaveText(/^No Acquired token/);
 
-  await forceAcquire(page);
+  await acquire(page).click();
   await expect(status(page)).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
   // Cancel takes Get token's place, at its width: nothing moves.
   await expect(acquire(page)).toHaveCount(0);
-  await expect(more(page)).toBeDisabled();
   await token(page).getByRole("button", { name: "Cancel" }).click();
 
   // Cancelling is no failure to explain, and nothing was acquired.
@@ -476,7 +466,7 @@ test("leaving the Auth editor while an Acquire action waits on a sign-in cancels
   await chooseOAuth(page);
   await pick(page, configuration(page), "user");
 
-  await forceAcquire(page);
+  await acquire(page).click();
   await expect(status(page)).toHaveText("Waiting for sign-in at idp.example.com in your browser…");
   await page.locator(".subtab", { hasText: "Headers" }).click();
   await expect(token(page)).toHaveCount(0);
@@ -484,7 +474,7 @@ test("leaving the Auth editor while an Acquire action waits on a sign-in cancels
 
   await page.locator(".subtab", { hasText: "Authorization" }).click();
   await expect(status(page)).toHaveText(/^No Acquired token/);
-  await expect(more(page)).toBeEnabled();
+  await expect(acquire(page)).toBeEnabled();
   expect(await tokenRequests(page)).toEqual([]);
 });
 
@@ -509,14 +499,14 @@ test("an Acquire action that comes to need a sign-in after the Auth editor was l
   await chooseOAuth(page);
   await pick(page, configuration(page), "user");
 
-  await forceAcquire(page);
+  await acquire(page).click();
   await expect(status(page)).toHaveText("Getting a token…");
   await page.locator(".subtab", { hasText: "Headers" }).click();
   await page.waitForTimeout(1400);
 
   await page.locator(".subtab", { hasText: "Authorization" }).click();
   await expect(status(page)).toHaveText(/^No Acquired token/);
-  await expect(more(page)).toBeEnabled();
+  await expect(acquire(page)).toBeEnabled();
   expect(await tokenRequests(page)).toEqual([]);
 });
 

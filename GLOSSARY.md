@@ -59,6 +59,7 @@ _Avoid_: OAuth profile, auth provider, token config
 What HttpDesk obtained from an identity provider for one Auth configuration.
 It is the access token together with the ID token and the refresh token that came with it, when they did.
 It is held in the Session, never written to disk, and masked wherever a Secret is.
+It is held for the values its Auth configuration resolved to when it was acquired (grant, URLs, client, scope, parameters, PKCE, Use ID Token): a send uses it only while the saved configuration still resolves to those values, and otherwise acquires another.
 _Avoid_: cached token, access token (for the concept), OAuth secret
 
 ### Bodies
