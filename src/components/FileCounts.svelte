@@ -5,7 +5,7 @@
   // shown relative to the workspace. A file given its `items` (the requests' names) is a
   // disclosure that lists them below it. See docs/controls.md "FileCounts".
   import { app } from "../lib/store.svelte";
-  import { relativePath } from "../lib/http";
+  import { workspaceLabel } from "../lib/http";
   import DisclosureButton from "./DisclosureButton.svelte";
   import NameList from "./NameList.svelte";
 
@@ -19,9 +19,9 @@
   }
   let { files, label, flush = false }: Props = $props();
 
-  const uid = Math.random().toString(36).slice(2);
+  const uid = $props.id();
   let open = $state<string[]>([]);
-  const where = (path: string) => (app.root ? relativePath(app.root, path).replace(/^\.\//, "") : path);
+  const where = (path: string) => workspaceLabel(app.root, path);
 </script>
 
 <ul class="file-counts" class:flush aria-label={label}>

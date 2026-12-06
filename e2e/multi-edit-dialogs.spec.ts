@@ -125,9 +125,13 @@ test("no summary until there is a plan: the primary button says what to do first
   form = await openRenameVariable(page);
   await expect(form.getByRole("region", { name: "References to update" })).toHaveCount(0);
   await expect(apply(form)).toHaveAccessibleName("Enter a new name");
+  await dialogSettled(form);
+  const before = (await apply(form).boundingBox())!.width;
   await form.getByLabel("New name").fill("host");
   await expect(form.getByRole("region", { name: "References to update" })).toBeVisible();
   await expect(apply(form)).toHaveAccessibleName("Rename");
+  // The label is sized for both, so the buttons beside it don't move.
+  expect((await apply(form).boundingBox())!.width).toBe(before);
 });
 
 test("one group that changes says it once; several are added up in a heading", async ({ page }) => {
@@ -196,8 +200,11 @@ test("the footer is one short line; unsaved edits are a row, only when a file to
 test("⌘Enter applies, and Enter in a text field applies when it can", async ({ page }) => {
   await openApp(page);
   await writeFileText(page, PETS, "### A\nGET {{baseUrl}}/a\nAuthorization: Bearer x\n\n### B\nGET {{baseUrl}}/b\n");
-  // Set authorization… opens on No Auth: ⌘Enter removes it.
+  // Set authorization… opens with no type chosen: ⌘Enter does nothing until one is.
   let form = await open(page, "pets.http", "Set authorization…", "Set authorization");
+  await page.keyboard.press("Meta+Enter");
+  await expect(form).toBeVisible();
+  await choose(page, form.getByRole("combobox", { name: "Authorization type" }), "No Auth");
   await page.keyboard.press("Meta+Enter");
   await expect(form).toHaveCount(0);
   await expect(page.locator(".toast").last()).toContainText("Removed authorization from 1 request in pets.http.");

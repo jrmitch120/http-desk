@@ -17,6 +17,9 @@ export const EXPIRY_MARGIN_MS = 30_000;
 /** What a send does about a token it doesn't acquire: the configuration has `"Acquire Automatically": false`, so only the Acquire actions get one. */
 const NOT_BY_SEND = '("Acquire Automatically": false)';
 
+/** The status line while an authorization code sign-in waits on the browser (SignInWaiting shows it with the host in monospace). */
+export const signInWaitingText = (host: string) => `Waiting for sign-in at ${host} in your browser…`;
+
 /**
  * The status line for `status`, read at `now`: whether a token is held and when it
  * expires; if not, whether it expired with its refresh token still held, and what the

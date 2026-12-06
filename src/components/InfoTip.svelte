@@ -14,7 +14,7 @@
     label: string;
   }
   let { text, label }: Props = $props();
-  const id = `info-tip-${Math.random().toString(36).slice(2)}`;
+  const id = $props.id();
 </script>
 
 <button type="button" class="icon-btn small info-tip" aria-label={label} aria-describedby={id} use:tooltip={text} onclick={(e) => revealTooltip(e.currentTarget, text)}>

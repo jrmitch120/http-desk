@@ -35,6 +35,12 @@
     /** The type shown (out): OAuth 2.0 while a configuration is yet to be picked, though nothing is written yet. */
     shownType?: AuthType;
     /**
+     * Whether a type has been chosen (bindable). False where the dialog opens with none
+     * (Set authorization…): the Type list shows "Choose…" with no help or fields, and any
+     * pick, No Auth included, sets it.
+     */
+    typeChosen?: boolean;
+    /**
      * Called before a link opens the Environments modal, for a host that is itself a
      * window (Set authorization…) to close first rather than stay over it.
      */
@@ -48,8 +54,19 @@
     /** Enter (and ⌘Enter / Ctrl+Enter) in the fields: the host's action (Set authorization…'s apply). */
     onenter?: () => void;
   }
-  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [], toggleable = true, shownType = $bindable(), onleave, compact = false, onenter }: Props = $props();
+  let { auth = $bindable(), variables = null, filePath = null, envName = null, configurations = [], toggleable = true, shownType = $bindable(), typeChosen = $bindable(true), onleave, compact = false, onenter }: Props = $props();
   let reveal = $state(false);
+
+  let typeSelect: Select<AuthType> | undefined = $state();
+  let configurationSelect: Select<string> | undefined = $state();
+  /** Focuses the Type list (a dialog's first field). */
+  export function focusType() {
+    typeSelect?.focus();
+  }
+  /** Focuses the Auth configuration list, once OAuth 2.0 shows it. */
+  export function focusConfiguration() {
+    configurationSelect?.focus();
+  }
 
   /** The Auth configuration the Bearer token refers to, when the token is exactly such a reference. */
   const reference = $derived(auth.kind === "bearer" ? wholeAuthReference(auth.token) : null);
@@ -82,6 +99,7 @@
 
   /** The Type list: OAuth 2.0 writes a reference at once only when there is one configuration to write. */
   function chooseType(next: AuthType) {
+    typeChosen = true;
     if (next === type) return;
     keptAsBearer = null;
     choosingConfiguration = null;
@@ -197,9 +215,11 @@
   <div class="left">
     <div class="field">
       <span>Type</span>
-      <Select class="auth-select" options={types} value={type} onchange={chooseType} label="Authorization type" />
+      <Select bind:this={typeSelect} class="auth-select" options={types} value={typeChosen ? type : ("" as AuthType)} onchange={chooseType} label="Authorization type" placeholder="Choose…" />
     </div>
-    {#if compact}
+    {#if !typeChosen}
+      <!-- No type chosen yet: nothing to say until there is one. -->
+    {:else if compact}
       <!-- One short line beside the Type list; the rest is the ⓘ's (InfoTip). -->
       <p class="muted help">
         {#if type === "none"}
@@ -275,7 +295,7 @@
       {#if configurationOptions.length}
         <div class="field">
           <span>Auth configuration</span>
-          <Select class="auth-select" options={configurationOptions} value={reference?.name ?? ""} onchange={useConfiguration} label="Auth configuration" placeholder="Choose…" />
+          <Select bind:this={configurationSelect} class="auth-select" options={configurationOptions} value={reference?.name ?? ""} onchange={useConfiguration} label="Auth configuration" placeholder="Choose…" />
           {#if !compact}{@render note()}{/if}
         </div>
         <div class="field">

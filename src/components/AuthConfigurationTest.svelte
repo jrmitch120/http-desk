@@ -16,7 +16,8 @@
   import { onDestroy } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { api } from "../lib/api";
-  import { testWorkedText, tokenFailureText, tokenStatusShort } from "../lib/authStatus";
+  import { signInWaitingText, testWorkedText, tokenFailureText, tokenStatusShort } from "../lib/authStatus";
+  import SignInWaiting from "./SignInWaiting.svelte";
   import type { FieldError } from "../lib/authConfiguration";
   import { uid } from "../lib/http";
   import { tooltip } from "../lib/popup/tooltip.svelte";
@@ -126,7 +127,7 @@
 
   const failed = $derived(!running && (found?.outcome.kind === "failed" || found?.outcome.kind === "problems"));
   const shown = $derived.by(() => {
-    if (signInHost) return `Waiting for sign-in at ${signInHost} in your browser…`;
+    if (signInHost) return signInWaitingText(signInHost);
     if (running) return "Testing…";
     const outcome = found?.outcome;
     if (outcome?.kind === "worked") return testWorkedText(outcome.token, edited);
@@ -137,14 +138,14 @@
   });
 
   let showRequest = $state(false);
-  const lastId = `last-token-request-${Math.random().toString(36).slice(2)}`;
+  const lastId = $props.id();
 </script>
 
 <div class="token" role="group" aria-label="Acquired token">
   <div class="line">
     <div class="status" class:error={failed} role={failed ? "alert" : "status"} use:tooltip={shown}>
       {#if signInHost}
-        Waiting for sign-in at <span class="mono">{signInHost}</span> in your browser…
+        <SignInWaiting host={signInHost} />
       {:else}
         {shown}
       {/if}

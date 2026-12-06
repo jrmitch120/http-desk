@@ -3,7 +3,7 @@
   // under the path of their file where they come from several files. It scrolls past
   // about eight lines. See docs/controls.md "Summary".
   import { app } from "../lib/store.svelte";
-  import { relativePath } from "../lib/http";
+  import { workspaceLabel } from "../lib/http";
 
   interface Props {
     id: string;
@@ -14,7 +14,7 @@
   }
   let { id, groups, label }: Props = $props();
 
-  const where = (path: string) => (app.root ? relativePath(app.root, path).replace(/^\.\//, "") : path);
+  const where = (path: string) => workspaceLabel(app.root, path);
 </script>
 
 <div class="names" {id} role="group" aria-label={label}>

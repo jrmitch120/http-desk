@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
   import { app, type RunItem } from "../lib/store.svelte";
-  import { formatDuration, relativePath } from "../lib/http";
+  import { formatDuration, workspaceLabel } from "../lib/http";
   import { menu } from "../lib/menu.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import { rovingList } from "../lib/rovingList";
@@ -38,7 +38,7 @@
     runner?.items.forEach((item, index) => {
       const last = out.at(-1);
       if (last?.path === item.path) last.items.push({ item, index });
-      else out.push({ path: item.path, file: app.root ? relativePath(app.root, item.path).replace(/^\.\//, "") : item.path, items: [{ item, index }] });
+      else out.push({ path: item.path, file: workspaceLabel(app.root, item.path), items: [{ item, index }] });
     });
     return out;
   });

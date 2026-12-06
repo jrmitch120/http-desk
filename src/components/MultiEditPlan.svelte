@@ -1,6 +1,6 @@
 <script lang="ts" module>
   import { app, type MultiEditScope } from "../lib/store.svelte";
-  import { basename, counted, displayName, joinAnd, relativePath } from "../lib/http";
+  import { basename, counted, displayName, joinAnd, relativePath, workspaceLabel } from "../lib/http";
   import { anyAuthConfigurationNames } from "../lib/authReference";
   import { filesScope, makeVarProvider } from "../lib/vars";
   import type { Target } from "../lib/multiEdit";
@@ -60,7 +60,7 @@
   export const filesConfigurations = (files: readonly string[]) => [...new Set(files.flatMap((path) => anyAuthConfigurationNames(app.envSetFor(path))))];
 
   /** A Request file as a Multi-request edit's form names it: relative to the workspace. */
-  export const fileLabel = (path: string) => (app.root ? relativePath(app.root, path).replace(/^\.\//, "") : path);
+  export const fileLabel = (path: string) => workspaceLabel(app.root, path);
 
   /** What `{{` completes from in a Multi-request edit's form: the variables of every one of `files` (`filesScope`); undefined only where none defines it. */
   export function filesVariables(files: readonly string[]) {

@@ -12,6 +12,7 @@ import {
   parseForm,
   parseMultipart,
   relativePath,
+  workspaceLabel,
   workspaceRelativePath,
   setBodyMode,
   setDirective,
@@ -413,6 +414,12 @@ describe("misc", () => {
   it("computes relative paths", () => {
     expect(relativePath("/w/api", "/w/api/files/a.json")).toBe("./files/a.json");
     expect(relativePath("/w/api", "/w/data/a.json")).toBe("../data/a.json");
+  });
+
+  it("names a file by its path in the workspace, or in full with no workspace", () => {
+    expect(workspaceLabel("/w", "/w/api/pets.http")).toBe("api/pets.http");
+    expect(workspaceLabel("/w", "/w/root.http")).toBe("root.http");
+    expect(workspaceLabel(null, "/w/api/pets.http")).toBe("/w/api/pets.http");
   });
 });
 

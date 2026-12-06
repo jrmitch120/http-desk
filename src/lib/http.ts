@@ -745,6 +745,9 @@ export function relativePath(from: string, target: string): string {
   return up.length ? rel : `./${rel}`;
 }
 
+/** How a file is named in the UI: its path in workspace folder `root` ("api/pets.http"), or in full with no workspace. */
+export const workspaceLabel = (root: string | null, path: string) => (root ? relativePath(root, path).replace(/^\.\//, "") : path);
+
 /**
  * `path` relative to workspace folder `root`, keeping the path's own (the OS's)
  * separators, as Copy relative path puts it on the clipboard. A path outside
