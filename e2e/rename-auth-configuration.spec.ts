@@ -67,8 +67,13 @@ test("Rename lists the files to update, and renames the configuration and both k
   await expect(form.getByRole("region", { name: "References to update" })).toHaveCount(0);
   await expect(form.locator("footer .btn.primary")).toBeDisabled();
   await expect(form.locator("footer .btn.primary")).toHaveAccessibleName("Enter a new name");
+  await dialogSettled(form);
+  const width = (await form.locator("footer .btn.primary").boundingBox())!.width;
 
   await name.fill("pets");
+  await expect(form.locator("footer .btn.primary")).toHaveAccessibleName("Rename");
+  // The label is sized for both, so the buttons beside it don't move.
+  expect((await form.locator("footer .btn.primary").boundingBox())!.width).toBe(width);
   await expect(files(form).getByRole("listitem")).toHaveText([/api\/pets\.http\s*2 requests/, /samples\/jetbrains\.http\s*1 request/]);
   await expect(form.getByRole("region", { name: "References to update" }).getByRole("status")).toHaveText('Every $auth.token("api") and $auth.idToken("api") is updated in 2 files.');
   await form.getByRole("button", { name: "Rename", exact: true }).click();

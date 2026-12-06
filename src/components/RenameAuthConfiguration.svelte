@@ -17,6 +17,7 @@
   import Checkbox from "./Checkbox.svelte";
   import Banner from "./Banner.svelte";
   import Summary from "./Summary.svelte";
+  import SizedLabel from "./SizedLabel.svelte";
   import { SAVE_NOTE, unsavedRow } from "./MultiEditPlan.svelte";
   import { textFieldAttrs } from "../lib/textField";
 
@@ -88,7 +89,7 @@
   </div>
   {#snippet footer()}
     <button class="btn" onclick={() => app.closeAuthRenaming(null)}>Cancel</button>
-    <button class="btn primary" disabled={!ready} onclick={submit}>{given ? "Rename" : "Enter a new name"}</button>
+    <button class="btn primary" disabled={!ready} onclick={submit}><SizedLabel text={given ? "Rename" : "Enter a new name"} widest={["Rename", "Enter a new name"]} /></button>
   {/snippet}
 </Modal>
 

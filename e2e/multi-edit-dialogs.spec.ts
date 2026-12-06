@@ -125,9 +125,13 @@ test("no summary until there is a plan: the primary button says what to do first
   form = await openRenameVariable(page);
   await expect(form.getByRole("region", { name: "References to update" })).toHaveCount(0);
   await expect(apply(form)).toHaveAccessibleName("Enter a new name");
+  await dialogSettled(form);
+  const before = (await apply(form).boundingBox())!.width;
   await form.getByLabel("New name").fill("host");
   await expect(form.getByRole("region", { name: "References to update" })).toBeVisible();
   await expect(apply(form)).toHaveAccessibleName("Rename");
+  // The label is sized for both, so the buttons beside it don't move.
+  expect((await apply(form).boundingBox())!.width).toBe(before);
 });
 
 test("one group that changes says it once; several are added up in a heading", async ({ page }) => {
