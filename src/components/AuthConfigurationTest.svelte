@@ -132,7 +132,7 @@
     if (outcome?.kind === "worked") return testWorkedText(outcome.token, edited);
     if (outcome?.kind === "failed") return tokenFailureText(outcome.error, true);
     if (outcome?.kind === "problems") return outcome.text;
-    if (!saved?.held && forEdits?.held) return "Works with these edits. Save to use it.";
+    if (!saved?.held && forEdits?.held) return "Works with these edits · save to use it";
     return saved ? tokenStatusShort(saved) : "";
   });
 

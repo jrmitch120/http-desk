@@ -515,7 +515,7 @@ test("Test gets a token with the configuration as edited, saving nothing, and sa
 
   await retype(page, field(page, "api", "Scope"), "openid pets:write");
   await testButton(page).click();
-  await expect(head(page).getByRole("status")).toHaveText("Works: got an access token (expires in 1 h) and an ID token. Save to use it.");
+  await expect(head(page).getByRole("status")).toHaveText("Works · access and ID token · expires in 1 h · save to use it");
   expect(await mockState(page, "tokenRequests")).toEqual([{ name: "api", environment: "local", ok: true }]);
   expect((await savedAuth(page, "local"))?.api.Scope).toBe("pets:read");
   await expect(save(page)).toBeEnabled();
@@ -535,13 +535,13 @@ test("a token tested with edits is held only for them: changed back or discarded
   await authConfigurations(page);
   await retype(page, field(page, "api", "Scope"), "pets:write");
   await testButton(page).click();
-  await expect(head(page).getByRole("status")).toHaveText("Works: got an access token (expires in 1 h). Save to use it.");
+  await expect(head(page).getByRole("status")).toHaveText("Works · access token · expires in 1 h · save to use it");
 
   // Another edit: what was found belongs to the values tested.
   await retype(page, field(page, "api", "Scope"), "pets:read");
   await expect(head(page).getByRole("status")).toHaveText("No Acquired token");
   await retype(page, field(page, "api", "Scope"), "pets:write");
-  await expect(head(page).getByRole("status")).toHaveText("Works with these edits. Save to use it.");
+  await expect(head(page).getByRole("status")).toHaveText("Works with these edits · save to use it");
 
   await modal(page).getByRole("button", { name: "Cancel" }).click();
   await dialog(page, "Discard changes?").getByRole("button", { name: "Discard" }).click();
@@ -555,7 +555,7 @@ test("Test without edits gets the Session's token for the configuration; Testing
   await testButton(page).click();
   await expect(head(page).getByRole("status")).toHaveText("Testing…");
   await expect(head(page).getByRole("button", { name: "Cancel" })).toBeVisible();
-  await expect(head(page).getByRole("status")).toHaveText("Works: got an access token (expires in 1 h)");
+  await expect(head(page).getByRole("status")).toHaveText("Works · access token · expires in 1 h");
   // Nothing to save: the window closes at once, and the token is held.
   await modal(page).getByRole("button", { name: "Cancel" }).click();
   await expect(modal(page)).toBeHidden();

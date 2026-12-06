@@ -222,10 +222,10 @@ the last token request with its secrets masked, for when the identity provider
 refuses; a refusal is read out by its OAuth error code ("Unknown client
 (invalid_client)"). In the Environments modal the configuration's header has
 *Test*: it gets a new token with the values in the form, saved or not, and saves
-nothing, then says whether it worked ("Works: got an access token (expires in
-1 h)") or why not. The token it gets is the Session's, for those values: tested
+nothing, then says whether it worked ("Works · access token · expires in
+1 h") or why not. The token it gets is the Session's, for those values: tested
 without edits, requests use it at once; with edits, once you save them
-("Save to use it"); discard the edits and the next send gets a token for the
+("save to use it"); discard the edits and the next send gets a token for the
 saved configuration. A token is always for the values the configuration had
 when it was acquired: edit its Token URL, client, scope or any other value (in
 HttpDesk or in another editor) and the next send gets a new one. The note beside the configuration shows the reference as it

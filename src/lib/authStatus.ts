@@ -61,8 +61,8 @@ function roughlyUntil(expiresAt: string, now: Date): string {
  */
 export function testWorkedText(token: { expiresAt: string | null; idToken: boolean }, edited: boolean, now: Date = new Date()): string {
   const expiry = token.expiresAt === null ? "no expiry given" : `expires in ${roughlyUntil(token.expiresAt, now)}`;
-  const worked = `Works: got an access token (${expiry})${token.idToken ? " and an ID token" : ""}`;
-  return edited ? `${worked}. Save to use it.` : worked;
+  const worked = `Works · ${token.idToken ? "access and ID token" : "access token"} · ${expiry}`;
+  return edited ? `${worked} · save to use it` : worked;
 }
 
 /** What the standard error codes of a token endpoint mean (RFC 6749, 5.2), for a refusal that gives no description. */

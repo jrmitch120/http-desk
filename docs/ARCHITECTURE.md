@@ -1784,7 +1784,7 @@ Decisions made during implementation, beyond the plan above:
   answering a `TokenTest` (the token's expiry and whether an ID token came, or the
   classified error, and the token request); only a cancel rejects. Its status line
   reads `auth_token_status` twice, as saved and with `set` (`token_status_in_set`), to
-  say "Works with these edits. Save to use it." The pane's commands, in
+  say "Works with these edits · save to use it". The pane's commands, in
   `src-tauri/src/auth.rs` back it, each naming the configuration as the tab does (the
   request's file, the selected environment, the name) and each a call into
   `auth::actions` in the core, which finds the configuration exactly as a send would:

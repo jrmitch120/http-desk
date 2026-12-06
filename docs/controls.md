@@ -1030,10 +1030,10 @@ as an `alert`; an identity provider's refusal is read out by its OAuth error cod
 `AuthConfigurationTest.svelte`, the configuration's header in the Environments modal:
 one line, cut short with the whole in its tooltip, then *Last token request* and *Test*.
 *Test* gets a new token with the values in the form, saved or not, and saves nothing;
-the line then says what it found ("Works: got an access token (expires in 1 h)", "…
-Save to use it." when tested with edits, a refusal in red) until the form changes, and
+the line then says what it found ("Works · access token · expires in 1 h", "…
+· save to use it" when tested with edits, a refusal in red) until the form changes, and
 otherwise whether a token is held for the saved configuration, or for the edits ("Works
-with these edits. Save to use it."). With problems in the form, *Test* points at them as
+with these edits · save to use it"). With problems in the form, *Test* points at them as
 Save does ("1 problem in api: Token URL", focus in the field) and asks nothing.
 
 ### Auth configuration form
