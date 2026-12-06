@@ -52,7 +52,8 @@ fn a_removed_header_takes_its_description_lines_with_it() {
     f.requests[0].headers.items.retain(|h| h.name != "x-tenant");
     assert_eq!(
         try_serialize(&f).unwrap(),
-        text.replace("# @header X-Tenant: who we are\n# @header X-Tenant: in two lines\n", "").replace("x-tenant: acme\n", "")
+        text.replace("# @header X-Tenant: who we are\n# @header X-Tenant: in two lines\n", "")
+            .replace("x-tenant: acme\n", "")
     );
 }
 

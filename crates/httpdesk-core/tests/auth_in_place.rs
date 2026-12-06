@@ -219,7 +219,10 @@ fn api_key_in_the_query_changes_only_its_lines() {
         out4,
         out.replace("# @httpdesk-auth apikey query key", "# @httpdesk-auth apikey header X-Key")
             .replace("&key={{k}}", "")
-            .replace("GET https://example.com/search?q=cats\n", "GET https://example.com/search?q=cats\nX-Key: {{k}}\n")
+            .replace(
+                "GET https://example.com/search?q=cats\n",
+                "GET https://example.com/search?q=cats\nX-Key: {{k}}\n"
+            )
     );
 }
 
@@ -294,7 +297,15 @@ fn set_authorization_over_a_turned_off_one_turns_it_on_where_it_stands() {
 fn set_authorization_from_api_key_to_basic_leaves_no_api_key_line() {
     let key = saved(WITHOUT_AUTH, |r| r.auth = api_key("X-Key", "k"));
     let out = saved(&key, |r| {
-        set_authorization(r, Auth { kind: AuthKind::Basic, username: "{{user}}".into(), password: "{{pw}}".into(), ..Default::default() })
+        set_authorization(
+            r,
+            Auth {
+                kind: AuthKind::Basic,
+                username: "{{user}}".into(),
+                password: "{{pw}}".into(),
+                ..Default::default()
+            },
+        )
     });
     assert_eq!(out, WITHOUT_AUTH.replace("    ?q=cats\n", "    ?q=cats\nAuthorization: Basic {{user}} {{pw}}\n"));
 }
