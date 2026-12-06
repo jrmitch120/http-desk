@@ -63,7 +63,7 @@ test("sets OAuth 2.0 across a file: counts first, then only the authorization li
   await writeFileText(page, PETS, MIXED);
   const form = await openSetAuthorization(page);
 
-  // Every type, starting with No Auth.
+  // Every type, starting with No Auth; none is chosen yet.
   await authType(form).click();
   await expect(page.getByRole("option")).toHaveText(["No Auth", "Basic Auth", "Bearer Token", "OAuth 2.0", "API Key"]);
   await page.keyboard.press("Escape");
@@ -116,11 +116,27 @@ test("unticking Replace skips requests that have another authorization", async (
   expect(await fileText(page, PETS)).toBe(MIXED.replace("GET   {{baseUrl}}/b\n", 'GET   {{baseUrl}}/b\nAuthorization: Bearer {{$auth.token("api")}}\n'));
 });
 
+test("opens with no type chosen: nothing is planned or applied until one is, and the Type list has focus", async ({ page }) => {
+  await openApp(page);
+  await writeFileText(page, PETS, MIXED);
+  const form = await openSetAuthorization(page);
+  await expect(authType(form)).toBeFocused();
+  await expect(authType(form)).toHaveText("Choose…");
+  await expect(form.getByRole("region", { name: "What will change" })).toHaveCount(0);
+  await expect(apply(form)).toBeDisabled();
+  await expect(apply(form)).toHaveAccessibleName("Choose a type");
+
+  // ⌘/Ctrl+Enter does nothing yet: no authorization is removed.
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(form).toBeVisible();
+  expect(await fileText(page, PETS)).toBe(MIXED);
+});
+
 test("No Auth removes every authorization and leaves requests without one alone", async ({ page }) => {
   await openApp(page);
   await writeFileText(page, PETS, MIXED);
   const form = await openSetAuthorization(page);
-  await expect(authType(form)).toHaveText("No Auth");
+  await chooseType(page, form, "No Auth");
   // No Remove checkbox: like Set header…'s Remove, every request with authorization loses it,
   // turned off and hand-written ones included.
   await expect(rows(form)).toHaveText(["3 requests have authorization, and lose it.", "1 request has none, and is left as it is."]);
@@ -152,12 +168,12 @@ test("Replace is ticked whenever the dialog opens, and No Auth removes even afte
   await expect(form.getByRole("checkbox")).toHaveCount(0);
   await expect(apply(form)).toHaveAccessibleName("Remove from 3 requests");
 
-  // A new opening starts afresh: No Auth, and Replace ticked again for the other types.
+  // A new opening starts afresh: no type chosen, and Replace ticked again for the other types.
   await form.getByRole("button", { name: "Cancel" }).click();
   await expect(form).toHaveCount(0);
   form = await openSetAuthorization(page);
-  await expect(authType(form)).toHaveText("No Auth");
-  await expect(apply(form)).toHaveAccessibleName("Remove from 3 requests");
+  await expect(authType(form)).toHaveText("Choose…");
+  await expect(apply(form)).toHaveAccessibleName("Choose a type");
   await chooseType(page, form, "OAuth 2.0");
   await expect(form.getByRole("checkbox", { name: "Replace" })).toBeChecked();
 });
@@ -290,7 +306,8 @@ test("a single request: its menu offers Set authorization… for it alone", asyn
   await treeMenu(page, "Create pet", "Set authorization…");
   const form = dialog(page, "Set authorization");
   await expect(form.getByRole("heading")).toHaveText("Set authorization · Create pet");
-  // It has none: nothing to change, said on the button rather than left unexplained.
+  // It has none: No Auth has nothing to change, said on the button rather than left unexplained.
+  await chooseType(page, form, "No Auth");
   await expect(rows(form)).toHaveText(["1 request has none, and is left as it is."]);
   await expect(apply(form)).toBeDisabled();
   await expect(apply(form)).toHaveAccessibleName("Nothing to change");

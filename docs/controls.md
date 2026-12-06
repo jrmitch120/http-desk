@@ -899,8 +899,11 @@ disabled until the input is valid; Enter in its text field picks the primary but
 The primary button names the action; for an edit of many things, the action and how
 many ("Set on 3 requests", "Remove from 4 requests"). When nothing would change it says
 so ("Nothing to change"), disabled, and the form says why; before there is anything to
-apply it says what to do first ("Enter a header name", "Choose an Auth configuration",
-"Enter a new name"), disabled; never an unexplained disabled button. Its label is a [SizedLabel](#sizedlabel), so the buttons don't move
+apply it says what to do first ("Enter a header name", "Choose a type", "Choose an Auth
+configuration", "Enter a new name"), disabled; never an unexplained disabled button. A form
+never opens on a choice that already applies something destructive: Set authorization…
+opens with no type chosen (its Type list reads "Choose…"), so No Auth's removal is only
+ever planned once picked. Its label is a [SizedLabel](#sizedlabel), so the buttons don't move
 as it changes.
 
 ### SizedLabel

@@ -196,8 +196,11 @@ test("the footer is one short line; unsaved edits are a row, only when a file to
 test("⌘Enter applies, and Enter in a text field applies when it can", async ({ page }) => {
   await openApp(page);
   await writeFileText(page, PETS, "### A\nGET {{baseUrl}}/a\nAuthorization: Bearer x\n\n### B\nGET {{baseUrl}}/b\n");
-  // Set authorization… opens on No Auth: ⌘Enter removes it.
+  // Set authorization… opens with no type chosen: ⌘Enter does nothing until one is.
   let form = await open(page, "pets.http", "Set authorization…", "Set authorization");
+  await page.keyboard.press("Meta+Enter");
+  await expect(form).toBeVisible();
+  await choose(page, form.getByRole("combobox", { name: "Authorization type" }), "No Auth");
   await page.keyboard.press("Meta+Enter");
   await expect(form).toHaveCount(0);
   await expect(page.locator(".toast").last()).toContainText("Removed authorization from 1 request in pets.http.");
