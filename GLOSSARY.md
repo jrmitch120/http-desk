@@ -172,9 +172,14 @@ It belongs to the workspace: it ends when another workspace opens or HttpDesk qu
 _Avoid_: shell session, console, session
 
 **Terminal name**:
-A name the user gave a Terminal, shown on its tab in place of the one HttpDesk would show.
-It lasts only as long as its Terminal and is never written to disk; clearing it gives the tab back its automatic name. Names needn't be unique. The bottom bar and the warning about running programs still speak of programs, not Terminal names.
+A name the user gave a Terminal, shown on its tab in place of anything else: its Terminal title, the program running in it, its shell.
+It lasts only as long as its Terminal and is never written to disk; clearing it gives the tab back to those. Names needn't be unique. The bottom bar and the warning about running programs still speak of programs, not Terminal names.
 _Avoid_: tab name, custom name, label
+
+**Terminal title**:
+What a program running in a Terminal asked its tab to say, shown there unless the Terminal has a Terminal name.
+It counts only while a program other than the shell is running: a shell's own title is ignored, and a program's is dropped when it ends. On Windows, which can't tell what is running, it stays until a program clears it. It is text from the Terminal's output, so it is shown as plain text and nothing more; the bottom bar and the warning about running programs don't use it.
+_Avoid_: window title, tab title, Terminal name (which is the user's)
 
 **Terminal panel**:
 The bottom panel that holds the workspace's Terminals, one tab each.
