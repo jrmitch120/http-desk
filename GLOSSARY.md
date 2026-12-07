@@ -171,6 +171,11 @@ A shell the user started inside HttpDesk, running in the workspace folder.
 It belongs to the workspace: it ends when another workspace opens or HttpDesk quits, and never comes back after a restart. It isn't gated by Trusted workspace, since it runs only what the user types.
 _Avoid_: shell session, console, session
 
+**Terminal name**:
+A name the user gave a Terminal, shown on its tab in place of the one HttpDesk would show.
+It lasts only as long as its Terminal and is never written to disk; clearing it gives the tab back its automatic name. Names needn't be unique. The bottom bar and the warning about running programs still speak of programs, not Terminal names.
+_Avoid_: tab name, custom name, label
+
 **Terminal panel**:
 The bottom panel that holds the workspace's Terminals, one tab each.
 Hiding it leaves its Terminals running.
