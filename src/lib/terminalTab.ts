@@ -5,15 +5,26 @@ const UNNAMED = "Terminal";
 const TITLE_MAX = 256;
 /** Control characters (C0, DEL, C1) other than the whitespace ones (tab to carriage return), which become spaces. */
 const CONTROL = /[\x00-\x08\x0e-\x1f\x7f-\x9f]/g;
+/**
+ * Invisible formatting characters (Unicode Cf: bidi controls, zero-width
+ * characters, byte order marks, tags), but for what emoji are made of: the
+ * zero-width joiner, and the tags of a flag like England's (🏴 then tags then the
+ * cancel tag), which is matched whole to be kept.
+ */
+const FORMAT = /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F})|(?!‍)\p{Cf}/gu;
 
 /**
  * A title a program set, as the tab may show it. It is text from the Terminal's
- * output, so untrusted: control characters are removed, line breaks and runs of
- * whitespace become single spaces, and it is trimmed and capped at 256
- * characters. Null when nothing is left: no title.
+ * output, so untrusted: control characters and invisible formatting characters
+ * are removed, line breaks and runs of whitespace become single spaces, and it is
+ * trimmed and capped at 256 characters. Null when nothing is left: no title.
  */
 export function cleanTitle(raw: string): string | null {
-  const clean = raw.replace(CONTROL, "").replace(/\s+/g, " ").trim();
+  const clean = raw
+    .replace(CONTROL, "")
+    .replace(FORMAT, (_, flag: string | undefined) => flag ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   return Array.from(clean).slice(0, TITLE_MAX).join("").trimEnd() || null;
 }
 

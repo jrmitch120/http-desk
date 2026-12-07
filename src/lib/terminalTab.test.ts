@@ -78,6 +78,20 @@ describe("cleanTitle", () => {
     expect(cleanTitle("a\x00b\x07c\x1b[31md\x7fe\x9bf")).toBe("abc[31mdef");
   });
 
+  it("removes invisible formatting characters: bidi controls, zero-width characters, byte order marks", () => {
+    expect(cleanTitle("‮evil‬ ⁦a⁩‎‏b")).toBe("evil ab");
+    expect(cleanTitle("z​ero‌width⁠ ﻿bom")).toBe("zerowidth bom");
+    expect(cleanTitle("‪​﻿")).toBeNull();
+  });
+
+  it("keeps the joiners and tags that emoji sequences are made of", () => {
+    // Family (ZWJ sequence), rainbow flag (ZWJ, variation selector), flag of England (tag sequence).
+    const emoji = "\u{1F468}‍\u{1F469}‍\u{1F467} \u{1F3F3}️‍\u{1F308} \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+    expect(cleanTitle(emoji)).toBe(emoji);
+    // Tags outside a flag hide text: they go.
+    expect(cleanTitle("ok\u{E0001}\u{E0068}\u{E0069}\u{E007F}")).toBe("ok");
+  });
+
   it("makes line breaks and runs of whitespace single spaces, and trims", () => {
     expect(cleanTitle("  one\r\ntwo\nthree\t\t four   five  six  ")).toBe("one two three four five six");
   });

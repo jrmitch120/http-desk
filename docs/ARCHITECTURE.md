@@ -1445,15 +1445,20 @@ Decisions made during implementation, beyond the plan above:
   Session or settings, gone with the Terminal (ADR-0012 stands).
   *Terminal title* (#316): page only, nothing on the shell side. The emulator's
   title change (xterm.js `onTitleChange`: OSC 0 and 2) gives `Terminal.terminalTitle` the
-  title cleaned by `cleanTitle` (`terminalTab.ts`: control characters removed,
-  whitespace runs and line breaks one space, trimmed, capped at 256 characters;
-  null when empty), and asks for the foreground at once (`refreshProgram`), so the
-  tab follows without waiting for the poll. Where the foreground can be seen (not
-  Windows), the title counts only while `program` isn't null, and a
-  `refreshProgram` that finds only the shell drops it, so a shell's own title is
-  never shown and a program's doesn't come back with the next program; a question
-  asked before the latest title was set doesn't drop it (`Terminal.titles`). On
-  Windows a title counts from when it is set until an empty one is. It is shown as
+  title cleaned by `cleanTitle` (`terminalTab.ts`: control characters and Unicode
+  format characters (Cf: bidi controls, zero-width characters) removed, but for the
+  zero-width joiner and a flag's tags, which emoji are made of; whitespace runs and
+  line breaks one space, trimmed, capped at 256 characters; null when empty). Where
+  the foreground can be seen (not Windows) it then asks for the foreground
+  (`refreshProgram`), so the tab follows without waiting for the poll: one such
+  question at a time per Terminal, and one more after it if titles came meanwhile.
+  There the title counts only while `program` isn't null, and belongs to the
+  program the first question asked after it finds; a `refreshProgram` that finds
+  only the shell, or another program, drops it, so a shell's own title is never
+  shown and a program's doesn't stay with the next program, even when no poll saw
+  the shell between them (`vim x; less y`); a question asked before the latest
+  title was set leaves it alone (`Terminal.titles`). On Windows a title counts
+  from when it is set until an empty one is, and no question is asked for it. It is shown as
   text only (Svelte's text interpolation and the tooltip's text), and is page state
   like the name (`e2e/terminal-title.spec.ts`).
   *Tab text* (`terminalTab`, `src/lib/terminalTab.ts`, pure, beside

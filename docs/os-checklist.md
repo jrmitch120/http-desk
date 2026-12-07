@@ -120,7 +120,8 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
 - [ ] macOS and Linux: a prompt that sets a title (`printf '\e]0;me@host: ~\a'`, or an
       oh-my-zsh or bash `PROMPT_COMMAND` title) leaves the tab saying `zsh`/`bash`.
       Quitting `claude` gives the tab back to the shell's name, and running `vim` next
-      shows `vim`, not the old title. `printf '\e]0;one\ntwo\a'; sleep 5` shows "one two"
+      shows `vim`, not the old title; so does `vim x; less y` once `vim` quits, though
+      nothing ran between them. `printf '\e]0;one\ntwo\a'; sleep 5` shows "one two"
       (or "onetwo") on one line while `sleep` runs.
 - [ ] Windows (keep-until-cleared, since the foreground can't be seen): in PowerShell,
       `$Host.UI.RawUI.WindowTitle = 'build'` (or `claude`) shows `build` on the tab, and it
