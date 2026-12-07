@@ -7,64 +7,15 @@
 // unit-tested there).
 import { expect, test, type Page } from "@playwright/test";
 import { dialog, menuClick, openApp } from "./helpers";
+import { expectTooltip, field, mock, program, rename, screen, startTerminals, strip, tabs, type TerminalMock } from "./terminalTabs";
 
-type FakeTerminal = { id: number; written: string };
-type TerminalMock = {
-  terminals: FakeTerminal[];
-  terminalForegroundAsked: number[];
-  terminalOutput: (id: number, bytes: Uint8Array) => void;
-  terminalProgram: (id: number, program: string | null) => void;
-};
-const mock = <T,>(page: Page, read: (m: TerminalMock) => T): Promise<T> =>
-  page.evaluate(`(${read})(window.__mock)`) as Promise<T>;
-const running = (page: Page) => mock(page, (m) => m.terminals.map((t) => t.id));
-const program = (page: Page, id: number, name: string | null) =>
-  page.evaluate(([i, n]) => (window as unknown as { __mock: TerminalMock }).__mock.terminalProgram(i as number, n as string | null), [id, name]);
 /** Terminal `id` prints `text` (escape sequences and all). */
 const print = (page: Page, id: number, text: string) =>
   page.evaluate(([i, t]) => (window as unknown as { __mock: TerminalMock }).__mock.terminalOutput(i as number, new TextEncoder().encode(t as string)), [id, text]);
 /** A program in Terminal `id` sets its title (OSC 0, as Claude Code does; `osc` 2 is the title alone). */
 const setTitle = (page: Page, id: number, title: string, osc = 0) => print(page, id, `\x1b]${osc};${title}\x07`);
-
-const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
-const input = (page: Page) => panel(page).getByRole("textbox", { name: "Terminal input" });
-const screen = (page: Page) => panel(page).locator(".xterm-rows");
-const strip = (page: Page) => page.getByRole("tablist", { name: "Terminals" });
-const tabs = (page: Page) => strip(page).getByRole("tab");
-const field = (page: Page) => strip(page).getByRole("textbox", { name: "Terminal name" });
 /** Well under the 1.5 s the showing Terminal's program is polled every: the tab didn't wait for the poll. */
 const PROMPTLY = { timeout: 1000 };
-
-/** Shows the Terminal panel and starts `count` Terminals, each typed into with its number; the last is the active one. */
-async function startTerminals(page: Page, count: number) {
-  await page.keyboard.press("Control+`");
-  for (let n = 1; n <= count; n++) {
-    if (n > 1) await page.keyboard.press("Control+Shift+Backquote");
-    await expect(tabs(page)).toHaveCount(n);
-    await expect(input(page)).toBeFocused();
-    await expect.poll(() => running(page)).toHaveLength(n);
-    await page.keyboard.type(`terminal ${n}`);
-    await expect(screen(page)).toContainText(`terminal ${n}`);
-  }
-  await expect(tabs(page)).toHaveText(Array(count).fill("zsh"));
-}
-
-/** Renames the `n`th tab (from 0) to `name` by double-clicking it. */
-async function rename(page: Page, n: number, name: string) {
-  await tabs(page).nth(n).dblclick();
-  await field(page).fill(name);
-  await page.keyboard.press("Enter");
-  await expect(field(page)).toHaveCount(0);
-}
-
-/** Expects the tooltip of the `n`th tab (from 0) to come to say `text`, hovering it afresh until it does. */
-async function expectTooltip(page: Page, n: number, text: string) {
-  await expect(async () => {
-    await page.mouse.move(0, 0);
-    await tabs(page).nth(n).locator(".name").hover();
-    await expect(page.getByRole("tooltip")).toHaveText(text, { timeout: 1000 });
-  }).toPass({ timeout: 10_000 });
-}
 
 test("a program that sets its title has it on its Terminal's tab, which follows the title as it changes", async ({ page }) => {
   await openApp(page);
