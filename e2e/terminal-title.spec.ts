@@ -116,6 +116,19 @@ test("when the titled program ends the tab says the shell's name, and the old ti
   await expect(tabs(page)).toHaveText(["npm"], { timeout: 10_000 });
 });
 
+test("when the titled program ends and another starts before the next poll, the old title goes with it", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await program(page, 1, "vim");
+  await setTitle(page, 1, "x.txt - VIM");
+  await expect(tabs(page)).toHaveText(["x.txt - VIM"], PROMPTLY);
+
+  // `vim x.txt; less y.txt`: no poll sees only the shell in between.
+  await program(page, 1, "less");
+
+  await expect(tabs(page)).toHaveText(["less"], { timeout: 10_000 });
+});
+
 test("a program setting an empty title gives the tab back to the program's name, then the shell's", async ({ page }) => {
   await openApp(page);
   await startTerminals(page, 1);

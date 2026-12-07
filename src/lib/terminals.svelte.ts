@@ -105,11 +105,14 @@ export class Terminal {
   /**
    * The last Terminal title a program in it set (GLOSSARY "Terminal title"),
    * cleaned (`cleanTitle`), or null. Where the foreground can be seen, it is
-   * dropped once only the shell runs again.
+   * dropped once only the shell runs again, or a program other than the one that
+   * set it does.
    */
   terminalTitle = $state<string | null>(null);
   /** How many titles programs have set: a foreground question asked before the latest doesn't drop it. */
   private titles = 0;
+  /** The program that set the Terminal title: the first one a foreground question asked since the title found; null: not known yet. */
+  private titledBy: string | null = null;
   /** Holds the emulator. The Terminal panel puts it in its body while it shows this Terminal. */
   readonly element: HTMLDivElement = document.createElement("div");
   private readonly xterm: Xterm;
@@ -213,8 +216,9 @@ export class Terminal {
   /**
    * Asks the shell side which program is in the foreground now, and resolves with
    * it (null: only the shell, or no shell). `program` and `label` follow. Where
-   * the foreground can be seen, only the shell running drops the Terminal title,
-   * so it doesn't come back with the next program.
+   * the foreground can be seen, the shell running again, or a program other than
+   * the one that set it, drops the Terminal title, so it doesn't stay with the
+   * next program.
    */
   async refreshProgram(): Promise<string | null> {
     const id = this.id;
@@ -224,8 +228,14 @@ export class Terminal {
     // Meanwhile the shell may have gone.
     this.program = this.id === id ? program : null;
     // A title set while this was being asked is left to the question it asked itself.
-    if (this.program === null && foregroundSeen() && this.titles === titles) this.terminalTitle = null;
+    if (foregroundSeen() && this.titles === titles) this.keepTitleWhile(this.program);
     return this.program;
+  }
+
+  /** `program` runs now (a foreground question asked since the latest title says so): the title stays only while the program that set it does. */
+  private keepTitleWhile(program: string | null): void {
+    if (program !== null && (this.titledBy ?? program) === program) this.titledBy = program;
+    else this.terminalTitle = null;
   }
 
   /**
@@ -235,6 +245,7 @@ export class Terminal {
    */
   private titled(raw: string): void {
     this.terminalTitle = cleanTitle(raw);
+    this.titledBy = null;
     this.titles++;
     void this.refreshProgram();
   }
