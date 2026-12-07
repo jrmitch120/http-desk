@@ -64,3 +64,37 @@ test("a program that sets its title has it on its Terminal's tab, which follows 
 
   await expect(tabs(page)).toHaveText(["zsh", "✶ Write the tests"], PROMPTLY);
 });
+
+test("a title set while only the shell runs isn't shown: the tab keeps the shell's name", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+
+  // A prompt that titles the Terminal after the folder.
+  await setTitle(page, 1, "me@host: ~/code");
+  await print(page, 1, "prompt done");
+
+  await expect(screen(page)).toContainText("prompt done");
+  await expect(tabs(page)).toHaveText(["zsh"]);
+  await expect(tabs(page).nth(0)).toHaveAccessibleName("zsh");
+
+  // Nor once a program starts that doesn't title itself.
+  await program(page, 1, "vim");
+
+  await expect(tabs(page)).toHaveText(["vim"], { timeout: 10_000 });
+});
+
+test("when the titled program ends the tab says the shell's name, and the old title doesn't come back with the next program", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await program(page, 1, "claude");
+  await setTitle(page, 1, "✳ Fix the login bug");
+  await expect(tabs(page)).toHaveText(["✳ Fix the login bug"]);
+
+  await program(page, 1, null);
+
+  await expect(tabs(page)).toHaveText(["zsh"], { timeout: 10_000 });
+
+  await program(page, 1, "npm");
+
+  await expect(tabs(page)).toHaveText(["npm"], { timeout: 10_000 });
+});

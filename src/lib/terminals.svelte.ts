@@ -108,6 +108,8 @@ export class Terminal {
    * dropped once only the shell runs again.
    */
   title = $state<string | null>(null);
+  /** How many titles programs have set: a foreground question asked before the latest doesn't drop it. */
+  private titles = 0;
   /** Holds the emulator. The Terminal panel puts it in its body while it shows this Terminal. */
   readonly element: HTMLDivElement = document.createElement("div");
   private readonly xterm: Xterm;
@@ -210,14 +212,20 @@ export class Terminal {
 
   /**
    * Asks the shell side which program is in the foreground now, and resolves with
-   * it (null: only the shell, or no shell). `program` and `label` follow.
+   * it (null: only the shell, or no shell). `program` and `label` follow. Where
+   * the foreground can be seen, only the shell running drops the Terminal title,
+   * so it doesn't come back with the next program.
    */
   async refreshProgram(): Promise<string | null> {
     const id = this.id;
     if (id === null) return (this.program = null);
+    const titles = this.titles;
     const program = await api.terminalForeground(id).catch(() => null);
     // Meanwhile the shell may have gone.
-    return (this.program = this.id === id ? program : null);
+    this.program = this.id === id ? program : null;
+    // A title set while this was being asked is left to the question it asked itself.
+    if (this.program === null && foregroundSeen() && this.titles === titles) this.title = null;
+    return this.program;
   }
 
   /**
@@ -227,6 +235,7 @@ export class Terminal {
    */
   private titled(raw: string): void {
     this.title = cleanTitle(raw);
+    this.titles++;
     void this.refreshProgram();
   }
 
