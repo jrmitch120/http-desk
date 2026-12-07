@@ -59,4 +59,11 @@
     overflow: visible;
     padding-top: 0;
   }
+  /* A row's icon buttons take a line's height in it, however tall they are: the row is
+     as tall as its text, with the same space above and below, and a button sits centred
+     on the first line of a value that wraps. */
+  .sections :global(.data-table td .icon-btn) {
+    vertical-align: top;
+    margin-block: calc((1lh - var(--control-h-icon)) / 2);
+  }
 </style>
