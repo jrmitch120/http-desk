@@ -49,6 +49,23 @@ async function startTerminals(page: Page, count: number) {
   await expect(tabs(page)).toHaveText(Array(count).fill("zsh"));
 }
 
+/** Renames the `n`th tab (from 0) to `name` by double-clicking it. */
+async function rename(page: Page, n: number, name: string) {
+  await tabs(page).nth(n).dblclick();
+  await field(page).fill(name);
+  await page.keyboard.press("Enter");
+  await expect(field(page)).toHaveCount(0);
+}
+
+/** Expects the tooltip of the `n`th tab (from 0) to come to say `text`, hovering it afresh until it does. */
+async function expectTooltip(page: Page, n: number, text: string) {
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await tabs(page).nth(n).locator(".name").hover();
+    await expect(page.getByRole("tooltip")).toHaveText(text, { timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
+}
+
 test("a program that sets its title has it on its Terminal's tab, which follows the title as it changes", async ({ page }) => {
   await openApp(page);
   await startTerminals(page, 2);
@@ -97,4 +114,128 @@ test("when the titled program ends the tab says the shell's name, and the old ti
   await program(page, 1, "npm");
 
   await expect(tabs(page)).toHaveText(["npm"], { timeout: 10_000 });
+});
+
+test("a program setting an empty title gives the tab back to the program's name, then the shell's", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await program(page, 1, "claude");
+  await setTitle(page, 1, "✳ Fix the login bug");
+  await expect(tabs(page)).toHaveText(["✳ Fix the login bug"]);
+
+  await setTitle(page, 1, "");
+
+  await expect(tabs(page)).toHaveText(["claude"], PROMPTLY);
+
+  await program(page, 1, null);
+
+  await expect(tabs(page)).toHaveText(["zsh"], { timeout: 10_000 });
+});
+
+test("on Windows a title shows as it is set and stays until a program sets an empty one", async ({ page }) => {
+  await openApp(page, "?platform=windows");
+  await startTerminals(page, 2);
+
+  await setTitle(page, 2, "Administrator: build");
+
+  await expect(tabs(page)).toHaveText(["zsh", "Administrator: build"], PROMPTLY);
+  await expectTooltip(page, 1, "Administrator: build");
+
+  // The foreground is asked again and again meanwhile; the title stays.
+  const asked = (await mock(page, (m) => m.terminalForegroundAsked)).length;
+  await expect.poll(async () => (await mock(page, (m) => m.terminalForegroundAsked)).length, { timeout: 10_000 }).toBeGreaterThan(asked + 1);
+  await expect(tabs(page)).toHaveText(["zsh", "Administrator: build"]);
+
+  await setTitle(page, 2, "  ");
+
+  await expect(tabs(page)).toHaveText(["zsh", "zsh"], PROMPTLY);
+});
+
+test("a Terminal name wins over a title; clearing the name shows the program's current title", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await program(page, 1, "claude");
+  await setTitle(page, 1, "✳ Fix the login bug");
+  await expect(tabs(page)).toHaveText(["✳ Fix the login bug"]);
+
+  await rename(page, 0, "agent");
+  await setTitle(page, 1, "✶ Write the tests");
+  await print(page, 1, "working");
+
+  await expect(screen(page)).toContainText("working");
+  await expect(tabs(page)).toHaveText(["agent"]);
+  await expectTooltip(page, 0, "agent — claude");
+
+  await rename(page, 0, "");
+
+  await expect(tabs(page)).toHaveText(["✶ Write the tests"]);
+});
+
+test("renaming a tab that shows a title starts with an empty field and the title as placeholder", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await program(page, 1, "claude");
+  await setTitle(page, 1, "✳ Fix the login bug");
+  await expect(tabs(page)).toHaveText(["✳ Fix the login bug"]);
+
+  await tabs(page).nth(0).dblclick();
+
+  await expect(field(page)).toHaveValue("");
+  await expect(field(page)).toHaveAttribute("placeholder", "✳ Fix the login bug");
+  // Enter without typing doesn't freeze the passing title as a name.
+  await page.keyboard.press("Enter");
+  await setTitle(page, 1, "✶ Write the tests");
+
+  await expect(tabs(page)).toHaveText(["✶ Write the tests"], PROMPTLY);
+});
+
+test("a title reaches the tab as plain single-line text, capped; one empty once cleaned counts as none", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await program(page, 1, "claude");
+
+  // The emulator itself ends the sequence at an escape byte or a C1 CSI and leaves out C0 controls (\r, \n);
+  // cleanTitle removes those all the same (unit-tested). A Unicode line break, tabs and DEL get here.
+  await setTitle(page, 1, "<b>one</b> two \t\t three\x7ffour");
+
+  await expect(tabs(page)).toHaveText(["<b>one</b> two threefour"], PROMPTLY);
+  await expect(tabs(page).locator("b")).toHaveCount(0);
+
+  await setTitle(page, 1, "x".repeat(300));
+
+  await expect(tabs(page).nth(0)).toHaveAccessibleName("x".repeat(256), PROMPTLY);
+  await expectTooltip(page, 0, `${"x".repeat(256)} — claude`);
+
+  await setTitle(page, 1, "\x01\x02 \x03");
+
+  await expect(tabs(page)).toHaveText(["claude"], PROMPTLY);
+});
+
+test("the tooltip gives the full title, and the running program", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await program(page, 1, "claude");
+  const title = "✳ Fix the login bug that sends people back to the sign-in page after they reset their password";
+
+  await setTitle(page, 1, title);
+
+  await expect(tabs(page).nth(0)).toHaveAccessibleName(title);
+  await expectTooltip(page, 0, `${title} — claude`);
+});
+
+test("the bottom bar's Terminal item and the leave-workspace warning still name programs, not titles", async ({ page }) => {
+  await openApp(page, "?roots=/work/shop&recent=/work/shop&platform=mac");
+  await startTerminals(page, 2);
+  await program(page, 2, "claude");
+  await setTitle(page, 2, "✳ Fix the login bug");
+  await expect(tabs(page)).toHaveText(["zsh", "✳ Fix the login bug"]);
+  const item = page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("button", { name: /^Show Terminal panel/ });
+
+  await expect(item).toHaveText("2 · claude running", { timeout: 10_000 });
+  await expect(item).toHaveAccessibleName("Show Terminal panel: 2 Terminals, claude running");
+
+  await menuClick(page, "open-recent:/work/shop");
+
+  await expect(dialog(page, "Program still running")).toContainText("claude is still running in a Terminal.");
+  await expect(dialog(page, "Program still running")).not.toContainText("Fix the login bug");
 });
