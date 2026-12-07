@@ -15,7 +15,7 @@ import { currentOS } from "./platform";
 import { terminalEditKey, terminalKeyRoute } from "./terminalKeys";
 import { textFieldAttrs } from "./textField";
 import { terminalLinks } from "./terminalLinks";
-import { terminalTab, type TerminalTab } from "./terminalTab";
+import { cleanTitle, terminalTab, type TerminalTab } from "./terminalTab";
 
 /** What the Terminals need from the app (the store). */
 export interface TerminalsHost {
@@ -154,6 +154,7 @@ export class Terminal {
     this.xterm.onBinary((data) => this.type(Uint8Array.from(data, (byte) => byte.charCodeAt(0))));
     this.xterm.onResize(() => this.tellSize());
     this.xterm.onSelectionChange(() => (this.hasSelection = this.xterm.hasSelection()));
+    this.xterm.onTitleChange((title) => this.titled(title));
   }
 
   /**
@@ -217,6 +218,16 @@ export class Terminal {
     const program = await api.terminalForeground(id).catch(() => null);
     // Meanwhile the shell may have gone.
     return (this.program = this.id === id ? program : null);
+  }
+
+  /**
+   * A program in the Terminal set its title (`raw`, straight from the output).
+   * The foreground is asked for at once, so the tab follows without waiting for
+   * the poll.
+   */
+  private titled(raw: string): void {
+    this.title = cleanTitle(raw);
+    void this.refreshProgram();
   }
 
   /** Repaints in the colours of the theme now in effect. On screen or not: a hidden Terminal is right when shown. */
