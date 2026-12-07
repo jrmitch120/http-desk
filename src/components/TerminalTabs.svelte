@@ -69,9 +69,27 @@
 
   /** The field takes focus, its text selected, once it is in the page. */
   function field(input: HTMLInputElement) {
+    fieldEl = input;
     input.focus();
     input.select();
+    return { destroy: () => fieldEl === input && (fieldEl = null) };
   }
+  let fieldEl: HTMLInputElement | null = null;
+  /** Whether focus went from the field to its edit menu. */
+  let inEditMenu = $state(false);
+
+  /** Focus leaving the field commits, unless it went to the field's edit menu, which gives it back. */
+  function fieldBlur(e: FocusEvent & { currentTarget: HTMLInputElement }) {
+    if (e.relatedTarget instanceof Element && e.relatedTarget.closest('[role="menu"]')) inEditMenu = true;
+    else endRename(e.currentTarget.value, false);
+  }
+
+  // The edit menu closed without giving focus back to the field (a click elsewhere): that commits too.
+  $effect(() => {
+    if (!inEditMenu || menu.open) return;
+    inEditMenu = false;
+    if (fieldEl && document.activeElement !== fieldEl) endRename(fieldEl.value, false);
+  });
 
   function tabKey(e: KeyboardEvent, terminal: Terminal) {
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
@@ -130,7 +148,7 @@
           placeholder={terminal.label}
           use:field
           onkeydown={fieldKey}
-          onblur={(e) => renaming === editing && endRename(e.currentTarget.value, false)}
+          onblur={fieldBlur}
         />
       {:else}
         <span class="name ellipsis">{terminal.label}</span>

@@ -4,7 +4,7 @@
 // shell exit (`terminalExit`). The tab's text and tooltip: `terminalTab`
 // (src/lib/terminalTab.ts, unit-tested there).
 import { expect, test, type Page } from "@playwright/test";
-import { openApp } from "./helpers";
+import { dialog, menuClick, openApp } from "./helpers";
 
 type FakeTerminal = { id: number; written: string };
 type TerminalMock = {
@@ -275,4 +275,131 @@ test("the tooltip gives the full tab text, and the running program when the tab 
   await expectTooltip(page, 0, "a very long name for a Terminal that runs the whole stack — npm");
   // The tab's name is still only what it shows.
   await expect(tabs(page).nth(0)).toHaveAccessibleName("a very long name for a Terminal that runs the whole stack");
+});
+
+test("while the field shows, the tab strip's keys and the tab's clicks are the field's", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 3);
+  await tabs(page).nth(1).dblclick();
+  await expect(field(page)).toBeFocused();
+
+  await page.keyboard.type("ab cd");
+  for (const key of ["ArrowLeft", "ArrowRight", "Home", "End", "ArrowLeft"]) await page.keyboard.press(key);
+  await page.keyboard.type("X");
+  await field(page).click();
+  await field(page).dblclick();
+
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("ab cXd");
+
+  // (On Linux this pastes the primary selection, whatever it holds: the value isn't checked after it.)
+  await field(page).click({ button: "middle" });
+
+  await expect(field(page)).toBeFocused();
+  await expect(tabs(page)).toHaveCount(3);
+  await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  await field(page).fill("ab cXd");
+
+  // The right-click gives the field the edit menu, not the tab's.
+  await field(page).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Rename…" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Select all" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(field(page)).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await expect(tabs(page)).toHaveText(["zsh", "ab cXd", "zsh"]);
+
+  // Leaving the edit menu for somewhere else commits, like leaving the field.
+  await tabs(page).nth(1).dblclick();
+  await field(page).fill("cd");
+  await field(page).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Select all" })).toBeVisible();
+  await panel(page).locator(".xterm-screen").click();
+
+  await expect(field(page)).toHaveCount(0);
+  await expect(tabs(page)).toHaveText(["zsh", "cd", "zsh"]);
+});
+
+test("a rename survives the tab's text changing underneath, and ends without error when its Terminal ends", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await openApp(page);
+  await startTerminals(page, 2);
+
+  await tabs(page).nth(1).dblclick();
+  await page.keyboard.type("my");
+  await program(page, 2, "claude");
+  await expect(field(page)).toHaveAttribute("placeholder", "claude", { timeout: 10_000 });
+  await page.keyboard.type(" agent");
+  await page.keyboard.press("Enter");
+
+  await expect(tabs(page)).toHaveText(["zsh", "my agent"]);
+
+  await tabs(page).nth(0).dblclick();
+  await page.keyboard.type("gone soon");
+  await exit(page, 1);
+
+  await expect(tabs(page)).toHaveText(["my agent"]);
+  await expect(field(page)).toHaveCount(0);
+  await expect(screen(page)).toContainText("terminal 2");
+  // The next one is renamed afresh.
+  await tabs(page).nth(0).dblclick();
+  await expect(field(page)).toHaveValue("my agent");
+  await page.keyboard.press("Escape");
+  expect(errors).toEqual([]);
+});
+
+test("a new Terminal never inherits a name, and a Terminal's name goes with it", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await rename(page, 0, "api server");
+
+  await page.keyboard.press("Control+Shift+Backquote");
+  await expect(tabs(page)).toHaveCount(2);
+  await expect.poll(() => running(page)).toEqual([1, 2]);
+
+  await expect(tabs(page)).toHaveText(["api server", "zsh"]);
+
+  await tabs(page).nth(0).click({ button: "middle" });
+  await page.keyboard.press("Control+Shift+Backquote");
+
+  await expect(tabs(page)).toHaveText(["zsh", "zsh"]);
+});
+
+test("the bottom bar's Terminal item and the leave-workspace warning still name programs, not Terminal names", async ({ page }) => {
+  await openApp(page, "?roots=/work/shop&recent=/work/shop&platform=mac");
+  await startTerminals(page, 2);
+  await rename(page, 1, "api server");
+  await program(page, 2, "npm");
+  const item = page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("button", { name: /^Show Terminal panel/ });
+
+  await expect(item).toHaveText("2 · npm running", { timeout: 10_000 });
+  await expect(item).toHaveAccessibleName("Show Terminal panel: 2 Terminals, npm running");
+
+  await menuClick(page, "open-recent:/work/shop");
+
+  await expect(dialog(page, "Program still running")).toContainText("npm is still running in a Terminal.");
+  await expect(dialog(page, "Program still running")).not.toContainText("api server");
+});
+
+test("on Windows a Terminal is renamed the same way, and its tab keeps the name", async ({ page }) => {
+  await openApp(page, "?platform=windows");
+  await startTerminals(page, 2);
+
+  await tabs(page).nth(0).dblclick();
+  await page.keyboard.type("build");
+  await page.keyboard.press("Enter");
+
+  await expect(tabs(page)).toHaveText(["build", "zsh"]);
+  await expect(input(page)).toBeFocused();
+
+  await tabs(page).nth(1).focus();
+  await page.keyboard.press("F2");
+  await page.keyboard.type("server");
+  await page.keyboard.press("Enter");
+
+  await expect(tabs(page)).toHaveText(["build", "server"]);
+  await expect(tabs(page).nth(1)).toBeFocused();
+  await expectTooltip(page, 0, "build");
 });
