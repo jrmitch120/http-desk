@@ -81,6 +81,9 @@ function themeColors(): ITheme {
   return theme;
 }
 
+/** Whether a Terminal's foreground program can be seen: on macOS and Linux, not on Windows. */
+const foregroundSeen = () => currentOS() !== "windows";
+
 /** Typed text goes to the shell as UTF-8. */
 const TEXT = new TextEncoder();
 
@@ -99,6 +102,12 @@ export class Terminal {
    * written anywhere.
    */
   name = $state<string | null>(null);
+  /**
+   * The last Terminal title a program in it set (GLOSSARY "Terminal title"),
+   * cleaned (`cleanTitle`), or null. Where the foreground can be seen, it is
+   * dropped once only the shell runs again.
+   */
+  title = $state<string | null>(null);
   /** Holds the emulator. The Terminal panel puts it in its body while it shows this Terminal. */
   readonly element: HTMLDivElement = document.createElement("div");
   private readonly xterm: Xterm;
@@ -185,10 +194,10 @@ export class Terminal {
 
   /** What the Terminal's tab says, and its tooltip (`terminalTab`). */
   get tab(): TerminalTab {
-    return terminalTab({ name: this.name, program: this.program, shell: this.shell });
+    return terminalTab({ name: this.name, title: this.title, program: this.program, shell: this.shell, foregroundSeen: foregroundSeen() });
   }
 
-  /** What the Terminal's tab says: its Terminal name, else the program running in it, else its shell's name. */
+  /** What the Terminal's tab says: its Terminal name, else its Terminal title, else the program running in it, else its shell's name. */
   get label(): string {
     return this.tab.text;
   }
