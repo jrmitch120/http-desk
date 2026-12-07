@@ -298,3 +298,40 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     }
     out
 }
+
+#[test]
+fn the_session_panel_lists_the_acquired_tokens_discards_one_and_clears_them_without_ever_getting_a_token() {
+    let h = Harness::new();
+    let (url, requests) = provider(vec![token("tok-1"), token("tok-2")]);
+    let (_ws, root) = workspace(&h, &url);
+    assert_eq!(h.ok("session_acquired_tokens", json!({})), json!([]));
+    acquire(&h, &root, false).unwrap();
+
+    let listed = h.ok("session_acquired_tokens", json!({}));
+
+    let rows = listed.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{listed}");
+    assert_eq!(rows[0]["name"], "api");
+    assert_eq!(rows[0]["environment"], "dev");
+    assert_eq!(rows[0]["envFile"], json!(root.join("http-client.env.json")));
+    assert_eq!(rows[0]["usable"], true);
+    assert_eq!(rows[0]["usedBySends"], true);
+    assert_eq!(rows[0]["expiresAt"], status(&h, &root, "dev")["expiresAt"]);
+    assert!(!listed.to_string().contains("tok-1") && !listed.to_string().contains(SECRET), "{listed}");
+
+    // Discard: that token goes, the configuration's last token request stays, and the
+    // next send acquires another.
+    assert_eq!(h.ok("discard_acquired_token", json!({ "id": rows[0]["id"] })), json!(true));
+    assert_eq!(h.ok("discard_acquired_token", json!({ "id": rows[0]["id"] })), json!(false));
+    assert_eq!(h.ok("session_acquired_tokens", json!({})), json!([]));
+    assert_eq!(status(&h, &root, "dev")["held"], false);
+    assert_eq!(h.ok("last_token_request", of(&root, "dev"))["status"], 200);
+    assert!(send_me(&h, &root).contains("authorization: bearer tok-2"));
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert_eq!(h.ok("session_acquired_tokens", json!({})).as_array().unwrap().len(), 1);
+
+    // The section's Clear: every token and every token request kept.
+    h.ok("clear_acquired_tokens", json!({}));
+    assert_eq!(h.ok("session_acquired_tokens", json!({})), json!([]));
+    assert_eq!(h.ok("last_token_request", of(&root, "dev")), Value::Null);
+}

@@ -46,6 +46,16 @@ struct Held {
     entries: HashMap<ConfigurationKey, Entry>,
     /// How many times the Session has been cleared (see [`Since`]).
     cleared: u64,
+    /// How many tokens the Session has ever held: what the next one's [`HeldToken::id`] is made from.
+    counted: u64,
+}
+
+impl Held {
+    /// An id no token of this Session has had.
+    fn next_id(&mut self) -> u64 {
+        self.counted += 1;
+        self.counted
+    }
 }
 
 /// A moment in a Session's life, taken when an acquisition begins
@@ -87,6 +97,9 @@ impl Entry {
 /// An Acquired token as held: the access token, with the ID token and the refresh
 /// token that came with it.
 struct HeldToken {
+    /// What the Session panel names it by to discard it ([`AcquiredTokens::discard`]):
+    /// a number, so that no token value is needed to say which one is meant.
+    id: u64,
     /// The configuration it was acquired with.
     configuration: Configuration,
     access_token: String,
@@ -112,10 +125,31 @@ impl HeldToken {
         self.usable_until.is_none_or(|until| Instant::now() < until)
     }
 
+    /// When the identity provider said it expires, as the UI gets it (RFC 3339, UTC).
+    fn expires_at_text(&self) -> Option<String> {
+        self.expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+    }
+
     /// What a request reads of it.
     fn acquired(&self) -> Acquired {
         Acquired { access_token: self.access_token.clone(), id_token: self.id_token.clone() }
     }
+}
+
+/// One Acquired token as [`AcquiredTokens::list`] gives it: everything about it but
+/// the token.
+pub(crate) struct Listed {
+    /// What [`AcquiredTokens::discard`] takes.
+    pub id: u64,
+    /// The configuration it was acquired with.
+    pub configuration: Configuration,
+    /// Whether it hasn't expired.
+    pub usable: bool,
+    /// When the identity provider said it expires (RFC 3339, UTC); `None` for one that
+    /// lasts for the Session.
+    pub expires_at: Option<String>,
+    /// Whether a refresh token is held with it.
+    pub refreshable: bool,
 }
 
 /// What an identity provider gave in answer to one token request (RFC 6749 §5.1).
@@ -269,6 +303,7 @@ impl AcquiredTokens {
         if Since(held.cleared) != since {
             return None;
         }
+        let id = held.next_id();
         let entry = held.entries.entry(configuration.key.clone()).or_default();
         let before = entry.take_for(configuration).filter(|_| answer == Answer::Refresh);
         if let Some(before) = before {
@@ -278,6 +313,7 @@ impl AcquiredTokens {
         // An `expires_in` too far off to count (the identity provider chose the number)
         // is no expiry at all: the token then lasts for the Session.
         let token = HeldToken {
+            id,
             configuration: configuration.clone(),
             access_token,
             id_token,
@@ -297,7 +333,9 @@ impl AcquiredTokens {
     /// wherever a request has them, and gone when the Session is cleared. They last
     /// while the configuration says the same, replacing any held for its values.
     pub(crate) fn hold_mock(&self, configuration: &Configuration, token: String, id_token: Option<String>) -> Acquired {
+        let mut held = self.lock();
         let token = HeldToken {
+            id: held.next_id(),
             configuration: configuration.clone(),
             access_token: token,
             id_token,
@@ -306,7 +344,6 @@ impl AcquiredTokens {
             expires_at: None,
         };
         let acquired = token.acquired();
-        let mut held = self.lock();
         let entry = held.entries.entry(configuration.key.clone()).or_default();
         entry.take_for(configuration);
         entry.push(token);
@@ -329,11 +366,7 @@ impl AcquiredTokens {
         let none = TokenStatus { acquired_by_send: configuration.acquire_automatically, ..TokenStatus::none() };
         let held = self.lock();
         match held.entries.get(&configuration.key).and_then(|e| e.token_for(configuration)) {
-            Some(token) if token.usable() => TokenStatus {
-                held: true,
-                expires_at: token.expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
-                ..none
-            },
+            Some(token) if token.usable() => TokenStatus { held: true, expires_at: token.expires_at_text(), ..none },
             Some(token) => TokenStatus { refreshable: token.refresh_token.is_some(), ..none },
             None => none,
         }
@@ -349,6 +382,37 @@ impl AcquiredTokens {
     /// The latest token request of the configuration under `key`, masked.
     pub fn last_request(&self, key: &ConfigurationKey) -> Option<TokenRequestRecord> {
         self.lock().entries.get(key)?.last_request.clone()
+    }
+
+    /// Every Acquired token held, expired ones included, for the Session panel: the
+    /// tokens of one configuration together (configurations by environment file,
+    /// environment and name), oldest first. Never a token value.
+    pub(crate) fn list(&self) -> Vec<Listed> {
+        let held = self.lock();
+        let mut entries: Vec<_> = held.entries.iter().collect();
+        entries.sort_by_key(|(key, _)| (&key.env_file, &key.environment, &key.name));
+        let tokens = entries.into_iter().flat_map(|(_, entry)| entry.tokens.iter());
+        tokens
+            .map(|t| Listed {
+                id: t.id,
+                configuration: t.configuration.clone(),
+                usable: t.usable(),
+                expires_at: t.expires_at_text(),
+                refreshable: t.refresh_token.is_some(),
+            })
+            .collect()
+    }
+
+    /// Discards the one Acquired token [`Self::list`] gave as `id` (its access, ID and
+    /// refresh token together); whether it was held. Nothing else goes: not the other
+    /// tokens of its configuration, nor its latest token request, and an acquisition in
+    /// progress still holds what it obtains.
+    pub fn discard(&self, id: u64) -> bool {
+        let mut held = self.lock();
+        held.entries.values_mut().any(|entry| {
+            let at = entry.tokens.iter().position(|t| t.id == id);
+            at.map(|at| entry.tokens.remove(at)).is_some()
+        })
     }
 
     /// Every token value held: access tokens, ID tokens and refresh tokens, expired

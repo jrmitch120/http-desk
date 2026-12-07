@@ -1,5 +1,5 @@
 // The Session panel's rows (#194): one list across its sections (Named exchanges,
-// Global variables, Cookies), through `use:rovingList`. Each section's table is a
+// Global variables, Acquired tokens, Cookies), through `use:rovingList`. Each section's table is a
 // `role="list"` whose rows spread `sessionRow({ … })`, saying what the row can do:
 //
 //   <tr {...sessionRow({ open, remove: { label: "Forget", run } })}>…</tr>
@@ -20,7 +20,7 @@ export interface SessionRowActions {
   open?: () => void;
   /** The row's value, copied by Enter where there's nothing to open, with the toast `copied`. */
   copy?: { value: string; copied: string };
-  /** Takes the row out of the Session: "Forget" (a named exchange) or "Delete". */
+  /** Takes the row out of the Session: "Forget" (a named exchange), "Discard" (an Acquired token) or "Delete". */
   remove: { label: string; run: () => Promise<void> };
 }
 
@@ -63,12 +63,12 @@ function activate(node: HTMLElement) {
 }
 
 function items(node: HTMLElement, row: SessionRowActions): MenuItem[] {
-  return [
+  const first: MenuItem[] = [
     ...(row.open ? [{ label: "Open", icon: "reveal", action: row.open }] : []),
     ...(row.copy ? [{ label: "Copy value", icon: "copy", action: () => void copy(row.copy!) }] : []),
-    { separator: true },
-    { label: row.remove.label, icon: "trash", danger: true, action: () => void remove(node) },
   ];
+  // A row with nothing to open or copy (an Acquired token) has no group to set its removal apart from.
+  return [...first, ...(first.length ? [{ separator: true }] : []), { label: row.remove.label, icon: "trash", danger: true, action: () => void remove(node) }];
 }
 
 async function copy({ value, copied }: { value: string; copied: string }) {

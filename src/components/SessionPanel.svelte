@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
   import { app } from "../lib/store.svelte";
+  import SessionAcquiredTokens from "./SessionAcquiredTokens.svelte";
   import SessionCookies from "./SessionCookies.svelte";
   import SessionGlobals from "./SessionGlobals.svelte";
   import SessionNamedExchanges from "./SessionNamedExchanges.svelte";
@@ -21,6 +22,7 @@
   <div class="sections" use:sessionList>
     <SessionNamedExchanges />
     <SessionGlobals />
+    <SessionAcquiredTokens />
     <SessionCookies />
   </div>
 </div>
@@ -56,5 +58,12 @@
     flex: none;
     overflow: visible;
     padding-top: 0;
+  }
+  /* A row's icon buttons take a line's height in it, however tall they are: the row is
+     as tall as its text, with the same space above and below, and a button sits centred
+     on the first line of a value that wraps. */
+  .sections :global(.data-table td .icon-btn) {
+    vertical-align: top;
+    margin-block: calc((1lh - var(--control-h-icon)) / 2);
   }
 </style>
