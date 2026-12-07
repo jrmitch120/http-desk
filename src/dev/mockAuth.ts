@@ -13,13 +13,15 @@ import { emit } from "@tauri-apps/api/event";
 import { requestAuthReferences } from "../lib/authReference";
 import { MASK } from "../lib/vars";
 import { automaticAcquisitionOff, noAuthConfiguration, noAuthEnvironment } from "./coreMessages";
-import type { AuthConfigurationEntry, EnvironmentSet, Request, SendError, TokenRequestRecord, TokenStatus, TokenTest, Variable } from "../lib/types";
+import type { AuthConfigurationEntry, EnvironmentSet, HeldToken, Request, SendError, TokenRequestRecord, TokenStatus, TokenTest, Variable } from "../lib/types";
 
 /** How long a made-up token lasts. */
 const LIFETIME_MS = 60 * 60 * 1000;
 
 /** An Acquired token of the mock's Session. */
 interface Held {
+  /** What the Session panel names it by to discard it: the number of its made-up token. */
+  id: number;
   token: string;
   /** The `fingerprint` of the entry it was acquired with: like the core, a token is used only while the configuration's values are the same. */
   entry: string;
@@ -106,7 +108,8 @@ function request(environment: string, name: string, entry: Record<string, unknow
   }
   lastRequests.set(key, { status: 200, request: tokenRequest(entry), error: null });
   const others = (tokens.get(key) ?? []).filter((h) => h.entry !== fingerprint(entry));
-  tokens.set(key, [...others, { token: `mock-token-${++acquired}`, entry: fingerprint(entry), expiresAt: Date.now() + LIFETIME_MS }]);
+  const id = ++acquired;
+  tokens.set(key, [...others, { id, token: `mock-token-${id}`, entry: fingerprint(entry), expiresAt: Date.now() + LIFETIME_MS }]);
 }
 
 /**
@@ -196,6 +199,41 @@ export function tokenStatus(set: EnvironmentSet, environment: string | null, nam
 /** Like the core's `auth::actions::last_token_request`: the configuration's latest token request, or null. */
 export function lastTokenRequest(environment: string | null, name: string): TokenRequestRecord | null {
   return (environment === null ? undefined : lastRequests.get(tokenKey(environment, name))) ?? null;
+}
+
+/**
+ * Like the core's `auth::actions::held_tokens`: every token held, for the Session panel.
+ * Each configuration's together (by environment, then name), the one `set` (the saved
+ * environments) has the values of first, then the others, latest first. `envFile` is the
+ * shared file every one of the mock's configurations is taken to come from.
+ */
+export function heldTokens(set: EnvironmentSet, envFile: string): HeldToken[] {
+  return [...tokens.keys()].sort().flatMap((key) => {
+    const [environment, name] = key.split("\0");
+    const saved = configuration(set, environment, name);
+    const rows = (tokens.get(key) ?? []).map((h) => ({
+      id: h.id,
+      envFile,
+      environment,
+      name,
+      usable: h.expiresAt > Date.now(),
+      expiresAt: new Date(h.expiresAt).toISOString(),
+      refreshable: false,
+      usedBySends: !!saved && h.entry === fingerprint(saved),
+    }));
+    return rows.reverse().sort((a, b) => Number(b.usedBySends) - Number(a.usedBySends));
+  });
+}
+
+/** Like the core's `AcquiredTokens::discard`: the token `heldTokens` gave as `id` goes, and nothing else; whether it was held. */
+export function discardToken(id: number): boolean {
+  for (const [key, held] of tokens) {
+    const rest = held.filter((h) => h.id !== id);
+    if (rest.length === held.length) continue;
+    tokens.set(key, rest);
+    return true;
+  }
+  return false;
 }
 
 /** The Acquired token held for configuration `name` in `environment`, if any. */

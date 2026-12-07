@@ -11,7 +11,7 @@ import { displayName, hasScripts, promptMasked, requestPrompts, segments } from 
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
 import { authReference } from "../lib/authReference";
-import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, signInForTest, testConfiguration, tokenRequests, tokenStatus } from "./mockAuth";
+import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, discardToken, heldTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, signInForTest, testConfiguration, tokenRequests, tokenStatus } from "./mockAuth";
 import { environmentMissing, unreadSharedAuth, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
 import { bmpImage, largeHttpFile, largeJson, toBase64 } from "./perfFixtures";
 import type { BodyFetchView } from "../lib/api";
@@ -2271,6 +2271,13 @@ mockIPC(
         return tokenStatus((args.set ?? envSetFor(args.filePath)) as EnvironmentSet, args.environment ?? null, args.name);
       case "last_token_request":
         return clone(lastTokenRequest(args.environment ?? null, args.name));
+      case "session_acquired_tokens":
+        return heldTokens(envSet as EnvironmentSet, `${ROOT}/http-client.env.json`);
+      case "discard_acquired_token":
+        return discardToken(args.id);
+      case "clear_acquired_tokens":
+        clearAcquiredTokens();
+        return null;
       case "session_globals":
         return [...sessionGlobals].sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => ({ name, value }));
       case "delete_global":

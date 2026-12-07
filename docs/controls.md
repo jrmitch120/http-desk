@@ -1057,6 +1057,17 @@ otherwise whether a token is held for the saved configuration, or for the edits 
 with these edits · save to use it"). With problems in the form, *Test* points at them as
 Save does ("1 problem in api: Token URL", focus in the field) and asks nothing.
 
+`SessionAcquiredTokens.svelte`, the Session panel's Acquired tokens section: a row per
+token held (`role="list"` table like the panel's others: Auth configuration, Environment,
+*Env file in* only when folders below the root have env files, Status), the one a send
+uses first. The status is `heldTokenText` ("Expires in 42 min", "Held for this Session",
+"Expired", each with " · refreshable" when a refresh token is held), followed by the
+muted mark " · not used by sends" (tooltip: why) on a token whose values the saved
+configuration no longer has. Each row has an icon-only *Discard* (trash; Delete on the
+focused row, and the row's menu), and the section's heading button is *Clear Acquired
+tokens*. No token value is shown, masked or not, and a row has nothing to copy or open:
+Enter does nothing.
+
 ### Auth configuration form
 
 `AuthConfigurationForm.svelte`, in the Environments modal beside the list of an

@@ -2454,6 +2454,12 @@ class AppStore {
   clearGlobals(): Promise<void> {
     return this.session.clearGlobals();
   }
+  discardAcquiredToken(id: number): Promise<void> {
+    return this.session.discardAcquiredToken(id);
+  }
+  clearAcquiredTokens(): Promise<void> {
+    return this.session.clearAcquiredTokens();
+  }
   deleteCookie(c: Pick<StoredCookie, "domain" | "path" | "name">): Promise<void> {
     return this.session.deleteCookie(c);
   }

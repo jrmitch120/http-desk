@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import tokens from "../../crates/httpdesk-core/src/auth/tokens.rs?raw";
-import { authTokenCard, configurationProblem, EXPIRY_MARGIN_MS, nextStatusCheck, providerError, tokenRequestText, testWorkedText, tokenStatusShort, tokenStatusText } from "./authStatus";
-import type { TokenStatus } from "./types";
+import { authTokenCard, heldTokenText, nextHeldTokenCheck, configurationProblem, EXPIRY_MARGIN_MS, nextStatusCheck, providerError, tokenRequestText, testWorkedText, tokenStatusShort, tokenStatusText } from "./authStatus";
+import type { HeldToken, TokenStatus } from "./types";
 
 /** No token, for a configuration a send acquires one for: what `but` doesn't say otherwise. */
 const status = (but: Partial<TokenStatus> = {}): TokenStatus => ({ held: false, expiresAt: null, refreshable: false, acquiredBySend: true, ...but });
@@ -181,5 +181,40 @@ describe("testWorkedText (the Environments window's line when Test got a token)"
 
   it("says the edits it was tested with must be saved for requests to use it", () => {
     expect(testWorkedText({ expiresAt: at(3600), idToken: false }, true, now)).toBe("Works · access token · expires in 1 h · save to use it");
+  });
+});
+
+describe("heldTokenText (a row of the Session panel's Acquired tokens)", () => {
+  const now = new Date("2026-05-01T12:00:00Z");
+  const row = (over: Partial<HeldToken> = {}): HeldToken => ({ id: 1, envFile: "/ws/http-client.env.json", environment: "dev", name: "api", usable: true, expiresAt: "2026-05-01T12:42:00Z", refreshable: false, usedBySends: true, ...over });
+
+  it("says how long a usable token still lasts, or that it lasts for the Session", () => {
+    expect(heldTokenText(row(), now)).toBe("Expires in 42 min");
+    expect(heldTokenText(row({ expiresAt: null }), now)).toBe("Held for this Session");
+  });
+
+  it("says a token has expired once the core stops using it, even just before its stated expiry", () => {
+    expect(heldTokenText(row({ usable: false, expiresAt: "2026-05-01T12:00:20Z" }), now)).toBe("Expired");
+    expect(heldTokenText(row({ usable: false, expiresAt: "2026-05-01T11:00:00Z" }), now)).toBe("Expired");
+  });
+
+  it("adds that a refresh token is held with it", () => {
+    expect(heldTokenText(row({ refreshable: true }), now)).toBe("Expires in 42 min · refreshable");
+    expect(heldTokenText(row({ usable: false, refreshable: true }), now)).toBe("Expired · refreshable");
+  });
+});
+
+describe("nextHeldTokenCheck (when the Acquired tokens section reads its rows again)", () => {
+  const now = Date.parse("2026-05-01T12:00:00Z");
+  const row = (usable: boolean, expiresAt: string | null): HeldToken => ({ id: 1, envFile: "/ws/http-client.env.json", environment: "dev", name: "api", usable, expiresAt, refreshable: false, usedBySends: true });
+
+  it("is just after the first usable token stops being used", () => {
+    const rows = [row(true, "2026-05-01T13:00:00Z"), row(true, "2026-05-01T12:10:00Z"), row(false, "2026-05-01T11:00:00Z"), row(true, null)];
+    expect(nextHeldTokenCheck(rows, now)).toBe(10 * 60_000 - EXPIRY_MARGIN_MS + 500);
+  });
+
+  it("is never for rows that won't change by themselves", () => {
+    expect(nextHeldTokenCheck([row(false, "2026-05-01T11:00:00Z"), row(true, null)], now)).toBeNull();
+    expect(nextHeldTokenCheck([], now)).toBeNull();
   });
 });

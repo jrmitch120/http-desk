@@ -65,6 +65,10 @@
     font-family: var(--mono);
     font-size: 11.5px;
   }
+  /* One line each, beside a status badge taller than the line: centred on it. */
+  td {
+    vertical-align: middle;
+  }
   .name {
     font-weight: 600;
     white-space: nowrap;

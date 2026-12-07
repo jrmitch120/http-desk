@@ -5,7 +5,7 @@
 // (`authTokens.svelte.ts`).
 
 import { timeOrDate } from "./http";
-import type { SendError, SentRequest, TokenStatus } from "./types";
+import type { HeldToken, SendError, SentRequest, TokenStatus } from "./types";
 import { MASK } from "./vars";
 
 /**
@@ -66,6 +66,30 @@ export function testWorkedText(token: { expiresAt: string | null; idToken: boole
   const expiry = token.expiresAt === null ? "no expiry given" : `expires in ${roughlyUntil(token.expiresAt, now)}`;
   const worked = `Works · ${token.idToken ? "access and ID token" : "access token"} · ${expiry}`;
   return edited ? `${worked} · save to use it` : worked;
+}
+
+/**
+ * The Session panel's line for one Acquired token (`token`, read at `now`): how long it
+ * still lasts, or that it has expired (as the core says: it stops using one shortly
+ * before its expiry), and whether a refresh token is held with it.
+ */
+export function heldTokenText(token: HeldToken, now: Date = new Date()): string {
+  const lasts = !token.usable ? "Expired" : token.expiresAt === null ? "Held for this Session" : `Expires in ${roughlyUntil(token.expiresAt, now)}`;
+  return token.refreshable ? `${lasts} · refreshable` : lasts;
+}
+
+/** What the Session panel's mark on a token no send uses says, and its tooltip. */
+export const NOT_USED_BY_SENDS = "not used by sends";
+export const NOT_USED_BY_SENDS_WHY = "Acquired with values the saved configuration doesn't have now. A send acquires another token.";
+
+/**
+ * How many milliseconds after `now` (epoch ms) the Session panel's Acquired tokens are
+ * worth reading again: just after the first of `tokens` stops being used
+ * (`nextStatusCheck`). Null when none will change by itself.
+ */
+export function nextHeldTokenCheck(tokens: readonly HeldToken[], now: number): number | null {
+  const waits = tokens.map((t) => nextStatusCheck({ held: t.usable, expiresAt: t.expiresAt }, now)).filter((wait) => wait !== null);
+  return waits.length ? Math.min(...waits) : null;
 }
 
 /** What the standard error codes of a token endpoint mean (RFC 6749, 5.2), for a refusal that gives no description. */
@@ -151,7 +175,7 @@ export function authTokenCard(name: string, envName: string | null, names: reado
  * after its token stops being used, so the editor never shows one as held that the next
  * send would replace. At least a second; null for a status that won't change by itself.
  */
-export function nextStatusCheck(status: TokenStatus | null, now: number): number | null {
+export function nextStatusCheck(status: Pick<TokenStatus, "held" | "expiresAt"> | null, now: number): number | null {
   if (!status?.held || status.expiresAt === null) return null;
   return Math.max(1000, new Date(status.expiresAt).getTime() - EXPIRY_MARGIN_MS - now + 500);
 }
