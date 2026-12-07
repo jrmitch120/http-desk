@@ -57,7 +57,7 @@ export interface TerminalTab {
  * program other than the shell runs: a shell's own title is ignored.
  */
 export function terminalTab({ name, title, program, shell, foregroundSeen }: TerminalTabFacts): TerminalTab {
-  const counted = foregroundSeen && program === null ? null : title;
-  const text = name ?? counted ?? program ?? shell ?? UNNAMED;
+  const shownTitle = foregroundSeen && program === null ? null : title;
+  const text = name ?? shownTitle ?? program ?? shell ?? UNNAMED;
   return { text, tooltip: program !== null && program !== text ? `${text} — ${program}` : text };
 }

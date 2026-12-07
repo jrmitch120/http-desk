@@ -1457,7 +1457,7 @@ Decisions made during implementation, beyond the plan above:
   only the shell, or another program, drops it, so a shell's own title is never
   shown and a program's doesn't stay with the next program, even when no poll saw
   the shell between them (`vim x; less y`); a question asked before the latest
-  title was set leaves it alone (`Terminal.titles`). On Windows a title counts
+  title was set leaves it alone (`Terminal.titleChanges`). On Windows a title counts
   from when it is set until an empty one is, and no question is asked for it. It is shown as
   text only (Svelte's text interpolation and the tooltip's text), and is page state
   like the name (`e2e/terminal-title.spec.ts`).

@@ -109,8 +109,8 @@ export class Terminal {
    * set it does.
    */
   terminalTitle = $state<string | null>(null);
-  /** How many titles programs have set: a foreground question asked before the latest doesn't drop it. */
-  private titles = 0;
+  /** How many times programs have set a title: a foreground question asked before the latest doesn't drop it. */
+  private titleChanges = 0;
   /** The program that set the Terminal title: the first one a foreground question asked since the title found; null: not known yet. */
   private titledBy: string | null = null;
   /** Holds the emulator. The Terminal panel puts it in its body while it shows this Terminal. */
@@ -159,7 +159,7 @@ export class Terminal {
     this.xterm.onBinary((data) => this.type(Uint8Array.from(data, (byte) => byte.charCodeAt(0))));
     this.xterm.onResize(() => this.tellSize());
     this.xterm.onSelectionChange(() => (this.hasSelection = this.xterm.hasSelection()));
-    this.xterm.onTitleChange((title) => this.titled(title));
+    this.xterm.onTitleChange((title) => this.takeTitle(title));
   }
 
   /**
@@ -223,12 +223,12 @@ export class Terminal {
   async refreshProgram(): Promise<string | null> {
     const id = this.id;
     if (id === null) return (this.program = null);
-    const titles = this.titles;
+    const titleChanges = this.titleChanges;
     const program = await api.terminalForeground(id).catch(() => null);
     // Meanwhile the shell may have gone.
     this.program = this.id === id ? program : null;
     // A title set while this was being asked is left to the question it asked itself.
-    if (foregroundSeen() && this.titles === titles) this.keepTitleWhile(this.program);
+    if (foregroundSeen() && this.titleChanges === titleChanges) this.keepTitleWhile(this.program);
     return this.program;
   }
 
@@ -244,16 +244,16 @@ export class Terminal {
    * without waiting for the poll: one question at a time, and one more after it
    * if titles came meanwhile.
    */
-  private titled(raw: string): void {
+  private takeTitle(raw: string): void {
     this.terminalTitle = cleanTitle(raw);
     this.titledBy = null;
-    this.titles++;
+    this.titleChanges++;
     if (!foregroundSeen()) return;
     if (this.askingAfterTitle) this.askAgainAfterTitle = true;
     else void this.askAfterTitle();
   }
 
-  /** Whether a question asked because of a title is under way (`titled`). */
+  /** Whether a question asked because of a title is under way (`takeTitle`). */
   private askingAfterTitle = false;
   /** Whether titles came while it was: it is asked once more. */
   private askAgainAfterTitle = false;
