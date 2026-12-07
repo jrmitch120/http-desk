@@ -1,7 +1,8 @@
 <!--
   The Terminal panel's tabs, in the panel area's header (PanelArea.svelte): one
-  tab per Terminal, saying its Terminal name, else the program running in it, else
-  its shell (`Terminal.tab`, src/lib/terminalTab.ts), then New Terminal. A tab's ×
+  tab per Terminal, saying its Terminal name, else its Terminal title, else the
+  program running in it, else its shell (`Terminal.tab`, src/lib/terminalTab.ts),
+  then New Terminal. A tab's ×
   and a middle-click end its Terminal. Keys as on the file tabs (`tabStripKey`,
   src/lib/tabStrip.ts): Left/Right (wrapping) and Home/End move focus between tabs,
   Enter and Space show the focused one.
