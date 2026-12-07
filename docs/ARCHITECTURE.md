@@ -1444,7 +1444,7 @@ Decisions made during implementation, beyond the plan above:
   The name is `Terminal.name`, page state only: never in the Layout, History,
   Session or settings, gone with the Terminal (ADR-0012 stands).
   *Terminal title* (#316): page only, nothing on the shell side. The emulator's
-  title change (xterm.js `onTitleChange`: OSC 0 and 2) gives `Terminal.title` the
+  title change (xterm.js `onTitleChange`: OSC 0 and 2) gives `Terminal.terminalTitle` the
   title cleaned by `cleanTitle` (`terminalTab.ts`: control characters removed,
   whitespace runs and line breaks one space, trimmed, capped at 256 characters;
   null when empty), and asks for the foreground at once (`refreshProgram`), so the

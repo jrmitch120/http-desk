@@ -107,7 +107,7 @@ export class Terminal {
    * cleaned (`cleanTitle`), or null. Where the foreground can be seen, it is
    * dropped once only the shell runs again.
    */
-  title = $state<string | null>(null);
+  terminalTitle = $state<string | null>(null);
   /** How many titles programs have set: a foreground question asked before the latest doesn't drop it. */
   private titles = 0;
   /** Holds the emulator. The Terminal panel puts it in its body while it shows this Terminal. */
@@ -197,7 +197,7 @@ export class Terminal {
 
   /** What the Terminal's tab says, and its tooltip (`terminalTab`). */
   get tab(): TerminalTab {
-    return terminalTab({ name: this.name, title: this.title, program: this.program, shell: this.shell, foregroundSeen: foregroundSeen() });
+    return terminalTab({ name: this.name, title: this.terminalTitle, program: this.program, shell: this.shell, foregroundSeen: foregroundSeen() });
   }
 
   /** What the Terminal's tab says: its Terminal name, else its Terminal title, else the program running in it, else its shell's name. */
@@ -224,7 +224,7 @@ export class Terminal {
     // Meanwhile the shell may have gone.
     this.program = this.id === id ? program : null;
     // A title set while this was being asked is left to the question it asked itself.
-    if (this.program === null && foregroundSeen() && this.titles === titles) this.title = null;
+    if (this.program === null && foregroundSeen() && this.titles === titles) this.terminalTitle = null;
     return this.program;
   }
 
@@ -234,7 +234,7 @@ export class Terminal {
    * the poll.
    */
   private titled(raw: string): void {
-    this.title = cleanTitle(raw);
+    this.terminalTitle = cleanTitle(raw);
     this.titles++;
     void this.refreshProgram();
   }
