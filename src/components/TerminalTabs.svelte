@@ -27,18 +27,22 @@
   let strip: HTMLDivElement | undefined = $state();
 
   /**
-   * The rename under way: its Terminal, what the field started with, and whether
-   * F2 started it (focus then goes back to the tab, else to the Terminal).
+   * The rename under way: its Terminal, what the field started with, and where
+   * focus returns after Enter or Escape: to the tab when F2 started it, else to
+   * the Terminal.
    */
-  let renaming = $state<{ terminal: Terminal; initial: string; fromKey: boolean } | null>(null);
+  let renaming = $state<{ terminal: Terminal; initial: string; returnTo: "tab" | "terminal" } | null>(null);
+
+  /** Whether `terminal` hasn't ended. */
+  const isOpen = (terminal: Terminal) => app.terminals.list.includes(terminal);
 
   // A Terminal that ends while it is being renamed takes its rename with it.
   $effect(() => {
-    if (renaming && !app.terminals.list.includes(renaming.terminal)) renaming = null;
+    if (renaming && !isOpen(renaming.terminal)) renaming = null;
   });
 
-  function startRename(terminal: Terminal, fromKey: boolean) {
-    renaming = { terminal, initial: terminal.name ?? "", fromKey };
+  function startRename(terminal: Terminal, returnTo: "tab" | "terminal") {
+    renaming = { terminal, initial: terminal.name ?? "", returnTo };
   }
 
   /** Ends the rename: `name` is what was typed (null: cancelled). `refocus`: by Enter or Escape, not by focus leaving. */
@@ -46,10 +50,10 @@
     const ending = renaming;
     if (!ending) return;
     renaming = null;
-    const { terminal, fromKey } = ending;
+    const { terminal, returnTo } = ending;
     if (name !== null) terminal.rename(name);
-    if (!refocus || !app.terminals.list.includes(terminal)) return;
-    if (fromKey) void tick().then(() => tabOf(terminal)?.focus());
+    if (!refocus || !isOpen(terminal)) return;
+    if (returnTo === "tab") void tick().then(() => tabOf(terminal)?.focus());
     else app.showTerminal(terminal);
   }
 
@@ -97,7 +101,7 @@
     if (e.key === "F2" && plain && e.target === e.currentTarget) {
       e.preventDefault();
       e.stopPropagation();
-      startRename(terminal, true);
+      startRename(terminal, "tab");
     } else tabStripKey(e, () => (app.terminals.active = terminal));
   }
 
@@ -112,7 +116,7 @@
           icon: "edit",
           action: () => {
             app.terminals.active = terminal;
-            startRename(terminal, false);
+            startRename(terminal, "terminal");
           },
         },
         { label: "Close", icon: "x", action: () => app.terminals.close(terminal) },
@@ -133,9 +137,9 @@
       aria-label={terminal.label}
       aria-selected={active}
       tabindex={active ? 0 : -1}
-      use:tooltip={() => (renaming?.terminal === terminal ? null : terminal.tab.tooltip)}
+      use:tooltip={() => (editing ? null : terminal.tab.tooltip)}
       onclick={(e) => inField(e) || app.showTerminal(terminal)}
-      ondblclick={(e) => inField(e) || startRename(terminal, false)}
+      ondblclick={(e) => inField(e) || startRename(terminal, "terminal")}
       onkeydown={(e) => tabKey(e, terminal)}
       onauxclick={(e) => !inField(e) && e.button === 1 && app.terminals.close(terminal)}
       oncontextmenu={(e) => tabMenu(e, terminal)}
