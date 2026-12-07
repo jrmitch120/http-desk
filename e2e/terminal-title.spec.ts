@@ -129,6 +129,38 @@ test("when the titled program ends and another starts before the next poll, the 
   await expect(tabs(page)).toHaveText(["less"], { timeout: 10_000 });
 });
 
+test("a burst of titles asks for the foreground no more than twice, and the tab follows the last", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await program(page, 1, "claude");
+  const asked = (await mock(page, (m) => m.terminalForegroundAsked)).length;
+
+  // A spinner in the title: 50 titles, one message each.
+  await page.evaluate(() => {
+    const m = (window as unknown as { __mock: TerminalMock }).__mock;
+    for (let n = 1; n <= 50; n++) m.terminalOutput(1, new TextEncoder().encode(`\x1b]0;working ${n}\x07`));
+  });
+
+  await expect(tabs(page)).toHaveText(["working 50"], PROMPTLY);
+  // Allowing for a poll meanwhile.
+  expect((await mock(page, (m) => m.terminalForegroundAsked)).length - asked).toBeLessThanOrEqual(3);
+});
+
+test("on Windows a title doesn't ask for the foreground, which can't be seen there", async ({ page }) => {
+  await openApp(page, "?platform=windows");
+  await startTerminals(page, 1);
+  const asked = (await mock(page, (m) => m.terminalForegroundAsked)).length;
+
+  await page.evaluate(() => {
+    const m = (window as unknown as { __mock: TerminalMock }).__mock;
+    for (let n = 1; n <= 20; n++) m.terminalOutput(1, new TextEncoder().encode(`\x1b]0;build ${n}\x07`));
+  });
+
+  await expect(tabs(page)).toHaveText(["build 20"], PROMPTLY);
+  // Allowing for a poll meanwhile.
+  expect((await mock(page, (m) => m.terminalForegroundAsked)).length - asked).toBeLessThanOrEqual(1);
+});
+
 test("a program setting an empty title gives the tab back to the program's name, then the shell's", async ({ page }) => {
   await openApp(page);
   await startTerminals(page, 1);

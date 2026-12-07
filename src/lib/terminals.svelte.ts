@@ -240,14 +240,31 @@ export class Terminal {
 
   /**
    * A program in the Terminal set its title (`raw`, straight from the output).
-   * The foreground is asked for at once, so the tab follows without waiting for
-   * the poll.
+   * Where the foreground can be seen it is asked for at once, so the tab follows
+   * without waiting for the poll: one question at a time, and one more after it
+   * if titles came meanwhile.
    */
   private titled(raw: string): void {
     this.terminalTitle = cleanTitle(raw);
     this.titledBy = null;
     this.titles++;
-    void this.refreshProgram();
+    if (!foregroundSeen()) return;
+    if (this.askingAfterTitle) this.askAgainAfterTitle = true;
+    else void this.askAfterTitle();
+  }
+
+  /** Whether a question asked because of a title is under way (`titled`). */
+  private askingAfterTitle = false;
+  /** Whether titles came while it was: it is asked once more. */
+  private askAgainAfterTitle = false;
+
+  private async askAfterTitle(): Promise<void> {
+    this.askingAfterTitle = true;
+    do {
+      this.askAgainAfterTitle = false;
+      await this.refreshProgram();
+    } while (this.askAgainAfterTitle);
+    this.askingAfterTitle = false;
   }
 
   /** Repaints in the colours of the theme now in effect. On screen or not: a hidden Terminal is right when shown. */
