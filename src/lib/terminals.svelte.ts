@@ -15,6 +15,7 @@ import { currentOS } from "./platform";
 import { terminalEditKey, terminalKeyRoute } from "./terminalKeys";
 import { textFieldAttrs } from "./textField";
 import { terminalLinks } from "./terminalLinks";
+import { terminalTab, type TerminalTab } from "./terminalTab";
 
 /** What the Terminals need from the app (the store). */
 export interface TerminalsHost {
@@ -83,9 +84,6 @@ function themeColors(): ITheme {
 /** Typed text goes to the shell as UTF-8. */
 const TEXT = new TextEncoder();
 
-/** What a Terminal's tab says before its shell has started, or when it couldn't. */
-const UNNAMED = "Terminal";
-
 /** One Terminal: a shell in `cwd`, and the emulator that shows it. */
 export class Terminal {
   /** The shell's name (`zsh`), once it has started. */
@@ -95,6 +93,12 @@ export class Terminal {
    * (`refreshProgram`); null while only the shell is. Always null on Windows.
    */
   program = $state<string | null>(null);
+  /**
+   * The Terminal name the user gave it (GLOSSARY "Terminal name"), or null. Only
+   * the user sets or clears it (`rename`); it goes with the Terminal and is never
+   * written anywhere.
+   */
+  name = $state<string | null>(null);
   /** Holds the emulator. The Terminal panel puts it in its body while it shows this Terminal. */
   readonly element: HTMLDivElement = document.createElement("div");
   private readonly xterm: Xterm;
@@ -179,9 +183,19 @@ export class Terminal {
     this.xterm.focus();
   }
 
-  /** What the Terminal's tab says: the program running in it, else its shell's name. */
+  /** What the Terminal's tab says, and its tooltip (`terminalTab`). */
+  get tab(): TerminalTab {
+    return terminalTab({ name: this.name, program: this.program, shell: this.shell });
+  }
+
+  /** What the Terminal's tab says: its Terminal name, else the program running in it, else its shell's name. */
   get label(): string {
-    return this.program ?? this.shell ?? UNNAMED;
+    return this.tab.text;
+  }
+
+  /** Gives the Terminal the name `name`, trimmed; empty (or only spaces) clears its Terminal name. */
+  rename(name: string): void {
+    this.name = name.trim() || null;
   }
 
   /**
