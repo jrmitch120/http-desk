@@ -4,7 +4,7 @@ members = ["crates/httpdesk-core", "crates/httpdesk-text", "crates/httpdesk-text
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 
