@@ -113,6 +113,22 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
       is asked about before quitting; `vim script.sh` is `vim`. (macOS reads another
       process's arguments with `KERN_PROCARGS2` and its group with `proc_listpgrppids`:
       nothing but the app itself on macOS exercises those.)
+- [ ] Terminal titles, with a real titling program: `claude` (which titles itself as it
+      works) puts its title on the tab at once, and the tab follows it as it changes;
+      the tooltip gives the full title and ` — claude`. A Terminal name still wins, and
+      clearing it shows `claude`'s current title.
+- [ ] macOS and Linux: a prompt that sets a title (`printf '\e]0;me@host: ~\a'`, or an
+      oh-my-zsh or bash `PROMPT_COMMAND` title) leaves the tab saying `zsh`/`bash`.
+      Quitting `claude` gives the tab back to the shell's name, and running `vim` next
+      shows `vim`, not the old title; so does `vim x; less y` once `vim` quits, though
+      nothing ran between them. `printf '\e]0;one\ntwo\a'; sleep 5` shows "one two"
+      (or "onetwo") on one line while `sleep` runs.
+- [ ] Windows (keep-until-cleared, since the foreground can't be seen): in PowerShell,
+      `$Host.UI.RawUI.WindowTitle = 'build'` (or `claude`) shows `build` on the tab, and it
+      stays after the program or command ends and while others run, until a program sets
+      an empty title (`$Host.UI.RawUI.WindowTitle = ''`), which gives the tab back to the
+      shell's name. Note whether ConPTY passes the shell's own title changes (`cmd.exe`'s
+      `title` command, a PowerShell prompt that sets one) through, since those stay too.
 - [ ] Hiding the panel, or switching to Session, Runner or Problems, then showing it
       again shows the same shell with its scrollback.
 - [ ] With `sleep 600` running in the Terminal: opening another workspace, reloading the

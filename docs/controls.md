@@ -179,7 +179,9 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
   - Context menu: call `menu.show(e, items)` from `oncontextmenu` (a tree row, a
     tab, a matrix row); it opens at the pointer, or under the element when opened
     from the keyboard (Shift+F10, or the Menu key). On text, don't: add items to the
-    [edit menu](#the-edit-menu) instead.
+    [edit menu](#the-edit-menu) instead. A Terminal tab's menu is Rename… and Close,
+    labelled "Terminal <tab text>" (`TerminalTabs.svelte`); its rename field has the
+    edit menu instead.
   - Menu button: pass `{ anchor: button, label }`. It opens under the button, a click on
     the button isn't "outside", and focus returns to it. Set `aria-haspopup="menu"` and
     `aria-expanded={menu.isOpenFrom(button)}` on the button, and close a second click
@@ -546,6 +548,18 @@ Global classes in `src/app.css`, not components:
   `.small` (`--control-h-sm`) beside `.btn.small` buttons and in bars (FilterField uses it).
   Focus shows `--focus-ring`. Its text is inset `--input-pad-x` from the border.
   With something inside its end, it's [boxed](#input-with-an-end-slot).
+- Rename in place: a tab whose text the user can change where it is, a Terminal tab
+  (`TerminalTabs.svelte`, `.rename`), not a dialog. A double-click on the tab, Rename…
+  in its context menu or F2 on the focused tab swaps its text for a small input
+  (a `--focus` border, `--panel-2` fill, the tab's own font), no wider
+  than the tab's text can be, so the tab never grows past its limit. It spreads
+  `textFieldAttrs`, has an `aria-label` ("Terminal name") and starts with the current
+  value selected, else empty with what the tab says as its placeholder. Enter commits,
+  Escape cancels, focus leaving commits; its own edit menu keeps it open. While it
+  shows, the tab's click, double-click, middle-click, context menu and strip keys
+  ignore the field's events, and the tab's tooltip is off. Afterwards focus goes where
+  the rename was started for: the Terminal after a double-click or the menu, the tab
+  after F2.
 - `Icon.svelte`: stroke icons by name; the names are the keys of `paths` in that file.
   Icons are `aria-hidden`, so the button around them carries the name.
 

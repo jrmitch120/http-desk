@@ -73,8 +73,9 @@ src/                    Svelte 5 frontend
   lib/tabStrip.ts          the keys of a strip of closable tabs: the file tabs and the Terminal tabs
   lib/terminalKeys.ts      which keys a focused Terminal takes and which stay the app's, per OS (ADR-0005's amendment)
   lib/terminalSummary.ts   what the bottom bar's Terminal item says: the count of Terminals, and the program one runs
+  lib/terminalTab.ts       what a Terminal's tab says and its tooltip: its Terminal name, else its Terminal title, else its program, else its shell; cleaning a title
   lib/terminalLinks.ts  links in Terminal output: ⌘/Ctrl-click opens an http(s) URL through the shell
-  components/TerminalTabs.svelte  the Terminal panel's tabs in the panel area's header: one per Terminal, named after its program or shell, and New Terminal
+  components/TerminalTabs.svelte  the Terminal panel's tabs in the panel area's header: one per Terminal (`terminalTab`), renamed in place, with a context menu (Rename…, Close), and New Terminal
   components/TerminalPanel.svelte  the Terminal panel: shows the active Terminal; showing it with none starts one; the Terminal's context menu
   lib/history.svelte.ts History as the page sees it: each History view (`HistoryViewId`: a tab's, the sidebar's) and the entry it opened, what Compare compares an entry with (`compareTarget`), comparisons, a restored tab's last response, deleting and clearing (Restore request is `app.restoreRequest`)
   components/HistoryView.svelte, HistoryList.svelte  a History view, shared by both: filters (status class, text), pages, opening an entry, the row menu (Open, Compare, Delete), Compare selected, and (the sidebar's only) Clear workspace history; and its rows
@@ -1410,7 +1411,7 @@ Decisions made during implementation, beyond the plan above:
   Terminal; the next tab (else the one before) takes an active one's place, and
   takes focus if the panel area had it. Closing the last hides the panel, and a
   shell that exits closes its tab whatever its exit code. A tab's name is
-  `Terminal.label`: the program in the foreground, else the shell's name
+  `Terminal.label`: its Terminal name (below), else its Terminal title (below), else the program in the foreground, else the shell's name
   (`terminal_start` returns `{ id, shell }`, the shell program's file stem), else
   "Terminal" before the shell has started or when it couldn't. The program comes
   from `terminal_foreground(id)`: on Unix the PTY's foreground process group
@@ -1435,6 +1436,51 @@ Decisions made during implementation, beyond the plan above:
   of demand, so the hidden ones are polled, at half the rate. A Terminal is also
   asked when the panel shows it, and every one before leaving the workspace
   (`Terminal.refreshProgram`). So every tab's label follows, the ones not showing too.
+  *Terminal name* (#315): the user names a Terminal by renaming its tab in place
+  (`TerminalTabs.svelte`): a double-click on the tab (which, on a tab not showing,
+  shows its Terminal first), Rename… in the tab's context menu (the app's Menu,
+  labelled "Terminal <tab text>": Rename… and Close), or F2 on a focused tab, handled
+  by the tab itself, so F2 in a Terminal still reaches the program; it is no app
+  command and not in Keyboard Shortcuts. The tab's text becomes a `textFieldAttrs`
+  input labelled "Terminal name", starting with the Terminal name selected, else
+  empty with the tab's text as placeholder. Enter commits, Escape cancels, focus
+  leaving commits (not to the field's own edit menu, which gives focus back; if
+  that menu closes elsewhere, that commits too). After Enter or Escape focus goes
+  to the Terminal (shown), or back to the tab when F2 started it. While the field
+  shows, the tab's click, double-click, middle-click, context menu and strip keys
+  leave the field's events alone, and the field keeps what is typed while the tab's
+  text changes underneath; a Terminal that ends takes its rename with it. A name
+  is trimmed, and an empty one clears it (`Terminal.rename`); names needn't be unique.
+  The name is `Terminal.name`, page state only: never in the Layout, History,
+  Session or settings, gone with the Terminal (ADR-0012 stands).
+  *Terminal title* (#316): page only, nothing on the shell side. The emulator's
+  title change (xterm.js `onTitleChange`: OSC 0 and 2) gives `Terminal.terminalTitle` the
+  title cleaned by `cleanTitle` (`terminalTab.ts`: control characters and Unicode
+  format characters (Cf: bidi controls, zero-width characters) removed, but for the
+  zero-width joiner and a flag's tags, which emoji are made of; whitespace runs and
+  line breaks one space, trimmed, capped at 256 characters; null when empty). Where
+  the foreground can be seen (not Windows) it then asks for the foreground
+  (`refreshProgram`), so the tab follows without waiting for the poll: one such
+  question at a time per Terminal, and one more after it if titles came meanwhile.
+  There the title counts only while `program` isn't null, and belongs to the
+  program the first question asked after it finds; a `refreshProgram` that finds
+  only the shell, or another program, drops it, so a shell's own title is never
+  shown and a program's doesn't stay with the next program, even when no poll saw
+  the shell between them (`vim x; less y`); a question asked before the latest
+  title was set leaves it alone (`Terminal.titleChanges`). On Windows a title counts
+  from when it is set until an empty one is, and no question is asked for it. It is shown as
+  text only (Svelte's text interpolation and the tooltip's text), and is page state
+  like the name (`e2e/terminal-title.spec.ts`).
+  *Tab text* (`terminalTab`, `src/lib/terminalTab.ts`, pure, beside
+  `terminalSummary`): from a Terminal's name, title, program, shell and whether the
+  foreground can be seen, the tab's text (the first of Terminal name, Terminal title
+  as above, program, shell, else "Terminal") and its tooltip
+  (the text, then " — " and the program when one runs and the text isn't it: "api
+  server — npm"). `Terminal.tab` calls it and `Terminal.label`, the tab's text and
+  accessible name, is its text; the tab carries the tooltip (`use:tooltip`, none
+  while the field shows). The bottom bar's Terminal item and the leave-workspace
+  question take `Terminal.program` only, so they keep naming programs, not names or
+  titles (`e2e/terminal-name.spec.ts`, `e2e/terminal-title.spec.ts`).
   *Open in Terminal* (#259): the Explorer's context menu on a folder and on a file
   (`TreeItem.svelte`, after the item that shows it in the file manager) calls
   `app.newTerminal` with the folder, or the file's folder: a new Terminal there, in

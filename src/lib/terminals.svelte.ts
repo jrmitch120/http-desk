@@ -15,6 +15,7 @@ import { currentOS } from "./platform";
 import { terminalEditKey, terminalKeyRoute } from "./terminalKeys";
 import { textFieldAttrs } from "./textField";
 import { terminalLinks } from "./terminalLinks";
+import { cleanTitle, terminalTab, type TerminalTab } from "./terminalTab";
 
 /** What the Terminals need from the app (the store). */
 export interface TerminalsHost {
@@ -80,11 +81,11 @@ function themeColors(): ITheme {
   return theme;
 }
 
+/** Whether a Terminal's foreground program can be seen: on macOS and Linux, not on Windows. */
+const foregroundSeen = () => currentOS() !== "windows";
+
 /** Typed text goes to the shell as UTF-8. */
 const TEXT = new TextEncoder();
-
-/** What a Terminal's tab says before its shell has started, or when it couldn't. */
-const UNNAMED = "Terminal";
 
 /** One Terminal: a shell in `cwd`, and the emulator that shows it. */
 export class Terminal {
@@ -95,6 +96,23 @@ export class Terminal {
    * (`refreshProgram`); null while only the shell is. Always null on Windows.
    */
   program = $state<string | null>(null);
+  /**
+   * The Terminal name the user gave it (GLOSSARY "Terminal name"), or null. Only
+   * the user sets or clears it (`rename`); it goes with the Terminal and is never
+   * written anywhere.
+   */
+  name = $state<string | null>(null);
+  /**
+   * The last Terminal title a program in it set (GLOSSARY "Terminal title"),
+   * cleaned (`cleanTitle`), or null. Where the foreground can be seen, it is
+   * dropped once only the shell runs again, or a program other than the one that
+   * set it does.
+   */
+  terminalTitle = $state<string | null>(null);
+  /** How many times programs have set a title: a foreground question asked before the latest doesn't drop it. */
+  private titleChanges = 0;
+  /** The program that set the Terminal title: the first one a foreground question asked since the title found; null: not known yet. */
+  private titledBy: string | null = null;
   /** Holds the emulator. The Terminal panel puts it in its body while it shows this Terminal. */
   readonly element: HTMLDivElement = document.createElement("div");
   private readonly xterm: Xterm;
@@ -141,6 +159,7 @@ export class Terminal {
     this.xterm.onBinary((data) => this.type(Uint8Array.from(data, (byte) => byte.charCodeAt(0))));
     this.xterm.onResize(() => this.tellSize());
     this.xterm.onSelectionChange(() => (this.hasSelection = this.xterm.hasSelection()));
+    this.xterm.onTitleChange((title) => this.takeTitle(title));
   }
 
   /**
@@ -179,21 +198,73 @@ export class Terminal {
     this.xterm.focus();
   }
 
-  /** What the Terminal's tab says: the program running in it, else its shell's name. */
+  /** What the Terminal's tab says, and its tooltip (`terminalTab`). */
+  get tab(): TerminalTab {
+    return terminalTab({ name: this.name, title: this.terminalTitle, program: this.program, shell: this.shell, foregroundSeen: foregroundSeen() });
+  }
+
+  /** What the Terminal's tab says: its Terminal name, else its Terminal title, else the program running in it, else its shell's name. */
   get label(): string {
-    return this.program ?? this.shell ?? UNNAMED;
+    return this.tab.text;
+  }
+
+  /** Gives the Terminal the name `name`, trimmed; empty (or only spaces) clears its Terminal name. */
+  rename(name: string): void {
+    this.name = name.trim() || null;
   }
 
   /**
    * Asks the shell side which program is in the foreground now, and resolves with
-   * it (null: only the shell, or no shell). `program` and `label` follow.
+   * it (null: only the shell, or no shell). `program` and `label` follow. Where
+   * the foreground can be seen, the shell running again, or a program other than
+   * the one that set it, drops the Terminal title, so it doesn't stay with the
+   * next program.
    */
   async refreshProgram(): Promise<string | null> {
     const id = this.id;
     if (id === null) return (this.program = null);
+    const titleChanges = this.titleChanges;
     const program = await api.terminalForeground(id).catch(() => null);
     // Meanwhile the shell may have gone.
-    return (this.program = this.id === id ? program : null);
+    this.program = this.id === id ? program : null;
+    // A title set while this was being asked is left to the question it asked itself.
+    if (foregroundSeen() && this.titleChanges === titleChanges) this.keepTitleWhile(this.program);
+    return this.program;
+  }
+
+  /** `program` runs now (a foreground question asked since the latest title says so): the title stays only while the program that set it does. */
+  private keepTitleWhile(program: string | null): void {
+    if (program !== null && (this.titledBy ?? program) === program) this.titledBy = program;
+    else this.terminalTitle = null;
+  }
+
+  /**
+   * A program in the Terminal set its title (`raw`, straight from the output).
+   * Where the foreground can be seen it is asked for at once, so the tab follows
+   * without waiting for the poll: one question at a time, and one more after it
+   * if titles came meanwhile.
+   */
+  private takeTitle(raw: string): void {
+    this.terminalTitle = cleanTitle(raw);
+    this.titledBy = null;
+    this.titleChanges++;
+    if (!foregroundSeen()) return;
+    if (this.askingAfterTitle) this.askAgainAfterTitle = true;
+    else void this.askAfterTitle();
+  }
+
+  /** Whether a question asked because of a title is under way (`takeTitle`). */
+  private askingAfterTitle = false;
+  /** Whether titles came while it was: it is asked once more. */
+  private askAgainAfterTitle = false;
+
+  private async askAfterTitle(): Promise<void> {
+    this.askingAfterTitle = true;
+    do {
+      this.askAgainAfterTitle = false;
+      await this.refreshProgram();
+    } while (this.askAgainAfterTitle);
+    this.askingAfterTitle = false;
   }
 
   /** Repaints in the colours of the theme now in effect. On screen or not: a hidden Terminal is right when shown. */
