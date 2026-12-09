@@ -96,6 +96,15 @@ jobs:
       # The `httpdesk` CLI (crates/httpdesk-cli), for the app's Terminals: built for
       # the bundle's target into src-tauri/cli/, which tauri.cli.conf.json puts in the
       # app's resources. Like the web build, it runs with no signing secrets.
+      # Code signing: nothing here is code-signed yet (no Apple certificate or Windows
+      # certificate is configured), so the CLI is exactly as signed as the app: on
+      # Apple Silicon both carry only the linker's ad-hoc signature, which is what lets
+      # them run. When signing is added: on Windows, the NSIS and MSI bundlers sign
+      # every unsigned .exe resource with the app's certificate, so cli\httpdesk.exe is
+      # covered; on macOS, tauri-bundler signs the app, its frameworks and externalBin
+      # sidecars but not resources, so src-tauri/cli/httpdesk must be codesigned here
+      # (same identity, --options runtime --timestamp) before tauri-action bundles it,
+      # or notarization rejects the app.
       - name: Build the httpdesk CLI
         shell: bash
         run: node scripts/build-cli.mjs --release --bundle ${{ matrix.args }}

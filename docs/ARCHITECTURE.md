@@ -2600,6 +2600,21 @@ a resource path is missing, which would break every `cargo build` and `cargo tes
 hasn't built the CLI first; the release workflow builds the CLI for each bundle's target
 and passes that config to `tauri build`.
 
+**Signing.** Being a resource, the CLI isn't signed the way an `externalBin` would be,
+but today nothing is: the release workflow configures no Apple or Windows certificate
+("Known limitations"), so the CLI is exactly as signed as the app. On Apple Silicon both
+carry only the ad-hoc signature the linker gives every arm64 program, which is what
+lets them run; the README's `xattr` step for an unverified app clears the quarantine of
+everything in the bundle, the CLI included. When signing is added (checked against
+tauri-bundler 2.10, the version `@tauri-apps/cli` 2.12 uses): the Windows NSIS and MSI
+bundlers sign every unsigned `.exe` among the resources with the app's certificate, so
+`cli\httpdesk.exe` is covered; the macOS bundler signs the app, its frameworks and
+`externalBin` programs but copies resources as they are, so the workflow must
+`codesign` `src-tauri/cli/httpdesk` itself (the same identity, hardened runtime,
+timestamp) before bundling, or notarization rejects the app. The Standalone build
+carries the CLI's bytes, so signing the CLI before `HTTPDESK_EMBED_CLI` embeds it would
+cover the copy it writes. The workflow says so at its CLI step.
+
 `cli::locate` looks for `cli/httpdesk` under the app's resource folder, then beside its
 own program, when a Terminal starts. A Terminal of an app that carries it gets the
 folder first on `PATH` (the rest is the app's own PATH) and the program's absolute path
@@ -2677,4 +2692,4 @@ script for the embedded program (`cli::Embedded`, managed state).
   reports, so it isn't blocked when nothing is unsaved; a flag that never arrived would
   let it through without asking. The flag says nothing about Terminals: a logout or
   shutdown ends a program running in one without asking.
-* No code signing or notarization in the release workflow.
+* No code signing or notarization in the release workflow (when it is added, the CLI in the macOS bundle's resources needs signing of its own: see "Signing" under "The `httpdesk` CLI").
