@@ -135,7 +135,7 @@ _Avoid_: session, workbench, restore state
 
 **Preview tab**:
 A tab that navigating to a request or file opens, and that the next navigation replaces in place instead of opening another tab beside it. A workspace has at most one.
-Changing its request from it, sending from it or double-clicking it makes it a **kept tab**, which only the user closes. A Preview tab whose request disappears closes; it never becomes an Orphaned tab. While the **Preview tabs** switch (one app setting, on by default) is off, every tab is kept.
+Changing its request from it, sending from it or double-clicking it makes it a **kept tab**, which only the user closes. A Terminal send doesn't keep it. A Preview tab whose request disappears closes; it never becomes an Orphaned tab. While the **Preview tabs** switch (one app setting, on by default) is off, every tab is kept.
 _Avoid_: transient tab, temporary tab, italic tab, pinned tab
 
 **Response position**:
