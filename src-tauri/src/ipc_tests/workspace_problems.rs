@@ -79,6 +79,24 @@ fn every_files_problems_and_portability_notes_are_listed_by_line_in_the_file() {
     assert_eq!(
         found,
         [
+            // Rider leaves `#` lines out of a body; HttpDesk sends them.
+            (
+                "commented-out-body.http".into(),
+                (
+                    vec![problem(5, 1, "warning", "commented-out-body")],
+                    vec![mark(6, "jetbrains-only"), mark(7, "jetbrains-only"), mark(32, "jetbrains-only")]
+                )
+            ),
+            (
+                "commented-out-header.http".into(),
+                (
+                    vec![
+                        problem(4, 1, "warning", "commented-out-header"),
+                        problem(5, 1, "warning", "commented-out-header")
+                    ],
+                    vec![]
+                )
+            ),
             (
                 "header-after-body.http".into(),
                 (
