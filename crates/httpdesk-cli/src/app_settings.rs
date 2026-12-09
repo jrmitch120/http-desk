@@ -67,8 +67,8 @@ impl AppSettings {
     }
 }
 
-/// The app's config folder, as the app finds it: `HTTPDESK_CONFIG_DIR` (portable
-/// installs), else the OS's.
+/// The app's config folder, as the app finds it: `HTTPDESK_CONFIG_DIR` (a folder the
+/// user chooses for everything the app keeps), else the OS's.
 fn config_dir() -> Option<PathBuf> {
     std::env::var_os("HTTPDESK_CONFIG_DIR")
         .map(PathBuf::from)

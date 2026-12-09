@@ -394,7 +394,7 @@ impl AppState {
 struct ConfigDir(PathBuf);
 
 /// The folder for everything the app keeps (settings, Layouts, History): the test's
-/// `ConfigDir`, else `HTTPDESK_CONFIG_DIR` (portable installs), else the OS's.
+/// `ConfigDir`, else `HTTPDESK_CONFIG_DIR` (a folder the user chooses), else the OS's.
 fn config_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(dir) = app.try_state::<ConfigDir>() {
