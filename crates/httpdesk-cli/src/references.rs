@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use httpdesk_core::env::{self, EnvironmentSet};
 use httpdesk_core::references::{self, Outside, ReferenceProblem};
+use httpdesk_core::script::ScriptFiles;
 use httpdesk_core::HttpFile;
 
 use crate::app_settings::AppSettings;
@@ -41,6 +42,30 @@ impl Workspaces {
             None if dir.starts_with(&self.cwd) => self.cwd.clone(),
             None => dir.to_path_buf(),
         }
+    }
+
+    /// Every environment name some folder defines in the workspaces `files` (Request
+    /// files, canonical) are in, or in the one the working directory is in when there
+    /// are none: what `--env` can name.
+    pub fn environment_names(&mut self, files: &[PathBuf]) -> Result<Vec<String>, String> {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        for root in files.iter().map(|file| self.root_of(file)) {
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        if roots.is_empty() {
+            roots.push(self.current_root());
+        }
+        let mut names: Vec<String> = Vec::new();
+        for root in roots {
+            for name in &self.at(&root)?.environments {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+        }
+        Ok(names)
     }
 
     /// The workspace at `root`, read the first time; or why it can't be read.
@@ -77,12 +102,8 @@ impl Workspace {
             }
         }
         let folders = HashMap::from([(root.to_path_buf(), own)]);
-        Ok(Workspace { root: root.to_path_buf(), environments, globals: HashSet::new(), folders })
-    }
-
-    /// Every environment name some folder of the workspace defines.
-    pub fn environment_names(&self) -> &[String] {
-        &self.environments
+        let globals = references::stored_globals(root);
+        Ok(Workspace { root: root.to_path_buf(), environments, globals, folders })
     }
 
     /// The environments a request in folder `dir` is sent with: for each name, the
@@ -111,7 +132,8 @@ impl Workspace {
     ) -> Result<Vec<ReferenceProblem>, String> {
         let dir = path.parent().unwrap_or(path);
         let environment = env::variables(self.environments_of(dir)?, environment);
-        let outside = Outside { environment, globals: self.globals.clone() };
+        let scripts = ScriptFiles::new(Some(&self.root), dir);
+        let outside = Outside { environment, globals: self.globals.clone(), scripts };
         Ok(references::reference_problems(file, &outside))
     }
 }

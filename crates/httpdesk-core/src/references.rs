@@ -14,9 +14,11 @@
 //! yet set" and "not yet sent" are never reported.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use crate::exchange::NamedExchanges;
-use crate::model::{HttpFile, Request, Severity, Variable};
+use crate::model::{HandlerPart, HttpFile, Request, ScriptSource, Severity, Variable};
+use crate::script::{self, ScriptFiles};
 use crate::vars::{references, Resolver};
 
 /// What every request of a file can see besides what the file itself declares.
@@ -25,8 +27,48 @@ pub struct Outside {
     /// The environment the file's folder gets, over the shared variables
     /// ([`crate::env::variables`]): private values included, so a Secret is defined.
     pub environment: HashMap<String, String>,
-    /// The names of the Global variables that count as defined (see the module).
+    /// The names of the Global variables that count as defined (see the module):
+    /// [`stored_globals`] of the file's workspace.
     pub globals: HashSet<String>,
+    /// Where the file's script files are read from. A name a request's own pre-request
+    /// script sets with a literal `request.variables.set("name", …)` is defined for
+    /// that request. The default reads no file: only scripts written in the file count.
+    pub scripts: ScriptFiles,
+}
+
+/// The names the scripts of the workspace at `root` store as Global variables: each
+/// literal name ([`script::literal_names`]) given to `client.global.set` by a
+/// pre-request script or a response handler of a Request file there, written in the
+/// file or in a script file it names. Files that can't be read store nothing.
+pub fn stored_globals(root: &Path) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for path in crate::workspace::http_files(root) {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        // Cheap for the many files with no script at all.
+        if !text.contains("{%") && !text.contains(".js") {
+            continue;
+        }
+        let files = ScriptFiles::new(Some(root), path.parent().unwrap_or(root));
+        for request in &crate::parse(&text).requests {
+            let handlers = request.response_handler_parts().into_iter().filter_map(|part| match part {
+                HandlerPart::Script(source) => Some(source),
+                HandlerPart::Redirect { .. } => None,
+            });
+            for source in request.pre_request_parts().into_iter().chain(handlers) {
+                out.extend(names_set(source, &files, script::GLOBAL_SET));
+            }
+        }
+    }
+    out
+}
+
+/// The literal names the script `source` gives `function`; none when its file can't be read.
+fn names_set(source: ScriptSource, files: &ScriptFiles, function: &str) -> Vec<String> {
+    let text = match source {
+        ScriptSource::Inline { source, .. } => source,
+        ScriptSource::File { path } => files.read(&path).unwrap_or_default(),
+    };
+    script::literal_names(&text, function)
 }
 
 /// One thing a reference in a Request file is flagged for, where it is written.
@@ -124,20 +166,29 @@ struct FileScope<'a> {
     variables: Vec<Variable>,
     /// The file's `# @name`s, none of them sent.
     exchanges: NamedExchanges,
+    /// How many requests of the file have each `# @name`.
+    named: HashMap<&'a str, usize>,
 }
 
 impl<'a> FileScope<'a> {
-    fn of(file: &HttpFile, outside: &'a Outside) -> Self {
+    fn of(file: &'a HttpFile, outside: &'a Outside) -> Self {
         let variables = file.header.variables.iter().chain(file.requests.iter().flat_map(|r| &r.variables));
         let exchanges = file.request_names().into_iter().map(|name| (name, None)).collect();
-        FileScope { outside, variables: variables.cloned().collect(), exchanges }
+        let mut named = HashMap::new();
+        for name in file.requests.iter().filter_map(Request::request_name) {
+            *named.entry(name).or_insert(0) += 1;
+        }
+        FileScope { outside, variables: variables.cloned().collect(), exchanges, named }
     }
 
     /// A Resolver for `request` that has met nothing yet. Dynamic variables aren't
     /// generated, Prompt variables aren't answered and named requests aren't sent:
-    /// none of those is an Undefined variable.
+    /// none of those is an Undefined variable. Nor is a name its pre-request script sets.
     fn resolver(&self, request: &Request) -> Resolver {
+        let pre_request = request.pre_request_parts().into_iter();
+        let set = pre_request.flat_map(|source| names_set(source, &self.outside.scripts, script::REQUEST_VARIABLE_SET));
         Resolver::for_request(&self.outside.environment, &self.variables, &request.variables, None)
+            .with_pre_request_variables(&set.map(|name| (name, String::new())).collect())
             .with_globals(self.outside.globals.iter().map(|name| (name.clone(), String::new())))
             .with_prompts(&request.prompts(), &HashMap::new())
             .with_request_variables(self.exchanges.clone())
@@ -148,6 +199,16 @@ impl<'a> FileScope<'a> {
     /// `block` (the request's text) and its column.
     fn in_request(&self, request: &Request, block: &str) -> Vec<(usize, usize, ReferenceProblemKind)> {
         let mut out = Vec::new();
+        let lines = || block.split('\n').map(|line| line.strip_prefix('\u{feff}').unwrap_or(line)).enumerate();
+        let column = |line: &str, byte: usize| line[..byte].chars().count() + 1;
+        if let Some((name, others)) = request.request_name().and_then(|n| Some((n, self.others_named(n)?))) {
+            for (i, line) in lines() {
+                if let Some(at) = name_directive(line, name) {
+                    let kind = ReferenceProblemKind::DuplicateName { name: name.to_string(), others };
+                    out.push((i + 1, column(line, at), kind));
+                }
+            }
+        }
         // Nothing to resolve without a reference (a file of a thousand requests is mostly so).
         if !block.contains("{{") {
             return out;
@@ -155,16 +216,16 @@ impl<'a> FileScope<'a> {
         let sent = self.resolver(request);
         crate::exec::resolve_sent(request, &sent);
         let undefined: HashSet<String> = sent.undefined().into_iter().collect();
-        if undefined.is_empty() {
+        let circular = sent.circular();
+        if undefined.is_empty() && circular.is_empty() {
             return out;
         }
-        for (i, line) in block.split('\n').enumerate() {
-            let line = line.strip_prefix('\u{feff}').unwrap_or(line);
+        for (i, line) in lines() {
             if is_comment(line) {
                 continue;
             }
             for (range, name) in references(line) {
-                let column = line[..range.start].chars().count() + 1;
+                let column = column(line, range.start);
                 if undefined.contains(name) {
                     out.push((i + 1, column, ReferenceProblemKind::Undefined { name: name.to_string(), through: None }));
                     continue;
@@ -176,10 +237,26 @@ impl<'a> FileScope<'a> {
                     let kind = ReferenceProblemKind::Undefined { name: met, through: Some(name.to_string()) };
                     out.push((i + 1, column, kind));
                 }
+                for chain in behind.circular().into_iter().filter(|chain| circular.contains(chain)) {
+                    out.push((i + 1, column, ReferenceProblemKind::Circular { chain }));
+                }
             }
         }
         out
     }
+
+    /// How many other requests of the file are named `name`, when any is.
+    fn others_named(&self, name: &str) -> Option<usize> {
+        self.named.get(name).map(|count| count - 1).filter(|others| *others > 0)
+    }
+}
+
+/// Where the `@name` of `line` starts (in bytes), when the line is a `# @name` naming `name`.
+fn name_directive(line: &str, name: &str) -> Option<usize> {
+    let comment = line.trim_start();
+    let directive = comment.strip_prefix('#').or_else(|| comment.strip_prefix("//"))?.trim_start();
+    let named = directive.strip_prefix("@name")?;
+    (named.starts_with(char::is_whitespace) && named.trim() == name).then(|| line.len() - directive.len())
 }
 
 /// A comment or a `#~` line, which isn't sent.

@@ -13,10 +13,11 @@ use crate::report::{self, Editor, Finding, Format, Severity};
 use crate::Outcome;
 
 const HELP: &str = "\
-Usage: httpdesk check [--json] [--portability <editors>] [path…]
+Usage: httpdesk check [--json] [--env <name>] [--portability <editors>] [path…]
 
 Reports what HttpDesk's Problems panel shows: parse problems, missing body files and
-Portability notes. With no path it checks the workspace you're in; with paths, those
+Portability notes; with --env, Undefined variables, Circular references and duplicate
+`# @name`s too. With no path it checks the workspace you're in; with paths, those
 Request files and every Request file under those folders, skipping the folders the
 Explorer ignores. It never changes a file.
 
@@ -28,14 +29,23 @@ editor: `file:line:col: note[rider] code: message`.
 Options:
   --json                    The same problems as a JSON array of objects
                             (file, line, column, severity, code, message;
-                            a note's editor too)
+                            a note's editor too, and the environments an
+                            Undefined variable or Circular reference is in)
+  --env <name>              Resolve each request's variables with this
+                            environment, as a send in its folder does, and
+                            report the ones nothing defines. Nothing has been
+                            sent here, so a name a script stores with
+                            client.global.set(\"name\", …) counts as defined, and
+                            so does {{name.response…}} when the file has
+                            `# @name name`
   --portability <editors>   The editors whose notes to list: rider, vscode or both
                             (comma-separated), or none. Without it, the editors
                             turned on in HttpDesk's Settings → Portability
   --help                    This text
 
 Exit codes: 0 no errors (warnings and notes allowed), 1 at least one error,
-2 a bad invocation or a path that can't be read.
+2 a bad invocation (an environment no folder defines, say) or a path that
+can't be read.
 ";
 
 /// What a `check` command line asks for.
@@ -137,6 +147,15 @@ fn check(
     let mut files = request_files(&workspaces.current_root(), &cwd, paths)?;
     // By where the files are, not by how they're shown (`../a.http` and `b.http`).
     files.sort();
+    if let Some(environment) = environment {
+        let names = workspaces.environment_names(&files)?;
+        if !names.iter().any(|name| name == environment) {
+            return Err(match names.as_slice() {
+                [] => format!("no environment {environment}: this workspace defines no environments"),
+                names => format!("no environment {environment}: the environments here are {}", names.join(", ")),
+            });
+        }
+    }
     let mut findings = Vec::new();
     for file in files {
         let shown = relative(&cwd, &file);
