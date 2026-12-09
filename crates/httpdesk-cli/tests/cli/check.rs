@@ -216,7 +216,10 @@ fn with_no_path_every_problem_in_the_workspace_is_listed_by_file_then_line() {
         format!("header-after-body.http:42:1: {HEADER_IN_BODY}"),
         missing(7, "./payload.json"),
         missing(16, "./photo.png"),
+        // No environment file here, and nothing else, defines `name`.
+        "missing-file.http:23:6: error undefined-variable: {{name}} is undefined".into(),
         missing(24, "./letter.txt"),
+        "missing-file.http:31:6: error undefined-variable: {{name}} is undefined".into(),
         missing(32, "./fields.txt"),
         "not-a-file-line.http:7:1: warning not-a-file-line: Sent as text. Write `< ./payload.json` to read the file".into(),
         "not-a-file-line.http:13:3: warning not-a-file-line: Sent as text. Write `<@ ./payload.json` to read the file".into(),

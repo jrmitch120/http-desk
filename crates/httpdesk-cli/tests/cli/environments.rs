@@ -1,5 +1,6 @@
 //! `httpdesk check --env <name>`: Undefined variables, Circular references and duplicate
-//! `# @name`s, for one environment, resolved as a send resolves them.
+//! `# @name`s, for one environment, resolved as a send resolves them. (With no `--env`:
+//! `all_environments.rs`.)
 
 use crate::support::Workspace;
 
