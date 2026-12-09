@@ -8,6 +8,8 @@ use httpdesk_core::references::ReferenceProblem;
 use httpdesk_core::{Problem, ProblemCode};
 use serde::Serialize;
 
+use crate::references::BrokenFile;
+
 /// One problem or Portability note in one file, where an agent should go to fix it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
@@ -31,33 +33,40 @@ pub struct Finding {
 }
 
 impl Finding {
-    pub fn new(file: &str, problem: Problem) -> Self {
-        let Problem { line, column, severity, code, message } = problem;
-        let severity = severity_of(severity);
+    /// A finding about no editor and no environment.
+    fn at(file: &str, line: usize, column: usize, severity: Severity, code: Code, message: String) -> Self {
         Finding {
             file: file.to_string(),
             line,
             column,
             severity,
-            code: Code::Problem(code),
+            code,
             editor: None,
             message,
             environments: Vec::new(),
         }
     }
 
+    pub fn new(file: &str, problem: Problem) -> Self {
+        let Problem { line, column, severity, code, message } = problem;
+        Finding::at(file, line, column, severity_of(severity), Code::Problem(code), message)
+    }
+
     /// `problem` of the file shown as `file`, saying `message`, found in `environments`.
     pub fn reference(file: &str, problem: &ReferenceProblem, message: String, environments: Vec<String>) -> Self {
-        Finding {
-            file: file.to_string(),
-            line: problem.line,
-            column: problem.column,
-            severity: severity_of(problem.severity()),
-            code: Code::Reference(problem.code()),
-            editor: None,
-            message,
-            environments,
-        }
+        let (severity, code) = (severity_of(problem.severity()), Code::Reference(problem.code()));
+        Finding { environments, ..Finding::at(file, problem.line, problem.column, severity, code, message) }
+    }
+
+    /// The environment file `broken`, shown as `file`, which a checked request uses: an
+    /// error, as a send that needs it fails.
+    pub fn broken_environment_file(file: &str, broken: &BrokenFile) -> Self {
+        let BrokenFile { line, column, why, invalid, .. } = broken;
+        let what = if *invalid { "isn't a valid environment file" } else { "environment file can't be read" };
+        let message = format!(
+            "this {what} ({why}), so the requests that use it can't be sent and their variables aren't checked"
+        );
+        Finding::at(file, *line, *column, Severity::Error, Code::Environment("invalid-environment-file"), message)
     }
 
     /// The Portability note for `mark` in the file `file`, as the Problems panel lists it
@@ -69,15 +78,11 @@ impl Finding {
             Support::VscodeOnly => Editor::Rider,
             Support::Portable | Support::HttpdeskOnly => return None,
         };
+        let code = Code::Portability(mark.construct);
+        // A mark is of a whole line: the panel places it on its line, with no column.
         editors.contains(&editor).then(|| Finding {
-            file: file.to_string(),
-            line: mark.line,
-            column: 1,
-            severity: Severity::Note,
-            code: Code::Portability(mark.construct),
             editor: Some(editor),
-            message: mark.hover.to_string(),
-            environments: Vec::new(),
+            ..Finding::at(file, mark.line, 1, Severity::Note, code, mark.hover.to_string())
         })
     }
 }
@@ -118,6 +123,8 @@ pub enum Code {
     Problem(ProblemCode),
     Reference(&'static str),
     Portability(Construct),
+    /// An environment file that can't be read (`invalid-environment-file`).
+    Environment(&'static str),
 }
 
 /// An editor the user shares Request files with (Settings → Portability).

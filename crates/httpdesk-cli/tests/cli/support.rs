@@ -37,6 +37,11 @@ impl Workspace {
         ws
     }
 
+    /// Its folder (canonical).
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Copies the folder `from` (and everything in it) to `to`, relative to the root.
     pub fn copy(&self, from: impl AsRef<Path>, to: &str) -> &Self {
         copy_dir(from.as_ref(), &self.root.join(to));

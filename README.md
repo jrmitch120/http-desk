@@ -54,6 +54,9 @@ can't be opened"*, that's the same check: run this once, then open it again:
 xattr -dr com.apple.quarantine /Applications/HttpDesk.app
 ```
 
+The same command also clears the check for the `httpdesk` command the app puts in its
+Terminals, if macOS blocks it there.
+
 ## What a saved request looks like
 
 ```http

@@ -49,6 +49,27 @@ fn a_folders_environments_are_its_own_plus_its_parents_each_from_the_nearest_fol
 }
 
 #[test]
+fn in_a_repository_the_environments_do_not_depend_on_the_folder_check_is_run_in() {
+    let ws = Workspace::fixture("environments");
+    ws.write(".git/HEAD", "ref: refs/heads/main\n");
+    // As from the root: `staging` and `host` come from the root's environment files.
+    let expected = [
+        "invoices.http:2:5: error undefined-variable: {{billingHost}} is undefined in environment staging",
+        "invoices.http:3:13: error undefined-variable: {{host}} is undefined in environments dev, sandbox",
+    ];
+    assert_eq!(ws.httpdesk_in("billing", &["check", "invoices.http"]).lines(), expected);
+    let run = ws.httpdesk_in("billing", &["check"]);
+    assert_eq!(
+        run.lines().iter().filter(|l| l.starts_with("invoices.http:")).collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        ws.httpdesk_in("billing", &["check", "--env", "staging", "invoices.http"]).lines(),
+        ["invoices.http:2:5: error undefined-variable: {{billingHost}} is undefined in environment staging",]
+    );
+}
+
+#[test]
 fn a_workspace_with_no_environment_files_names_no_environment() {
     let ws = Workspace::new();
     ws.write("a.http", "@id = 7\n\n### A\nGET https://example.com/{{id}}/{{missing}}\n");

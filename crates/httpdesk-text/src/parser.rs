@@ -253,7 +253,7 @@ pub(crate) fn is_variable_name(name: &str) -> bool {
 
 /// The directive a preamble comment's body (after `#` or `//`) is: `# @name` or
 /// `#@name`. An indented `#   @x` is description text.
-pub(crate) fn preamble_directive(c: &str) -> Option<Directive> {
+pub fn preamble_directive(c: &str) -> Option<Directive> {
     if strip_one_space(c).starts_with('@') {
         parse_directive(c)
     } else {

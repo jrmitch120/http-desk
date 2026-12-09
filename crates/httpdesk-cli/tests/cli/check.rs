@@ -173,6 +173,25 @@ fn with_no_path_in_a_folder_the_app_has_not_opened_that_folder_is_the_workspace(
 }
 
 #[test]
+fn with_no_path_in_a_repository_the_app_has_not_opened_the_whole_repository_is_checked() {
+    let ws = folders_workspace();
+    ws.write(".git/HEAD", "ref: refs/heads/main\n");
+    let run = ws.httpdesk_in("api/admin", &["check"]);
+    assert_eq!(
+        run.lines(),
+        [
+            format!("keys.rest:2:3: {NMAE}"),
+            format!("../users.http:2:1: {UNPARSEABLE}"),
+            format!("../../docs/notes.http:2:1: {UNPARSEABLE}"),
+        ]
+    );
+    // A workspace the app opened inside it still wins.
+    ws.opened_in_app("api");
+    let run = ws.httpdesk_in("api/admin", &["check"]);
+    assert_eq!(run.lines(), [format!("keys.rest:2:3: {NMAE}"), format!("../users.http:2:1: {UNPARSEABLE}")]);
+}
+
+#[test]
 fn check_leaves_every_file_byte_for_byte_unchanged() {
     let ws = problems_workspace();
     ws.copy(format!("{}/problems", crate::support::FIXTURES), "folders")

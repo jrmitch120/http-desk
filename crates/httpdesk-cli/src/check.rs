@@ -9,7 +9,7 @@ use httpdesk_core::references::{ReferenceProblem, ReferenceProblemKind};
 use httpdesk_core::{workspace, HttpFile};
 
 use crate::app_settings::AppSettings;
-use crate::references::Workspaces;
+use crate::references::{BrokenFile, Workspace, Workspaces};
 use crate::report::{self, Editor, Finding, Format, Severity};
 use crate::Outcome;
 
@@ -20,7 +20,9 @@ Reports what HttpDesk's Problems panel shows: parse problems, missing body files
 Undefined variables, Circular references, duplicate `# @name`s and Portability notes.
 With no path it checks the workspace you're in; with paths, those Request files and
 every Request file under those folders, skipping the folders the Explorer ignores. It
-never changes a file.
+never changes a file. The workspace is the nearest folder above you that HttpDesk has
+opened, else the Git repository you're in, else the folder you're in: environment
+files are looked for up to its root, so where in it you run `check` doesn't matter.
 
 Each request's variables are resolved with every environment its folder has, one at a
 time, as a send in that folder does (a folder's own environment files, then its
@@ -28,7 +30,9 @@ parents', each environment from the nearest folder that defines it). A variable 
 some of them don't define is reported once, naming them: `{{host}} is undefined in
 environment staging`, or `in every environment`. Nothing has been sent here, so a name
 a script stores with client.global.set(\"name\", …) counts as defined, and so does
-{{name.response…}} when the file has `# @name name`.
+{{name.response…}} when the file has `# @name name`. An environment file that isn't
+valid JSON is an error, `invalid-environment-file`, reported once at its own line and
+column; the requests that use it can't be sent, so their variables aren't checked.
 
 Each problem is one line, `file:line:col: severity code: message`, paths relative
 to the working directory, ordered by file then line. A Portability note (a line that
@@ -153,47 +157,62 @@ fn check(
     // By where the files are, not by how they're shown (`../a.http` and `b.http`).
     files.sort();
     if let Some(environment) = environment {
-        let names = workspaces.environment_names(&files)?;
-        if !names.iter().any(|name| name == environment) {
-            return Err(match names.as_slice() {
+        let known = workspaces.environment_names(&files)?;
+        // One in an environment file that can't be read isn't known not to exist.
+        if known.complete && !known.names.iter().any(|name| name == environment) {
+            return Err(match known.names.as_slice() {
                 [] => format!("no environment {environment}: this workspace defines no environments"),
                 names => format!("no environment {environment}: the environments here are {}", names.join(", ")),
             });
         }
     }
-    let mut findings = Vec::new();
+    // Each file's findings, by where the file is; an environment file that can't be
+    // read is listed once, among them, when a checked request uses it.
+    let mut by_file: Vec<(PathBuf, Vec<Finding>)> = Vec::new();
+    let mut broken: BTreeMap<PathBuf, BrokenFile> = BTreeMap::new();
     for file in files {
         let shown = relative(&cwd, &file);
         let text = std::fs::read_to_string(&file).map_err(|e| format!("can't read {shown}: {e}"))?;
         let found = workspace::file_problems(&file, &text);
         let mut in_file: Vec<Finding> = found.problems.into_iter().map(|p| Finding::new(&shown, p)).collect();
         // Read only when it has a reference or a `# @name`.
-        if let Some(read) = &found.file {
-            in_file.extend(reference_findings(&mut workspaces, &file, &shown, read, environment)?);
+        if let Some(parsed) = &found.file {
+            let workspace = workspaces.workspace(&workspaces.root_of(&file))?;
+            match reference_findings(workspace, &file, &shown, parsed, environment) {
+                Ok(references) => in_file.extend(references),
+                Err(unread) => {
+                    broken.entry(unread.path.clone()).or_insert(unread);
+                }
+            }
             // Stable: on one place, what the parser found comes first.
             in_file.sort_by_key(|f| (f.line, f.column));
         }
         in_file.extend(found.portability.iter().filter_map(|m| Finding::note(&shown, m, editors)));
         // Stable: on one line, problems before notes, as the Problems panel lists them.
         in_file.sort_by_key(|f| f.line);
-        findings.extend(in_file);
+        by_file.push((file, in_file));
     }
-    Ok(findings)
+    by_file.extend(broken.into_iter().map(|(path, unread)| {
+        let finding = Finding::broken_environment_file(&relative(&cwd, &path), &unread);
+        (path, vec![finding])
+    }));
+    by_file.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(by_file.into_iter().flat_map(|(_, findings)| findings).collect())
 }
 
-/// What the references of `read` (the Request file at `file`, shown as `shown`) are
+/// What the references of `parsed` (the Request file at `file`, shown as `shown`) are
 /// flagged for: with the environment `asked` for selected, else with each environment
 /// its folder gets in turn (with none when it gets none), a problem found with several
-/// of them reported once.
+/// of them reported once. Or the environment file it would be sent with that can't be
+/// read.
 fn reference_findings(
-    workspaces: &mut Workspaces,
+    workspace: &mut Workspace,
     file: &Path,
     shown: &str,
-    read: &HttpFile,
+    parsed: &HttpFile,
     asked: Option<&str>,
-) -> Result<Vec<Finding>, String> {
+) -> Result<Vec<Finding>, BrokenFile> {
     let dir = file.parent().unwrap_or(file);
-    let workspace = workspaces.at(&workspaces.root_of(file))?;
     let defined: Vec<String> = workspace.environments_of(dir)?.environments.iter().map(|e| e.name.clone()).collect();
     let checked: Vec<Option<&str>> = match asked {
         // A send with an environment the folder doesn't get goes with none (ADR-0004).
@@ -203,9 +222,9 @@ fn reference_findings(
     };
     // Each problem, in the file's order, with the environments it was found with.
     let mut found: BTreeMap<ReferenceProblem, Vec<String>> = BTreeMap::new();
-    for with in &checked {
-        for problem in workspace.reference_problems(file, read, *with)? {
-            found.entry(problem).or_default().extend(with.map(str::to_string));
+    for environment in &checked {
+        for problem in workspace.reference_problems(file, parsed, *environment)? {
+            found.entry(problem).or_default().extend(environment.map(str::to_string));
         }
     }
     let scope = match asked {
@@ -264,11 +283,7 @@ fn request_files(current_root: &Path, cwd: &Path, paths: &[String]) -> Result<Ve
         } else {
             return Err(format!("{arg} isn't a Request file (.http or .rest)"));
         };
-        for file in found {
-            if !out.contains(&file) {
-                out.push(file);
-            }
-        }
+        crate::add_new(&mut out, found);
     }
     Ok(out)
 }

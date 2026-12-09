@@ -18,6 +18,7 @@ use std::path::Path;
 
 use crate::exchange::NamedExchanges;
 use crate::model::{HandlerPart, HttpFile, Request, ScriptSource, Severity, Variable};
+use crate::parser;
 use crate::script::{self, ScriptFiles};
 use crate::vars::{references, Resolver};
 
@@ -218,15 +219,16 @@ impl<'a> FileScope<'a> {
         if !block.contains("{{") {
             return out;
         }
-        let sent = self.resolver(request);
-        crate::exec::resolve_sent(request, &sent);
-        let undefined: HashSet<String> = sent.undefined().into_iter().collect();
-        let circular = sent.circular();
+        // The Resolver a send of the request would resolve it with.
+        let send = self.resolver(request);
+        crate::exec::resolve_sent(request, &send);
+        let undefined: HashSet<String> = send.undefined().into_iter().collect();
+        let circular = send.circular();
         if undefined.is_empty() && circular.is_empty() {
             return out;
         }
         for (i, line) in lines() {
-            if is_comment(line) {
+            if crate::exec::is_comment(line) {
                 continue;
             }
             for (range, name) in references(line) {
@@ -260,16 +262,11 @@ impl<'a> FileScope<'a> {
     }
 }
 
-/// Where the `@name` of `line` starts (in bytes), when the line is a `# @name` naming `name`.
+/// Where the `@name` of `line` starts (in bytes), when the parser reads the line as a
+/// `# @name` naming `name`.
 fn name_directive(line: &str, name: &str) -> Option<usize> {
-    let comment = line.trim_start();
-    let directive = comment.strip_prefix('#').or_else(|| comment.strip_prefix("//"))?.trim_start();
-    let named = directive.strip_prefix("@name")?;
-    (named.starts_with(char::is_whitespace) && named.trim() == name).then(|| line.len() - directive.len())
-}
-
-/// A comment or a `#~` line, which isn't sent.
-fn is_comment(line: &str) -> bool {
-    let line = line.trim_start();
-    line.starts_with('#') || line.starts_with("//")
+    let body = parser::comment_body(line.trim_start())?;
+    let directive = parser::preamble_directive(body)?;
+    (directive.name.eq_ignore_ascii_case("name") && directive.value == name)
+        .then(|| line.len() - body.trim_start().len())
 }
