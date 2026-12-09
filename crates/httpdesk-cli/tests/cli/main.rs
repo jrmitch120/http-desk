@@ -6,5 +6,6 @@ mod check;
 mod environments;
 mod guide;
 mod help;
+mod panel;
 mod portability;
 mod support;
