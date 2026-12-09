@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -86,6 +86,9 @@ struct Live {
     /// What tests have the app's own `LANG` be (none inside: unset).
     #[cfg(test)]
     lang: Mutex<Option<Option<String>>>,
+    /// The `httpdesk` CLI tests have the app carry (none inside: it carries none).
+    #[cfg(test)]
+    cli: Mutex<Option<Option<PathBuf>>>,
     /// Sees every Terminal's output, with its id: the mock runtime delivers no channel message.
     #[cfg(test)]
     tap: Mutex<Option<Tap>>,
@@ -166,17 +169,26 @@ impl Terminals {
     /// Starts a shell in `cwd` in a PTY of `cols` by `rows`, its output going to
     /// `sink`, and returns the new Terminal's id and its shell's name. The shell is the user's login
     /// shell (`$SHELL -l`); on Windows `pwsh.exe` if it's on PATH, else `powershell.exe`.
-    pub fn start(&self, cwd: &Path, cols: u16, rows: u16, sink: Sink) -> Result<Started, String> {
+    /// `cli` finds the `httpdesk` CLI (`cli::locate`), which the shell then finds on its PATH.
+    pub fn start(
+        &self,
+        cwd: &Path,
+        cols: u16,
+        rows: u16,
+        cli: impl FnOnce() -> Option<PathBuf>,
+        sink: Sink,
+    ) -> Result<Started, String> {
         if !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
         let (program, args) = self.shell();
+        let cli = self.cli(cli);
         let failed = |e: &dyn std::fmt::Display| format!("Could not start {program}: {e}");
         let pair = native_pty_system().openpty(size(cols, rows)).map_err(|e| failed(&e))?;
         // Both ends of our side first: once the shell runs, nothing here fails and leaves it behind.
         let mut reader = pair.master.try_clone_reader().map_err(|e| failed(&e))?;
         let writer = pair.master.take_writer().map_err(|e| failed(&e))?;
-        let child = pair.slave.spawn_command(command(&program, &args, cwd, self.lang())).map_err(|e| failed(&e))?;
+        let child = pair.slave.spawn_command(command(&program, &args, cwd, self.lang(), cli.as_deref())).map_err(|e| failed(&e))?;
         // The shell has the PTY's other end now; ours would keep it open after the shell exits.
         drop(pair.slave);
 
@@ -341,6 +353,22 @@ impl Terminals {
         std::env::var("LANG").ok()
     }
 
+    /// The `httpdesk` CLI the app carries, as `locate` finds it.
+    fn cli(&self, locate: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+        #[cfg(test)]
+        if let Some(cli) = self.0.cli.lock().unwrap().clone() {
+            return cli;
+        }
+        locate()
+    }
+
+    /// Makes every Terminal started from now on find `cli` as the app's `httpdesk` CLI
+    /// (none: the app carries none).
+    #[cfg(test)]
+    pub fn use_cli(&self, cli: Option<&Path>) {
+        *self.0.cli.lock().unwrap() = Some(cli.map(Path::to_path_buf));
+    }
+
     /// Makes every Terminal started from now on take `lang` for the app's own `LANG` (none: unset).
     #[cfg(all(test, unix))]
     pub fn use_lang(&self, lang: Option<&str>) {
@@ -465,9 +493,15 @@ fn login_shell() -> (String, Vec<String>) {
 }
 
 /// `program args` in `cwd`, with the app's environment and what tells programs which terminal this is.
-/// `lang` is the app's own `LANG`.
-fn command(program: &str, args: &[String], cwd: &Path, lang: Option<String>) -> CommandBuilder {
+/// `lang` is the app's own `LANG`; `cli` the `httpdesk` CLI the app carries, if any.
+fn command(program: &str, args: &[String], cwd: &Path, lang: Option<String>, cli: Option<&Path>) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(program);
+    // The builder starts from the app's environment; on Windows it finds `Path` by any case.
+    if let Some(cli) = cli {
+        for (name, value) in crate::cli::terminal_env(cli, cmd.get_env("PATH")) {
+            cmd.env(name, value);
+        }
+    }
     cmd.args(args);
     cmd.cwd(cwd);
     cmd.env("TERM", "xterm-256color");
@@ -498,7 +532,8 @@ pub async fn terminal_start<R: tauri::Runtime>(
             Output::Exit(code) => InvokeResponseBody::Json(serde_json::json!({ "exit": code }).to_string()),
         });
     });
-    off_main(app, move |state| state.terminals.start(&cwd, cols, rows, sink)).await
+    let locating = app.clone();
+    off_main(app, move |state| state.terminals.start(&cwd, cols, rows, || crate::cli::locate(&locating), sink)).await
 }
 
 /// Sends `data` to Terminal `id` as typed. Off the main thread: a full PTY blocks the write.

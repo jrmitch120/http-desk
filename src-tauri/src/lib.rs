@@ -24,6 +24,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 mod auth;
 mod bodies;
+mod cli;
 mod confine;
 mod copying;
 mod deleting;
