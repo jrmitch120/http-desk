@@ -18,10 +18,10 @@ const UNPARSEABLE: &str = "error unparseable-request-line: Can't read this reque
 const NMAE: &str =
     "warning unknown-directive: Unknown directive @nmae: neither Rider, VS Code nor HttpDesk reads it, so it's ignored";
 
-/// The `folders` fixture (Request files in `api/`, `api/admin/` and `docs/`, each with
+/// The `problems` fixture workspace (Request files in `api/`, `api/admin/` and `docs/`, each with
 /// one problem), with broken Request files in folders the Explorer ignores.
 fn folders_workspace() -> Workspace {
-    let ws = Workspace::fixture("folders");
+    let ws = Workspace::fixture("problems");
     for ignored in ["node_modules/pkg", ".cache", "build", "api/target"] {
         ws.write(&format!("{ignored}/broken.http"), "GET https://example.com/a b\n");
     }
@@ -175,7 +175,7 @@ fn with_no_path_in_a_folder_the_app_has_not_opened_that_folder_is_the_workspace(
 #[test]
 fn check_leaves_every_file_byte_for_byte_unchanged() {
     let ws = problems_workspace();
-    ws.copy(format!("{}/folders", crate::support::FIXTURES), "folders")
+    ws.copy(format!("{}/problems", crate::support::FIXTURES), "folders")
         // Text the serializer would write differently: CRLF, a BOM, odd spacing.
         .write("crlf.http", "\u{feff}###  Odd\r\nGET   https://example.com/a b\r\nX:1\r\n\r\n{}")
         .write(".env/hidden.http", "GET https://example.com\n");
