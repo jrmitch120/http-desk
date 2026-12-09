@@ -1,0 +1,32 @@
+### A body "commented out" with `#`: still sent as the body
+POST https://example.com/pets
+Content-Type: application/json
+
+# {
+#   "name": "Rex"
+# }
+
+### Switched off: `#~|` lines right under the headers
+POST https://example.com/pets
+Content-Type: application/json
+#~| {
+#~|   "name": "Rex"
+#~| }
+
+### One real line among comments
+POST https://example.com/notes
+Content-Type: text/plain
+
+# a heading
+hello
+
+### A comment above the request line describes it
+# Creates a pet
+POST https://example.com/pets
+
+### `#~` lines in a body
+POST https://example.com/pets
+Content-Type: text/plain
+
+#~ off
+#~~ further off

@@ -431,6 +431,12 @@ pub enum ProblemCode {
     /// A `###` after the request's block in a single request's text (a Source view): it
     /// starts another block, which a request's text can't hold.
     TextAfterRequest,
+    /// A body whose every non-blank line is a plain `#` comment: it's still sent as the
+    /// body. `#~|` lines right under the headers switch a body off.
+    CommentedOutBody,
+    /// A plain `# Name: value` line in a request's header area: a comment to HttpDesk,
+    /// not a switched-off header, which is written `#~ Name: value`.
+    CommentedOutHeader,
 }
 
 /// A file and the problems found reading it.

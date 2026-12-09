@@ -206,6 +206,53 @@ fn a_single_requests_body_files_are_placed_in_its_own_text() {
 }
 
 #[test]
+fn a_body_of_only_hash_comments_is_still_sent_with_a_warning() {
+    // Not for `#~|` lines under the headers, a body with one real line, a description
+    // above the request line, or `#~` lines.
+    assert_eq!(problems_in("commented-out-body.http"), [(5, 1, Severity::Warning, ProblemCode::CommentedOutBody)]);
+    assert_eq!(request_problems_in("commented-out-body.http"), [(0, 5, 1, ProblemCode::CommentedOutBody)]);
+    // The message says it's sent, and how to switch the body off.
+    let parsed = parse_request("POST https://e.com\n\n# {\n\n#   \"a\": 1\n# }\n");
+    let found: Vec<_> = parsed.problems.iter().map(|p| (p.line, p.code)).collect();
+    assert_eq!(found, [(3, ProblemCode::CommentedOutBody)]);
+    assert_eq!(
+        parsed.problems[0].message,
+        "Still sent as the body: `#` doesn't switch body lines off. To switch the body off, start each line with `#~|` and put them right under the headers, with no blank line"
+    );
+    // What is read is unchanged: the comments are the body.
+    let req = parsed.request.unwrap();
+    assert!(req.body.enabled);
+    assert_eq!(req.body.text, "# {\n\n#   \"a\": 1\n# }");
+}
+
+#[test]
+fn a_header_commented_out_with_a_plain_hash_is_warned_about() {
+    // Not for `#~` or `#~~` lines, a description above the request line, or a comment
+    // that isn't `Name: value` shaped.
+    use ProblemCode::CommentedOutHeader;
+    assert_eq!(
+        problems_in("commented-out-header.http"),
+        [(4, 1, Severity::Warning, CommentedOutHeader), (5, 1, Severity::Warning, CommentedOutHeader)]
+    );
+    assert_eq!(
+        request_problems_in("commented-out-header.http"),
+        [(0, 4, 1, CommentedOutHeader), (0, 5, 1, CommentedOutHeader)]
+    );
+    // The message names the `#~` form of that header.
+    let parsed = parse_request("GET https://e.com\n  # X-Trace:  1\n");
+    let found: Vec<_> = parsed.problems.iter().map(|p| (p.line, p.column, p.code)).collect();
+    assert_eq!(found, [(2, 3, CommentedOutHeader)]);
+    assert_eq!(
+        parsed.problems[0].message,
+        "HttpDesk doesn't show this as a switched-off header: to HttpDesk it's a comment. Write `#~ X-Trace: 1` to show it as a header that's switched off"
+    );
+    // What is read is unchanged: the line is kept as written, and isn't a header.
+    let req = parsed.request.unwrap();
+    assert_eq!(req.headers.items, []);
+    assert_eq!(request_source(&req), "GET https://e.com\n  # X-Trace:  1\n");
+}
+
+#[test]
 fn a_variable_commented_out_is_not_an_unknown_directive() {
     for text in [
         "# @host = http://localhost\nGET https://a\n",
