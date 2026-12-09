@@ -367,7 +367,7 @@ fn build_body(body: &Body, resolver: &Resolver, read: ReadFile) -> Result<Option
 }
 
 /// A `#` or `//` comment line, `#~` disabled ones included, indented or not.
-fn is_comment(line: &str) -> bool {
+pub(crate) fn is_comment(line: &str) -> bool {
     parser::comment_body(line.trim()).is_some()
 }
 

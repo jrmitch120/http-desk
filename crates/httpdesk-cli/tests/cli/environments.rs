@@ -43,6 +43,21 @@ fn a_duplicate_name_is_a_warning_on_each_request_that_has_it() {
 }
 
 #[test]
+fn a_duplicate_name_is_flagged_on_each_name_line_the_parser_reads_as_one() {
+    let ws = Workspace::new();
+    // `# @Name` and `//@name` name the request; an indented `#   @name` is description text.
+    ws.write(
+        "names.http",
+        "### A\n# @Name login\nGET https://example.com/a\n\n### B\n//@name login\nGET https://example.com/b\n\n### C\n#   @name login\nGET https://example.com/c\n",
+    );
+    let duplicate = "warning duplicate-name: # @name login is also the name of another request in this file";
+    assert_eq!(
+        ws.httpdesk(&["check", "names.http"]).lines(),
+        [format!("names.http:2:3: {duplicate}"), format!("names.http:6:3: {duplicate}")]
+    );
+}
+
+#[test]
 fn a_request_variable_is_defined_when_the_file_has_its_name_and_undefined_when_it_does_not() {
     let ws = Workspace::fixture("environments");
     let run = ws.httpdesk(&["check", "--env", "dev", "names.http"]);
