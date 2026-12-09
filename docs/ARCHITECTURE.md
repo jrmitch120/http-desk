@@ -52,12 +52,16 @@ crates/httpdesk-core/   pure Rust library — all domain logic + tests
   references.rs         a Request file's Undefined variables, Circular references and shared `# @name`s for one environment, with no Session (what `httpdesk check` reports); the names a workspace's scripts store as Global variables
 crates/httpdesk-cli/    the `httpdesk` command-line program (Cargo binary `httpdesk-cli`), on the core and text crates only; see "The `httpdesk` CLI"
   main.rs               commands, `--help`, `--version`, exit codes (`Outcome`)
-  check.rs              `httpdesk check [--json] [--env <name>] [path…]`: which Request files, their problems by file then line
-  references.rs         what `check` resolves references against: each file's workspace, the environment its folder gets, the Global variables its scripts store
-  report.rs             `Finding` (one problem in one file) and its two forms: a line, and JSON
-  app_settings.rs       what the CLI reads of the app's settings.json (read-only): the workspaces the app opened
+  check.rs              `httpdesk check [--json] [--env <name>] [--portability <editors>] [path…]`: which Request files, their findings by file then line
+  references.rs         what `check` resolves references against: each file's workspace (its root), the environment its folder gets (or the environment file that can't be read), the Global variables its scripts store
+  report.rs             `Finding` (one problem or Portability note in one file) and its two forms: a line, and JSON
+  app_settings.rs       what the CLI reads of the app's settings.json (read-only): the workspaces the app opened, the Portability editors turned on
+  guide.rs              `httpdesk guide`: prints the guide built from `guide.md`
+  guide.md              the guide's prose, with a `<!-- generated: … -->` line where each table goes
+  build.rs              makes the guide's tables from their single sources and fills them into `guide.md`
   tests/cli/            the built program run as a process against fixture workspaces (`support.rs`: `Workspace`, `Run`)
   tests/fixtures/       the CLI's fixture workspaces, one folder each
+  tests/app-settings-defaults.json  the app's defaults for the settings the CLI reads, which both sides are tested against
 src-tauri/              thin Tauri shell: commands, app state
   confine.rs            workspace confinement for every path a command receives
   watcher.rs            file watcher
@@ -2398,7 +2402,7 @@ only, so it links no Tauri or webview code and starts fast. Its Cargo binary is
 `target/<profile>/httpdesk` and two binaries of one name in a workspace overwrite each
 other there; packaging gives it the name `httpdesk`.
 
-**`httpdesk check [--json] [--env <name>] [path…]`** reports what the Problems panel reports, from
+**`httpdesk check [--json] [--env <name>] [--portability <editors>] [path…]`** reports what the Problems panel reports, from
 the same function: `workspace::file_problems` for each Request file (parse problems and
 missing body files, as in "Parse problems" above). With paths it checks those Request
 files (any other file is a bad invocation) and every Request file under those folders,
