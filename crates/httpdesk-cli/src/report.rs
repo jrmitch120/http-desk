@@ -34,6 +34,24 @@ impl fmt::Display for Finding {
     }
 }
 
+/// How findings are printed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Format {
+    /// One line per finding (its `Display`).
+    #[default]
+    Lines,
+    /// A JSON array of findings.
+    Json,
+}
+
+/// Prints `findings` to standard output in `format`.
+pub fn print(findings: &[Finding], format: Format) {
+    match format {
+        Format::Lines => findings.iter().for_each(|f| println!("{f}")),
+        Format::Json => println!("{}", serde_json::to_string_pretty(findings).expect("findings serialize")),
+    }
+}
+
 /// A value's name as the JSON output spells it (`error`, `missing-file`).
 fn name(value: &impl Serialize) -> String {
     match serde_json::to_value(value) {

@@ -14,6 +14,134 @@ fn a_request_line_that_does_not_parse_is_an_error() {
     assert_eq!(run.code, 1);
 }
 
+const UNPARSEABLE: &str = "error unparseable-request-line: Can't read this request line: it should be a method, a URL and an optional HTTP version, and a URL can't contain spaces";
+const NMAE: &str =
+    "warning unknown-directive: Unknown directive @nmae: neither Rider, VS Code nor HttpDesk reads it, so it's ignored";
+
+/// The `folders` fixture (Request files in `api/`, `api/admin/` and `docs/`, each with
+/// one problem), with broken Request files in folders the Explorer ignores.
+fn folders_workspace() -> Workspace {
+    let ws = Workspace::fixture("folders");
+    for ignored in ["node_modules/pkg", ".cache", "build", "api/target"] {
+        ws.write(&format!("{ignored}/broken.http"), "GET https://example.com/a b\n");
+    }
+    ws
+}
+
+#[test]
+fn files_in_folders_the_explorer_ignores_and_other_files_are_not_checked() {
+    let ws = folders_workspace();
+    let run = ws.httpdesk(&["check"]);
+    assert_eq!(
+        run.lines(),
+        [
+            format!("api/admin/keys.rest:2:3: {NMAE}"),
+            format!("api/users.http:2:1: {UNPARSEABLE}"),
+            format!("docs/notes.http:2:1: {UNPARSEABLE}"),
+        ]
+    );
+}
+
+#[test]
+fn with_folders_or_files_only_those_are_checked() {
+    let ws = folders_workspace();
+    assert_eq!(
+        ws.httpdesk(&["check", "api"]).lines(),
+        [format!("api/admin/keys.rest:2:3: {NMAE}"), format!("api/users.http:2:1: {UNPARSEABLE}")]
+    );
+    assert_eq!(
+        ws.httpdesk(&["check", "docs/notes.http", "api/admin"]).lines(),
+        [format!("api/admin/keys.rest:2:3: {NMAE}"), format!("docs/notes.http:2:1: {UNPARSEABLE}")]
+    );
+}
+
+#[test]
+fn paths_are_shown_relative_to_the_working_directory() {
+    let ws = folders_workspace();
+    let run = ws.httpdesk_in("api", &["check", "../docs", "users.http"]);
+    assert_eq!(run.lines(), [format!("../docs/notes.http:2:1: {UNPARSEABLE}"), format!("users.http:2:1: {UNPARSEABLE}")]);
+}
+
+#[test]
+fn a_clean_workspace_prints_nothing_and_exits_0() {
+    let ws = Workspace::new();
+    ws.write("fine.http", "### Fine\nGET https://example.com\n");
+    let run = ws.httpdesk(&["check"]);
+    assert_eq!((run.stdout.as_str(), run.code), ("", 0));
+}
+
+#[test]
+fn warnings_alone_exit_0() {
+    let ws = folders_workspace();
+    let run = ws.httpdesk(&["check", "api/admin"]);
+    assert_eq!(run.lines(), [format!("api/admin/keys.rest:2:3: {NMAE}")]);
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn a_path_that_cannot_be_read_exits_2_and_says_which() {
+    let ws = folders_workspace();
+    let run = ws.httpdesk(&["check", "api", "nowhere.http"]);
+    assert_eq!((run.stdout.as_str(), run.code), ("", 2));
+    assert!(run.stderr.contains("nowhere.http"), "{}", run.stderr);
+}
+
+#[test]
+fn a_bad_invocation_exits_2_and_says_what_was_wrong() {
+    let ws = folders_workspace();
+    for args in [&["check", "--strict"][..], &["chekc"], &[]] {
+        let run = ws.httpdesk(args);
+        assert_eq!((run.stdout.as_str(), run.code), ("", 2), "{args:?}");
+        assert!(!run.stderr.is_empty(), "{args:?}");
+    }
+    assert!(ws.httpdesk(&["check", "--strict"]).stderr.contains("--strict"));
+    assert!(ws.httpdesk(&["chekc"]).stderr.contains("chekc"));
+}
+
+#[test]
+fn a_file_that_is_not_a_request_file_exits_2() {
+    let ws = folders_workspace();
+    let run = ws.httpdesk(&["check", "api/readme.txt"]);
+    assert_eq!((run.stdout.as_str(), run.code), ("", 2));
+    assert!(run.stderr.contains("api/readme.txt"), "{}", run.stderr);
+}
+
+#[test]
+fn json_gives_the_same_problems_as_an_array_of_objects() {
+    let ws = folders_workspace();
+    let run = ws.httpdesk(&["check", "--json", "api"]);
+    assert_eq!(
+        run.json(),
+        serde_json::json!([
+            {
+                "file": "api/admin/keys.rest",
+                "line": 2,
+                "column": 3,
+                "severity": "warning",
+                "code": "unknown-directive",
+                "message": "Unknown directive @nmae: neither Rider, VS Code nor HttpDesk reads it, so it's ignored"
+            },
+            {
+                "file": "api/users.http",
+                "line": 2,
+                "column": 1,
+                "severity": "error",
+                "code": "unparseable-request-line",
+                "message": "Can't read this request line: it should be a method, a URL and an optional HTTP version, and a URL can't contain spaces"
+            }
+        ])
+    );
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn json_of_a_clean_workspace_is_an_empty_array() {
+    let ws = Workspace::new();
+    ws.write("fine.http", "GET https://example.com\n");
+    let run = ws.httpdesk(&["check", "--json"]);
+    assert_eq!((run.json(), run.code), (serde_json::json!([]), 0));
+}
+
 const HEADER_IN_BODY: &str =
     "warning header-after-body: This header is in the body: the blank line above it ends the headers, so it's sent as body text";
 
