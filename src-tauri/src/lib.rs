@@ -1848,3 +1848,19 @@ pub fn run() {
 
 #[cfg(test)]
 mod ipc_tests;
+
+#[cfg(test)]
+mod tests {
+    /// The `httpdesk` CLI reads some of these settings (crates/httpdesk-cli/src/app_settings.rs)
+    /// and holds its own defaults for them to `app-settings-defaults.json`; this holds the
+    /// app's defaults to the same file, so the two can't drift apart.
+    #[test]
+    fn the_settings_the_cli_reads_default_as_the_cli_has_them() {
+        let cli = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/httpdesk-cli/tests/app-settings-defaults.json"));
+        let cli: serde_json::Value = serde_json::from_str(cli).unwrap();
+        let app = serde_json::to_value(super::AppSettings::default()).unwrap();
+        for (key, value) in cli.as_object().unwrap() {
+            assert_eq!(&app[key], value, "{key}");
+        }
+    }
+}

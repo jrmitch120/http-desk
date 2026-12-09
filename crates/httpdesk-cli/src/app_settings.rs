@@ -8,12 +8,13 @@ use serde::Deserialize;
 
 use crate::report::Editor;
 
-/// The app's bundle identifier (`src-tauri/tauri.conf.json`): the name of its config
-/// folder in the OS's.
+/// The app's bundle identifier (`src-tauri/tauri.conf.json`, which a test holds it
+/// to): the name of its config folder in the OS's.
 const APP_IDENTIFIER: &str = "io.github.jrmitch120.httpdesk";
 
-/// The part of the app's `AppSettings` (`src-tauri/src/lib.rs`) the CLI reads.
-#[derive(Debug, Default, Deserialize)]
+/// The part of the app's `AppSettings` (`src-tauri/src/lib.rs`) the CLI reads. Its
+/// defaults are the app's: both are held to `tests/app-settings-defaults.json`.
+#[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     /// The workspaces the app has opened, most recent first.
@@ -25,7 +26,7 @@ pub struct AppSettings {
 
 /// Settings → Portability's editor switches, as the app reads them: one saved alone
 /// keeps the other off, and one that isn't `true` or `false` is off.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct PortabilityEditors {
     #[serde(deserialize_with = "or_default")]
@@ -73,4 +74,27 @@ fn config_dir() -> Option<PathBuf> {
     std::env::var_os("HTTPDESK_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| dirs::config_dir().map(|d| d.join(APP_IDENTIFIER)))
+}
+
+/// What the CLI copies from the app, held to the app's own sources.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_identifier_is_the_apps() {
+        let conf = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src-tauri/tauri.conf.json"));
+        let conf: serde_json::Value = serde_json::from_str(conf).unwrap();
+        assert_eq!(conf["identifier"], APP_IDENTIFIER);
+    }
+
+    /// `tests/app-settings-defaults.json` holds the app's defaults for the settings the
+    /// CLI reads; src-tauri's `the_settings_the_cli_reads_default_as_the_cli_has_them`
+    /// holds the app's `AppSettings::default()` to it. With no settings, the CLI must
+    /// read the same.
+    #[test]
+    fn with_no_settings_the_cli_reads_the_apps_defaults() {
+        let defaults = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app-settings-defaults.json"));
+        assert_eq!(serde_json::from_str::<AppSettings>(defaults).unwrap(), AppSettings::default());
+    }
 }
