@@ -1,0 +1,387 @@
+# Writing .http files for HttpDesk
+
+HttpDesk is a desktop HTTP client whose collection is a folder of plain `.http` files
+(the JetBrains HTTP Client / VS Code REST Client format). The user edits the same files
+in HttpDesk's window, and often in Rider or VS Code too, and commits them to git. So a
+good edit is one that:
+
+1. HttpDesk reads the way the user meant (the window shows the right method, params,
+   headers, auth, body, and which of them are switched off).
+2. Doesn't send anything different in Rider or VS Code, unless the user chose a
+   construct that only one editor runs.
+3. Changes only what was asked. HttpDesk writes untouched requests back byte for byte,
+   and the user reviews your change as a git diff, so reformatting other requests is noise.
+4. Keeps secrets out of committed files.
+
+This guide comes from the `httpdesk` program installed with HttpDesk, so it describes
+that version. Run `httpdesk check` before you finish (see the last section).
+
+You can't send requests from here: `httpdesk` reads files, and only the user can press
+Send in HttpDesk. Say what the user should send to try your change. If they asked you
+to check that an endpoint works, you can call it with `curl`, but don't claim HttpDesk
+ran it.
+
+## File anatomy
+
+```http
+@baseUrl = https://api.example.com/v1
+@limit = 20
+
+### List pets
+# Returns all pets, optionally filtered by status.
+# @param limit: Max results. Default: 20.
+# @header Accept: What the client takes back.
+GET {{baseUrl}}/pets?limit={{limit}}
+#~ &status=sold
+Accept: application/json
+#~ X-Debug: true
+
+### Create pet
+# @name createPet
+POST {{baseUrl}}/pets
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "name": "Rex"
+}
+
+> {%
+    client.test("Created", function () {
+        client.assert(response.status === 201, "Expected 201 but got " + response.status);
+    });
+%}
+```
+
+- **`###`** starts a request; the text after it is the request's **name** (shown in the
+  explorer). Only the first request in a file may omit it. Always write one.
+- **File header**: text before the first `###`. `@name = value` lines there (or
+  anywhere in the file) are **File variables**, usable as `{{name}}` by every request in
+  the file. A request's own `@x = …` wins over one elsewhere.
+- **Description**: plain `#` (or `//`) comment lines above the request line.
+- **Directives**: `# @tag value` lines above the request line. The `@` must come right
+  after `#`/`//` or one space; `#   @x` is description text.
+- **Request line**: `[METHOD] URL [HTTP/version]`. No whitespace in the URL outside
+  `{{ }}`, or it doesn't parse. The query can continue on indented lines starting `?` or `&`.
+- **Headers**: `Name: value`, one per line, directly under the request line.
+- **Body**: after one blank line, up to the next `###` or a response handler.
+- **Response handler**: `> {% … %}` at column 0, after the body.
+
+## Switching things off: `#~` lines
+
+When the user wants something turned off but kept ("disable", "turn off", "comment out
+for now", "keep but don't send"), don't delete it and don't use a plain `#`. HttpDesk
+writes switched-off items as `#~` comments, which Rider and VS Code ignore as comments
+and HttpDesk shows as an unchecked item that one click turns back on.
+
+A plain `#` gets it wrong both ways:
+
+- `# X-Foo: bar` in the header area is just a comment to HttpDesk: the header vanishes
+  from the window. `httpdesk check` warns about it (`commented-out-header`).
+- `#` in front of each body line, after the blank line, is still the body: **it is
+  still sent**. `httpdesk check` warns about it (`commented-out-body`).
+
+| Turned off | Write it as | Where |
+|---|---|---|
+| Header | `#~ Name: value` | header area (between request line and blank line), where it was |
+| Query param | `#~ &name=value` | header area, after the request line, not in the URL |
+| Auth | the auth line with `#~ ` in front, e.g. `#~ Authorization: Bearer {{token}}` | header area |
+| Whole body | every body line prefixed `#~| `, with **no blank line** before them | header area, after the headers |
+| Form-urlencoded field | `#~ &name=value` (`#~ name=value` if it's the first line) | in the body, where the field was |
+| Multipart part | every line of the part, its `--boundary` line included, prefixed `#~=` | header area |
+
+A switched-off body (no blank line, so no client sends it):
+
+```http
+### Create pet (body off)
+POST {{baseUrl}}/pets
+Content-Type: application/json
+#~| {
+#~|   "name": "Rex"
+#~| }
+```
+
+A switched-off auth header and form field:
+
+```http
+### Log in (no auth, remember-me off)
+POST {{baseUrl}}/login
+Content-Type: application/x-www-form-urlencoded
+#~ Authorization: Bearer {{token}}
+
+user={{user}}
+&password={{password}}
+#~ &remember=true
+```
+
+A switched-off multipart part:
+
+```http
+### Upload (description part off)
+POST {{baseUrl}}/upload
+Content-Type: multipart/form-data; boundary=B
+#~=--B
+#~=Content-Disposition: form-data; name="description"
+#~=
+#~=A pet photo
+
+--B
+Content-Disposition: form-data; name="file"; filename="rex.png"
+Content-Type: image/png
+
+< ./files/rex.png
+--B--
+```
+
+**Whole sections.** To turn off all query params or all headers while keeping each
+item's own on/off state, add `# @httpdesk-disabled query`, `… headers` or
+`… query, headers` above the request line, and comment every item in that section. Each
+item gets one `~` per reason it's off: an item that was on gets `#~`, one that was
+already off gets `#~~`.
+
+```http
+### Search (headers section off)
+# @httpdesk-disabled headers
+GET {{baseUrl}}/search?q=cat
+#~ Accept: application/json
+#~~ X-Debug: true
+```
+
+To turn an item back on, remove its `#~ ` (or one `~`); to turn a section back on,
+remove the directive and one `~` from each of its items. If you leave any item in a
+"disabled" section uncommented, the file wins and the section reads as enabled.
+
+The first form field actually sent never starts with `&` (Rider then sends an empty
+body), so after switching off the first field, drop the `&` from the next one.
+
+## Descriptions of params and headers
+
+`# @param name: text` and `# @header Name: text` lines, in the comment block above the
+request line, show as help text under that param or header in HttpDesk. Both editors
+ignore them. Never put them between header lines (Rider breaks there). Several lines for
+one item append. A plain comment describing a param is only part of the request's
+description.
+
+## Auth
+
+HttpDesk reads auth from the `Authorization` header; there's nothing else to write.
+
+- Bearer: `Authorization: Bearer {{token}}`
+- Basic: `Authorization: Basic {{user}} {{password}}` (both editors encode it).
+  `Basic user:password` and pre-encoded base64 also read as Basic.
+- API key: the header or query param itself, plus a directive naming it so HttpDesk
+  shows it on the Auth tab:
+
+  ```http
+  ### Pets with an API key
+  # @httpdesk-auth apikey header X-API-Key
+  GET {{baseUrl}}/pets
+  X-API-Key: {{apiKey}}
+  ```
+
+  For a query key: `# @httpdesk-auth apikey query api_key` and `?api_key={{apiKey}}` in the URL.
+- OAuth 2.0: `Authorization: Bearer {{$auth.token("name")}}`, where `name` is an Auth
+  configuration under the environment's `Security` → `Auth` in `http-client.env.json`
+  (the JetBrains convention: `"Type": "OAuth2"`, `"Grant Type"`, `"Token URL"`,
+  `"Client ID"`, `"Client Secret"`, `"Scope"`, …). HttpDesk acquires the token when the
+  request is sent. Write the client secret as `"{{clientSecret}}"` and put its value in
+  the private env file.
+- Any other scheme (Digest, AWS…) is just a header.
+
+## Directives
+
+Above the request line, one per line. These are all the directives this version of
+HttpDesk knows:
+
+<!-- generated: directives -->
+
+Any other `# @tag` is flagged as an unknown directive. Don't invent directives.
+
+## Variables and environments
+
+`{{name}}` resolves from, highest first: an answered `@prompt` > a pre-request script's
+`request.variables.set` > File variables > Global variables (`client.global.set`) > the
+selected environment > `$shared`. Values resolve recursively, so an environment's
+`"baseUrl": "{{host}}/api"` works.
+
+**Environment files** sit beside the `.http` files. `http-client.env.json` is committed:
+
+```json
+{
+  "$shared": { "apiVersion": "v1" },
+  "dev":     { "baseUrl": "http://localhost:8080", "token": "" },
+  "staging": { "baseUrl": "https://staging.example.com", "token": "" }
+}
+```
+
+`http-client.private.env.json` is git-ignored and holds the Secrets:
+
+```json
+{
+  "dev":     { "token": "dev-token-here" },
+  "staging": { "token": "" }
+}
+```
+
+- **Secrets** (tokens, passwords, API keys, client secrets) go only in
+  `http-client.private.env.json`. The public file may hold an empty `""` placeholder so
+  the name shows up. A private value overrides the public one. Never put a real secret in
+  a `.http` file or the public env file: they get committed. If the user pastes a secret,
+  put it in the private file and reference it as `{{name}}`. Check the private file is in
+  `.gitignore`; add it if not.
+- **Per folder:** any folder can have its own pair of env files. For each environment
+  name, a request uses the **nearest** folder that defines it (its own folder first,
+  then each parent up to the workspace root), and that file supplies the whole
+  environment: values are not merged across folders. So a `services/billing/` folder
+  with its own `staging` must define every variable billing's requests need for staging.
+- Add a new variable to **every** environment the requests are sent with, not only the
+  one you were thinking of.
+- Environment values are strings; numbers and booleans are written into the request as text.
+- `SSLConfiguration` (client certificates, `verifyHostCertificate`) goes inside an
+  environment in the same files; paths are relative to that file.
+
+**Dynamic variables** are generated when the request is sent (or, where it says so,
+read). These are all of them, with their arguments:
+
+<!-- generated: dynamic variables -->
+
+An offset is a number and a unit, e.g. `{{$timestamp -1 d}}` or
+`{{$datetime iso8601 2 h}}`. The units are `y`, `M`, `w`, `d`, `h`, `m`, `s` and `ms`.
+
+## Bodies from files
+
+A **File line** is `< path` or `<@ path` at column 0, with a space or tab after `<`/`<@`.
+The path is relative to the `.http` file. `< ./payload.json` sends the file's bytes as
+they are; `<@ ./payload.json` also fills in `{{variables}}` inside it. `<path` (no space)
+or an indented `< path` is sent as literal text. A missing file blocks the send (and
+`httpdesk check` reports it).
+
+```http
+### Upload
+POST {{baseUrl}}/upload
+Content-Type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="file"; filename="item.json"
+Content-Type: application/json
+
+< ./files/item.json
+--B--
+```
+
+A body line that looks like syntax (a `###` line, or a column-0 `>>`, `> {%` or
+`> file.js`) ends the body. Indent it if it's really content.
+
+## Chaining requests and scripts
+
+There are two ways to use one response in a later request. HttpDesk runs both, but
+**each breaks in one editor**, so pick deliberately and tell the user which one you used.
+
+**Request variables (VS Code REST Client syntax).** No script, no trust prompt. Rider
+refuses to send a request containing one.
+
+```http
+### Log in
+# @name login
+# @no-log
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{"user": "{{user}}", "password": "{{password}}"}
+
+### Me
+GET {{baseUrl}}/me
+Authorization: Bearer {{login.response.body.$.token}}
+```
+
+Paths: `{{name.response.body.$.json.path}}` (JSONPath), `{{name.response.body.//xpath}}`
+(XML), `{{name.response.headers.Header-Name}}`, `{{name.request.headers.Header-Name}}`,
+`{{name.request.body.$.path}}`, and `{{name.response.body.*}}` for the whole body. The
+named request must be in the same file and sent first; HttpDesk won't send it
+automatically.
+
+**Scripts (JetBrains syntax).** A response handler stores a value with
+`client.global.set`; later requests anywhere in the workspace use it as `{{name}}`. VS
+Code REST Client sends `> {% %}` as body text. Scripts run only after the user trusts the
+workspace in HttpDesk, which asks the first time.
+
+```http
+### Log in
+# @no-log
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{"user": "{{user}}", "password": "{{password}}"}
+
+> {%
+    client.test("Logged in", function () {
+        client.assert(response.status === 200, "Expected 200 but got " + response.status);
+    });
+    client.global.set("token", response.body.token);
+%}
+
+### Me
+GET {{baseUrl}}/me
+Authorization: Bearer {{token}}
+```
+
+If the user names an editor they share files with, choose the syntax that works there.
+If they say nothing, prefer scripts when they also want tests; prefer Request variables
+for plain chaining.
+
+**Pre-request script**: `< {% … %}` above the request line (after the `###` and
+comments), runs before the request is built; typically `request.variables.set("x", …)`.
+VS Code breaks on it.
+
+```http
+### Order with a fresh id
+< {%
+    request.variables.set("orderId", "ord-" + Date.now());
+%}
+POST {{baseUrl}}/orders/{{orderId}}
+```
+
+**Script API.** Scripts run in a sandbox (QuickJS, ES2023, 5 s, 64 MB): no `require`,
+`fetch`, timers, filesystem or network. `response.*` exists only in a response handler,
+`request.*` only in a pre-request script. Only these exist:
+
+<!-- generated: script api -->
+
+A throw in a response handler becomes a failed test (the response is still shown); in a
+pre-request script it blocks the send.
+
+Assert messages should say what was expected and what came back, because that message is
+all the user sees in the Runner.
+
+## Editing an existing file
+
+- Read the whole file first. Match its style: its `###` names, its comment style (`#`
+  vs `//`), its blank lines, its line endings (CRLF stays CRLF).
+- Change only the requests you were asked about. Don't re-indent JSON bodies, reorder
+  headers, rename requests or add `###` names to requests you aren't touching.
+- Preserve `#~`, `#~~`, `#~|`, `#~=` lines and `# @httpdesk-…` directives you don't
+  understand the purpose of: they're the user's switched-off items, not dead code.
+- Don't rename a `# @name`: Request variables in the file refer to it. If you must,
+  update every `{{oldName.response…}}` too.
+- New request names should be short and say what the request does ("Create pet",
+  "List orders by customer"), since they're what the explorer shows.
+- Put `# @no-log` on requests that carry credentials, so HttpDesk's History doesn't
+  record them.
+
+## Before you finish
+
+Run `httpdesk check` on the files and folders you changed (`httpdesk check` with no path
+checks the whole workspace). It reports what HttpDesk's Problems panel would show, one
+line per problem (`--json` for JSON), and exits 1 when there are errors. Fix every error,
+and every warning you caused. Then re-read every file you changed and check:
+
+- Each request has `###` + a name, a request line with no stray whitespace in the URL,
+  headers directly under it, and exactly one blank line before any body.
+- Every `{{name}}` is defined: a File variable, an env file variable (in each
+  environment the user uses), a `@prompt`, a Global set by an earlier script, a dynamic
+  `$` variable, or a `# @name` request in the same file.
+- No secret values in `.http` files or `http-client.env.json`.
+- Switched-off items use `#~` forms, not deleted lines or plain `#`.
+- Env files are valid JSON (no comments, no trailing commas).
+- If you used Request variables or scripts, you told the user which editor that breaks in.
+- You told the user what to send to try your change: you can't send requests from here.

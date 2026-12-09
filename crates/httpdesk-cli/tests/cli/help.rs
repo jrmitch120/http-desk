@@ -3,13 +3,15 @@
 use crate::support::Workspace;
 
 #[test]
-fn help_names_check_in_its_first_lines() {
+fn help_names_guide_and_check_in_its_first_lines() {
     let ws = Workspace::new();
     for flag in ["--help", "-h", "help"] {
         let run = ws.httpdesk(&[flag]);
         assert_eq!(run.code, 0, "{flag}");
         let top: Vec<&str> = run.lines().into_iter().take(5).collect();
         assert!(top.iter().any(|l| l.trim_start().starts_with("check")), "{flag}: {top:#?}");
+        let guide = top.iter().find(|l| l.trim_start().starts_with("guide"));
+        assert!(guide.is_some_and(|l| l.contains("read this before editing")), "{flag}: {top:#?}");
     }
 }
 
@@ -19,6 +21,15 @@ fn check_help_says_how_to_call_it() {
     let run = ws.httpdesk(&["check", "--help"]);
     assert_eq!(run.code, 0);
     assert!(run.stdout.contains("httpdesk check") && run.stdout.contains("--json"), "{}", run.stdout);
+}
+
+#[test]
+fn guide_help_says_it_takes_no_options() {
+    let ws = Workspace::new();
+    let run = ws.httpdesk(&["guide", "--help"]);
+    assert_eq!(run.code, 0);
+    assert!(run.stdout.starts_with("Usage: httpdesk guide\n"), "{}", run.stdout);
+    assert_eq!(ws.httpdesk(&["guide", "--json"]).code, 2);
 }
 
 #[test]

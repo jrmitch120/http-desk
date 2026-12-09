@@ -17,7 +17,10 @@
 // `host` in src/script.rs, call it from here, take its name out of the
 // unsupported namespace it falls under, and list it in api.json (next to this
 // file), which the Scripts editor completes from. A test (tests/scripts.rs)
-// fails until the list names exactly what this file implements.
+// fails until the list names exactly what this file implements. `httpdesk guide`
+// lists api.json and every name this file passes to `unsupported`,
+// `unsupportedNamespace`, `partlySupported` and `UnsupportedApiError` as a string
+// literal (crates/httpdesk-cli/build.rs reads them from here).
 (function (host, data) {
   "use strict";
 
