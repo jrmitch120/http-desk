@@ -1,0 +1,12 @@
+### Login
+# @name login
+POST https://example.com/login
+
+### Login again
+# @name login
+POST https://example.com/login
+
+### Use
+GET https://example.com/me
+Authorization: Bearer {{login.response.body.$.token}}
+X-Other: {{signup.response.body.$.id}}

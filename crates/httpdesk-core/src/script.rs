@@ -220,6 +220,34 @@ pub fn run_response_handler(
     results
 }
 
+/// The call that stores a Global variable.
+pub const GLOBAL_SET: &str = "client.global.set";
+/// The call a pre-request script sets a variable for its own request with.
+pub const REQUEST_VARIABLE_SET: &str = "request.variables.set";
+
+/// The names a script's text `source` gives `function` (`client.global.set`) as a
+/// literal: each call written `function("name", …)`, with any of the three quotes. A
+/// name that is computed (a variable, a concatenation, a template with `${…}`) isn't
+/// known without running the script, so it isn't listed. Nothing is run.
+pub fn literal_names(source: &str, function: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = source;
+    while let Some(at) = rest.find(function) {
+        rest = &rest[at + function.len()..];
+        let Some(arguments) = rest.trim_start().strip_prefix('(') else { continue };
+        let arguments = arguments.trim_start();
+        let Some(quote) = arguments.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) else { continue };
+        let Some(len) = arguments[1..].find(quote) else { continue };
+        let name = &arguments[1..1 + len];
+        let alone = arguments[len + 2..].trim_start().starts_with([',', ')']);
+        let literal = !name.contains('\\') && !(quote == '`' && name.contains("${"));
+        if alone && literal && !name.is_empty() && !out.iter().any(|n| n == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
 /// Where a request's script files (`< sign.js`, `> check.js`) are read from:
 /// relative to its `.http` file's folder, and only from inside the workspace.
 /// Symlinks are followed before that check, so a link can't reach outside.

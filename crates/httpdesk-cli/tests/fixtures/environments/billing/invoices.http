@@ -1,0 +1,3 @@
+### Invoices
+GET {{billingHost}}/invoices?v={{version}}
+X-Upstream: {{host}}

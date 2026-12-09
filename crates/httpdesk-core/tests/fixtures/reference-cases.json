@@ -1,0 +1,160 @@
+{
+  "about": [
+    "What the references of a Request file are flagged for, by the core (references::reference_problems,",
+    "tests/reference_parity.rs) and by the page (the Problems panel's list, src/lib/referenceParity.test.ts).",
+    "Each case is a file's text (its lines), the environment its folder gets, and the names of the Global",
+    "variables that are set. `problems` is what both report: [line, column, message]. `coreOnly` is what",
+    "the core reports besides, which the page shows elsewhere or not at all: a Circular reference (the page",
+    "says so on the variable's hover card), and an Undefined variable behind a defined name, at that name.",
+    "Severity isn't compared: an Undefined variable is a warning in the editor and an error from `httpdesk check`."
+  ],
+  "cases": [
+    {
+      "case": "an Undefined variable is placed at each reference a send would resolve",
+      "lines": [
+        "@local = 1",
+        "",
+        "### List",
+        "GET {{host}}/books/{{local}}?key={{apiKey}}&page={{page}}",
+        "Authorization: Bearer {{token}}",
+        "X-Twice: {{apiKey}} {{apiKey}}",
+        "",
+        "{ \"id\": \"{{bookId}}\" }"
+      ],
+      "environment": { "host": "https://example.com", "page": "1" },
+      "problems": [
+        [4, 34, "{{apiKey}} is undefined"],
+        [5, 23, "{{token}} is undefined"],
+        [6, 10, "{{apiKey}} is undefined"],
+        [6, 21, "{{apiKey}} is undefined"],
+        [8, 10, "{{bookId}} is undefined"]
+      ]
+    },
+    {
+      "case": "what isn't sent isn't flagged: a switched-off header, a comment, a switched-off body",
+      "lines": [
+        "### Quiet",
+        "# about {{nothing}}",
+        "POST https://example.com/",
+        "#~ X-Off: {{off}}",
+        "X-On: {{on}}",
+        "",
+        "#~| { \"id\": \"{{bodyOff}}\" }"
+      ],
+      "problems": [[5, 7, "{{on}} is undefined"]]
+    },
+    {
+      "case": "a column counts characters, not bytes or UTF-16 units",
+      "lines": ["### Café", "GET https://example.com/é/😀/{{x}}"],
+      "problems": [[2, 29, "{{x}} is undefined"]]
+    },
+    {
+      "case": "a File variable declared in another request is defined in every request",
+      "lines": [
+        "### First",
+        "GET https://example.com/{{later}}/{{other}}",
+        "",
+        "### Second",
+        "@later = 2",
+        "GET https://example.com/{{later}}"
+      ],
+      "problems": [[2, 35, "{{other}} is undefined"]]
+    },
+    {
+      "case": "a Global variable that is set, a Prompt variable and a dynamic variable are defined",
+      "lines": [
+        "### Kinds",
+        "# @prompt otp One-time code",
+        "GET https://example.com/?otp={{otp}}&id={{$uuid}}",
+        "X-Session: {{session}}",
+        "X-At: {{$timestamp}}",
+        "X-Not: {{$nothing}}",
+        "X-Unset: {{unset}}"
+      ],
+      "globals": ["session"],
+      "problems": [
+        [6, 8, "{{$nothing}} is undefined"],
+        [7, 10, "{{unset}} is undefined"]
+      ]
+    },
+    {
+      "case": "a Request variable is defined when the file has its # @name, sent or not",
+      "lines": [
+        "### Log in",
+        "# @name login",
+        "POST https://example.com/login",
+        "",
+        "### Me",
+        "GET https://example.com/me",
+        "Authorization: Bearer {{login.response.body.$.token}}",
+        "X-Other: {{signup.response.body.$.id}}",
+        "X-Plain: {{login}}"
+      ],
+      "problems": [
+        [8, 10, "{{signup.response.body.$.id}} is undefined"],
+        [9, 10, "{{login}} is undefined"]
+      ]
+    },
+    {
+      "case": "a # @name two requests share is flagged on each, with how many others have it",
+      "lines": [
+        "### One",
+        "# @name item",
+        "GET https://example.com/1",
+        "",
+        "### Two",
+        "// @name item",
+        "GET https://example.com/2",
+        "",
+        "### Three",
+        "# @name item",
+        "GET https://example.com/3",
+        "",
+        "### Alone",
+        "# @name other",
+        "GET https://example.com/4"
+      ],
+      "problems": [
+        [2, 3, "# @name item is also the name of 2 other requests in this file"],
+        [6, 4, "# @name item is also the name of 2 other requests in this file"],
+        [10, 3, "# @name item is also the name of 2 other requests in this file"]
+      ]
+    },
+    {
+      "case": "an Undefined variable behind a defined name is one where that name is used",
+      "lines": [
+        "@base = https://{{host}}/v1",
+        "",
+        "### Behind",
+        "@path = books/{{shelf}}",
+        "GET {{base}}/{{path}}"
+      ],
+      "problems": [[4, 15, "{{shelf}} is undefined"]],
+      "coreOnly": [
+        [5, 5, "{{host}} is undefined, which {{base}} refers to"],
+        [5, 14, "{{shelf}} is undefined, which {{path}} refers to"]
+      ]
+    },
+    {
+      "case": "a Circular reference is reported as one, with the chain followed, never as undefined",
+      "lines": [
+        "@a = {{b}}",
+        "@b = {{a}}",
+        "",
+        "### Loop",
+        "GET https://example.com/{{a}}",
+        "",
+        "### Own",
+        "@host = {{host}}/v2",
+        "GET {{host}}/books"
+      ],
+      "environment": { "host": "https://example.com" },
+      "problems": [],
+      "coreOnly": [
+        [5, 25, "{{a}} is a circular reference: a → b → a"],
+        [8, 9, "{{host}} is a circular reference: host → host"],
+        [9, 5, "{{host}} is a circular reference: host → host"]
+      ]
+    }
+  ]
+}
