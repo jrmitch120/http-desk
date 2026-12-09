@@ -109,6 +109,26 @@ Try it with `examples/demo`: open the folder, pick the `petstore` environment
 [Swagger Petstore](https://petstore3.swagger.io) and `httpbin.org`, so no account
 or token is needed. To try the importer, use `examples/petstore-openapi.yaml`.
 
+## The `httpdesk` command
+
+Every Terminal in HttpDesk has an `httpdesk` command, for you and for an agent (Claude
+Code, Codex, …) working beside your collection. It reads the files alone; the app
+doesn't take part.
+
+- `httpdesk check [path…]` reports what the Problems panel would show for those files
+  or folders, or for the whole workspace when none is given: one line per problem
+  (`file:line:col: severity code: message`), or JSON with `--json`. It exits 1 when there
+  is an error, so an agent can check its own work before saying it's done.
+- `httpdesk guide` prints HttpDesk's `.http` syntax for agents: switching things off
+  with `#~`, descriptions, auth, variables and environments, chaining, scripts. Tell an
+  agent to read it before it edits `.http` files.
+- `httpdesk --help` lists the commands.
+
+The command comes with the app and nothing is installed system-wide: a Terminal puts
+the app's own `cli` folder first on its PATH, and sets `HTTPDESK_CLI` to the program's
+full path in case your shell's startup files reset PATH (`"$HTTPDESK_CLI" check`).
+Outside HttpDesk the program still works if you run it by that path.
+
 ## OAuth 2.0
 
 HttpDesk reads the JetBrains HTTP Client's Auth configurations, so a collection
@@ -495,9 +515,16 @@ Prerequisites: Rust (stable) with the WASM target, Node 22.12+, pnpm, and the
 ```sh
 rustup target add wasm32-unknown-unknown   # once: the browser tests' mocked backend
 pnpm install
-pnpm tauri dev          # run the app
+pnpm tauri dev          # run the app (builds the httpdesk CLI first, for its Terminals)
 pnpm tauri build        # native bundles (.dmg/.app, .msi/.exe, .deb/.rpm/.AppImage)
 ```
+
+`pnpm tauri dev` runs `pnpm build:cli`, which builds the `httpdesk` CLI
+(`crates/httpdesk-cli`) into a `cli/` folder beside the app's program in Cargo's
+target folder, where the app's Terminals find it. Run it again after changing the
+CLI. A bundle carries the CLI only when it is built for it first:
+`node scripts/build-cli.mjs --release --bundle`, then
+`pnpm tauri build --config src-tauri/tauri.cli.conf.json` (as the release workflow does).
 
 Tests:
 
@@ -556,8 +583,8 @@ docs/ARCHITECTURE.md    design and decisions
 2. Check that they agree: `node scripts/check-release-version.mjs v0.2.0`.
 3. Commit the bump, merge it to `main`, then tag and push:
    `git tag v0.2.0 && git push origin v0.2.0`.
-4. `.github/workflows/release.yml` builds installers for all three platforms,
-   plus the Windows Standalone build (`HttpDesk_<version>_x64-standalone.exe`,
+4. `.github/workflows/release.yml` builds installers for all three platforms
+   (each with the `httpdesk` CLI in the app's resources), plus the Windows Standalone build (`HttpDesk_<version>_x64-standalone.exe`,
    built with `--features standalone`), and attaches them to a **draft** GitHub
    release. Publish the draft to ship it.
    The workflow fails before building if the tag doesn't match all four versions.
