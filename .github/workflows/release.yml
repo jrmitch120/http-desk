@@ -93,13 +93,21 @@ jobs:
       # signing secrets in its environment. The bundling step below reuses dist/.
       - name: Build frontend
         run: pnpm build
+      # The `httpdesk` CLI (crates/httpdesk-cli), for the app's Terminals: built for
+      # the bundle's target into src-tauri/cli/, which tauri.cli.conf.json puts in the
+      # app's resources. Like the web build, it runs with no signing secrets.
+      - name: Build the httpdesk CLI
+        shell: bash
+        run: node scripts/build-cli.mjs --release --bundle ${{ matrix.args }}
       # Produces .dmg/.app (macOS), .msi/.exe (Windows), .deb/.rpm/.AppImage (Linux)
       # and attaches them to a draft GitHub release, together with signed updater
       # bundles and the latest.json manifest the in-app updater reads. Updater
       # artifacts are enabled only here (tauri.updater.conf.json) so local builds
       # don't need the signing key. tauri.prebuilt-frontend.conf.json empties
       # beforeBuildCommand so the Tauri CLI doesn't re-run `pnpm build` while the
-      # signing key is in scope.
+      # signing key is in scope. tauri.cli.conf.json bundles the CLI built above (in
+      # Contents/Resources/cli/ on macOS, /usr/lib/HttpDesk/cli/ on Linux, cli\ beside
+      # HttpDesk.exe on Windows), so the updater signature covers it with the app.
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -114,6 +122,7 @@ jobs:
             ${{ matrix.args }}
             --config src-tauri/tauri.updater.conf.json
             --config src-tauri/tauri.prebuilt-frontend.conf.json
+            --config src-tauri/tauri.cli.conf.json
       # The Standalone build (GLOSSARY.md): the Windows single program file. It
       # reuses dist/ (tauri.prebuilt-frontend.conf.json) and leaves out
       # tauri.updater.conf.json, so it needs no updater artifacts and gets no
