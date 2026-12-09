@@ -1,0 +1,144 @@
+//! `httpdesk check [path…]`: what the Problems panel reports for those files, from
+//! the core's own function for it ([`workspace::file_problems`]), so the two can't
+//! differ. Read-only: it never writes a file.
+
+use std::path::{Component, Path, PathBuf};
+
+use httpdesk_core::{workspace, Severity};
+
+use crate::app_settings::AppSettings;
+use crate::report::{self, Finding, Format};
+use crate::Outcome;
+
+const HELP: &str = "\
+Usage: httpdesk check [--json] [path…]
+
+Reports what HttpDesk's Problems panel shows: parse problems and missing body files.
+With no path it checks the workspace you're in; with paths, those Request files and
+every Request file under those folders, skipping the folders the Explorer ignores.
+It never changes a file.
+
+Each problem is one line, `file:line:col: severity code: message`, paths relative
+to the working directory, ordered by file then line.
+
+Options:
+  --json   The same problems as a JSON array of objects
+           (file, line, column, severity, code, message)
+  --help   This text
+
+Exit codes: 0 no errors (warnings allowed), 1 at least one error,
+2 a bad invocation or a path that can't be read.
+";
+
+/// What a `check` command line asks for.
+#[derive(Debug, Default)]
+struct Options {
+    /// The files and folders to check, as given; none for the workspace.
+    paths: Vec<String>,
+    format: Format,
+    help: bool,
+}
+
+impl Options {
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut options = Options::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--json" => options.format = Format::Json,
+                "--help" | "-h" => options.help = true,
+                // Everything after `--` is a path, even one that starts with `-`.
+                "--" => options.paths.extend(args.by_ref().cloned()),
+                flag if flag.starts_with('-') && flag != "-" => return Err(format!("unknown option {flag}")),
+                path => options.paths.push(path.to_string()),
+            }
+        }
+        Ok(options)
+    }
+}
+
+pub fn run(args: &[String]) -> Outcome {
+    let options = match Options::parse(args) {
+        Ok(options) => options,
+        Err(message) => return crate::usage_error(&format!("check: {message}")),
+    };
+    if options.help {
+        print!("{HELP}");
+        return Outcome::Clean;
+    }
+    match check(&options.paths) {
+        Ok(findings) => {
+            report::print(&findings, options.format);
+            if findings.iter().any(|f| f.severity == Severity::Error) {
+                Outcome::Errors
+            } else {
+                Outcome::Clean
+            }
+        }
+        Err(message) => {
+            eprintln!("httpdesk check: {message}");
+            Outcome::Usage
+        }
+    }
+}
+
+/// Every problem in the files `paths` name, by file then line; or why they can't be
+/// checked.
+fn check(paths: &[String]) -> Result<Vec<Finding>, String> {
+    let cwd = std::env::current_dir()
+        .and_then(dunce::canonicalize)
+        .map_err(|e| format!("can't read the working directory: {e}"))?;
+    let mut files = request_files(&cwd, paths)?;
+    // By where the files are, not by how they're shown (`../a.http` and `b.http`).
+    files.sort();
+    let mut findings = Vec::new();
+    for file in files {
+        let shown = relative(&cwd, &file);
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("can't read {shown}: {e}"))?;
+        // In line order already.
+        let problems = workspace::file_problems(&file, &text).problems;
+        findings.extend(problems.into_iter().map(|p| Finding::new(&shown, p)));
+    }
+    Ok(findings)
+}
+
+/// The Request files to check, as absolute paths, each once: those `paths` name and
+/// every one under the folders they name, or every one in the workspace the working
+/// directory `cwd` is in when there are none. Folders are walked as the Explorer walks
+/// them, skipping the folders it ignores.
+fn request_files(cwd: &Path, paths: &[String]) -> Result<Vec<PathBuf>, String> {
+    if paths.is_empty() {
+        return Ok(workspace::http_files(&AppSettings::read().workspace_of(cwd)));
+    }
+    let mut out = Vec::new();
+    for arg in paths {
+        let path = dunce::canonicalize(cwd.join(arg)).map_err(|e| format!("can't read {arg}: {e}"))?;
+        let found = if path.is_dir() {
+            workspace::http_files(&path)
+        } else if workspace::is_http_file(&path) {
+            vec![path]
+        } else {
+            return Err(format!("{arg} isn't a Request file (.http or .rest)"));
+        };
+        for file in found {
+            if !out.contains(&file) {
+                out.push(file);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `to` as seen from the folder `from` (both absolute), `/`-separated.
+fn relative(from: &Path, to: &Path) -> String {
+    let from: Vec<Component> = from.components().collect();
+    let to: Vec<Component> = to.components().collect();
+    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    if shared == 0 {
+        // Another drive: no relative path leads there.
+        return to.iter().collect::<PathBuf>().to_string_lossy().replace('\\', "/");
+    }
+    let up = from[shared..].iter().map(|_| "..".to_string());
+    let down = to[shared..].iter().map(|c| c.as_os_str().to_string_lossy().into_owned());
+    up.chain(down).collect::<Vec<_>>().join("/")
+}

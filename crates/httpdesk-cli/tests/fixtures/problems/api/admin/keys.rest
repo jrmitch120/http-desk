@@ -1,0 +1,3 @@
+### Rotate keys
+# @nmae rotate
+POST https://example.com/keys

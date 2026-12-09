@@ -38,9 +38,17 @@ fn every_fixture_file_parsed_with_problems_is_the_plain_parse() {
     }
 }
 
+/// Files with problems on purpose sit in a folder named `problems`, at any depth below
+/// the repository (the CLI's `problems` fixture workspace has folders of its own).
+fn has_problems_on_purpose(path: &Path) -> bool {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let within = path.strip_prefix(&root).unwrap_or(path);
+    within.parent().is_some_and(|d| d.components().any(|c| c.as_os_str() == "problems"))
+}
+
 #[test]
 fn well_formed_fixture_files_have_no_problems() {
-    for path in fixture_files().iter().filter(|p| !p.parent().is_some_and(|d| d.ends_with("problems"))) {
+    for path in fixture_files().iter().filter(|p| !has_problems_on_purpose(p)) {
         assert_eq!(parse_with_problems(&read(path)).problems, [], "{}", path.display());
     }
 }
