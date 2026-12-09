@@ -25,8 +25,9 @@ pub const HEADER_DOC_DIRECTIVE: &str = "header";
 const KNOWN_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"];
 
 /// `# @tag` names JetBrains, VS Code or HttpDesk reads (matched ignoring case, as
-/// VS Code does). See docs/research/http-comment-compat.md, Q2.
-const KNOWN_DIRECTIVES: &[&str] = &[
+/// VS Code does). See docs/research/http-comment-compat.md, Q2. `httpdesk guide`'s
+/// directives table is generated from this list (crates/httpdesk-cli/build.rs).
+pub const KNOWN_DIRECTIVES: &[&str] = &[
     // JetBrains
     "name",
     "no-redirect",

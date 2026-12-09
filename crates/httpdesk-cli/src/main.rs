@@ -3,6 +3,7 @@
 
 mod app_settings;
 mod check;
+mod guide;
 mod report;
 
 use std::process::ExitCode;
@@ -24,6 +25,7 @@ fn main() -> ExitCode {
         None => usage_error("no command given"),
         Some((command, rest)) => match command.as_str() {
             "check" => check::run(rest),
+            "guide" => guide::run(rest),
             "--help" | "-h" | "help" => {
                 print!("{HELP}");
                 Outcome::Clean
@@ -43,6 +45,7 @@ fn main() -> ExitCode {
 const HELP: &str = "\
 httpdesk: HttpDesk's command-line program. It reads Request files (.http, .rest); the app needn't be running.
 
+  guide           HttpDesk's syntax, for agents: read this before editing .http files
   check [path…]   Report what HttpDesk's Problems panel shows, for these files or folders (the workspace when none)
 
 Usage:

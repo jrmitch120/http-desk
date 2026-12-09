@@ -2063,6 +2063,7 @@ dependencies = [
  "dirs",
  "dunce",
  "httpdesk-core",
+ "httpdesk-text",
  "serde",
  "serde_json",
  "tempfile",
