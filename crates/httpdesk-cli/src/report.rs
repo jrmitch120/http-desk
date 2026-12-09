@@ -8,6 +8,8 @@ use httpdesk_core::references::ReferenceProblem;
 use httpdesk_core::{Problem, ProblemCode};
 use serde::Serialize;
 
+use crate::references::BrokenFile;
+
 /// One problem or Portability note in one file, where an agent should go to fix it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
@@ -57,6 +59,25 @@ impl Finding {
             editor: None,
             message,
             environments,
+        }
+    }
+
+    /// The environment file `broken`, shown as `file`, which a checked request uses: an
+    /// error, as a send that needs it fails.
+    pub fn broken_environment_file(file: &str, broken: &BrokenFile) -> Self {
+        let BrokenFile { line, column, why, invalid, .. } = broken;
+        let what = if *invalid { "isn't a valid environment file" } else { "environment file can't be read" };
+        Finding {
+            file: file.to_string(),
+            line: *line,
+            column: *column,
+            severity: Severity::Error,
+            code: Code::Environment("invalid-environment-file"),
+            editor: None,
+            message: format!(
+                "this {what} ({why}), so the requests that use it can't be sent and their variables aren't checked"
+            ),
+            environments: Vec::new(),
         }
     }
 
@@ -118,6 +139,8 @@ pub enum Code {
     Problem(ProblemCode),
     Reference(&'static str),
     Portability(Construct),
+    /// An environment file that can't be read (`invalid-environment-file`).
+    Environment(&'static str),
 }
 
 /// An editor the user shares Request files with (Settings → Portability).
