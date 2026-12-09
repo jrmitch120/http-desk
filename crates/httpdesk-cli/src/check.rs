@@ -4,9 +4,11 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use httpdesk_core::{workspace, Severity};
+use httpdesk_core::references::{ReferenceProblem, ReferenceProblemKind};
+use httpdesk_core::{workspace, HttpFile, Severity};
 
 use crate::app_settings::AppSettings;
+use crate::references::Workspaces;
 use crate::report::{self, Finding, Format};
 use crate::Outcome;
 
@@ -35,6 +37,8 @@ Exit codes: 0 no errors (warnings allowed), 1 at least one error,
 struct Options {
     /// The files and folders to check, as given; none for the workspace.
     paths: Vec<String>,
+    /// The environment to resolve references with (`--env`).
+    environment: Option<String>,
     format: Format,
     help: bool,
 }
@@ -47,6 +51,11 @@ impl Options {
             match arg.as_str() {
                 "--json" => options.format = Format::Json,
                 "--help" | "-h" => options.help = true,
+                "--env" => match args.next() {
+                    Some(name) => options.environment = Some(name.clone()),
+                    None => return Err("--env needs the name of an environment".to_string()),
+                },
+                flag if flag.starts_with("--env=") => options.environment = Some(flag["--env=".len()..].to_string()),
                 // Everything after `--` is a path, even one that starts with `-`.
                 "--" => options.paths.extend(args.by_ref().cloned()),
                 flag if flag.starts_with('-') && flag != "-" => return Err(format!("unknown option {flag}")),
@@ -66,7 +75,7 @@ pub fn run(args: &[String]) -> Outcome {
         print!("{HELP}");
         return Outcome::Clean;
     }
-    match check(&options.paths) {
+    match check(&options.paths, options.environment.as_deref()) {
         Ok(findings) => {
             report::print(&findings, options.format);
             if findings.iter().any(|f| f.severity == Severity::Error) {
@@ -83,12 +92,13 @@ pub fn run(args: &[String]) -> Outcome {
 }
 
 /// Every problem in the files `paths` name, by file then line; or why they can't be
-/// checked.
-fn check(paths: &[String]) -> Result<Vec<Finding>, String> {
+/// checked. With `environment`, their references are resolved with it too.
+fn check(paths: &[String], environment: Option<&str>) -> Result<Vec<Finding>, String> {
     let cwd = std::env::current_dir()
         .and_then(dunce::canonicalize)
         .map_err(|e| format!("can't read the working directory: {e}"))?;
-    let mut files = request_files(&cwd, paths)?;
+    let mut workspaces = Workspaces::new(&cwd, AppSettings::read());
+    let mut files = request_files(&workspaces.current_root(), &cwd, paths)?;
     // By where the files are, not by how they're shown (`../a.http` and `b.http`).
     files.sort();
     let mut findings = Vec::new();
@@ -96,19 +106,64 @@ fn check(paths: &[String]) -> Result<Vec<Finding>, String> {
         let shown = relative(&cwd, &file);
         let text = std::fs::read_to_string(&file).map_err(|e| format!("can't read {shown}: {e}"))?;
         // In line order already.
-        let problems = workspace::file_problems(&file, &text).problems;
-        findings.extend(problems.into_iter().map(|p| Finding::new(&shown, p)));
+        let found = workspace::file_problems(&file, &text);
+        let mut of_file: Vec<Finding> = found.problems.into_iter().map(|p| Finding::new(&shown, p)).collect();
+        // Read only when it has a reference or a `# @name`.
+        if let (Some(environment), Some(read)) = (environment, &found.file) {
+            of_file.extend(reference_findings(&mut workspaces, &file, &shown, read, environment)?);
+            // Stable: on one place, what the parser found comes first.
+            of_file.sort_by_key(|f| (f.line, f.column));
+        }
+        findings.extend(of_file);
     }
     Ok(findings)
 }
 
+/// What the references of `read` (the Request file at `file`, shown as `shown`) are
+/// flagged for with `environment` selected, as its folder gets it.
+fn reference_findings(
+    workspaces: &mut Workspaces,
+    file: &Path,
+    shown: &str,
+    read: &HttpFile,
+    environment: &str,
+) -> Result<Vec<Finding>, String> {
+    let dir = file.parent().unwrap_or(file);
+    let workspace = workspaces.at(&workspaces.root_of(file))?;
+    let defined = workspace.defines(dir, environment)?;
+    let problems = workspace.reference_problems(file, read, Some(environment))?;
+    Ok(problems.iter().map(|p| reference_finding(shown, p, environment, defined)).collect())
+}
+
+/// `problem` as `check` reports it. One that depends on the environment names
+/// `environment`, the one it was found with; `defined` is whether the file's folder
+/// gets that environment at all (a send there goes without one otherwise: ADR-0004).
+fn reference_finding(shown: &str, problem: &ReferenceProblem, environment: &str, defined: bool) -> Finding {
+    let message = problem.message();
+    match problem.kind {
+        ReferenceProblemKind::DuplicateName { .. } => Finding::reference(shown, problem, message, Vec::new()),
+        _ if defined => Finding::reference(
+            shown,
+            problem,
+            format!("{message} in environment {environment}"),
+            vec![environment.to_string()],
+        ),
+        _ => Finding::reference(
+            shown,
+            problem,
+            format!("{message} with no environment: this folder has no environment {environment}"),
+            Vec::new(),
+        ),
+    }
+}
+
 /// The Request files to check, as absolute paths, each once: those `paths` name and
 /// every one under the folders they name, or every one in the workspace the working
-/// directory `cwd` is in when there are none. Folders are walked as the Explorer walks
-/// them, skipping the folders it ignores.
-fn request_files(cwd: &Path, paths: &[String]) -> Result<Vec<PathBuf>, String> {
+/// directory `cwd` is in (`current_root`) when there are none. Folders are walked as
+/// the Explorer walks them, skipping the folders it ignores.
+fn request_files(current_root: &Path, cwd: &Path, paths: &[String]) -> Result<Vec<PathBuf>, String> {
     if paths.is_empty() {
-        return Ok(workspace::http_files(&AppSettings::read().workspace_of(cwd)));
+        return Ok(workspace::http_files(current_root));
     }
     let mut out = Vec::new();
     for arg in paths {
