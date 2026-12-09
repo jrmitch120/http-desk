@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::report::Editor;
+
 /// The app's bundle identifier (`src-tauri/tauri.conf.json`): the name of its config
 /// folder in the OS's.
 const APP_IDENTIFIER: &str = "io.github.jrmitch120.httpdesk";
@@ -16,6 +18,37 @@ const APP_IDENTIFIER: &str = "io.github.jrmitch120.httpdesk";
 pub struct AppSettings {
     /// The workspaces the app has opened, most recent first.
     pub recent_workspaces: Vec<PathBuf>,
+    /// The editors the user shares files with (Settings → Portability).
+    #[serde(deserialize_with = "or_default")]
+    pub portability_editors: PortabilityEditors,
+}
+
+/// Settings → Portability's editor switches, as the app reads them: one saved alone
+/// keeps the other off, and one that isn't `true` or `false` is off.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PortabilityEditors {
+    #[serde(deserialize_with = "or_default")]
+    pub rider: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub vscode: bool,
+}
+
+impl PortabilityEditors {
+    /// The editors turned on.
+    pub fn on(&self) -> Vec<Editor> {
+        [(self.rider, Editor::Rider), (self.vscode, Editor::Vscode)]
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, e)| e)
+            .collect()
+    }
+}
+
+/// A setting the app would read as its default (wrong type, say) is its default here
+/// too, without losing the other settings.
+fn or_default<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
 }
 
 impl AppSettings {
