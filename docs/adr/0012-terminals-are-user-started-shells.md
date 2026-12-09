@@ -15,3 +15,7 @@ The backend uses `portable-pty` (ConPTY on Windows). Each Terminal streams its o
 - HttpDesk now spawns processes and has to clean them up on workspace switch, on quit and on page reload.
 - Nothing about Terminals is in the Layout, History or Session; their scrollback is never written to disk.
 - Opening a URL from Terminal output goes through a shell-side command that accepts only `http`/`https`; the opener plugin's URL permission stays limited to the GitHub repo.
+
+## Amendment: "only what the user types" becomes "the user's doing"
+
+The reason above, that a Terminal runs only what the user types, stopped being true as soon as an agent such as Claude Code ran in one. The reason that holds is that a Terminal starts only when the user opens one, and what runs in it is the user's doing. Terminals stay outside Trusted workspaces. A program in a Terminal can now ask the app to act ([ADR-0016](0016-terminals-drive-the-app-through-the-page.md)); what it asks for goes through the page, so a Terminal send is gated by trust like any send.
