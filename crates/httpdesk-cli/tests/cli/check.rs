@@ -204,7 +204,13 @@ fn with_no_path_every_problem_in_the_workspace_is_listed_by_file_then_line() {
     let missing = |line: u32, path: &str| {
         format!("missing-file.http:{line}:1: error missing-file: {path} doesn't exist (relative to this file's folder), so the body can't be read from it")
     };
+    let commented_out_header = |line: u32, header: &str| {
+        format!("commented-out-header.http:{line}:1: warning commented-out-header: HttpDesk doesn't show this as a switched-off header: to HttpDesk it's a comment. Write `#~ {header}` to show it as a header that's switched off")
+    };
     let expected = [
+        "commented-out-body.http:5:1: warning commented-out-body: Still sent as the body: `#` doesn't switch body lines off. To switch the body off, start each line with `#~|` and put them right under the headers, with no blank line".into(),
+        commented_out_header(4, "X-Trace: 1"),
+        commented_out_header(5, "Authorization: Bearer abc"),
         format!("header-after-body.http:5:1: {HEADER_IN_BODY}"),
         format!("header-after-body.http:6:1: {HEADER_IN_BODY}"),
         format!("header-after-body.http:42:1: {HEADER_IN_BODY}"),
