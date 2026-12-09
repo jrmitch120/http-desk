@@ -2532,12 +2532,35 @@ The page finds the same in the editor with its own resolver and scope (`checks.t
 onto the core function yet. The two are held together by shared cases,
 `crates/httpdesk-core/tests/fixtures/reference-cases.json`, which
 `tests/reference_parity.rs` runs the core function through and
-`src/lib/referenceParity.test.ts` the Problems panel's list. They differ in three ways,
-which the cases mark (`coreOnly`) or leave out: the page shows a Circular reference on
-the variable's hover card and doesn't list it; it lists an Undefined variable behind a
-defined name only where the missing name itself is written in the request's block; and
-it shows an Undefined variable as a warning, where `check` exits 1 for it. The page
-also knows nothing of a pre-request script's `request.variables.set`.
+`src/lib/referenceParity.test.ts` the Problems panel's list (a case `check` reports
+and the panel doesn't is marked `coreOnly`).
+
+**What `check` reports that the Problems panel doesn't**, on purpose:
+
+- **Circular references.** The panel shows one on the variable's hover card and doesn't
+  list it; `check` lists it (`circular-reference`), since an agent has no hover card
+  and a send leaves the reference as written.
+- **An Undefined variable behind a defined name** (`{{host}} is undefined, which
+  {{base}} refers to`). The panel lists an Undefined variable only where the missing
+  name itself is written in the request's block; `check` also places it at each
+  reference that leads to it, since that is what the send resolves and either place
+  may be the one to edit.
+- **Every environment.** The panel checks with the selected environment only; `check`
+  with each environment a request's folder gets (`--env` narrows it to one).
+- **An environment file that can't be read** is a finding (`invalid-environment-file`);
+  the app reports it in a toast when it loads the environments, and fails a send that
+  needs it, but doesn't list it in the panel.
+
+It also differs in how it reports: the panel shows an Undefined variable as a warning,
+where `check` makes Undefined variables and Circular references errors (exit 1), as the
+request can't be sent as meant; a Portability note is always `note` (the panel's "notes
+as warnings" switch isn't read). And a name a pre-request script sets with a literal
+`request.variables.set` counts as defined for that request in `check`, where the page
+knows nothing of it. The other way round, the panel lists what `check` can't know with
+no Session (a Global variable not yet set, a Request variable not yet sent). Parse
+problems, missing body files and the Portability notes of the editors turned on are
+the panel's own, from one function (`workspace::file_problems`), and
+`tests/cli/panel.rs` compares them field for field.
 
 **`httpdesk guide`** prints HttpDesk's syntax for agents, as Markdown: file anatomy,
 switching things off with `#~` lines, descriptions of params and headers, auth,
