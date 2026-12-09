@@ -19,12 +19,12 @@ pub struct Workspaces {
     settings: AppSettings,
     /// The working directory (canonical).
     cwd: PathBuf,
-    read: HashMap<PathBuf, Workspace>,
+    by_root: HashMap<PathBuf, Workspace>,
 }
 
 impl Workspaces {
     pub fn new(cwd: &Path, settings: AppSettings) -> Self {
-        Workspaces { settings, cwd: cwd.to_path_buf(), read: HashMap::new() }
+        Workspaces { settings, cwd: cwd.to_path_buf(), by_root: HashMap::new() }
     }
 
     /// The root of the workspace the working directory is in: what `check` checks when
@@ -66,7 +66,7 @@ impl Workspaces {
         }
         let mut known = EnvironmentNames { names: Vec::new(), complete: true };
         for root in roots {
-            let workspace = self.at(&root)?;
+            let workspace = self.workspace(&root)?;
             add_new(&mut known.names, workspace.environments.iter().cloned());
             known.complete &= workspace.broken.is_empty();
         }
@@ -74,11 +74,11 @@ impl Workspaces {
     }
 
     /// The workspace at `root`, read the first time; or why it can't be read.
-    pub fn at(&mut self, root: &Path) -> Result<&mut Workspace, String> {
-        if !self.read.contains_key(root) {
-            self.read.insert(root.to_path_buf(), Workspace::read(root)?);
+    pub fn workspace(&mut self, root: &Path) -> Result<&mut Workspace, String> {
+        if !self.by_root.contains_key(root) {
+            self.by_root.insert(root.to_path_buf(), Workspace::read(root)?);
         }
-        Ok(self.read.get_mut(root).expect("just read"))
+        Ok(self.by_root.get_mut(root).expect("just read"))
     }
 }
 

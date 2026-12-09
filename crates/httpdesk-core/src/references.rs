@@ -219,10 +219,11 @@ impl<'a> FileScope<'a> {
         if !block.contains("{{") {
             return out;
         }
-        let sent = self.resolver(request);
-        crate::exec::resolve_sent(request, &sent);
-        let undefined: HashSet<String> = sent.undefined().into_iter().collect();
-        let circular = sent.circular();
+        // The Resolver a send of the request would resolve it with.
+        let send = self.resolver(request);
+        crate::exec::resolve_sent(request, &send);
+        let undefined: HashSet<String> = send.undefined().into_iter().collect();
+        let circular = send.circular();
         if undefined.is_empty() && circular.is_empty() {
             return out;
         }

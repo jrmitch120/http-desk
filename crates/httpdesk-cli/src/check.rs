@@ -176,9 +176,9 @@ fn check(
         let found = workspace::file_problems(&file, &text);
         let mut in_file: Vec<Finding> = found.problems.into_iter().map(|p| Finding::new(&shown, p)).collect();
         // Read only when it has a reference or a `# @name`.
-        if let Some(read) = &found.file {
-            let workspace = workspaces.at(&workspaces.root_of(&file))?;
-            match reference_findings(workspace, &file, &shown, read, environment) {
+        if let Some(parsed) = &found.file {
+            let workspace = workspaces.workspace(&workspaces.root_of(&file))?;
+            match reference_findings(workspace, &file, &shown, parsed, environment) {
                 Ok(references) => in_file.extend(references),
                 Err(unread) => {
                     broken.entry(unread.path.clone()).or_insert(unread);
@@ -200,7 +200,7 @@ fn check(
     Ok(by_file.into_iter().flat_map(|(_, findings)| findings).collect())
 }
 
-/// What the references of `read` (the Request file at `file`, shown as `shown`) are
+/// What the references of `parsed` (the Request file at `file`, shown as `shown`) are
 /// flagged for: with the environment `asked` for selected, else with each environment
 /// its folder gets in turn (with none when it gets none), a problem found with several
 /// of them reported once. Or the environment file it would be sent with that can't be
@@ -209,7 +209,7 @@ fn reference_findings(
     workspace: &mut Workspace,
     file: &Path,
     shown: &str,
-    read: &HttpFile,
+    parsed: &HttpFile,
     asked: Option<&str>,
 ) -> Result<Vec<Finding>, BrokenFile> {
     let dir = file.parent().unwrap_or(file);
@@ -222,9 +222,9 @@ fn reference_findings(
     };
     // Each problem, in the file's order, with the environments it was found with.
     let mut found: BTreeMap<ReferenceProblem, Vec<String>> = BTreeMap::new();
-    for with in &checked {
-        for problem in workspace.reference_problems(file, read, *with)? {
-            found.entry(problem).or_default().extend(with.map(str::to_string));
+    for environment in &checked {
+        for problem in workspace.reference_problems(file, parsed, *environment)? {
+            found.entry(problem).or_default().extend(environment.map(str::to_string));
         }
     }
     let scope = match asked {
