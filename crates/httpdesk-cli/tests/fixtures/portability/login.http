@@ -1,0 +1,14 @@
+### Log in
+# @note
+POST https://example.com/login
+Content-Type: application/json
+
+{"user": "me"}
+
+> {%
+    client.global.set("token", response.body.token);
+%}
+
+### Profile
+# @httpdesk-auth apikey header X-API-Key
+GET https://example.com/me

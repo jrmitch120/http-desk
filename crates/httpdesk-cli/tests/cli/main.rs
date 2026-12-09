@@ -2,4 +2,5 @@
 
 mod check;
 mod help;
+mod portability;
 mod support;
