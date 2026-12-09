@@ -82,6 +82,14 @@ fn each_problem_code_is_reported_at_its_place_in_the_requests_source() {
             problem(3, 6, 1, "error", "missing-file")
         ]
     );
+    assert_eq!(
+        problems_of(&h, &root.join("commented-out-body.http")),
+        [problem(0, 5, 1, "warning", "commented-out-body")]
+    );
+    assert_eq!(
+        problems_of(&h, &root.join("commented-out-header.http")),
+        [problem(0, 4, 1, "warning", "commented-out-header"), problem(0, 5, 1, "warning", "commented-out-header")]
+    );
 }
 
 #[test]

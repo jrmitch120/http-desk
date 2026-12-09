@@ -1,0 +1,14 @@
+### A header "commented out" with `#`
+GET https://example.com/pets
+Accept: application/json
+# X-Trace: 1
+#Authorization: Bearer abc
+
+### Switched off with `#~`, and comments that aren't headers
+# Lists pets: every one of them
+GET https://example.com/pets
+#~ X-Trace: 1
+#~~ X-Debug: on
+# the next header is for the proxy
+# see https://example.com/docs
+Accept: application/json

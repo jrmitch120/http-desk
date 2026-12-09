@@ -1,0 +1,15 @@
+# A header "commented out" with a plain `#` (as Rider does it) is a comment to
+# HttpDesk, not a switched-off header, so the editor warns. `#~` switches a
+# header off and keeps it in the Headers table.
+
+@echo = https://httpbin.org/anything
+
+### 1. A plain `#`: a comment, with a warning
+GET {{echo}}/commented-out
+Accept: application/json
+# X-Trace: 1
+
+### 2. Switched off with `#~`: shown, unchecked, nothing to warn about
+GET {{echo}}/switched-off
+Accept: application/json
+#~ X-Trace: 1
