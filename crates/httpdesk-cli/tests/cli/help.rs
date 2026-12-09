@@ -1,0 +1,31 @@
+//! `httpdesk --help` and `--version`: what an agent sees when it tries the command.
+
+use crate::support::Workspace;
+
+#[test]
+fn help_names_check_in_its_first_lines() {
+    let ws = Workspace::new();
+    for flag in ["--help", "-h", "help"] {
+        let run = ws.httpdesk(&[flag]);
+        assert_eq!(run.code, 0, "{flag}");
+        let top: Vec<&str> = run.lines().into_iter().take(5).collect();
+        assert!(top.iter().any(|l| l.trim_start().starts_with("check")), "{flag}: {top:#?}");
+    }
+}
+
+#[test]
+fn check_help_says_how_to_call_it() {
+    let ws = Workspace::new();
+    let run = ws.httpdesk(&["check", "--help"]);
+    assert_eq!(run.code, 0);
+    assert!(run.stdout.contains("httpdesk check") && run.stdout.contains("--json"), "{}", run.stdout);
+}
+
+#[test]
+fn version_prints_the_version() {
+    let ws = Workspace::new();
+    for flag in ["--version", "-V"] {
+        let run = ws.httpdesk(&[flag]);
+        assert_eq!((run.stdout.as_str(), run.code), (concat!("httpdesk ", env!("CARGO_PKG_VERSION"), "\n"), 0));
+    }
+}
