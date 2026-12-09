@@ -1,0 +1,146 @@
+//! The test seam for the whole CLI: the built program, run as a process in a
+//! fixture workspace, as an agent in a Terminal runs it. Tests read only what it
+//! prints and how it exits.
+//!
+//! A [`Workspace`] is a temporary folder, filled from fixture folders
+//! (`tests/fixtures/<name>/` here, or the core's shared fixtures) and single files.
+//! Each one also has its own empty app config folder (`HTTPDESK_CONFIG_DIR`), so no
+//! run reads the real app's settings.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The CLI's own fixture workspaces, one folder each.
+pub const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+/// The core's fixtures, which the Problems panel's tests read too.
+pub const CORE_FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../httpdesk-core/tests/fixtures");
+
+pub struct Workspace {
+    dir: tempfile::TempDir,
+    root: PathBuf,
+    config: tempfile::TempDir,
+}
+
+impl Workspace {
+    /// An empty workspace.
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        // Canonical, so paths compare with what the program prints (macOS's /var is /private/var).
+        let root = dir.path().canonicalize().unwrap();
+        Workspace { dir, root, config: tempfile::tempdir().unwrap() }
+    }
+
+    /// A workspace holding a copy of `tests/fixtures/<name>/`.
+    pub fn fixture(name: &str) -> Self {
+        let ws = Self::new();
+        ws.copy(Path::new(FIXTURES).join(name), "");
+        ws
+    }
+
+    /// Copies the folder `from` (and everything in it) to `to`, relative to the root.
+    pub fn copy(&self, from: impl AsRef<Path>, to: &str) -> &Self {
+        copy_dir(from.as_ref(), &self.root.join(to));
+        self
+    }
+
+    /// Writes `text` to the file at `rel`, making its folders.
+    pub fn write(&self, rel: &str, text: &str) -> &Self {
+        let path = self.root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        self
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The app's config folder for this workspace's runs (`HTTPDESK_CONFIG_DIR`).
+    pub fn config_dir(&self) -> &Path {
+        self.config.path()
+    }
+
+    /// Records the folder `rel` as a workspace the app has opened, as the app's
+    /// settings do.
+    pub fn opened_in_app(&self, rel: &str) -> &Self {
+        let folder = self.root.join(rel);
+        let settings = serde_json::json!({ "recentWorkspaces": [folder] });
+        std::fs::write(self.config.path().join("settings.json"), settings.to_string()).unwrap();
+        self
+    }
+
+    /// Runs `httpdesk args…` in the workspace root.
+    pub fn httpdesk(&self, args: &[&str]) -> Run {
+        self.httpdesk_in("", args)
+    }
+
+    /// Runs `httpdesk args…` in the folder `rel` of the workspace.
+    pub fn httpdesk_in(&self, rel: &str, args: &[&str]) -> Run {
+        run(&self.root.join(rel), self.config.path(), args)
+    }
+
+    /// Every file in the workspace with its bytes, by path relative to the root.
+    pub fn snapshot(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        fn walk(dir: &Path, root: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, root, out);
+                } else {
+                    out.push((path.strip_prefix(root).unwrap().to_path_buf(), std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self.dir.path(), self.dir.path(), &mut out);
+        out.sort();
+        out
+    }
+}
+
+/// What a run printed and how it exited.
+#[derive(Debug)]
+pub struct Run {
+    pub stdout: String,
+    pub stderr: String,
+    pub code: i32,
+}
+
+impl Run {
+    pub fn lines(&self) -> Vec<&str> {
+        self.stdout.lines().collect()
+    }
+
+    /// The standard output, read as JSON.
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_str(&self.stdout).unwrap_or_else(|e| panic!("not JSON ({e}): {}", self.stdout))
+    }
+}
+
+/// Runs the built program in `cwd` with the app config folder `config`.
+pub fn run(cwd: &Path, config: &Path, args: &[&str]) -> Run {
+    let out = Command::new(env!("CARGO_BIN_EXE_httpdesk-cli"))
+        .args(args)
+        .current_dir(cwd)
+        .env("HTTPDESK_CONFIG_DIR", config)
+        .output()
+        .expect("the program runs");
+    Run {
+        stdout: String::from_utf8(out.stdout).expect("UTF-8 output"),
+        stderr: String::from_utf8(out.stderr).expect("UTF-8 errors"),
+        code: out.status.code().expect("an exit code"),
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap_or_else(|e| panic!("{}: {e}", from.display())) {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_dir(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}

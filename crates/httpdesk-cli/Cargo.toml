@@ -1,0 +1,23 @@
+[package]
+name = "httpdesk-cli"
+description = "httpdesk: HttpDesk's command-line program, working on files alone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The program is `httpdesk` to its users. Its Cargo binary is `httpdesk-cli` because
+# the app's own binary (src-tauri, package `httpdesk`) is already `httpdesk` in
+# target/, and two binaries of one name in a workspace overwrite each other there.
+# Packaging gives it its name.
+[[bin]]
+name = "httpdesk-cli"
+path = "src/main.rs"
+
+# The core and text crates only: no Tauri or webview code.
+[dependencies]
+httpdesk-core = { path = "../httpdesk-core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
