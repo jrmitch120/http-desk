@@ -128,7 +128,9 @@ doesn't take part.
 The command comes with the app and nothing is installed system-wide: a Terminal puts
 the app's own `cli` folder first on its PATH, and sets `HTTPDESK_CLI` to the program's
 full path in case your shell's startup files reset PATH (`"$HTTPDESK_CLI" check`).
-Outside HttpDesk the program still works if you run it by that path.
+Outside HttpDesk the program still works if you run it by that path. The Standalone
+build carries the command inside its one file and writes it beside its settings when
+you start a Terminal.
 
 ## OAuth 2.0
 
