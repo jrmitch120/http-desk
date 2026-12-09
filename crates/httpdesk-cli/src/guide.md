@@ -373,7 +373,10 @@ all the user sees in the Runner.
 Run `httpdesk check` on the files and folders you changed (`httpdesk check` with no path
 checks the whole workspace). It reports what HttpDesk's Problems panel would show, one
 line per problem (`--json` for JSON), and exits 1 when there are errors. Fix every error,
-and every warning you caused. Then re-read every file you changed and check:
+and every warning you caused. A note (`note[rider]`, `note[vscode]`) marks a line that
+editor reads differently; notes show for the editors the user turned on in HttpDesk's
+settings, or for those you name with `--portability rider,vscode`. If the user shares
+the files with that editor, tell them. Then re-read every file you changed and check:
 
 - Each request has `###` + a name, a request line with no stray whitespace in the URL,
   headers directly under it, and exactly one blank line before any body.
