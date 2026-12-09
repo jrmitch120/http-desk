@@ -116,7 +116,8 @@ Code, Codex, …) working beside your collection. It reads the files alone; the 
 doesn't take part.
 
 - `httpdesk check [path…]` reports what the Problems panel would show for those files
-  or folders, or for the whole workspace when none is given: one line per problem
+  or folders, or for the whole workspace when none is given (Portability notes too, for
+  the editors turned on in *Settings → Portability*): one line per problem
   (`file:line:col: severity code: message`), or JSON with `--json`. It exits 1 when there
   is an error, so an agent can check its own work before saying it's done.
 - `httpdesk guide` prints HttpDesk's `.http` syntax for agents: switching things off
@@ -584,8 +585,8 @@ docs/ARCHITECTURE.md    design and decisions
 3. Commit the bump, merge it to `main`, then tag and push:
    `git tag v0.2.0 && git push origin v0.2.0`.
 4. `.github/workflows/release.yml` builds installers for all three platforms
-   (each with the `httpdesk` CLI in the app's resources), plus the Windows Standalone build (`HttpDesk_<version>_x64-standalone.exe`,
-   built with `--features standalone`), and attaches them to a **draft** GitHub
+   (each with the `httpdesk` CLI in the app's resources), plus the Windows
+   Standalone build (`HttpDesk_<version>_x64-standalone.exe`, built with `--features standalone`), and attaches them to a **draft** GitHub
    release. Publish the draft to ship it.
    The workflow fails before building if the tag doesn't match all four versions.
 
