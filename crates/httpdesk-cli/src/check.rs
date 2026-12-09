@@ -20,7 +20,9 @@ Reports what HttpDesk's Problems panel shows: parse problems, missing body files
 Undefined variables, Circular references, duplicate `# @name`s and Portability notes.
 With no path it checks the workspace you're in; with paths, those Request files and
 every Request file under those folders, skipping the folders the Explorer ignores. It
-never changes a file.
+never changes a file. The workspace is the nearest folder above you that HttpDesk has
+opened, else the Git repository you're in, else the folder you're in: environment
+files are looked for up to its root, so where in it you run `check` doesn't matter.
 
 Each request's variables are resolved with every environment its folder has, one at a
 time, as a send in that folder does (a folder's own environment files, then its

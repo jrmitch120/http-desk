@@ -27,21 +27,31 @@ impl Workspaces {
     }
 
     /// The root of the workspace the working directory is in: what `check` checks when
-    /// it is given no path.
+    /// it is given no path. See [`Self::enclosing_root`]; else the working directory.
     pub fn current_root(&self) -> PathBuf {
-        self.settings.workspace_of(&self.cwd)
+        self.enclosing_root(&self.cwd).unwrap_or_else(|| self.cwd.clone())
     }
 
-    /// The root of the workspace the Request file `file` (canonical) is in: the nearest
-    /// folder at or above it that the app has opened; else the working directory when
-    /// the file is under it, as with no path; else the file's own folder.
+    /// The root of the workspace the Request file `file` (canonical) is in. See
+    /// [`Self::enclosing_root`]; else the working directory when the file is under it,
+    /// as with no path; else the file's own folder.
     pub fn root_of(&self, file: &Path) -> PathBuf {
         let dir = file.parent().unwrap_or(file);
-        match self.settings.opened_workspace_of(dir) {
+        match self.enclosing_root(dir) {
             Some(root) => root,
             None if dir.starts_with(&self.cwd) => self.cwd.clone(),
             None => dir.to_path_buf(),
         }
+    }
+
+    /// The workspace root the folder `dir` (canonical) is in, wherever in it `check` is
+    /// run: the nearest folder at or above it that the app has opened, else the root of
+    /// the Git repository it is in (a folder with `.git`), which is the folder a
+    /// collection is opened at. None when it is in neither.
+    fn enclosing_root(&self, dir: &Path) -> Option<PathBuf> {
+        self.settings
+            .opened_workspace_of(dir)
+            .or_else(|| dir.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf))
     }
 
     /// Every environment name some folder defines in the workspaces `files` (Request
