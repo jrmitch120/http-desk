@@ -26,9 +26,71 @@ pub const VARIABLE: &str = "HTTPDESK_CLI";
 
 /// The app's `httpdesk` program, if this app carries one: under its resources, else
 /// beside its own program (a development build). None for a build without it.
+///
+/// The Standalone build has no resources: it carries the program in its own file and
+/// writes it beside its settings ([`install`]). None when that can't be written.
 pub fn locate<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {
+    #[cfg(feature = "standalone")]
+    if let Some(bytes) = embedded(app) {
+        return install(&crate::config_dir(app)?, &bytes).ok();
+    }
     let beside_program = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
     find_in([app.path().resource_dir().ok(), beside_program].into_iter().flatten())
+}
+
+/// The CLI the Standalone build carries in its program file, from the file build.rs
+/// names (`HTTPDESK_EMBED_CLI`, else `src-tauri/cli/`). None if that wasn't built.
+#[cfg(feature = "standalone")]
+const EMBEDDED: Option<&[u8]> = include!(concat!(env!("OUT_DIR"), "/embedded_cli.rs"));
+
+/// What tests have the Standalone build carry as its CLI, in place of [`EMBEDDED`].
+#[cfg(all(test, feature = "standalone"))]
+pub struct Embedded(pub Vec<u8>);
+
+/// The CLI this Standalone build carries, if any.
+#[cfg(feature = "standalone")]
+fn embedded<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) -> Option<std::borrow::Cow<'static, [u8]>> {
+    #[cfg(test)]
+    if let Some(embedded) = _app.try_state::<Embedded>() {
+        return Some(embedded.0.clone().into());
+    }
+    EMBEDDED.map(Into::into)
+}
+
+/// Puts `program` (the CLI's bytes) in the `cli` folder under `dir` and returns its
+/// path. A copy that is already this one is left as it is, so later Terminals reuse it
+/// (and on Windows, one a Terminal is running isn't touched); any other, from another
+/// version, is replaced. The new copy is written beside it and renamed into place, so a
+/// failed write never leaves half a program.
+#[cfg(feature = "standalone")]
+fn install(dir: &Path, program: &[u8]) -> std::io::Result<PathBuf> {
+    let folder = dir.join(FOLDER);
+    let path = folder.join(PROGRAM);
+    let same = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == program.len() as u64)
+        && std::fs::read(&path).is_ok_and(|on_disk| on_disk == program);
+    if same {
+        return Ok(path);
+    }
+    std::fs::create_dir_all(&folder)?;
+    let partial = folder.join(format!(".{PROGRAM}.{}.partial", std::process::id()));
+    let written = write_program(&partial, program).and_then(|()| std::fs::rename(&partial, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written.map(|()| path)
+}
+
+/// Writes `bytes` to a new file at `path` that can be run.
+#[cfg(feature = "standalone")]
+fn write_program(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::File::options();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o755);
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// The CLI in the `cli` folder of the first of `bases` that has one.

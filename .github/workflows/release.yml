@@ -126,10 +126,14 @@ jobs:
       # The Standalone build (GLOSSARY.md): the Windows single program file. It
       # reuses dist/ (tauri.prebuilt-frontend.conf.json) and leaves out
       # tauri.updater.conf.json, so it needs no updater artifacts and gets no
-      # signing secrets.
+      # signing secrets. It carries the httpdesk CLI built above in its program file
+      # (src-tauri/build.rs embeds the file HTTPDESK_EMBED_CLI names, and fails the
+      # build if it isn't there) and writes it beside its settings for its Terminals.
       - name: Build Standalone build
         if: runner.os == 'Windows'
         shell: bash
+        env:
+          HTTPDESK_EMBED_CLI: cli/httpdesk.exe
         run: >-
           pnpm tauri build --features standalone --no-bundle
           --config src-tauri/tauri.prebuilt-frontend.conf.json

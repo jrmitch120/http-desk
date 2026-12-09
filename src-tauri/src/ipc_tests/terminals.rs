@@ -504,6 +504,107 @@ fn a_terminal_of_an_app_without_the_cli_gets_the_apps_path_and_no_httpdesk_cli()
     t.expect(id, &format!("[{}] [unset]", app_path.to_string_lossy()));
 }
 
+/// The Standalone build (#329) carries the CLI embedded in its program file: these
+/// tests have it carry a stand-in script instead of the real program.
+#[cfg(all(unix, feature = "standalone"))]
+mod standalone {
+    use std::path::PathBuf;
+
+    use tauri::Manager;
+
+    use super::{workspace, Tapped};
+    use crate::ipc_tests::Harness;
+
+    /// A stand-in for the CLI the Standalone build carries, saying which `version` ran.
+    fn embedded(version: &str) -> Vec<u8> {
+        format!("#!/bin/sh\necho \"<the {version} cli ran with $*>\"\n").into_bytes()
+    }
+
+    /// An app whose program carries `bytes` as its CLI.
+    fn carrying(bytes: Vec<u8>) -> Harness {
+        let h = Harness::new();
+        h.app.manage(crate::cli::Embedded(bytes));
+        h
+    }
+
+    /// Where the Standalone build writes its CLI: beside its settings.
+    fn written(h: &Harness) -> PathBuf {
+        h.cfg.path().join("cli").join("httpdesk")
+    }
+
+    #[test]
+    fn the_first_terminal_writes_the_embedded_cli_beside_the_settings_and_runs_it() {
+        let h = carrying(embedded("1.0"));
+        let (_ws, root) = workspace();
+        let mut t = Tapped::new(&h);
+        let id = t.start(&root);
+
+        t.enter(id, r#"httpdesk --version; echo "[$HTTPDESK_CLI]""#);
+
+        t.expect(id, "<the 1.0 cli ran with --version>");
+        t.expect(id, &format!("[{}]", written(&h).display()));
+        assert_eq!(std::fs::read(written(&h)).unwrap(), embedded("1.0"));
+    }
+
+    #[test]
+    fn later_terminals_reuse_the_written_cli() {
+        let h = carrying(embedded("1.0"));
+        let (_ws, root) = workspace();
+        let mut t = Tapped::new(&h);
+        let first = t.start(&root);
+        t.enter(first, "httpdesk one");
+        t.expect(first, "<the 1.0 cli ran with one>");
+        // Dated long ago: a copy written again would be dated now.
+        let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(written(&h)).unwrap().set_modified(long_ago).unwrap();
+
+        let second = t.start(&root);
+        t.enter(second, "httpdesk two");
+
+        t.expect(second, "<the 1.0 cli ran with two>");
+        assert_eq!(std::fs::metadata(written(&h)).unwrap().modified().unwrap(), long_ago);
+    }
+
+    #[test]
+    fn a_copy_left_by_an_older_or_newer_version_is_replaced_with_this_versions() {
+        for other in ["0.9", "10.0"] {
+            let h = carrying(embedded("1.0"));
+            write_program(&written(&h), &embedded(other));
+            let (_ws, root) = workspace();
+            let mut t = Tapped::new(&h);
+            let id = t.start(&root);
+
+            t.enter(id, "httpdesk --version");
+
+            t.expect(id, "<the 1.0 cli ran with --version>");
+            assert_eq!(std::fs::read(written(&h)).unwrap(), embedded("1.0"), "over {other}'s");
+        }
+    }
+
+    #[test]
+    fn a_terminal_starts_without_the_cli_when_it_cannot_be_written() {
+        let h = carrying(embedded("1.0"));
+        // A file where the CLI's folder would go.
+        std::fs::write(h.cfg.path().join("cli"), b"not a folder").unwrap();
+        let (_ws, root) = workspace();
+        let mut t = Tapped::new(&h);
+        let id = t.start(&root);
+
+        t.enter(id, r#"echo "[$PATH]" "[${HTTPDESK_CLI-unset}]""#);
+
+        let app_path = std::env::var_os("PATH").unwrap_or_default();
+        t.expect(id, &format!("[{}] [unset]", app_path.to_string_lossy()));
+    }
+
+    /// Writes `bytes` as a program at `path`, as another version would have.
+    fn write_program(path: &std::path::Path, bytes: &[u8]) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn the_shell_gets_a_utf8_locale_when_the_app_has_none() {
