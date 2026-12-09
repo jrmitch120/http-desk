@@ -2,6 +2,7 @@
 //! the core's own function for it ([`workspace::file_problems`]), so the two can't
 //! differ. Read-only: it never writes a file.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use httpdesk_core::references::{ReferenceProblem, ReferenceProblemKind};
@@ -15,11 +16,19 @@ use crate::Outcome;
 const HELP: &str = "\
 Usage: httpdesk check [--json] [--env <name>] [--portability <editors>] [path…]
 
-Reports what HttpDesk's Problems panel shows: parse problems, missing body files and
-Portability notes; with --env, Undefined variables, Circular references and duplicate
-`# @name`s too. With no path it checks the workspace you're in; with paths, those
-Request files and every Request file under those folders, skipping the folders the
-Explorer ignores. It never changes a file.
+Reports what HttpDesk's Problems panel shows: parse problems, missing body files,
+Undefined variables, Circular references, duplicate `# @name`s and Portability notes.
+With no path it checks the workspace you're in; with paths, those Request files and
+every Request file under those folders, skipping the folders the Explorer ignores. It
+never changes a file.
+
+Each request's variables are resolved with every environment its folder has, one at a
+time, as a send in that folder does (a folder's own environment files, then its
+parents', each environment from the nearest folder that defines it). A variable that
+some of them don't define is reported once, naming them: `{{host}} is undefined in
+environment staging`, or `in every environment`. Nothing has been sent here, so a name
+a script stores with client.global.set(\"name\", …) counts as defined, and so does
+{{name.response…}} when the file has `# @name name`.
 
 Each problem is one line, `file:line:col: severity code: message`, paths relative
 to the working directory, ordered by file then line. A Portability note (a line that
@@ -31,13 +40,8 @@ Options:
                             (file, line, column, severity, code, message;
                             a note's editor too, and the environments an
                             Undefined variable or Circular reference is in)
-  --env <name>              Resolve each request's variables with this
-                            environment, as a send in its folder does, and
-                            report the ones nothing defines. Nothing has been
-                            sent here, so a name a script stores with
-                            client.global.set(\"name\", …) counts as defined, and
-                            so does {{name.response…}} when the file has
-                            `# @name name`
+  --env <name>              Resolve variables with this environment only,
+                            not with every one
   --portability <editors>   The editors whose notes to list: rider, vscode or both
                             (comma-separated), or none. Without it, the editors
                             turned on in HttpDesk's Settings → Portability
@@ -53,7 +57,7 @@ can't be read.
 struct Options {
     /// The files and folders to check, as given; none for the workspace.
     paths: Vec<String>,
-    /// The environment to resolve references with (`--env`).
+    /// The one environment to resolve references with (`--env`); none for every one.
     environment: Option<String>,
     format: Format,
     /// The editors whose Portability notes to list, from `--portability`; none to
@@ -132,8 +136,9 @@ pub fn run(args: &[String]) -> Outcome {
 }
 
 /// Every problem in the files `paths` name, and every Portability note for `editors`,
-/// by file then line; or why they can't be checked. With `environment`, their
-/// references are resolved with it too. `settings` are the app's.
+/// by file then line; or why they can't be checked. Their references are resolved
+/// with `environment`, or with every environment there is when it is none. `settings`
+/// are the app's.
 fn check(
     paths: &[String],
     editors: &[Editor],
@@ -163,7 +168,7 @@ fn check(
         let found = workspace::file_problems(&file, &text);
         let mut in_file: Vec<Finding> = found.problems.into_iter().map(|p| Finding::new(&shown, p)).collect();
         // Read only when it has a reference or a `# @name`.
-        if let (Some(environment), Some(read)) = (environment, &found.file) {
+        if let Some(read) = &found.file {
             in_file.extend(reference_findings(&mut workspaces, &file, &shown, read, environment)?);
             // Stable: on one place, what the parser found comes first.
             in_file.sort_by_key(|f| (f.line, f.column));
@@ -177,41 +182,68 @@ fn check(
 }
 
 /// What the references of `read` (the Request file at `file`, shown as `shown`) are
-/// flagged for with `environment` selected, as its folder gets it.
+/// flagged for: with the environment `asked` for selected, else with each environment
+/// its folder gets in turn (with none when it gets none), a problem found with several
+/// of them reported once.
 fn reference_findings(
     workspaces: &mut Workspaces,
     file: &Path,
     shown: &str,
     read: &HttpFile,
-    environment: &str,
+    asked: Option<&str>,
 ) -> Result<Vec<Finding>, String> {
     let dir = file.parent().unwrap_or(file);
     let workspace = workspaces.at(&workspaces.root_of(file))?;
-    let defined = workspace.defines(dir, environment)?;
-    let problems = workspace.reference_problems(file, read, Some(environment))?;
-    Ok(problems.iter().map(|p| reference_finding(shown, p, environment, defined)).collect())
+    let defined: Vec<String> = workspace.environments_of(dir)?.environments.iter().map(|e| e.name.clone()).collect();
+    let checked: Vec<Option<&str>> = match asked {
+        // A send with an environment the folder doesn't get goes with none (ADR-0004).
+        Some(asked) => vec![defined.iter().any(|name| name == asked).then_some(asked)],
+        None if defined.is_empty() => vec![None],
+        None => defined.iter().map(|name| Some(name.as_str())).collect(),
+    };
+    // Each problem, in the file's order, with the environments it was found with.
+    let mut found: BTreeMap<ReferenceProblem, Vec<String>> = BTreeMap::new();
+    for with in &checked {
+        for problem in workspace.reference_problems(file, read, *with)? {
+            found.entry(problem).or_default().extend(with.map(str::to_string));
+        }
+    }
+    let scope = match asked {
+        Some(asked) if checked == [None] => Scope::Missing(asked),
+        Some(_) => Scope::One,
+        None => Scope::Every(defined.len()),
+    };
+    Ok(found.iter().map(|(problem, environments)| reference_finding(shown, problem, environments, &scope)).collect())
 }
 
-/// `problem` as `check` reports it. One that depends on the environment names
-/// `environment`, the one it was found with; `defined` is whether the file's folder
-/// gets that environment at all (a send there goes without one otherwise: ADR-0004).
-fn reference_finding(shown: &str, problem: &ReferenceProblem, environment: &str, defined: bool) -> Finding {
+/// What a file's references were checked with.
+enum Scope<'a> {
+    /// The environment `--env` names.
+    One,
+    /// No environment: the file's folder doesn't get the one `--env` names.
+    Missing(&'a str),
+    /// Every environment the file's folder gets, this many.
+    Every(usize),
+}
+
+/// `problem` as `check` reports it, found with `environments` out of `scope`. One that
+/// depends on the environment names those it is in, unless that is every one of several.
+fn reference_finding(shown: &str, problem: &ReferenceProblem, environments: &[String], scope: &Scope) -> Finding {
     let message = problem.message();
-    match problem.kind {
-        ReferenceProblemKind::DuplicateName { .. } => Finding::reference(shown, problem, message, Vec::new()),
-        _ if defined => Finding::reference(
-            shown,
-            problem,
-            format!("{message} in environment {environment}"),
-            vec![environment.to_string()],
-        ),
-        _ => Finding::reference(
-            shown,
-            problem,
-            format!("{message} with no environment: this folder has no environment {environment}"),
-            Vec::new(),
-        ),
+    if matches!(problem.kind, ReferenceProblemKind::DuplicateName { .. }) {
+        return Finding::reference(shown, problem, message, Vec::new());
     }
+    let message = match (scope, environments) {
+        (Scope::Missing(asked), _) => {
+            format!("{message} with no environment: this folder has no environment {asked}")
+        }
+        // A folder that gets no environment.
+        (_, []) => message,
+        (_, [only]) => format!("{message} in environment {only}"),
+        (Scope::Every(defined), all) if all.len() == *defined => format!("{message} in every environment"),
+        (_, several) => format!("{message} in environments {}", several.join(", ")),
+    };
+    Finding::reference(shown, problem, message, environments.to_vec())
 }
 
 /// The Request files to check, as absolute paths, each once: those `paths` name and

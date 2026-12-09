@@ -23,8 +23,9 @@ pub struct Finding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub editor: Option<Editor>,
     pub message: String,
-    /// The environments an Undefined variable or a Circular reference was found in;
-    /// none for a problem that is one in every environment.
+    /// The environments an Undefined variable or a Circular reference was found in,
+    /// each of them named even when that is every one; none for a problem that doesn't
+    /// depend on the environment, or for a folder that has no environment.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub environments: Vec<String>,
 }

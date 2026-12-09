@@ -116,11 +116,6 @@ impl Workspace {
         Ok(&self.folders[dir])
     }
 
-    /// Whether the folder `dir` gets an environment called `environment`.
-    pub fn defines(&mut self, dir: &Path, environment: &str) -> Result<bool, String> {
-        Ok(self.environments_of(dir)?.environments.iter().any(|e| e.name == environment))
-    }
-
     /// The reference problems of `file`, read from the Request file at `path`
     /// (canonical), with `environment` selected. A folder that doesn't define it gets
     /// the shared variables alone, as a send there does.
