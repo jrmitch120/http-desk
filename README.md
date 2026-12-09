@@ -586,8 +586,8 @@ docs/ARCHITECTURE.md    design and decisions
    `git tag v0.2.0 && git push origin v0.2.0`.
 4. `.github/workflows/release.yml` builds installers for all three platforms
    (each with the `httpdesk` CLI in the app's resources), plus the Windows
-   Standalone build (`HttpDesk_<version>_x64-standalone.exe`, built with `--features standalone`), and attaches them to a **draft** GitHub
-   release. Publish the draft to ship it.
+   Standalone build (`HttpDesk_<version>_x64-standalone.exe`, built with
+   `--features standalone`), and attaches them to a **draft** GitHub release. Publish the draft to ship it.
    The workflow fails before building if the tag doesn't match all four versions.
 
 Installed apps check `releases/latest/download/latest.json` on startup (and from
