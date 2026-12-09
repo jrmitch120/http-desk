@@ -64,6 +64,12 @@ impl Workspace {
         self
     }
 
+    /// Replaces this workspace's app settings file with `text`, as it is.
+    pub fn app_settings_text(&self, text: &str) -> &Self {
+        std::fs::write(self.config.path().join("settings.json"), text).unwrap();
+        self
+    }
+
     /// Records the folder `rel` as a workspace the app has opened, as the app's
     /// settings do.
     pub fn opened_in_app(&self, rel: &str) -> &Self {
@@ -78,6 +84,21 @@ impl Workspace {
     /// Runs `httpdesk args…` in the folder `rel` of the workspace.
     pub fn httpdesk_in(&self, rel: &str, args: &[&str]) -> Run {
         run(&self.root.join(rel), self.config.path(), args)
+    }
+
+    /// Runs `httpdesk args…` in the workspace root without the config-folder override,
+    /// as if `home` were the user's home folder: the app's settings are read from the
+    /// OS's config folder in it (`.config`, macOS's `Library/Application Support`).
+    #[cfg(unix)]
+    pub fn httpdesk_with_home(&self, home: &Path, args: &[&str]) -> Run {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_httpdesk-cli"));
+        command
+            .args(args)
+            .current_dir(&self.root)
+            .env_remove("HTTPDESK_CONFIG_DIR")
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"));
+        output(command)
     }
 
     /// Every file in the workspace with its bytes, by path relative to the root.
@@ -120,12 +141,14 @@ impl Run {
 
 /// Runs the built program in `cwd` with the app config folder `config`.
 pub fn run(cwd: &Path, config: &Path, args: &[&str]) -> Run {
-    let out = Command::new(env!("CARGO_BIN_EXE_httpdesk-cli"))
-        .args(args)
-        .current_dir(cwd)
-        .env("HTTPDESK_CONFIG_DIR", config)
-        .output()
-        .expect("the program runs");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_httpdesk-cli"));
+    command.args(args).current_dir(cwd).env("HTTPDESK_CONFIG_DIR", config);
+    output(command)
+}
+
+/// What `command` printed and how it exited.
+fn output(mut command: Command) -> Run {
+    let out = command.output().expect("the program runs");
     Run {
         stdout: String::from_utf8(out.stdout).expect("UTF-8 output"),
         stderr: String::from_utf8(out.stderr).expect("UTF-8 errors"),

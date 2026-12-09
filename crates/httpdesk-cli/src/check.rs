@@ -4,29 +4,35 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use httpdesk_core::{workspace, Severity};
+use httpdesk_core::workspace;
 
 use crate::app_settings::AppSettings;
-use crate::report::{self, Finding, Format};
+use crate::report::{self, Editor, Finding, Format, Severity};
 use crate::Outcome;
 
 const HELP: &str = "\
-Usage: httpdesk check [--json] [path…]
+Usage: httpdesk check [--json] [--portability <editors>] [path…]
 
-Reports what HttpDesk's Problems panel shows: parse problems and missing body files.
-With no path it checks the workspace you're in; with paths, those Request files and
-every Request file under those folders, skipping the folders the Explorer ignores.
-It never changes a file.
+Reports what HttpDesk's Problems panel shows: parse problems, missing body files and
+Portability notes. With no path it checks the workspace you're in; with paths, those
+Request files and every Request file under those folders, skipping the folders the
+Explorer ignores. It never changes a file.
 
 Each problem is one line, `file:line:col: severity code: message`, paths relative
-to the working directory, ordered by file then line.
+to the working directory, ordered by file then line. A Portability note (a line that
+behaves differently in Rider or VS Code) has the severity `note` and names its
+editor: `file:line:col: note[rider] code: message`.
 
 Options:
-  --json   The same problems as a JSON array of objects
-           (file, line, column, severity, code, message)
-  --help   This text
+  --json                    The same problems as a JSON array of objects
+                            (file, line, column, severity, code, message;
+                            a note's editor too)
+  --portability <editors>   The editors whose notes to list: rider, vscode or both
+                            (comma-separated), or none. Without it, the editors
+                            turned on in HttpDesk's Settings → Portability
+  --help                    This text
 
-Exit codes: 0 no errors (warnings allowed), 1 at least one error,
+Exit codes: 0 no errors (warnings and notes allowed), 1 at least one error,
 2 a bad invocation or a path that can't be read.
 ";
 
@@ -36,6 +42,9 @@ struct Options {
     /// The files and folders to check, as given; none for the workspace.
     paths: Vec<String>,
     format: Format,
+    /// The editors whose Portability notes to list, from `--portability`; none to
+    /// use the app's settings.
+    portability: Option<Vec<Editor>>,
     help: bool,
 }
 
@@ -46,6 +55,10 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--json" => options.format = Format::Json,
+                "--portability" => {
+                    let list = args.next().ok_or("--portability needs a list of editors")?;
+                    options.portability = Some(editors(list)?);
+                }
                 "--help" | "-h" => options.help = true,
                 // Everything after `--` is a path, even one that starts with `-`.
                 "--" => options.paths.extend(args.by_ref().cloned()),
@@ -57,6 +70,21 @@ impl Options {
     }
 }
 
+/// The editors `--portability`'s `list` names: `rider`, `vscode` or both, comma-separated,
+/// or `none`.
+fn editors(list: &str) -> Result<Vec<Editor>, String> {
+    if list == "none" {
+        return Ok(Vec::new());
+    }
+    list.split(',')
+        .map(|name| {
+            Editor::named(name).ok_or_else(|| {
+                format!("--portability takes rider, vscode or both (comma-separated), or none, not {list}")
+            })
+        })
+        .collect()
+}
+
 pub fn run(args: &[String]) -> Outcome {
     let options = match Options::parse(args) {
         Ok(options) => options,
@@ -66,7 +94,8 @@ pub fn run(args: &[String]) -> Outcome {
         print!("{HELP}");
         return Outcome::Clean;
     }
-    match check(&options.paths) {
+    let editors = options.portability.unwrap_or_else(|| AppSettings::read().portability_editors.on());
+    match check(&options.paths, &editors) {
         Ok(findings) => {
             report::print(&findings, options.format);
             if findings.iter().any(|f| f.severity == Severity::Error) {
@@ -82,9 +111,9 @@ pub fn run(args: &[String]) -> Outcome {
     }
 }
 
-/// Every problem in the files `paths` name, by file then line; or why they can't be
-/// checked.
-fn check(paths: &[String]) -> Result<Vec<Finding>, String> {
+/// Every problem in the files `paths` name, and every Portability note for `editors`,
+/// by file then line; or why they can't be checked.
+fn check(paths: &[String], editors: &[Editor]) -> Result<Vec<Finding>, String> {
     let cwd = std::env::current_dir()
         .and_then(dunce::canonicalize)
         .map_err(|e| format!("can't read the working directory: {e}"))?;
@@ -95,9 +124,12 @@ fn check(paths: &[String]) -> Result<Vec<Finding>, String> {
     for file in files {
         let shown = relative(&cwd, &file);
         let text = std::fs::read_to_string(&file).map_err(|e| format!("can't read {shown}: {e}"))?;
-        // In line order already.
-        let problems = workspace::file_problems(&file, &text).problems;
-        findings.extend(problems.into_iter().map(|p| Finding::new(&shown, p)));
+        let found = workspace::file_problems(&file, &text);
+        let mut in_file: Vec<Finding> = found.problems.into_iter().map(|p| Finding::new(&shown, p)).collect();
+        in_file.extend(found.portability.iter().filter_map(|m| Finding::note(&shown, m, editors)));
+        // Stable: on one line, problems before notes, as the Problems panel lists them.
+        in_file.sort_by_key(|f| f.line);
+        findings.extend(in_file);
     }
     Ok(findings)
 }
