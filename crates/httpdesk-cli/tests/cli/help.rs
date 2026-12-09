@@ -20,7 +20,11 @@ fn check_help_says_how_to_call_it() {
     let ws = Workspace::new();
     let run = ws.httpdesk(&["check", "--help"]);
     assert_eq!(run.code, 0);
-    assert!(run.stdout.contains("httpdesk check") && run.stdout.contains("--json"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("httpdesk check") && run.stdout.contains("--json") && run.stdout.contains("--env"),
+        "{}",
+        run.stdout
+    );
 }
 
 #[test]

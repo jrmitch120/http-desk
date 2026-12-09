@@ -438,6 +438,14 @@ pub fn auth_references(req: &Request, resolver: &Resolver, base_dir: &Path) -> V
     probe.auth_references()
 }
 
+/// Resolves with `resolver` everything of `req` a send resolves: its URL, params,
+/// headers, auth and body. Nothing is made of it; `resolver` then lists what it met
+/// (its Undefined variables, its Circular references). No file is read.
+pub(crate) fn resolve_sent(req: &Request, resolver: &Resolver) {
+    let _ = head(req, resolver);
+    let _ = build_body(&req.body, resolver, &|_| Ok(Vec::new()));
+}
+
 /// Fails when a `{{$auth.…}}` reference `resolver` met can't be satisfied, with the first.
 fn auth_errors(resolver: &Resolver) -> Result<(), ExecError> {
     match resolver.auth_problems().into_iter().next() {

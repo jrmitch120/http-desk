@@ -1,0 +1,9 @@
+@a = {{b}}
+@b = {{a}}
+
+### Loop
+GET https://example.com/{{a}}
+
+### Own
+@host = {{host}}/v2
+GET {{host}}/books

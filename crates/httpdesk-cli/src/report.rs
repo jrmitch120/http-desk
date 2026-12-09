@@ -4,6 +4,7 @@
 use std::fmt;
 
 use httpdesk_core::portability::{Construct, PortabilityMark, Support};
+use httpdesk_core::references::ReferenceProblem;
 use httpdesk_core::{Problem, ProblemCode};
 use serde::Serialize;
 
@@ -22,16 +23,40 @@ pub struct Finding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub editor: Option<Editor>,
     pub message: String,
+    /// The environments an Undefined variable or a Circular reference was found in;
+    /// none for a problem that is one in every environment.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub environments: Vec<String>,
 }
 
 impl Finding {
     pub fn new(file: &str, problem: Problem) -> Self {
         let Problem { line, column, severity, code, message } = problem;
-        let severity = match severity {
-            httpdesk_core::Severity::Error => Severity::Error,
-            httpdesk_core::Severity::Warning => Severity::Warning,
-        };
-        Finding { file: file.to_string(), line, column, severity, code: Code::Problem(code), editor: None, message }
+        let severity = severity_of(severity);
+        Finding {
+            file: file.to_string(),
+            line,
+            column,
+            severity,
+            code: Code::Problem(code),
+            editor: None,
+            message,
+            environments: Vec::new(),
+        }
+    }
+
+    /// `problem` of the file shown as `file`, saying `message`, found in `environments`.
+    pub fn reference(file: &str, problem: &ReferenceProblem, message: String, environments: Vec<String>) -> Self {
+        Finding {
+            file: file.to_string(),
+            line: problem.line,
+            column: problem.column,
+            severity: severity_of(problem.severity()),
+            code: Code::Reference(problem.code()),
+            editor: None,
+            message,
+            environments,
+        }
     }
 
     /// The Portability note for `mark` in the file `file`, as the Problems panel lists it
@@ -51,6 +76,7 @@ impl Finding {
             code: Code::Portability(mark.construct),
             editor: Some(editor),
             message: mark.hover.to_string(),
+            environments: Vec::new(),
         })
     }
 }
@@ -75,11 +101,21 @@ pub enum Severity {
     Note,
 }
 
-/// What a finding is: a problem's code, or a Portability note's construct.
+/// The core's severity of a problem, as a finding's.
+fn severity_of(severity: httpdesk_core::Severity) -> Severity {
+    match severity {
+        httpdesk_core::Severity::Error => Severity::Error,
+        httpdesk_core::Severity::Warning => Severity::Warning,
+    }
+}
+
+/// What a finding is: a problem's code, a reference problem's (`undefined-variable`),
+/// or a Portability note's construct.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(untagged)]
 pub enum Code {
     Problem(ProblemCode),
+    Reference(&'static str),
     Portability(Construct),
 }
 

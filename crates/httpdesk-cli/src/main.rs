@@ -4,6 +4,7 @@
 mod app_settings;
 mod check;
 mod guide;
+mod references;
 mod report;
 
 use std::process::ExitCode;

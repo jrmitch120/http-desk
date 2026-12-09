@@ -11,6 +11,7 @@ pub mod exec;
 pub mod history;
 pub mod json_filter;
 pub mod openapi;
+pub mod references;
 pub mod run;
 pub mod script;
 pub mod send;

@@ -63,8 +63,13 @@ impl AppSettings {
     /// The workspace the folder `dir` (canonical) is in: the nearest folder at or above
     /// it that the app has opened, else `dir` itself, as the app opens any folder.
     pub fn workspace_of(&self, dir: &Path) -> PathBuf {
+        self.opened_workspace_of(dir).unwrap_or_else(|| dir.to_path_buf())
+    }
+
+    /// The nearest folder at or above `dir` (canonical) that the app has opened, if any.
+    pub fn opened_workspace_of(&self, dir: &Path) -> Option<PathBuf> {
         let opened: Vec<PathBuf> = self.recent_workspaces.iter().filter_map(|p| dunce::canonicalize(p).ok()).collect();
-        dir.ancestors().find(|a| opened.iter().any(|o| o == a)).unwrap_or(dir).to_path_buf()
+        dir.ancestors().find(|a| opened.iter().any(|o| o == a)).map(Path::to_path_buf)
     }
 }
 

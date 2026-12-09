@@ -1,0 +1,10 @@
+@base = {{host}}/{{version}}
+
+### List books
+GET {{base}}/books?region={{region}}
+Authorization: Bearer {{token}}
+X-Trace: {{trace}}
+
+### One book
+GET {{host}}/books/{{bookId}}
+#~ X-Off: {{switchedOff}}
