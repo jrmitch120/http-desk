@@ -125,7 +125,8 @@ impl ReferenceProblem {
                 format!("{{{{{}}}}} is a circular reference: {}", chain[0], chain.join(" → "))
             }
             ReferenceProblemKind::DuplicateName { name, others } => {
-                let others = if *others == 1 { "another request".to_string() } else { format!("{others} other requests") };
+                let others =
+                    if *others == 1 { "another request".to_string() } else { format!("{others} other requests") };
                 format!("# @name {name} is also the name of {others} in this file")
             }
         }
@@ -148,7 +149,11 @@ pub fn reference_problems(file: &HttpFile, outside: &Outside) -> Vec<ReferencePr
         before += newlines(&request.leading);
         let block = request.raw.as_deref().unwrap_or("");
         let found = scope.in_request(request, block);
-        out.extend(found.into_iter().map(|(line, column, kind)| ReferenceProblem { line: before + line, column, kind }));
+        out.extend(found.into_iter().map(|(line, column, kind)| ReferenceProblem {
+            line: before + line,
+            column,
+            kind,
+        }));
         before += newlines(block);
     }
     out.sort();
@@ -227,7 +232,11 @@ impl<'a> FileScope<'a> {
             for (range, name) in references(line) {
                 let column = column(line, range.start);
                 if undefined.contains(name) {
-                    out.push((i + 1, column, ReferenceProblemKind::Undefined { name: name.to_string(), through: None }));
+                    out.push((
+                        i + 1,
+                        column,
+                        ReferenceProblemKind::Undefined { name: name.to_string(), through: None },
+                    ));
                     continue;
                 }
                 // What a send meets behind this reference alone.
