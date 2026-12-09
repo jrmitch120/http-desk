@@ -18,7 +18,10 @@ fn a_broken_environment_file_leaves_the_requests_that_do_not_use_it_checked() {
     let run = ws.httpdesk(&["check", "login.http"]);
     assert_eq!((run.stdout.as_str(), run.stderr.as_str(), run.code), ("", "", 0));
     let run = ws.httpdesk(&["check", "undefined.http"]);
-    assert_eq!(run.lines()[0], "undefined.http:4:27: error undefined-variable: {{region}} is undefined in environment dev");
+    assert_eq!(
+        run.lines()[0],
+        "undefined.http:4:27: error undefined-variable: {{region}} is undefined in environment dev"
+    );
     assert_eq!(run.code, 1);
 }
 

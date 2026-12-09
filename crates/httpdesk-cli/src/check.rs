@@ -283,11 +283,7 @@ fn request_files(current_root: &Path, cwd: &Path, paths: &[String]) -> Result<Ve
         } else {
             return Err(format!("{arg} isn't a Request file (.http or .rest)"));
         };
-        for file in found {
-            if !out.contains(&file) {
-                out.push(file);
-            }
-        }
+        crate::add_new(&mut out, found);
     }
     Ok(out)
 }

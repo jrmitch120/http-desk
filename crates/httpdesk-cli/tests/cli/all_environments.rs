@@ -59,10 +59,14 @@ fn in_a_repository_the_environments_do_not_depend_on_the_folder_check_is_run_in(
     ];
     assert_eq!(ws.httpdesk_in("billing", &["check", "invoices.http"]).lines(), expected);
     let run = ws.httpdesk_in("billing", &["check"]);
-    assert_eq!(run.lines().iter().filter(|l| l.starts_with("invoices.http:")).collect::<Vec<_>>(), expected.iter().collect::<Vec<_>>());
-    assert_eq!(ws.httpdesk_in("billing", &["check", "--env", "staging", "invoices.http"]).lines(), [
-        "invoices.http:2:5: error undefined-variable: {{billingHost}} is undefined in environment staging",
-    ]);
+    assert_eq!(
+        run.lines().iter().filter(|l| l.starts_with("invoices.http:")).collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        ws.httpdesk_in("billing", &["check", "--env", "staging", "invoices.http"]).lines(),
+        ["invoices.http:2:5: error undefined-variable: {{billingHost}} is undefined in environment staging",]
+    );
 }
 
 #[test]

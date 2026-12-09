@@ -11,6 +11,7 @@ use httpdesk_core::references::{self, Outside, ReferenceProblem};
 use httpdesk_core::script::ScriptFiles;
 use httpdesk_core::HttpFile;
 
+use crate::add_new;
 use crate::app_settings::AppSettings;
 
 /// The workspaces the checked files are in, each read when a file of it is first met.
@@ -59,22 +60,14 @@ impl Workspaces {
     /// are none: what `--env` can name.
     pub fn environment_names(&mut self, files: &[PathBuf]) -> Result<EnvironmentNames, String> {
         let mut roots: Vec<PathBuf> = Vec::new();
-        for root in files.iter().map(|file| self.root_of(file)) {
-            if !roots.contains(&root) {
-                roots.push(root);
-            }
-        }
+        add_new(&mut roots, files.iter().map(|file| self.root_of(file)));
         if roots.is_empty() {
             roots.push(self.current_root());
         }
         let mut known = EnvironmentNames { names: Vec::new(), complete: true };
         for root in roots {
             let workspace = self.at(&root)?;
-            for name in &workspace.environments {
-                if !known.names.contains(name) {
-                    known.names.push(name.clone());
-                }
-            }
+            add_new(&mut known.names, workspace.environments.iter().cloned());
             known.complete &= workspace.broken.is_empty();
         }
         Ok(known)
@@ -122,7 +115,9 @@ impl From<EnvError> for BrokenFile {
                 let why = full.strip_suffix(&place).unwrap_or(&full).to_string();
                 BrokenFile { path, line: source.line().max(1), column: source.column().max(1), why, invalid: true }
             }
-            EnvError::Io { path, source } => BrokenFile { path, line: 1, column: 1, why: source.to_string(), invalid: false },
+            EnvError::Io { path, source } => {
+                BrokenFile { path, line: 1, column: 1, why: source.to_string(), invalid: false }
+            }
         }
     }
 }
@@ -151,13 +146,7 @@ impl Workspace {
         // in the others known.
         for dir in std::iter::once(root.to_path_buf()).chain(below) {
             match env::load(&dir) {
-                Ok(set) => {
-                    for environment in set.environments {
-                        if !environments.contains(&environment.name) {
-                            environments.push(environment.name);
-                        }
-                    }
-                }
+                Ok(set) => add_new(&mut environments, set.environments.into_iter().map(|e| e.name)),
                 Err(error) => broken.push(BrokenFile::from(error)),
             }
         }

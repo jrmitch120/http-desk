@@ -56,6 +56,15 @@ Usage:
 Run `httpdesk check --help` for a command's options.
 ";
 
+/// Adds each of `items` that `list` doesn't hold yet to its end, in their order.
+pub fn add_new<T: PartialEq>(list: &mut Vec<T>, items: impl IntoIterator<Item = T>) {
+    for item in items {
+        if !list.contains(&item) {
+            list.push(item);
+        }
+    }
+}
+
 /// Says what was wrong with the command line, and where to read how to write it.
 pub fn usage_error(message: &str) -> Outcome {
     eprintln!("httpdesk: {message}\nRun `httpdesk --help` for usage.");
