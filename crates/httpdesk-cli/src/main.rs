@@ -1,6 +1,7 @@
 //! `httpdesk`: HttpDesk's command-line program. It works on files alone; the app
 //! doesn't need to be running.
 
+mod app_settings;
 mod check;
 mod report;
 

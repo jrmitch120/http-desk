@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use httpdesk_core::{workspace, Severity};
 
+use crate::app_settings::AppSettings;
 use crate::report::{self, Finding, Format};
 use crate::Outcome;
 
@@ -85,28 +86,33 @@ pub fn run(args: &[String]) -> Outcome {
 /// checked.
 fn check(paths: &[String]) -> Result<Vec<Finding>, String> {
     let cwd = std::env::current_dir()
-        .and_then(|d| d.canonicalize())
+        .and_then(dunce::canonicalize)
         .map_err(|e| format!("can't read the working directory: {e}"))?;
+    let mut files = request_files(&cwd, paths)?;
+    // By where the files are, not by how they're shown (`../a.http` and `b.http`).
+    files.sort();
     let mut findings = Vec::new();
-    for file in request_files(&cwd, paths)? {
+    for file in files {
         let shown = relative(&cwd, &file);
         let text = std::fs::read_to_string(&file).map_err(|e| format!("can't read {shown}: {e}"))?;
-        findings.extend(workspace::file_problems(&file, &text).problems.into_iter().map(|p| Finding::new(&shown, p)));
+        // In line order already.
+        let problems = workspace::file_problems(&file, &text).problems;
+        findings.extend(problems.into_iter().map(|p| Finding::new(&shown, p)));
     }
-    findings.sort_by(|a, b| (&a.file, a.line, a.column).cmp(&(&b.file, b.line, b.column)));
     Ok(findings)
 }
 
 /// The Request files to check, as absolute paths, each once: those `paths` name and
-/// every one under the folders they name, or the workspace's when there are none.
-/// Folders are walked as the Explorer walks them, skipping the folders it ignores.
+/// every one under the folders they name, or every one in the workspace the working
+/// directory `cwd` is in when there are none. Folders are walked as the Explorer walks
+/// them, skipping the folders it ignores.
 fn request_files(cwd: &Path, paths: &[String]) -> Result<Vec<PathBuf>, String> {
     if paths.is_empty() {
-        return Ok(workspace::http_files(cwd));
+        return Ok(workspace::http_files(&AppSettings::read().workspace_of(cwd)));
     }
     let mut out = Vec::new();
     for arg in paths {
-        let path = cwd.join(arg).canonicalize().map_err(|e| format!("can't read {arg}: {e}"))?;
+        let path = dunce::canonicalize(cwd.join(arg)).map_err(|e| format!("can't read {arg}: {e}"))?;
         let found = if path.is_dir() {
             workspace::http_files(&path)
         } else if workspace::is_http_file(&path) {

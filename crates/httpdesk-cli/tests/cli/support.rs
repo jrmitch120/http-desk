@@ -51,22 +51,23 @@ impl Workspace {
         self
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    /// The app's config folder for this workspace's runs (`HTTPDESK_CONFIG_DIR`).
-    pub fn config_dir(&self) -> &Path {
-        self.config.path()
+    /// Sets the app settings `fields` (as `settings.json` spells them) in this
+    /// workspace's app config folder, keeping the ones set before.
+    pub fn app_settings(&self, fields: serde_json::Value) -> &Self {
+        let path = self.config.path().join("settings.json");
+        let mut settings: serde_json::Value =
+            std::fs::read_to_string(&path).map_or(serde_json::json!({}), |t| serde_json::from_str(&t).unwrap());
+        for (key, value) in fields.as_object().expect("settings are an object") {
+            settings[key] = value.clone();
+        }
+        std::fs::write(path, settings.to_string()).unwrap();
+        self
     }
 
     /// Records the folder `rel` as a workspace the app has opened, as the app's
     /// settings do.
     pub fn opened_in_app(&self, rel: &str) -> &Self {
-        let folder = self.root.join(rel);
-        let settings = serde_json::json!({ "recentWorkspaces": [folder] });
-        std::fs::write(self.config.path().join("settings.json"), settings.to_string()).unwrap();
-        self
+        self.app_settings(serde_json::json!({ "recentWorkspaces": [self.root.join(rel)] }))
     }
 
     /// Runs `httpdesk args…` in the workspace root.

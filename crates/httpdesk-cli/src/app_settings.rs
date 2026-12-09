@@ -1,0 +1,44 @@
+//! What the CLI reads of the app's own settings (`settings.json` in the app's config
+//! folder), read-only. Settings that are missing or can't be read count as the
+//! defaults: the CLI never needs the app to have run.
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+/// The app's bundle identifier (`src-tauri/tauri.conf.json`): the name of its config
+/// folder in the OS's.
+const APP_IDENTIFIER: &str = "io.github.jrmitch120.httpdesk";
+
+/// The part of the app's `AppSettings` (`src-tauri/src/lib.rs`) the CLI reads.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    /// The workspaces the app has opened, most recent first.
+    pub recent_workspaces: Vec<PathBuf>,
+}
+
+impl AppSettings {
+    /// The app's settings, or the defaults when there are none or they can't be read.
+    pub fn read() -> Self {
+        config_dir()
+            .and_then(|dir| std::fs::read_to_string(dir.join("settings.json")).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// The workspace the folder `dir` (canonical) is in: the nearest folder at or above
+    /// it that the app has opened, else `dir` itself, as the app opens any folder.
+    pub fn workspace_of(&self, dir: &Path) -> PathBuf {
+        let opened: Vec<PathBuf> = self.recent_workspaces.iter().filter_map(|p| dunce::canonicalize(p).ok()).collect();
+        dir.ancestors().find(|a| opened.iter().any(|o| o == a)).unwrap_or(dir).to_path_buf()
+    }
+}
+
+/// The app's config folder, as the app finds it: `HTTPDESK_CONFIG_DIR` (portable
+/// installs), else the OS's.
+fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("HTTPDESK_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| dirs::config_dir().map(|d| d.join(APP_IDENTIFIER)))
+}

@@ -59,7 +59,11 @@ fn with_folders_or_files_only_those_are_checked() {
 fn paths_are_shown_relative_to_the_working_directory() {
     let ws = folders_workspace();
     let run = ws.httpdesk_in("api", &["check", "../docs", "users.http"]);
-    assert_eq!(run.lines(), [format!("../docs/notes.http:2:1: {UNPARSEABLE}"), format!("users.http:2:1: {UNPARSEABLE}")]);
+    // Ordered by where the files are (api/ before docs/), not by how they're shown.
+    assert_eq!(
+        run.lines(),
+        [format!("users.http:2:1: {UNPARSEABLE}"), format!("../docs/notes.http:2:1: {UNPARSEABLE}")]
+    );
 }
 
 #[test]
@@ -140,6 +144,46 @@ fn json_of_a_clean_workspace_is_an_empty_array() {
     ws.write("fine.http", "GET https://example.com\n");
     let run = ws.httpdesk(&["check", "--json"]);
     assert_eq!((run.json(), run.code), (serde_json::json!([]), 0));
+}
+
+/// The app opens any folder as a workspace; with no path, `check` checks the one the
+/// working directory is in: the nearest folder above it (or itself) that the app has
+/// opened.
+#[test]
+fn with_no_path_in_a_folder_of_a_workspace_the_app_opened_the_whole_workspace_is_checked() {
+    let ws = folders_workspace();
+    ws.opened_in_app("");
+    let run = ws.httpdesk_in("api/admin", &["check"]);
+    assert_eq!(
+        run.lines(),
+        [
+            format!("keys.rest:2:3: {NMAE}"),
+            format!("../users.http:2:1: {UNPARSEABLE}"),
+            format!("../../docs/notes.http:2:1: {UNPARSEABLE}"),
+        ]
+    );
+}
+
+#[test]
+fn with_no_path_in_a_folder_the_app_has_not_opened_that_folder_is_the_workspace() {
+    let ws = folders_workspace();
+    ws.opened_in_app("docs");
+    let run = ws.httpdesk_in("api", &["check"]);
+    assert_eq!(run.lines(), [format!("admin/keys.rest:2:3: {NMAE}"), format!("users.http:2:1: {UNPARSEABLE}")]);
+}
+
+#[test]
+fn check_leaves_every_file_byte_for_byte_unchanged() {
+    let ws = problems_workspace();
+    ws.copy(format!("{}/folders", crate::support::FIXTURES), "folders")
+        // Text the serializer would write differently: CRLF, a BOM, odd spacing.
+        .write("crlf.http", "\u{feff}###  Odd\r\nGET   https://example.com/a b\r\nX:1\r\n\r\n{}")
+        .write(".env/hidden.http", "GET https://example.com\n");
+    let before = ws.snapshot();
+    for args in [&["check"][..], &["check", "--json"], &["check", "folders", "crlf.http"]] {
+        ws.httpdesk(args);
+    }
+    assert_eq!(ws.snapshot(), before);
 }
 
 const HEADER_IN_BODY: &str =
