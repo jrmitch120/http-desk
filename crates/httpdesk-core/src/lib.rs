@@ -10,6 +10,7 @@ pub mod exchange;
 pub mod exec;
 pub mod history;
 pub mod json_filter;
+pub mod live;
 pub mod openapi;
 pub mod references;
 pub mod run;

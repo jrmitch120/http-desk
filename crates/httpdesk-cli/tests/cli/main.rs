@@ -4,8 +4,12 @@ mod all_environments;
 mod broken_environments;
 mod check;
 mod environments;
+#[cfg(unix)]
+mod fake_app;
 mod guide;
 mod help;
+#[cfg(unix)]
+mod live;
 mod panel;
 mod portability;
 mod support;
