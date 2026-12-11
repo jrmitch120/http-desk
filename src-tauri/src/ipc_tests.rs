@@ -28,6 +28,8 @@ mod script_files;
 mod scripts;
 mod session;
 mod source;
+#[cfg(unix)]
+mod terminal_access;
 mod terminal_links;
 mod terminals;
 mod usages;

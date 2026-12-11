@@ -1,0 +1,503 @@
+//! Programs in Terminals using the app (ADR-0016): the real `httpdesk` CLI, and
+//! plain connections, against the app's socket, with the test answering as the
+//! page (it listens for the forwarded command and invokes the reply command).
+//! The sample commands and replies are the ones the page's own suite reads
+//! (`forwarded-commands.json`, see its `about`).
+//!
+//! Unix only until the Windows pipe exists (#331).
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{mpsc, OnceLock};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tauri::{Listener, Manager};
+
+use super::terminals::{workspace, Tapped, WAIT};
+use super::Harness;
+
+/// The built `httpdesk` CLI: this workspace's, built once for the whole test run.
+/// (Cargo gives a test only its own package's programs, so the test asks for this one.)
+fn cli() -> &'static Path {
+    static CLI: OnceLock<PathBuf> = OnceLock::new();
+    CLI.get_or_init(|| {
+        let build = Command::new(env!("CARGO"))
+            .args(["build", "-p", "httpdesk-cli", "--message-format=json"])
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+            .stderr(Stdio::inherit())
+            .output()
+            .expect("cargo runs");
+        assert!(build.status.success(), "the httpdesk CLI didn't build");
+        String::from_utf8_lossy(&build.stdout)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|message| message["reason"] == "compiler-artifact" && message["target"]["name"] == "httpdesk-cli")
+            .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+            .expect("the build names the httpdesk CLI")
+    })
+}
+
+/// What a run of the CLI printed and how it exited.
+#[derive(Debug)]
+struct Run {
+    stdout: String,
+    stderr: String,
+    code: Option<i32>,
+}
+
+/// What a Terminal's shell was given to reach the app.
+#[derive(Debug, Clone, PartialEq)]
+struct Vars {
+    socket: String,
+    token: String,
+}
+
+/// An app whose socket is open, its Terminals, and the page's side of it: the
+/// commands the app forwarded, for the test to answer.
+struct Access<'h> {
+    h: &'h Harness,
+    t: Tapped<'h>,
+    forwarded: mpsc::Receiver<Value>,
+    /// The folder the socket is in.
+    folder: tempfile::TempDir,
+    root: PathBuf,
+    _ws: tempfile::TempDir,
+}
+
+/// Closes the socket when a test's app goes: its threads hold the app.
+impl Drop for Access<'_> {
+    fn drop(&mut self) {
+        self.h.app.state::<crate::AppState>().live.stop();
+    }
+}
+
+impl<'h> Access<'h> {
+    fn new(h: &'h Harness) -> Self {
+        Self::in_folder(h, tempfile::tempdir().unwrap())
+    }
+
+    /// An app that keeps its socket in `folder`, with a workspace open.
+    fn in_folder(h: &'h Harness, folder: tempfile::TempDir) -> Self {
+        let live = &h.app.state::<crate::AppState>().live;
+        live.use_folder(&folder.path().join("httpdesk"));
+        // As setup does (the mock runtime doesn't run it).
+        crate::live::start(h.app.handle());
+        let (tx, forwarded) = mpsc::channel();
+        h.app.listen(crate::live::COMMAND_EVENT, move |event| {
+            let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
+        });
+        let (ws, root) = workspace();
+        h.ok("open_workspace", json!({ "path": root }));
+        Access { h, t: Tapped::new(h), forwarded, folder, root, _ws: ws }
+    }
+
+    /// Starts a Terminal and reads what its shell was given.
+    fn terminal(&mut self) -> (u32, Vars) {
+        let id = self.t.start(&self.root);
+        (id, self.vars(id))
+    }
+
+    /// What Terminal `id`'s shell has in `HTTPDESK_SOCKET` and `HTTPDESK_TOKEN` (empty: unset).
+    fn vars(&mut self, id: u32) -> Vars {
+        // The typed line is echoed with the `$`; only the shell's answer has `=[`.
+        self.t.enter(id, r#"echo "vars=[$HTTPDESK_SOCKET|$HTTPDESK_TOKEN]""#);
+        let answer = |text: &str| {
+            let (_, after) = text.rsplit_once("vars=[")?;
+            let (inside, _) = after.split_once(']')?;
+            let (socket, token) = inside.split_once('|')?;
+            (!inside.contains('$')).then(|| Vars { socket: socket.to_string(), token: token.to_string() })
+        };
+        self.t.until(id, "the shell printing its variables", |t| answer(&t.text(id)).is_some());
+        answer(&self.t.text(id)).unwrap()
+    }
+
+    /// Starts `httpdesk args…` in the workspace root, as a program in the Terminal with `vars` is.
+    fn httpdesk(&self, vars: &Vars, args: &[&str]) -> Child {
+        Command::new(cli())
+            .args(args)
+            .current_dir(&self.root)
+            .env("HTTPDESK_SOCKET", &vars.socket)
+            .env("HTTPDESK_TOKEN", &vars.token)
+            .env("HTTPDESK_CONFIG_DIR", self.h.config_dir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the httpdesk CLI runs")
+    }
+
+    /// The next command the app forwarded to the page.
+    fn forwarded(&self) -> Value {
+        self.forwarded.recv_timeout(WAIT).expect("the app forwards a command to the page")
+    }
+
+    /// Whether the app forwards nothing for a while.
+    fn nothing_forwarded(&self) -> bool {
+        self.forwarded.recv_timeout(Duration::from_millis(300)).is_err()
+    }
+
+    /// Answers forwarded command `id` as the page does.
+    fn reply(&self, id: &Value, reply: &Value) {
+        self.h.ok("terminal_command_reply", json!({ "id": id, "reply": reply }));
+    }
+
+    /// The page says forwarded command `id` is its own, and doesn't reply yet.
+    fn accept(&self, id: &Value) {
+        self.h.ok("terminal_command_accepted", json!({ "id": id }));
+    }
+
+    /// The sample forwarded commands, with this workspace's root in place of the mock's `/demo`.
+    fn cases(&self) -> Vec<Value> {
+        let path =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/httpdesk-core/tests/fixtures/forwarded-commands.json");
+        let root = serde_json::to_string(&self.root.to_string_lossy()).unwrap();
+        let text = std::fs::read_to_string(path).unwrap().replace("/demo", root.trim_matches('"'));
+        serde_json::from_str::<Value>(&text).unwrap()["cases"].as_array().unwrap().clone()
+    }
+}
+
+/// Waits for `child` to end.
+fn finish(child: Child) -> Run {
+    let out = child.wait_with_output().unwrap();
+    Run {
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+        code: out.status.code(),
+    }
+}
+
+/// A connection to the socket with `line` sent on it: a request under way.
+fn send(vars: &Vars, line: &str) -> UnixStream {
+    let mut stream = UnixStream::connect(&vars.socket).expect("the socket takes connections");
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    writeln!(stream, "{line}").unwrap();
+    stream
+}
+
+/// The reply line on `stream`.
+fn reply_on(stream: UnixStream) -> Value {
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).expect("the app replies");
+    serde_json::from_str(&line).unwrap_or_else(|e| panic!("not a reply ({e}): {line:?}"))
+}
+
+/// Sends `line` to the socket as it is and returns the reply.
+fn ask(vars: &Vars, line: &str) -> Value {
+    reply_on(send(vars, line))
+}
+
+fn request(token: &str) -> String {
+    json!({ "version": 1, "token": token, "command": "status", "args": {} }).to_string()
+}
+
+fn error_code(reply: &Value) -> &str {
+    reply["error"]["code"].as_str().unwrap_or_else(|| panic!("not an error: {reply}"))
+}
+
+#[test]
+fn each_sample_command_reaches_the_page_with_its_terminal_and_the_reply_reaches_the_cli() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (id, vars) = a.terminal();
+
+    for case in a.cases() {
+        let name = &case["name"];
+        assert_eq!(case["message"]["terminal"]["id"], id, "{name}: the samples are from the first Terminal");
+        let args: Vec<&str> = case["cli"]["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+
+        let running = a.httpdesk(&vars, &args);
+        let mut forwarded = a.forwarded();
+        // The app numbers the command; the page answers by that number.
+        let command = forwarded.as_object_mut().unwrap().remove("id").expect("a forwarded command has an id");
+        let mut sample = case["message"].clone();
+        sample.as_object_mut().unwrap().remove("id");
+        assert_eq!(forwarded, sample, "{name}");
+        a.reply(&command, &case["reply"]);
+        let run = finish(running);
+
+        let lines: Vec<&str> = case["cli"]["stdout"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
+        assert_eq!(run.stdout.lines().collect::<Vec<_>>(), lines, "{name}: {}", run.stderr);
+        assert_eq!(run.code.map(i64::from), case["cli"]["exit"].as_i64(), "{name}");
+
+        let running = a.httpdesk(&vars, &[&args[..], &["--json"]].concat());
+        a.reply(&a.forwarded()["id"], &case["reply"]);
+        let run = finish(running);
+        assert_eq!(serde_json::from_str::<Value>(&run.stdout).unwrap(), case["cli"]["json"], "{name} --json");
+    }
+}
+
+#[test]
+fn the_pages_reply_goes_back_as_it_is() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+    // Nothing the app knows the shape of.
+    let reply = json!({ "result": { "z": [1, "two", null, { "three": 3.5 }], "a": "é\n" }, "more": true });
+
+    let waiting = send(&vars, &request(&vars.token));
+    a.reply(&a.forwarded()["id"], &reply);
+
+    assert_eq!(reply_on(waiting), reply);
+}
+
+#[test]
+fn a_started_terminal_has_the_socket_and_a_token_of_its_own() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+
+    let (_, first) = a.terminal();
+    let (_, second) = a.terminal();
+
+    let socket = a.folder.path().join("httpdesk").join(format!("{}.sock", std::process::id()));
+    assert_eq!(first.socket, socket.to_string_lossy());
+    assert_eq!(second.socket, first.socket);
+    assert!(first.token.len() >= 32, "a token is long enough not to be guessed: {:?}", first.token);
+    assert_ne!(first.token, second.token);
+}
+
+#[test]
+fn a_terminal_of_an_app_without_a_socket_has_neither_variable() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let t = Tapped::new(&h);
+    let mut a = Access { h: &h, t, forwarded: mpsc::channel().1, folder: tempfile::tempdir().unwrap(), root, _ws };
+
+    let (_, vars) = a.terminal();
+
+    assert_eq!(vars, Vars { socket: String::new(), token: String::new() });
+}
+
+#[test]
+fn a_command_names_the_terminal_its_token_was_given_to() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (first, first_vars) = a.terminal();
+    let (second, second_vars) = a.terminal();
+
+    for (terminal, vars) in [(second, second_vars), (first, first_vars)] {
+        let waiting = send(&vars, &request(&vars.token));
+        let forwarded = a.forwarded();
+        assert_eq!(forwarded["terminal"], json!({ "id": terminal }));
+        a.reply(&forwarded["id"], &json!({ "result": null }));
+        reply_on(waiting);
+    }
+}
+
+#[test]
+fn a_missing_or_wrong_token_is_refused() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let wrong = Vars { token: "f".repeat(vars.token.len()), ..vars.clone() };
+    let run = finish(a.httpdesk(&wrong, &["status"]));
+    assert_eq!((run.stdout.as_str(), run.code), ("", Some(3)));
+    assert!(run.stderr.contains("Open a new Terminal"), "{}", run.stderr);
+
+    for line in [
+        json!({ "version": 1, "command": "status", "args": {} }),
+        json!({ "version": 1, "token": "", "command": "status", "args": {} }),
+        json!({ "version": 1, "token": null, "command": "status", "args": {} }),
+        json!({ "version": 1, "token": &vars.token[1..], "command": "status", "args": {} }),
+    ] {
+        assert_eq!(error_code(&ask(&vars, &line.to_string())), "bad-token", "{line}");
+    }
+    assert!(a.nothing_forwarded(), "a refused command reached the page");
+}
+
+#[test]
+fn a_token_is_refused_once_its_terminal_closes() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (closed, closed_vars) = a.terminal();
+    let (_, open_vars) = a.terminal();
+
+    h.ok("terminal_close", json!({ "id": closed }));
+
+    assert_eq!(error_code(&ask(&closed_vars, &request(&closed_vars.token))), "bad-token");
+    assert_eq!(finish(a.httpdesk(&closed_vars, &["status"])).code, Some(3));
+    assert!(a.nothing_forwarded());
+    // The other Terminal's still works.
+    let waiting = send(&open_vars, &request(&open_vars.token));
+    a.reply(&a.forwarded()["id"], &json!({ "result": {} }));
+    assert_eq!(reply_on(waiting), json!({ "result": {} }));
+}
+
+#[test]
+fn a_token_is_refused_once_its_shell_exits() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (id, vars) = a.terminal();
+
+    a.t.enter(id, "exit");
+    a.t.until(id, "the shell exiting", |t| t.exited(id));
+
+    assert_eq!(error_code(&ask(&vars, &request(&vars.token))), "bad-token");
+}
+
+#[test]
+fn every_token_is_refused_once_another_workspace_opens() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_other_ws, other) = workspace();
+    let all = [a.terminal().1, a.terminal().1];
+
+    h.ok("open_workspace", json!({ "path": other }));
+
+    for vars in &all {
+        assert_eq!(error_code(&ask(vars, &request(&vars.token))), "bad-token");
+    }
+    assert!(a.nothing_forwarded());
+}
+
+#[test]
+fn a_request_of_another_protocol_version_is_told_to_open_a_new_terminal() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    for line in [
+        json!({ "version": 2, "token": vars.token, "command": "status", "args": {} }),
+        // A later protocol may share nothing else with this one.
+        json!({ "version": 7, "auth": { "kind": "token" }, "do": ["status"] }),
+        json!({ "token": vars.token, "command": "status" }),
+    ] {
+        let reply = ask(&vars, &line.to_string());
+        assert_eq!(error_code(&reply), "unknown-version", "{line}");
+        assert!(reply["error"]["message"].as_str().unwrap().contains("Open a new Terminal"), "{reply}");
+    }
+    assert_eq!(error_code(&ask(&vars, "status please")), "bad-request");
+    assert!(a.nothing_forwarded());
+}
+
+#[test]
+fn the_sockets_folder_is_the_users_alone() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let folder = Path::new(&vars.socket).parent().unwrap();
+    let mode = std::fs::metadata(folder).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700, "{mode:o}");
+}
+
+#[test]
+fn a_folder_others_could_open_is_closed_to_them_and_a_stale_socket_is_replaced() {
+    let h = Harness::new();
+    let base = tempfile::tempdir().unwrap();
+    let folder = base.path().join("httpdesk");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // What a crashed run with this process id left, and one of a process long gone
+    // (ids near the top of the range are never handed out).
+    let own = folder.join(format!("{}.sock", std::process::id()));
+    let dead = folder.join(format!("{}.sock", i32::MAX - 1));
+    drop(std::os::unix::net::UnixListener::bind(&own).unwrap());
+    std::fs::write(&dead, "").unwrap();
+
+    let mut a = Access::in_folder(&h, base);
+    let (_, vars) = a.terminal();
+
+    assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+    assert!(!dead.exists(), "a gone process's socket was left behind");
+    assert_eq!(vars.socket, own.to_string_lossy());
+    // The socket answers: it is this app's, not the stale file.
+    assert_eq!(error_code(&ask(&vars, &request("not a token"))), "bad-token");
+}
+
+#[test]
+fn no_socket_opens_in_a_folder_that_is_a_link_to_somewhere_else() {
+    let h = Harness::new();
+    let base = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), base.path().join("httpdesk")).unwrap();
+
+    let mut a = Access::in_folder(&h, base);
+    let (_, vars) = a.terminal();
+
+    assert_eq!(vars, Vars { socket: String::new(), token: String::new() });
+    assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn quitting_the_app_removes_the_socket() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+    assert!(Path::new(&vars.socket).exists());
+
+    crate::on_run_event(h.app.handle(), &tauri::RunEvent::Exit);
+
+    assert!(!Path::new(&vars.socket).exists(), "the socket outlived the app");
+    let run = finish(a.httpdesk(&vars, &["status"]));
+    assert_eq!(run.code, Some(3));
+    assert!(run.stderr.starts_with("httpdesk: HttpDesk isn't connected"), "{}", run.stderr);
+}
+
+#[test]
+fn a_page_that_doesnt_answer_fails_the_command_as_not_ready() {
+    let h = Harness::new();
+    h.app.state::<crate::AppState>().live.answer_within_for_tests(Duration::from_millis(200));
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let run = finish(a.httpdesk(&vars, &["status"]));
+
+    assert_eq!((run.stdout.as_str(), run.code), ("", Some(3)));
+    assert!(run.stderr.starts_with("httpdesk: HttpDesk isn't ready"), "{}", run.stderr);
+    // A reply that comes too late goes nowhere, and the next command is answered as usual.
+    let late = a.forwarded();
+    a.reply(&late["id"], &json!({ "result": "late" }));
+    let waiting = send(&vars, &request(&vars.token));
+    a.reply(&a.forwarded()["id"], &json!({ "result": "in time" }));
+    assert_eq!(reply_on(waiting), json!({ "result": "in time" }));
+}
+
+#[test]
+fn a_page_that_took_a_command_has_as_long_as_it_needs_until_it_reloads() {
+    let h = Harness::new();
+    h.app.state::<crate::AppState>().live.answer_within_for_tests(Duration::from_millis(200));
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let slow = send(&vars, &request(&vars.token));
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    std::thread::sleep(Duration::from_millis(600));
+    a.reply(&taken["id"], &json!({ "result": "after a while" }));
+    assert_eq!(reply_on(slow), json!({ "result": "after a while" }));
+
+    // A reload: the page that took the command will never answer it.
+    let lost = send(&vars, &request(&vars.token));
+    a.accept(&a.forwarded()["id"]);
+    crate::page_loaded(&h.app.state::<crate::AppState>());
+    assert_eq!(error_code(&reply_on(lost)), "not-ready");
+}
+
+#[test]
+fn commands_reach_the_page_one_at_a_time_in_the_order_they_arrived() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+    let command = |name: &str| json!({ "version": 1, "token": vars.token, "command": name, "args": {} }).to_string();
+
+    let first = send(&vars, &command("first"));
+    let taken = a.forwarded();
+    assert_eq!(taken["command"], "first");
+    let second = send(&vars, &command("second"));
+    // The page hasn't taken the first yet: the second waits its turn.
+    assert!(a.nothing_forwarded(), "the second command reached the page before the first was taken");
+
+    // The first waits on the user; the second goes ahead and is answered before it.
+    a.accept(&taken["id"]);
+    let next = a.forwarded();
+    assert_eq!(next["command"], "second");
+    a.reply(&next["id"], &json!({ "result": 2 }));
+    assert_eq!(reply_on(second), json!({ "result": 2 }));
+    a.reply(&taken["id"], &json!({ "result": 1 }));
+    assert_eq!(reply_on(first), json!({ "result": 1 }));
+}
