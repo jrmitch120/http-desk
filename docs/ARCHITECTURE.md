@@ -2843,8 +2843,9 @@ first.
 
 **Addressing a request** (#333; every command that acts on a request uses it). On the
 command line a request is `<file>#<request>`: the file from the working directory, the
-request by its `###` name or its `# @name` (or the name the window shows for it, so
-`status`'s `tab` can be used as it is), split at the first `#`, since a request's name
+request by its `###` name or its `# @name` (or the name the window shows for it,
+`displayName`: for a request with neither, its method and URL as written, `GET
+{{baseUrl}}/pets`; so `status`'s `tab` can be used as it is, and the guide says so), split at the first `#`, since a request's name
 may hold one. The CLI (`address.rs`, `RequestAddress`) refuses a malformed address as a
 usage error before connecting and sends `{ "file": <absolute path>, "request": <name> }`;
 a command with more arguments adds them beside these. The page

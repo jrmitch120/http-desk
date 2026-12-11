@@ -113,7 +113,7 @@ impl Reply {
 }
 
 /// Why a command wasn't done. The strings are stable: `--json` shows them, and the
-/// page writes them (`TerminalErrorCode` in `src/lib/terminalCommands.svelte.ts`).
+/// page writes them (`TerminalErrorCode` in `src/lib/terminalRefusal.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ErrorCode {

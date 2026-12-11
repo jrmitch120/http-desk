@@ -385,6 +385,8 @@ they fail with "HttpDesk isn't connected" and exit 3; `check` and `guide` always
 
 Name a request as `<file>#<request>`: the file from the working directory, the request
 by its `###` name or its `# @name` (`api/pets.http#Create pet`; quote it in the shell).
+A request with neither is named as the window shows it, by its method and URL as
+written (`api/pets.http#GET {{baseUrl}}/pets`), which is how `status` prints it too.
 A name that more than one request in the file has is an error listing them: rename one.
 Every live command takes `--json` and `--help`.
 
@@ -441,7 +443,9 @@ Exit 1 means the request went out and failed: a network error, an error in the
 response handler, or a failed test; the reason is on the last line. Exit 2 is a bad command line, or no such
 file or request; a file you created a moment ago may not be in the window yet: try
 again. Exit 3 is not connected, or the window isn't ready (loading, or showing a
-dialog of its own): wait and try again, or ask the user.
+dialog of its own): wait and try again, or ask the user. While a dialog your `send` is
+waiting on is open, `send` and `open` aren't ready either (they would change the window
+under the user's question); `status`, `problems` and `response` still answer.
 
 <!-- end -->
 ## Before you finish
