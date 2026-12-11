@@ -21,7 +21,8 @@
 //! isn't there or isn't listening, and the command fails as not ready. So does every
 //! command still waiting when the page reloads or the socket closes.
 //!
-//! The socket itself is the OS's part (`unix`; the Windows pipe is to come).
+//! The socket itself is the OS's part: a Unix domain socket (`unix`), and on Windows a
+//! named pipe (`windows`).
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -41,27 +42,10 @@ mod unix;
 #[cfg(unix)]
 use unix as os;
 
-/// Where there is no socket yet (the Windows pipe is to come): none opens, so Terminals
-/// start with no way to the app and the CLI says it isn't connected.
-#[cfg(not(unix))]
-mod os {
-    /// Never made: nothing listens.
-    pub enum Socket {}
-
-    impl Socket {
-        pub fn open(_folder: std::path::PathBuf, _serve: super::Serve) -> std::io::Result<Self> {
-            Err(std::io::ErrorKind::Unsupported.into())
-        }
-
-        pub fn address(&self) -> std::ffi::OsString {
-            match *self {}
-        }
-    }
-
-    pub fn folder() -> std::path::PathBuf {
-        Default::default()
-    }
-}
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as os;
 
 /// The event a forwarded command reaches the page as.
 pub const COMMAND_EVENT: &str = "terminal-command";
@@ -84,7 +68,8 @@ pub struct Server {
     /// How long tests give the page instead of [`ANSWER_WITHIN`].
     #[cfg(test)]
     answer_within: Mutex<Option<Duration>>,
-    /// The folder tests keep the socket in: every app in the test process has the same process id.
+    /// The folder tests keep the socket in: every app in the test process has the same
+    /// process id. (A Windows pipe is in no folder, and each app's has a name of its own.)
     #[cfg(test)]
     folder: Mutex<Option<std::path::PathBuf>>,
 }
@@ -183,13 +168,13 @@ impl Server {
     }
 
     /// Keeps the socket in `folder` (before `start`).
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub fn use_folder(&self, folder: &std::path::Path) {
         *self.folder.lock().unwrap() = Some(folder.to_path_buf());
     }
 
     /// Gives the page `limit` to say a command is its own (before `start`).
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub fn answer_within_for_tests(&self, limit: Duration) {
         *self.answer_within.lock().unwrap() = Some(limit);
     }
