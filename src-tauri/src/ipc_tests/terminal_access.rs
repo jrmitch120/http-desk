@@ -501,3 +501,100 @@ fn commands_reach_the_page_one_at_a_time_in_the_order_they_arrived() {
     a.reply(&taken["id"], &json!({ "result": 1 }));
     assert_eq!(reply_on(first), json!({ "result": 1 }));
 }
+
+// ------------------------------------------------- "Let programs in Terminals use HttpDesk" (#332)
+
+/// Turns Settings → General's "Let programs in Terminals use HttpDesk" on or off, as the page does.
+fn switch_access(h: &Harness, on: bool) {
+    let mut settings = h.ok("get_settings", json!({}));
+    settings["terminalAccess"] = json!(on);
+    h.ok("save_settings", json!({ "settings": settings }));
+}
+
+/// No socket file, or anything else, in the folder sockets go in.
+fn no_socket_in(folder: &Path) -> bool {
+    std::fs::read_dir(folder).map_or(true, |mut entries| entries.next().is_none())
+}
+
+#[test]
+fn the_access_switch_is_on_unless_saved_off() {
+    let read = |json: &str| {
+        serde_json::to_value(serde_json::from_str::<crate::AppSettings>(json).unwrap()).unwrap()["terminalAccess"]
+            .clone()
+    };
+    assert_eq!(serde_json::to_value(crate::AppSettings::default()).unwrap()["terminalAccess"], true);
+    // Saved by a version from before the switch.
+    assert_eq!(read(r#"{"theme":"light"}"#), true);
+    assert_eq!(read(r#"{"terminalAccess":"no"}"#), true);
+    assert_eq!(read(r#"{"terminalAccess":false}"#), false);
+}
+
+#[test]
+fn an_app_started_with_access_off_has_no_socket_and_its_terminals_have_neither_variable() {
+    let h = Harness::new();
+    switch_access(&h, false);
+    let h = h.restart();
+    crate::load_settings(h.app.handle());
+    assert_eq!(h.ok("get_settings", json!({}))["terminalAccess"], false, "the switch is remembered");
+
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    assert_eq!(vars, Vars { socket: String::new(), token: String::new() });
+    assert!(no_socket_in(&a.folder.path().join("httpdesk")), "a socket was opened while access is off");
+    let run = finish(a.httpdesk(&vars, &["status"]));
+    assert_eq!(run.code, Some(3));
+    assert!(run.stderr.starts_with("httpdesk: HttpDesk isn't connected"), "{}", run.stderr);
+    // The file commands work as they do outside HttpDesk.
+    for command in ["check", "guide"] {
+        let run = finish(a.httpdesk(&vars, &[command]));
+        assert_eq!(run.code, Some(0), "{command}: {}", run.stderr);
+    }
+}
+
+#[test]
+fn turning_access_off_closes_the_socket_at_once_so_open_terminals_are_not_connected() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+    assert!(Path::new(&vars.socket).exists());
+
+    switch_access(&h, false);
+
+    assert!(no_socket_in(&a.folder.path().join("httpdesk")), "the socket outlived the switch");
+    let run = finish(a.httpdesk(&vars, &["status"]));
+    assert_eq!((run.stdout.as_str(), run.code), ("", Some(3)));
+    assert!(run.stderr.starts_with("httpdesk: HttpDesk isn't connected"), "{}", run.stderr);
+    assert!(a.nothing_forwarded());
+    // The file commands still work in those Terminals.
+    for command in ["check", "guide"] {
+        let run = finish(a.httpdesk(&vars, &[command]));
+        assert_eq!(run.code, Some(0), "{command}: {}", run.stderr);
+    }
+    // A Terminal started now gets neither variable.
+    assert_eq!(a.terminal().1, Vars { socket: String::new(), token: String::new() });
+}
+
+#[test]
+fn turning_access_back_on_gives_it_to_terminals_started_afterwards() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, before) = a.terminal();
+    switch_access(&h, false);
+    let (_, while_off) = a.terminal();
+
+    switch_access(&h, true);
+    let (after, vars) = a.terminal();
+
+    assert_eq!(vars.socket, before.socket, "the socket is back where it was");
+    let running = a.httpdesk(&vars, &["status", "--json"]);
+    let forwarded = a.forwarded();
+    assert_eq!(forwarded["terminal"], json!({ "id": after }));
+    a.reply(&forwarded["id"], &json!({ "result": { "connected": true } }));
+    assert_eq!(finish(running).code, Some(0));
+    // Access ended for the Terminals that were open when it was turned off, and the
+    // ones started while it was off never had it: they stay without.
+    assert_eq!(error_code(&ask(&vars, &request(&before.token))), "bad-token");
+    assert_eq!(while_off, Vars { socket: String::new(), token: String::new() });
+    assert!(a.nothing_forwarded());
+}

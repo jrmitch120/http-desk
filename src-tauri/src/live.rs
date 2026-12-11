@@ -284,9 +284,14 @@ impl Waiting {
 
 // ------------------------------------------------------------------ commands
 
-/// Opens the app's socket for its Terminals. At setup, once settings are loaded.
+/// Opens the app's socket for its Terminals, unless "Let programs in Terminals use
+/// HttpDesk" is off. At setup, once settings are loaded, and when the switch turns on.
 pub fn start<R: tauri::Runtime>(app: &AppHandle<R>) {
-    app.state::<AppState>().live.start(app);
+    let state = app.state::<AppState>();
+    let on = state.settings.lock().unwrap().terminal_access;
+    if on {
+        state.live.start(app);
+    }
 }
 
 /// The page has taken forwarded command `id` and will reply to it.
