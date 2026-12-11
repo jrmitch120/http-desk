@@ -41,7 +41,8 @@ fn a_terminal_sends_request_comes_back_with_its_secret_prompt_answer_and_credent
     assert_eq!(masked["method"], "POST");
     assert_eq!(masked["url"], format!("{server}/items?key=••••••••"));
     let headers = masked["headers"].as_array().unwrap();
-    for header in [["authorization", "••••••••"], ["x-otp", "••••••••"], ["x-plain", "visible"]] {
+    for header in [["authorization", "••••••••"], ["x-otp", "••••••••"], ["x-plain", "visible"]]
+    {
         assert!(
             headers.iter().any(|h| h[0].as_str().unwrap().eq_ignore_ascii_case(header[0]) && h[1] == header[1]),
             "{header:?} in {masked}"

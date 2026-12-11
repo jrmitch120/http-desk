@@ -742,6 +742,10 @@ const jarKey = (c: Pick<StoredCookie, "domain" | "path" | "name">) => `${c.domai
 /** The Cookie header the jar gave each `send_request`, in order ("" for none). Unlike the shell's
  *  jar it sends every cookie it holds, whatever the URL. */
 const sentCookies: string[] = [];
+/** Who each send from a tab was made for (`send_request`'s `origin`): a Terminal's id, or null for the user's own. In order. */
+const sentOrigins: ({ id: number } | null)[] = [];
+/** The request each Terminal send put on the wire, masked, by run id, until taken (`masked_sent_request`). */
+const maskedSent = new Map<string, SentRequest>();
 /** Keeps the cookies a mock response set, as the shell's jar would. */
 function keepCookies(cookies: ResponseCookie[]) {
   for (const c of cookies) {
@@ -983,6 +987,8 @@ function terminalCommand(message: { id: number }): Promise<unknown> {
   sentPrompts,
   sentSkipScripts,
   sentCookies,
+  /** Who each send from a tab was made for: `{ id }` of the Terminal for a Terminal send, null for the user's own. */
+  sentOrigins,
   runOptions,
   openapiOptions,
   get savedPaths() {
@@ -1352,15 +1358,22 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
     method: r.method, url: r.url, bodyPreview: r.body.enabled ? r.body.text : null, bodySize: r.body.enabled ? r.body.text.length : 0,
     headers: r.headers.items.filter((h: { enabled: boolean }) => h.enabled).map((h: { name: string; value: string }) => [h.name, h.value]),
   });
+  sentOrigins.push(args.origin ? clone(args.origin) : null);
+  // Like the shell: a Terminal send's request as sent is kept, masked, for the page to take.
+  const keepMasked = (request: SentRequest) => {
+    if (args.origin) maskedSent.set(args.runId, masked(clone(request), values));
+  };
   let response: HttpResponse;
   try {
     // Some canned replies leave out tests and logs, which the viewer reads as none.
     response = (await mockSend(args)) as HttpResponse;
   } catch (e: any) {
+    if (e === "cancelled" || RECORDED_ERRORS.has(e?.kind)) keepMasked(attempted());
     if (e === "cancelled") record({ request: attempted(), response: null, sendError: null, body: null, cancelled: true });
     else if (RECORDED_ERRORS.has(e?.kind)) record({ request: attempted(), response: null, sendError: clone(e), body: null, cancelled: false });
     throw e;
   }
+  keepMasked(response.request);
   const { id, ...stored } = response;
   const text = textBodies.get(id);
   const bytes = binaryBodies.get(id);
@@ -2354,6 +2367,11 @@ mockIPC(
       case "send_request":
         // Only a tab's sends are recorded: a Run's go through `mockSend` alone.
         return sendFromTab(args);
+      case "masked_sent_request": {
+        const request = maskedSent.get(args.runId) ?? null;
+        maskedSent.delete(args.runId);
+        return request;
+      }
       case "list_history":
         return listHistory(args.query);
       case "open_history_entry":

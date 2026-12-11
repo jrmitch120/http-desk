@@ -15,6 +15,7 @@ import { displayName } from "./http";
 import { modalOpen } from "./modal.svelte";
 import { app } from "./store.svelte";
 import { isRequestTab } from "./tabView";
+import { send } from "./terminalSend.svelte";
 
 /** A command as the shell forwards it. */
 export interface ForwardedCommand {
@@ -81,7 +82,10 @@ function status() {
 }
 
 /** Every command a Terminal can run, by the name the CLI sends. */
-const COMMANDS = new Map<string, TerminalCommand>([["status", status]]);
+const COMMANDS = new Map<string, TerminalCommand>([
+  ["status", status],
+  ["send", send],
+]);
 
 /**
  * Why no command can run now, or null when one can: the window is still starting,

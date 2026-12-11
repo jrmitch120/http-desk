@@ -112,7 +112,36 @@ export interface RunState {
   bodyKept?: HistoryBodyKept;
   /** A response restored from History (not sent in this Session): when its entry was sent. */
   fromHistory?: string;
+  /** The Terminal whose program made this send (a Terminal send, ADR-0016); none for the user's own. */
+  origin?: SendOrigin;
 }
+
+/** Who a send is made for when it isn't the user's own: the Terminal whose program asked (its id in the shell). */
+export interface SendOrigin {
+  id: number;
+}
+
+/**
+ * How `sendTab` ended, for a caller that reports it (a Terminal send does; the
+ * user's own send shows it in the tab):
+ * - `sent`: a response came back (whatever its status and tests);
+ * - `failed`: the shell refused or couldn't send it, or no response came (`error`);
+ * - `cancelled`: cancelled from the window while it was going out;
+ * - `declined`: the user said no to the dialog `asked` (the Prompt variables form,
+ *   the production confirmation, the trust question);
+ * - `alreadySending`: the tab has a send under way, or one waiting on a dialog;
+ * - `invalidSource`: the tab's Source text doesn't parse;
+ * - `gone`: there was no such request tab, or it closed before the send ended.
+ * `runId` is the send's id in the shell, when it got that far.
+ */
+export type SendOutcome =
+  | { kind: "sent"; runId: string; response: HttpResponse }
+  | { kind: "failed"; runId: string; error: SendError }
+  | { kind: "cancelled"; runId: string }
+  | { kind: "declined"; asked: "prompts" | "production" | "trust" }
+  | { kind: "alreadySending" }
+  | { kind: "invalidSource" }
+  | { kind: "gone"; runId?: string };
 
 export type { Runner, RunItem, RunItemState } from "./runner.svelte";
 
@@ -1930,42 +1959,55 @@ class AppStore {
     return api.previewRequest(this.requestArgs(tab, req, doc));
   }
 
+  /** The user's own send of tab `tabId` (the Send button, ⌘↵, Retry): it keeps the Preview tab. */
   async send(tabId: string) {
     const typing = this.tabs.find((t) => t.id === tabId);
     this.keepTab(tabId);
     if (typing?.kind === "file") return this.sendUnderCursor(typing);
+    await this.sendTab(tabId);
+  }
+
+  /**
+   * Sends the request of request tab `tabId` and shows how it goes in the tab: the one
+   * send flow (the Prompt variables form, the production confirmation, the trust
+   * question, History, the response view). `send` is the user's own; with `origin` it
+   * is a Terminal send (ADR-0016), which leaves the Preview tab a Preview tab. Resolves
+   * with how it ended, once it has.
+   */
+  async sendTab(tabId: string, origin?: SendOrigin): Promise<SendOutcome> {
+    const typing = this.tabs.find((t) => t.id === tabId);
     // Text typed in the Source view a moment ago is sent too (and only then awaited).
-    if (typing && this.texts.waiting(typing.path, sourceView(typing.key))) await this.texts.readNow(typing.path, sourceView(typing.key));
+    if (typing?.kind === "request" && this.texts.waiting(typing.path, sourceView(typing.key))) await this.texts.readNow(typing.path, sourceView(typing.key));
     const tab = this.tabs.find((t): t is RequestTab => t.id === tabId && t.kind === "request");
     const req = this.requestFor(tab ?? null);
     const doc = tab && this.docs[tab.path];
-    if (!tab || !req || !doc) return;
-    if (this.runs[tabId]?.loading || this.confirmingSend.has(tabId)) return;
+    if (!tab || !req || !doc) return { kind: "gone" };
+    if (this.runs[tabId]?.loading || this.confirmingSend.has(tabId)) return { kind: "alreadySending" };
     // What would be sent is the request as it last read, not the text shown: say so instead.
     if (this.texts.isInvalid(tab.path, sourceView(tab.key))) {
       this.toast("error", `The source of "${displayName(req)}" doesn't parse. Fix the text to send it.`);
-      return;
+      return { kind: "invalidSource" };
     }
     // Only awaited for a request with prompts, so an ordinary send starts loading at once.
-    if (requestPrompts(req).length && !(await this.confirming(tabId, () => this.askPrompts(tab, req)))) return;
+    if (requestPrompts(req).length && !(await this.confirming(tabId, () => this.askPrompts(tab, req)))) return { kind: "declined", asked: "prompts" };
     const env = this.guardedEnvironment(tab.path, req.method);
-    if (env && !(await this.confirming(tabId, () => this.confirmProductionSend(env, req.method)))) return;
+    if (env && !(await this.confirming(tabId, () => this.confirmProductionSend(env, req.method)))) return { kind: "declined", asked: "production" };
     // A send blocked as unsent runs no script, so it needs no trust: the shell reports the
     // block. Only awaited for a request with scripts, like the prompts.
     const runsScripts = hasScripts(req) && (await this.trust.sendRunsScripts(tab.path, req, requestNames(doc.file)));
     const scripts = runsScripts ? await this.confirming(tabId, () => this.trust.scriptsAllowed()) : "none";
-    if (scripts === "cancel") return;
+    if (scripts === "cancel") return { kind: "declined", asked: "trust" };
     const runId = uid();
     const previous = this.runs[tabId]?.response;
     // A response from History stays marked until a live one replaces it.
     const fromHistory = this.runs[tabId]?.fromHistory;
     const bodyKept = fromHistory && this.runs[tabId]?.bodyKept;
-    this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous };
+    this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous, origin };
     // Whether the send may acquire a token: a reference the request writes, or one held in
     // the value of a variable it can use, its environment's included.
     const usesAuth = requestAuthReferences(req, [...fileVariables(doc.file), ...this.environmentVariablesFor(tab.path)]).length > 0;
     try {
-      const response = await api.sendRequest({ runId, ...this.requestArgs(tab, req, doc), skipScripts: scripts === "skip" });
+      const response = await api.sendRequest({ runId, ...this.requestArgs(tab, req, doc), skipScripts: scripts === "skip", origin });
       // The Session changed if the jar kept cookies the response set, if the request is
       // named (its exchange is now the latest, which Request variables read), if its
       // scripts ran (they may have set Global variables), or if it uses an Auth
@@ -1977,27 +2019,29 @@ class AppStore {
       // A tab that closed (or a workspace that changed) meanwhile never shows it.
       if (this.runs[tabId]?.runId !== runId) {
         this.releaseResponse(response);
-        return;
+        return { kind: "gone", runId };
       }
-      this.runs[tabId] = { runId, loading: false, startedAt: 0, response };
+      this.runs[tabId] = { runId, loading: false, startedAt: 0, response, origin };
       if (previous?.id !== response.id) this.releaseResponse(previous);
       this.markTests(tab.key, response.tests);
+      return { kind: "sent", runId, response };
     } catch (e) {
       // A pre-request script that failed may have set Global variables first, and a send
       // that uses an Auth configuration leaves a token request behind when the identity
       // provider refuses it, or a token when only the API then couldn't be reached.
       if (scripts === "run" || usesAuth) this.sessionVersion++;
-      if (this.runs[tabId]?.runId !== runId) return;
+      if (this.runs[tabId]?.runId !== runId) return { kind: "gone", runId };
       if (this.cancelled.delete(runId)) {
         this.runs[tabId] = { runId, loading: false, startedAt: 0, cancelled: true, response: previous, fromHistory: previous && fromHistory, bodyKept: (previous && bodyKept) || undefined };
-      } else {
-        const error = toSendError(e);
-        this.runs[tabId] = { runId, loading: false, startedAt: 0, error };
-        this.releaseResponse(previous);
-        this.clearTestMark(tab.key);
-        // The shell knows best: trust revoked elsewhere asks again on the next send.
-        if (error.kind === "untrustedWorkspace") this.trust.refusedByShell();
+        return { kind: "cancelled", runId };
       }
+      const error = toSendError(e);
+      this.runs[tabId] = { runId, loading: false, startedAt: 0, error, origin };
+      this.releaseResponse(previous);
+      this.clearTestMark(tab.key);
+      // The shell knows best: trust revoked elsewhere asks again on the next send.
+      if (error.kind === "untrustedWorkspace") this.trust.refusedByShell();
+      return { kind: "failed", runId, error };
     } finally {
       this.cancelled.delete(runId);
       // The shell recorded it in History if anything went out.

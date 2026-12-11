@@ -35,6 +35,7 @@ import type {
   RequestVariableReading,
   RunRequestReport,
   SearchHit,
+  SentRequest,
   SpecSummary,
   StoredCookie,
   GlobalVariable,
@@ -150,7 +151,13 @@ export const api = {
 
   /** Sends the request, then runs its response handler unless `skipScripts`. A request
    *  with a script in a workspace that isn't trusted fails `untrustedWorkspace`, unsent. */
-  sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean }) => invoke<HttpResponse>("send_request", args),
+  sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean; origin?: { id: number } }) => invoke<HttpResponse>("send_request", args),
+  /**
+   * The request Terminal send `runId` (a `sendRequest` with an `origin`) put on the wire,
+   * masked as History masks it: credential headers, Secret values and prompt answers.
+   * Handed over once; null if nothing went out.
+   */
+  maskedSentRequest: (runId: string) => invoke<SentRequest | null>("masked_sent_request", { runId }),
   /**
    * Acquires a token for an Auth configuration: "Acquire or refresh" leaves a valid
    * Acquired token alone (the Get token of a send that "Acquire Automatically": false

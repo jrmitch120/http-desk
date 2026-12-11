@@ -61,6 +61,23 @@
         "json": { "connected": true, "workspace": "/demo", "environment": "local", "production": false, "tab": null, "trusted": false },
         "exit": 0
       }
+    },
+    {
+      "name": "send a request that isn't open",
+      "window": {},
+      "message": {
+        "id": 3,
+        "terminal": { "id": 1 },
+        "command": "send",
+        "args": { "file": "/demo/api/pets.http", "request": "List pets", "full": false }
+      },
+      "reply": { "result": {"request": {"method": "GET", "url": "http://127.0.0.1:8765/pets?limit=20", "headers": [["Authorization", "••••••••"], ["Accept", "application/json"], ["User-Agent", "HttpDesk/0.1.0"], ["Accept-Encoding", "gzip, deflate, br, zstd"]], "body": null}, "response": {"status": 200, "statusText": "OK", "headers": [["content-type", "application/json"], ["content-length", "144"], ["x-powered-by", "echo"], ["date", "Wed, 04 Nov 2026 07:00:00 GMT"]], "body": {"text": "{\"items\":[{\"id\":1,\"name\":\"Rex\",\"tags\":[\"good\",\"dog\"],\"active\":true},{\"id\":2,\"name\":\"Tom\",\"tags\":[],\"active\":false,\"owner\":null}],\"method\":\"GET\"}", "size": 144, "more": 0}}, "tests": [], "logs": [], "warnings": [], "failed": null} },
+      "cli": {
+        "args": ["send", "api/pets.http#List pets"],
+        "stdout": ["> GET http://127.0.0.1:8765/pets?limit=20", "> Authorization: ••••••••", "> Accept: application/json", "> User-Agent: HttpDesk/0.1.0", "> Accept-Encoding: gzip, deflate, br, zstd", "< 200 OK", "< content-type: application/json", "< content-length: 144", "< x-powered-by: echo", "< date: Wed, 04 Nov 2026 07:00:00 GMT", "", "{\"items\":[{\"id\":1,\"name\":\"Rex\",\"tags\":[\"good\",\"dog\"],\"active\":true},{\"id\":2,\"name\":\"Tom\",\"tags\":[],\"active\":false,\"owner\":null}],\"method\":\"GET\"}"],
+        "json": {"request": {"method": "GET", "url": "http://127.0.0.1:8765/pets?limit=20", "headers": [["Authorization", "••••••••"], ["Accept", "application/json"], ["User-Agent", "HttpDesk/0.1.0"], ["Accept-Encoding", "gzip, deflate, br, zstd"]], "body": null}, "response": {"status": 200, "statusText": "OK", "headers": [["content-type", "application/json"], ["content-length", "144"], ["x-powered-by", "echo"], ["date", "Wed, 04 Nov 2026 07:00:00 GMT"]], "body": {"text": "{\"items\":[{\"id\":1,\"name\":\"Rex\",\"tags\":[\"good\",\"dog\"],\"active\":true},{\"id\":2,\"name\":\"Tom\",\"tags\":[],\"active\":false,\"owner\":null}],\"method\":\"GET\"}", "size": 144, "more": 0}}, "tests": [], "logs": [], "warnings": [], "failed": null},
+        "exit": 0
+      }
     }
   ]
 }

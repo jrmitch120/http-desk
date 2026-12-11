@@ -134,7 +134,10 @@ fn a_body_that_isnt_text_and_one_that_is_empty_are_said_not_printed() {
         run.lines().last().unwrap().to_string()
     };
 
-    assert_eq!(last_line(json!({ "text": null, "size": 2749, "more": 2749 })), "[a body of 2749 bytes that isn't text]");
+    assert_eq!(
+        last_line(json!({ "text": null, "size": 2749, "more": 2749 })),
+        "[a body of 2749 bytes that isn't text]"
+    );
     assert_eq!(last_line(json!({ "text": "", "size": 0, "more": 0 })), "< x-request-id: r-7");
 }
 
@@ -170,8 +173,9 @@ fn a_failed_test_prints_the_response_says_why_and_exits_1() {
     let lines = run.lines();
     assert!(lines.contains(&"< 201 Created"), "{}", run.stdout);
     assert!(
-        lines.windows(3).any(|w| w
-            == ["tests: 1 passed, 1 failed", "  passed: is created", "  FAILED: has an owner: owner is null"]),
+        lines.windows(3).any(
+            |w| w == ["tests: 1 passed, 1 failed", "  passed: is created", "  FAILED: has an owner: owner is null"]
+        ),
         "{}",
         run.stdout
     );
@@ -192,7 +196,10 @@ fn a_send_that_got_no_response_exits_1_with_the_reason_and_a_cancelled_one_4() {
         let app = FakeApp::replying(refusal(code, message));
 
         let run = ws.httpdesk_with(&app.env(), &["send", "a.http#x"]);
-        assert_eq!((run.stdout.as_str(), run.stderr.as_str(), run.code), ("", &format!("httpdesk: {message}\n")[..], exit));
+        assert_eq!(
+            (run.stdout.as_str(), run.stderr.as_str(), run.code),
+            ("", &format!("httpdesk: {message}\n")[..], exit)
+        );
 
         let run = ws.httpdesk_with(&app.env(), &["send", "a.http#x", "--json"]);
         assert_eq!((run.json(), run.code), (refusal(code, message), exit));
