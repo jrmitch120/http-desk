@@ -11,6 +11,7 @@ import { describeSendError } from "./sendError";
 import { app, type SendOutcome } from "./store.svelte";
 import { isRequestTab } from "./tabView";
 import { addressedRequest } from "./terminalAddress.svelte";
+import { sourceView } from "./textViews.svelte";
 import type { ForwardedCommand } from "./terminalCommands.svelte";
 import { Refusal, type TerminalErrorCode } from "./terminalRefusal";
 import type { HttpResponse, SendError, SentRequest, TestResult } from "./types";
@@ -134,6 +135,11 @@ function assertEnvironment(asked: unknown): void {
   );
 }
 
+/** The refusal of a send whose request's text in its tab doesn't parse: the app blocks it, as it does the user's own. */
+function unparsed(name: string): Refusal {
+  return new Refusal("blocked", `The text of ${name} in its tab doesn't parse, so nothing was sent. Ask the user to fix or discard it, then send again.`);
+}
+
 const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], string> = {
   prompts: "The user cancelled the form asking for the request's Prompt variables, so nothing was sent.",
   production: "The user chose not to send this request to a production environment, so nothing was sent.",
@@ -144,8 +150,8 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
  * `httpdesk send`: sends the request `args` name (`file`, `request`) for the program
  * in Terminal `from`, and answers with its `SendResult` (the whole body with
  * `args.full`) once the response is in. Refuses with the reason when no response came,
- * and before anything is opened or sent when `args.env` isn't the selected environment
- * or the request has unsaved edits (neither its text in the window nor the file's is
+ * and before anything is opened or sent when `args.env` isn't the selected environment,
+ * the request's text in its tab doesn't parse (`blocked`), or the request has unsaved edits (neither its text in the window nor the file's is
  * what both sides expect to go out).
  * While it waits on the user its dialog says which Terminal asked; `stopped` aborting
  * (the program went away) closes that dialog and cancels the send.
@@ -155,6 +161,8 @@ export async function send(args: Record<string, unknown>, from: ForwardedCommand
   assertEnvironment(args.env);
   // Text typed a moment ago counts.
   if (app.texts.waiting(path)) await app.texts.readNow(path);
+  // (Text that doesn't parse leaves the request as it last read, which isn't what the user sees.)
+  if (app.texts.isInvalid(path, sourceView(key))) throw unparsed(name);
   if (app.isRequestDirty(path, key)) {
     throw new Refusal("unsaved-edits", `${name} has unsaved edits in HttpDesk, so nothing was sent. Ask the user to save or discard them, then send again.`);
   }
@@ -181,7 +189,7 @@ export async function send(args: Record<string, unknown>, from: ForwardedCommand
     case "alreadySending":
       throw new Refusal("already-sending", `${name} is already being sent. Wait for that send to finish.`);
     case "invalidSource":
-      throw new Refusal("unsaved-edits", `The source of ${name} in its tab doesn't parse, so it can't be sent.`);
+      throw unparsed(name);
     case "gone":
       throw new Refusal("cancelled", `The tab of ${name} was closed before its response arrived.`);
   }

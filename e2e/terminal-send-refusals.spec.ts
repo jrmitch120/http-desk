@@ -60,6 +60,22 @@ test("a request with unsaved edits in its tab isn't sent: neither the tab's text
   expect(last.query.items.map((item) => item.name)).toContain("unsaved");
 });
 
+test("a request whose text in its tab doesn't parse isn't sent: the send is blocked, saying why", async ({ page }) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await page.getByRole("button", { name: ".http", exact: true }).click();
+  await page.locator(".source-code .cm-line", { hasText: "GET {{baseUrl}}/pets" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" and more");
+  await expect(page.getByRole("region", { name: "Pre-send checks" }).getByRole("listitem")).toHaveText([/Can't read this request line/]);
+
+  expect(await refused(page, "api/pets.http", "List pets")).toEqual({
+    code: "blocked",
+    message: "The text of List pets in its tab doesn't parse, so nothing was sent. Ask the user to fix or discard it, then send again.",
+  });
+  expect(await sentRequests(page)).toEqual([]);
+});
+
 test("--env sends when it names the selected environment, and is refused, naming the selected one, when it doesn't", async ({ page }) => {
   await openApp(page);
   await expect(environment(page)).toContainText("local");

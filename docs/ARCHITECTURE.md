@@ -2925,7 +2925,9 @@ network error; exit 1), `blocked` when the app stopped it before anything went o
 (`BLOCKED` in `terminalSend.svelte.ts`: an unsent request or an unmatched path behind
 a Request variable, a file that can't be read, a pre-request script that failed,
 scripts that aren't trusted, an undefined or circular variable in the URL, an invalid
-URL, a token that couldn't be had). The others are `cancelled` when the user
+URL, a token that couldn't be had; and, checked before anything opens, the request's
+text in its tab's Source view not parsing, which `sendTab` would refuse as
+`invalidSource`). The others are `cancelled` when the user
 cancelled it from the window or closed its tab, `declined` when the user said no to
 the Prompt variables form, the production confirmation or the trust question, and
 `already-sending` when the request's tab is sending already (the first send

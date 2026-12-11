@@ -431,7 +431,8 @@ A refused send sends nothing and exits 4, with a reason and a stable code in `--
 - `already-sending`: the request is still sending. Wait for that send.
 - `blocked`: the window wouldn't send it, and says why: a Request variable whose request
   hasn't been sent yet (send that one first), a missing body file, a pre-request
-  script that fails.
+  script that fails, the request's text in its tab not parsing (ask the user to fix or
+  discard it).
 - `declined`: the user said no in a dialog. Don't send it again unless they ask.
 - `cancelled`: the send was cancelled in the window.
 - `not-sent-yet`: `response` of a request with no response.
