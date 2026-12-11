@@ -15,6 +15,10 @@ import { displayName } from "./http";
 import { modalOpen } from "./modal.svelte";
 import { app } from "./store.svelte";
 import { isRequestTab } from "./tabView";
+import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
+import { Refusal, type TerminalErrorCode } from "./terminalRefusal";
+
+export { Refusal, type TerminalErrorCode };
 
 /** A command as the shell forwards it. */
 export interface ForwardedCommand {
@@ -32,35 +36,8 @@ export interface TerminalOrigin {
   id: number;
 }
 
-/** Why a command wasn't done: `ErrorCode` in the core's `live.rs`, as the CLI and `--json` spell it. */
-export type TerminalErrorCode =
-  | "not-ready"
-  | "unknown-command"
-  | "bad-arguments"
-  | "not-found"
-  | "ambiguous"
-  | "outside-workspace"
-  | "unsaved-edits"
-  | "wrong-environment"
-  | "already-sending"
-  | "declined"
-  | "blocked"
-  | "cancelled"
-  | "not-sent-yet"
-  | "send-failed";
-
 /** What the page answers a forwarded command with. */
 export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string } };
-
-/** Thrown by a command to refuse: the reply is the error with this code and message. */
-export class Refusal extends Error {
-  constructor(
-    readonly code: TerminalErrorCode,
-    message: string,
-  ) {
-    super(message);
-  }
-}
 
 /** Does one command and returns its result (any JSON), or throws a `Refusal`. */
 type TerminalCommand = (args: Record<string, unknown>, from: TerminalOrigin) => unknown | Promise<unknown>;
@@ -80,8 +57,38 @@ function status() {
   };
 }
 
+/**
+ * `httpdesk open`: shows the user a request (`{ file, request }`: its tab, focused if
+ * open, else opened as the Preview tab), a file at a line (`{ file, line }`: the file
+ * view, the same way) or the Problems panel (`{ panel: "problems" }`). Answers what it
+ * showed. Never closes anything, and leaves focus where it is (in the Terminal, most
+ * likely).
+ */
+async function open(args: Record<string, unknown>) {
+  if (args.panel === "problems") {
+    app.panel = "problems";
+    return { panel: "problems" };
+  }
+  if ("line" in args) {
+    const line = args.line;
+    if (typeof line !== "number" || !Number.isInteger(line) || line < 1) throw new Refusal("bad-arguments", "A line is a whole number from 1.");
+    const path = await workspaceFile(args);
+    await app.openFileView(path, { line }, { preview: true });
+    return { file: path, line };
+  }
+  if ("request" in args) {
+    const found = await addressedRequest(args);
+    await app.openRequest(found.path, { key: found.key }, { preview: true });
+    return { file: found.path, request: found.name };
+  }
+  throw new Refusal("bad-arguments", "open shows a request, a file at a line or the Problems panel.");
+}
+
 /** Every command a Terminal can run, by the name the CLI sends. */
-const COMMANDS = new Map<string, TerminalCommand>([["status", status]]);
+const COMMANDS = new Map<string, TerminalCommand>([
+  ["status", status],
+  ["open", open],
+]);
 
 /**
  * Why no command can run now, or null when one can: the window is still starting,

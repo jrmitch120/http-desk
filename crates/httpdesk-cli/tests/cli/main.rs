@@ -10,6 +10,8 @@ mod guide;
 mod help;
 #[cfg(unix)]
 mod live;
+#[cfg(unix)]
+mod open;
 mod panel;
 mod portability;
 mod support;
