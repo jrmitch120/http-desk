@@ -119,7 +119,7 @@ Live commands, only in a Terminal in HttpDesk (they ask its window; elsewhere th
 ",
     );
     for live in LIVE_COMMANDS {
-        help.push_str(&format!("  {:<24} {}\n", live.usage, live.about));
+        help.push_str(&format!("  {:<26} {}\n", live.usage, live.about));
     }
     help.push_str(
         "
