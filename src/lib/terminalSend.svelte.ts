@@ -11,7 +11,7 @@ import { describeSendError } from "./sendError";
 import { app, type SendOutcome } from "./store.svelte";
 import { isRequestTab } from "./tabView";
 import { addressedRequest } from "./terminalAddress.svelte";
-import type { TerminalOrigin } from "./terminalCommands.svelte";
+import type { ForwardedCommand } from "./terminalCommands.svelte";
 import { Refusal, type TerminalErrorCode } from "./terminalRefusal";
 import type { HttpResponse, SendError, SentRequest, TestResult } from "./types";
 
@@ -150,7 +150,7 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
  * While it waits on the user its dialog says which Terminal asked; `stopped` aborting
  * (the program went away) closes that dialog and cancels the send.
  */
-export async function send(args: Record<string, unknown>, from: TerminalOrigin, stopped?: AbortSignal): Promise<SendResult> {
+export async function send(args: Record<string, unknown>, from: ForwardedCommand["terminal"], stopped?: AbortSignal): Promise<SendResult> {
   const { path, key, name } = await addressedRequest(args);
   assertEnvironment(args.env);
   // Text typed a moment ago counts.
@@ -163,8 +163,8 @@ export async function send(args: Record<string, unknown>, from: TerminalOrigin, 
   const tab = app.activeTab;
   if (!isRequestTab(tab) || tab.path !== path || tab.key !== key) throw new Refusal("blocked", `HttpDesk couldn't open ${name} in a tab.`);
 
-  // History marks the send with the Terminal, by its Terminal name now if it has one.
-  const outcome = await app.sendTab(tab.id, { id: from.id, name: app.terminals.withShellId(from.id)?.name ?? null }, stopped);
+  // History marks the send with the Terminal as its tab shows it now: its Terminal name, else its number.
+  const outcome = await app.sendTab(tab.id, app.terminals.origin(from.id), stopped);
   // The shell keeps the request as sent, masked, until it is taken: taken however the send ended.
   const sent = "runId" in outcome && outcome.runId ? await api.maskedSentRequest(outcome.runId).catch(() => null) : null;
   switch (outcome.kind) {

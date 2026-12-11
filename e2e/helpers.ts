@@ -122,7 +122,7 @@ export interface MockState {
   /** The Cookie header the Session's jar gave each send, in order ("" for none). */
   sentCookies: string[];
   /** Who each send from a tab was made for, in order: the Terminal (`{ id }`) of a Terminal send, null for the user's own. */
-  sentOrigins: ({ id: number; name: string | null } | null)[];
+  sentOrigins: ({ number: number | null; name: string | null } | null)[];
   /** The options each run got, in order. */
   runOptions: { skipScripts?: boolean; delayMs?: number; stopOnFailure?: boolean }[];
   /** The options each OpenAPI generation got, dry runs included, in order. */

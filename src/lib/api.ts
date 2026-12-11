@@ -35,6 +35,7 @@ import type {
   RequestVariableReading,
   RunRequestReport,
   SearchHit,
+  SendOrigin,
   SentRequest,
   SpecSummary,
   StoredCookie,
@@ -151,7 +152,7 @@ export const api = {
 
   /** Sends the request, then runs its response handler unless `skipScripts`. A request
    *  with a script in a workspace that isn't trusted fails `untrustedWorkspace`, unsent. */
-  sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean; origin?: { id: number } }) => invoke<HttpResponse>("send_request", args),
+  sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean; origin?: SendOrigin }) => invoke<HttpResponse>("send_request", args),
   /**
    * The request Terminal send `runId` (a `sendRequest` with an `origin`) put on the wire,
    * masked as History masks it: credential headers, Secret values and prompt answers.

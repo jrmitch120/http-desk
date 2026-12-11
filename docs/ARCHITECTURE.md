@@ -1510,7 +1510,15 @@ Decisions made during implementation, beyond the plan above:
   (the text, then " — " and the program when one runs and the text isn't it: "api
   server — npm"). `Terminal.tab` calls it and `Terminal.label`, the tab's text and
   accessible name, is its text; the tab carries the tooltip (`use:tooltip`, none
-  while the field shows). The bottom bar's Terminal item and the leave-workspace
+  while the field shows).
+  *Terminal number*: `Terminals.add` numbers the workspace's Terminals 1, 2, 3… in
+  the order they start (`Terminal.number`; a closed Terminal's number isn't given
+  again, and `reset` starts over). It is the page's, not the shell's id for the
+  Terminal (`shellId`), which counts the Terminals of every window. While a Terminal
+  has no Terminal name its tab shows the number before its text, small and muted
+  (drawn by CSS from `data-number`, so it isn't in the tab's text or accessible name),
+  and its tooltip ends with it ("zsh (Terminal 2)"): it is what a Terminal send's
+  dialog line and History mark call an unnamed Terminal by (`terminalTab`'s `number`). The bottom bar's Terminal item and the leave-workspace
   question take `Terminal.program` only, so they keep naming programs, not names or
   titles (`e2e/terminal-name.spec.ts`, `e2e/terminal-title.spec.ts`).
   *Open in Terminal* (#259): the Explorer's context menu on a folder and on a file
@@ -2887,10 +2895,12 @@ request as a navigation does (`openRequest` with `preview`: the tab it is open i
 the Preview tab) and sends it with `AppStore.sendTab(tabId, origin)`. That is the one
 send flow: `send(tabId)`, the user's own, is `keepTab` and then `sendTab`, so a Terminal
 send differs only in not keeping the Preview tab and in carrying its origin (the
-Terminal's id and its Terminal name then, `SendOrigin`; the page looks the name up with
-`Terminals.withShellId`), which is on the tab's `RunState` and goes to the shell as
+Terminal number its tab shows and its Terminal name then, `SendOrigin`, from
+`Terminals.origin` by the shell-side id the command came with; both null if the window
+no longer has that Terminal), which is on the tab's `RunState` and goes to the shell as
 `send_request`'s `origin`. The response view shows it (`OriginMark`: the name, else
-"Terminal <id>"), and History stores it with the entry (`history::Origin`, the store's
+"Terminal <number>"; `src/lib/sendOrigin.ts` words the mark, its tooltip and the dialog
+line alike), and History stores it with the entry (`history::Origin`, the store's
 nullable `origin` column, added by its first migration: `MIGRATIONS` in core
 `history.rs`, run by `user_version`; older entries have none) and shows it in the
 lists and in an opened entry. `# @no-log` and the History switch apply as to any send. `sendTab` resolves with how the send ended (`SendOutcome`),
@@ -2925,9 +2935,9 @@ carries on). All of these but `send-failed` exit 4, and each code is stable.
 confirmation and the trust question are the ones the user's own send shows, opened by
 the same code in `sendTab`, with one more line under the message (`DialogState.asker`,
 drawn by `Dialog.svelte`): "A program in Terminal 3 asked to send this request.", or
-`the Terminal "agent"` when the Terminal has a Terminal name (the `origin.name` `send` fills from
-`Terminals.withShellId`, by the shell-side id the command came with; the number is that id). `sendTab` makes the
-line from its `origin` and passes it with the command's `AbortSignal` as a
+`the Terminal "agent"` when the Terminal has a Terminal name (the `origin` `send` fills from
+`Terminals.origin`; the number is the one on the Terminal's tab, not the shell's id). `sendTab` makes the
+line from its `origin` (`askerLine`, `src/lib/sendOrigin.ts`) and passes it with the command's `AbortSignal` as a
 `DialogAsker` to `askPrompts`, `confirmProductionSend` and `Trust.scriptsAllowed`;
 `openDialog` closes such a dialog as cancelled when the signal aborts, on screen or
 still queued, and `sendTab` cancels the send itself if it is already going out (only

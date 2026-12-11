@@ -743,7 +743,7 @@ const jarKey = (c: Pick<StoredCookie, "domain" | "path" | "name">) => `${c.domai
 /** The Cookie header the jar gave each `send_request`, in order ("" for none). Unlike the shell's
  *  jar it sends every cookie it holds, whatever the URL. */
 const sentCookies: string[] = [];
-/** Who each send from a tab was made for (`send_request`'s `origin`): a Terminal's id, or null for the user's own. In order. */
+/** Who each send from a tab was made for (`send_request`'s `origin`): a Terminal's number and name, or null for the user's own. In order. */
 const sentOrigins: (SendOrigin | null)[] = [];
 /** The request each Terminal send put on the wire, masked, by run id, until taken (`masked_sent_request`). */
 const maskedSent = new Map<string, SentRequest>();
@@ -899,7 +899,9 @@ window.addEventListener(
 // Its shell is `zsh`. A test tells it which program is in its foreground
 // (`__mock.terminalProgram`), makes its shell exit (`terminalExit`), and makes
 // starts fail, as a shell that isn't there does: every one with `?terminal=fail`,
-// or from when `__mock.terminalFails` is set.
+// or from when `__mock.terminalFails` is set. The shell numbers the Terminals of
+// every window from one count: `?otherWindowTerminals=<n>` stands for another
+// window having started `n` already, so this window's ids start after them.
 type FakeTerminal = {
   id: number;
   cwd: string;
@@ -916,6 +918,7 @@ type FakeTerminal = {
 };
 let fakeTerminals: FakeTerminal[] = [];
 let terminalsStarted = 0;
+const otherWindowTerminals = Number(new URLSearchParams(location.search).get("otherWindowTerminals") ?? 0);
 let terminalFails = new URLSearchParams(location.search).get("terminal") === "fail";
 /** The id each `terminal_foreground` asked about, in order. */
 const terminalForegroundAsked: number[] = [];
@@ -2096,7 +2099,7 @@ mockIPC(
         return true;
       case "terminal_start": {
         if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
-        const terminal: FakeTerminal = { id: ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };
+        const terminal: FakeTerminal = { id: otherWindowTerminals + ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };
         fakeTerminals.push(terminal);
         queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode("$ ")));
         return { id: terminal.id, shell: "zsh" };

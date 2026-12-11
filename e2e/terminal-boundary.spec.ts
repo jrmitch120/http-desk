@@ -62,7 +62,7 @@ test("no command from a Terminal changes trust, settings, the env files or the s
   // Trust is the user's answer alone: the send of a request with a script asks, and waits.
   const scripted = run(page, "send", { file: "/demo/samples/jetbrains.http", request: "Post with JSON body" });
   const question = dialog(page, "Run this workspace's scripts?");
-  await expect(question).toContainText("A program in Terminal 1 asked to send this request.");
+  await expect(question).toContainText("asked to send this request.");
   expect((await kept(page)).settings.trustedWorkspaces).toEqual([]);
   const sent = (await sentRequests(page)).length;
   await question.getByRole("button", { name: "Cancel" }).click();

@@ -5,7 +5,7 @@
 // `terminal-command-cancelled`) closes the dialog and cancels the send.
 import { expect, test, type Page } from "@playwright/test";
 import { cancelTerminalCommand, dialog, mockState, openApp, openRequest, sentRequests, terminalCommand, type ForwardedCommand } from "./helpers";
-import { rename, startTerminals } from "./terminalTabs";
+import { rename, startTerminals, tabs } from "./terminalTabs";
 
 interface Sent {
   request: { method: string; url: string; headers: [string, string][]; body: string | null } | null;
@@ -16,7 +16,7 @@ type Reply = { result: Sent } | { error: { code: string; message: string } };
 
 let ids = 300;
 /** `httpdesk send <file>#<request>` run in Terminal `terminal`, as the shell forwards it. */
-const sendCommand = (file: string, request: string, terminal = 3): ForwardedCommand => ({
+const sendCommand = (file: string, request: string, terminal = 1): ForwardedCommand => ({
   id: ++ids,
   terminal: { id: terminal },
   command: "send",
@@ -41,11 +41,12 @@ const userSends = (page: Page) => page.getByRole("button", { name: "Send", exact
 test("with a Production environment selected, a Terminal send asks first, naming the Terminal; accepting sends", async ({ page }) => {
   await openApp(page);
   await localIsProduction(page);
+  await startTerminals(page, 1);
 
   const waiting = reply(page, sendCommand("api/pets.http", "Create pet"));
 
   await expect(production(page)).toContainText('"local" is a production environment. Send this POST request anyway?');
-  await expect(production(page)).toContainText("A program in Terminal 3 asked to send this request.");
+  await expect(production(page)).toContainText("A program in Terminal 1 asked to send this request.");
   // The program waits, and nothing goes out, until the user answers.
   expect(await answered(waiting)).toBe(false);
   expect(await sentRequests(page)).toEqual([]);
@@ -78,19 +79,21 @@ test("a GET to a Production environment doesn't ask, and the user's own send has
   await expect(production(page)).not.toContainText("Terminal");
 });
 
-test("the line says the Terminal name when the Terminal has one", async ({ page }) => {
-  await openApp(page);
+test("the line says the Terminal name when the Terminal has one, else the number on its tab", async ({ page }) => {
+  // Another window has started Terminals: the shell's ids for this window's are 41 and 42.
+  await openApp(page, "?otherWindowTerminals=40");
   await localIsProduction(page);
   await startTerminals(page, 2);
   await rename(page, 1, "agent");
 
-  const named = reply(page, sendCommand("api/pets.http", "Create pet", 2));
+  const named = reply(page, sendCommand("api/pets.http", "Create pet", 42));
   await expect(production(page)).toContainText('A program in the Terminal "agent" asked to send this request.');
   await production(page).getByRole("button", { name: "Cancel" }).click();
   await named;
 
-  // The other one has no Terminal name: it is said by its number.
-  const numbered = reply(page, sendCommand("api/pets.http", "Create pet", 1));
+  // The other one has no Terminal name: it is said by the number its tab shows.
+  await expect(tabs(page).nth(0).locator(".number")).toHaveAttribute("data-number", "1");
+  const numbered = reply(page, sendCommand("api/pets.http", "Create pet", 41));
   await expect(production(page)).toContainText("A program in Terminal 1 asked to send this request.");
   await production(page).getByRole("button", { name: "Cancel" }).click();
   await numbered;
@@ -98,11 +101,12 @@ test("the line says the Terminal name when the Terminal has one", async ({ page 
 
 test("in a workspace that isn't trusted, a Terminal send of a request with scripts asks, naming the Terminal, and nothing runs until the answer", async ({ page }) => {
   await openApp(page);
+  await startTerminals(page, 1);
 
   const waiting = reply(page, sendCommand("samples/jetbrains.http", "Post with JSON body"));
 
   await expect(trust(page)).toContainText("This request has a script.");
-  await expect(trust(page)).toContainText("A program in Terminal 3 asked to send this request.");
+  await expect(trust(page)).toContainText("A program in Terminal 1 asked to send this request.");
   expect(await answered(waiting)).toBe(false);
   expect(await sentRequests(page)).toEqual([]);
 
@@ -141,10 +145,11 @@ const promptForm = (page: Page) => dialog(page, "Values for this request");
 
 test("a request with Prompt variables shows the form, naming the Terminal; the answers come back masked", async ({ page }) => {
   await openApp(page, PROMPTS);
+  await startTerminals(page, 1);
 
   const waiting = reply(page, sendCommand("api/pets.http", "List pets"));
 
-  await expect(promptForm(page)).toContainText("A program in Terminal 3 asked to send this request.");
+  await expect(promptForm(page)).toContainText("A program in Terminal 1 asked to send this request.");
   expect(await answered(waiting)).toBe(false);
   await promptForm(page).getByLabel("baseUrl", { exact: true }).fill("https://typed.example");
   await promptForm(page).getByLabel("pass", { exact: true }).fill("hunter2-typed");
