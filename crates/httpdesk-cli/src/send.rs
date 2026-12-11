@@ -34,6 +34,13 @@ connected or isn't ready, 4 HttpDesk refused it or it was cancelled.
 ";
 
 pub fn run(args: &[String]) -> Outcome {
+    call("send", HELP, args)
+}
+
+/// Runs live command `command` (`send`, or `response`, which answers in `send`'s
+/// shape) on the request `args` name: its options are `--full` and `--json`, its
+/// result is printed as `print` prints it, and a `failed` result exits 1.
+pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
     let mut format = Format::Lines;
     let mut full = false;
     let mut address = None;
@@ -42,28 +49,30 @@ pub fn run(args: &[String]) -> Outcome {
             "--json" => format = Format::Json,
             "--full" => full = true,
             "--help" | "-h" => {
-                print!("{HELP}");
+                print!("{help}");
                 return Outcome::Clean;
             }
             // A request's file never starts with `-` here: write `./-odd.http#name`.
-            flag if flag.starts_with('-') => return crate::usage_error(&format!("send: unknown option {flag}")),
-            _ if address.is_some() => return crate::usage_error(&format!("send: takes one request, got {arg} too")),
+            flag if flag.starts_with('-') => return crate::usage_error(&format!("{command}: unknown option {flag}")),
+            _ if address.is_some() => {
+                return crate::usage_error(&format!("{command}: takes one request, got {arg} too"))
+            }
             written => match RequestAddress::parse(written) {
                 Ok(parsed) => address = Some(parsed),
-                Err(why) => return crate::usage_error(&format!("send: {why}")),
+                Err(why) => return crate::usage_error(&format!("{command}: {why}")),
             },
         }
     }
     let Some(address) = address else {
-        return crate::usage_error("send: name the request to send: <file>#<request>");
+        return crate::usage_error(&format!("{command}: name the request: <file>#<request>"));
     };
     let mut args = address.args();
     args["full"] = json!(full);
-    let sent = live::call("send", args);
+    let sent = live::call(command, args);
     // The send went out and failed (a failed test, a script error): what came back is
     // still printed, then the reason.
     let failed = sent.as_ref().ok().and_then(|sent| sent["failed"].as_str().map(str::to_string));
-    match (live::finish(sent, format, print), failed) {
+    match (live::finish(sent, format, |sent| print(command, sent)), failed) {
         (Outcome::Clean, Some(reason)) => {
             if format == Format::Lines {
                 eprintln!("httpdesk: {reason}");
@@ -75,8 +84,9 @@ pub fn run(args: &[String]) -> Outcome {
 }
 
 /// A send's result as lines: the request as sent (`>`), the response's status and
-/// headers (`<`), its body, then the tests, the log and the warnings.
-pub fn print(sent: &Value) {
+/// headers (`<`), its body, then the tests, the log and the warnings. `command` is
+/// the one a body cut short is to be asked for again with (`--full`).
+fn print(command: &str, sent: &Value) {
     let request = &sent["request"];
     if request.is_object() {
         println!("> {} {}", text(&request["method"]), text(&request["url"]));
@@ -91,7 +101,7 @@ pub fn print(sent: &Value) {
     let response = &sent["response"];
     println!("< {} {}", response["status"], text(&response["statusText"]));
     headers("<", &response["headers"]);
-    body(&response["body"]);
+    body(command, &response["body"]);
 
     let tests = sent["tests"].as_array().map(Vec::as_slice).unwrap_or_default();
     if !tests.is_empty() {
@@ -130,7 +140,7 @@ fn headers(mark: &str, headers: &Value) {
 
 /// The response body after a blank line, with a note of what isn't printed: the rest
 /// of a body cut short, or all of one that isn't text. Nothing for an empty body.
-fn body(body: &Value) {
+fn body(command: &str, body: &Value) {
     let (size, more) = (body["size"].as_u64().unwrap_or(0), body["more"].as_u64().unwrap_or(0));
     let Some(text) = body["text"].as_str() else {
         if size > 0 {
@@ -145,6 +155,6 @@ fn body(body: &Value) {
     println!();
     println!("{}", text.strip_suffix('\n').unwrap_or(text));
     if more > 0 {
-        println!("[{more} more bytes of {size}: `httpdesk send --full` prints the whole body]");
+        println!("[{more} more bytes of {size}: `httpdesk {command} --full` prints the whole body]");
     }
 }

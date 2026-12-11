@@ -17,7 +17,7 @@ import { app } from "./store.svelte";
 import { isRequestTab } from "./tabView";
 import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
 import { Refusal, type TerminalErrorCode } from "./terminalRefusal";
-import { send } from "./terminalSend.svelte";
+import { response, send } from "./terminalSend.svelte";
 
 export { Refusal, type TerminalErrorCode };
 
@@ -115,6 +115,7 @@ const COMMANDS = new Map<string, TerminalCommand>([
   ["open", open],
   ["problems", problems],
   ["send", send],
+  ["response", response],
 ]);
 
 /**
