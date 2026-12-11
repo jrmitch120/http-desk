@@ -1,0 +1,83 @@
+//! A Terminal send (#335, ADR-0016): the page sends it like any send, saying which
+//! Terminal asked, and the shell keeps the request as sent, masked as History masks
+//! it (credential headers, Secret values, prompt answers), for the page to hand
+//! the Terminal's program. The response the page gets is as received.
+
+use serde_json::{json, Value};
+
+use super::history::{all_history, request, send_args, send_in, workspace};
+use super::{keep_alive_server, Harness};
+
+/// `args` as the page sends them for a Terminal send from Terminal 3, as run `run`.
+fn from_a_terminal(mut args: Value, run: &str) -> Value {
+    args["runId"] = json!(run);
+    args["origin"] = json!({ "id": 3 });
+    args
+}
+
+fn masked_sent_request(h: &Harness, run: &str) -> Value {
+    h.ok("masked_sent_request", json!({ "runId": run }))
+}
+
+#[test]
+fn a_terminal_sends_request_comes_back_with_its_secret_prompt_answer_and_credential_header_masked() {
+    let h = Harness::new();
+    let server = keep_alive_server(1);
+    let text = format!(
+        "# @prompt otp\nPOST {server}/items?key={{{{token}}}}\nAuthorization: Bearer abc\nX-Otp: {{{{otp}}}}\nX-Plain: visible\n\n{{\"token\":\"{{{{token}}}}\"}}\n"
+    );
+    let (_ws, root) = workspace(&h, &text);
+    std::fs::write(root.join("http-client.env.json"), json!({ "local": { "token": "" } }).to_string()).unwrap();
+    std::fs::write(root.join("http-client.private.env.json"), json!({ "local": { "token": "tok-7Qz9" } }).to_string())
+        .unwrap();
+    h.ok("answer_prompts", json!({ "requestKey": "k1", "answers": { "otp": "842913" } }));
+
+    let response =
+        h.ok("send_request", from_a_terminal(send_in(&root, &request(&h, &root, 0), "local"), "terminal-run"));
+
+    // The window shows the request as it went out.
+    assert_eq!(response["request"]["url"], format!("{server}/items?key=tok-7Qz9"));
+    let masked = masked_sent_request(&h, "terminal-run");
+    assert_eq!(masked["method"], "POST");
+    assert_eq!(masked["url"], format!("{server}/items?key=••••••••"));
+    let headers = masked["headers"].as_array().unwrap();
+    for header in [["authorization", "••••••••"], ["x-otp", "••••••••"], ["x-plain", "visible"]] {
+        assert!(
+            headers.iter().any(|h| h[0].as_str().unwrap().eq_ignore_ascii_case(header[0]) && h[1] == header[1]),
+            "{header:?} in {masked}"
+        );
+    }
+    assert_eq!(masked["bodyPreview"], r#"{"token":"••••••••"}"#);
+    // Handed over once: nothing of the send stays behind.
+    assert_eq!(masked_sent_request(&h, "terminal-run"), Value::Null);
+}
+
+#[test]
+fn the_masked_request_is_kept_for_a_send_history_doesnt_record_and_for_one_that_got_no_response() {
+    let h = Harness::new();
+    let server = keep_alive_server(1);
+    let (_ws, root) =
+        workspace(&h, &format!("# @no-log\nGET {server}/quiet\nCookie: sid=s3cr3t\n\n###\nGET http://127.0.0.1:1/\nAuthorization: Basic eHl6\n"));
+
+    h.ok("send_request", from_a_terminal(send_args(&root, &request(&h, &root, 0)), "quiet"));
+    let masked = masked_sent_request(&h, "quiet");
+    assert_eq!(masked["url"], format!("{server}/quiet"));
+    assert!(masked["headers"].as_array().unwrap().contains(&json!(["Cookie", "••••••••"])), "{masked}");
+    assert!(all_history(&h).is_empty(), "# @no-log still keeps it out of History");
+
+    h.call("send_request", from_a_terminal(send_args(&root, &request(&h, &root, 1)), "refused")).unwrap_err();
+    let masked = masked_sent_request(&h, "refused");
+    assert_eq!(masked["url"], "http://127.0.0.1:1/");
+    assert!(masked["headers"].as_array().unwrap().contains(&json!(["Authorization", "••••••••"])), "{masked}");
+}
+
+#[test]
+fn the_users_own_send_keeps_no_masked_request() {
+    let h = Harness::new();
+    let server = keep_alive_server(1);
+    let (_ws, root) = workspace(&h, &format!("GET {server}/\n"));
+
+    h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
+
+    assert_eq!(masked_sent_request(&h, "t1"), Value::Null);
+}
