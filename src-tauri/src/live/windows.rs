@@ -297,6 +297,13 @@ impl Connection {
     }
 }
 
+impl super::Connection for Connection {
+    /// The client has closed its end once the pipe can't be looked into any more.
+    fn hung_up(&mut self) -> bool {
+        self.unread().is_err()
+    }
+}
+
 impl Read for Connection {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         // Waited for here, where the wait has an end: a read of the pipe itself has none.

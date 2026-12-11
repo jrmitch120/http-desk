@@ -4,6 +4,7 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -30,6 +31,23 @@ pub fn folder() -> PathBuf {
 fn user() -> u32 {
     // SAFETY: geteuid takes nothing, touches no memory and can't fail.
     unsafe { libc::geteuid() }
+}
+
+impl super::Connection for UnixStream {
+    /// The other end has closed when there is nothing more to read, asked without waiting
+    /// for more (so a client that only stops writing counts as gone: the CLI never does).
+    fn hung_up(&mut self) -> bool {
+        let mut byte = 0u8;
+        let look = libc::MSG_PEEK | libc::MSG_DONTWAIT;
+        // SAFETY: recv writes at most one byte, into `byte`, from a socket this holds open;
+        // with these flags it takes nothing off the connection and doesn't wait.
+        let read = unsafe { libc::recv(self.as_raw_fd(), std::ptr::addr_of_mut!(byte).cast(), 1, look) };
+        match read {
+            0 => true,
+            read if read > 0 => false,
+            _ => !matches!(io::Error::last_os_error().kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted),
+        }
+    }
 }
 
 /// A listening socket. Dropping it stops listening and removes the socket's file.

@@ -207,6 +207,27 @@ fn a_send_that_got_no_response_exits_1_with_the_reason_and_a_cancelled_one_4() {
 }
 
 #[test]
+fn a_send_the_user_declined_in_its_dialog_exits_4_with_what_they_declined() {
+    let ws = Workspace::new();
+    for message in [
+        "The user cancelled the form asking for the request's Prompt variables, so nothing was sent.",
+        "The user chose not to send this request to a production environment, so nothing was sent.",
+        "The user cancelled the question about running this workspace's scripts, so nothing was sent.",
+    ] {
+        let app = FakeApp::replying(refusal("declined", message));
+
+        let run = ws.httpdesk_with(&app.env(), &["send", "a.http#x"]);
+        assert_eq!(
+            (run.stdout.as_str(), run.stderr.as_str(), run.code),
+            ("", &format!("httpdesk: {message}\n")[..], 4)
+        );
+
+        let run = ws.httpdesk_with(&app.env(), &["send", "a.http#x", "--json"]);
+        assert_eq!((run.json(), run.code), (refusal("declined", message), 4));
+    }
+}
+
+#[test]
 fn outside_a_terminal_send_says_httpdesk_isnt_connected_and_exits_3() {
     let ws = Workspace::new();
 

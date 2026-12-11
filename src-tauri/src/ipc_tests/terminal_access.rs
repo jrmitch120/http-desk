@@ -63,6 +63,8 @@ struct Access<'h> {
     h: &'h Harness,
     t: Tapped<'h>,
     forwarded: mpsc::Receiver<Value>,
+    /// The commands the app told the page are cancelled.
+    cancelled: mpsc::Receiver<Value>,
     /// The folder the socket is in (on Windows, nothing is).
     #[cfg_attr(windows, allow(dead_code))]
     folder: tempfile::TempDir,
@@ -92,9 +94,13 @@ impl<'h> Access<'h> {
         h.app.listen(crate::live::COMMAND_EVENT, move |event| {
             let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
         });
+        let (tx, cancelled) = mpsc::channel();
+        h.app.listen(crate::live::CANCELLED_EVENT, move |event| {
+            let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
+        });
         let (ws, root) = workspace();
         h.ok("open_workspace", json!({ "path": root }));
-        Access { h, t: Tapped::new(h), forwarded, folder, root, _ws: ws }
+        Access { h, t: Tapped::new(h), forwarded, cancelled, folder, root, _ws: ws }
     }
 
     /// Starts a Terminal and reads what its shell was given.
@@ -159,6 +165,16 @@ impl<'h> Access<'h> {
     /// Whether the app forwards nothing for a while.
     fn nothing_forwarded(&self) -> bool {
         self.forwarded.recv_timeout(Duration::from_millis(300)).is_err()
+    }
+
+    /// The next command the app told the page is cancelled: `{ "id": … }`.
+    fn cancelled(&self) -> Value {
+        self.cancelled.recv_timeout(WAIT).expect("the app tells the page a command is cancelled")
+    }
+
+    /// Whether the app cancels nothing for a while.
+    fn nothing_cancelled(&self) -> bool {
+        self.cancelled.recv_timeout(Duration::from_millis(600)).is_err()
     }
 
     /// Answers forwarded command `id` as the page does.
@@ -341,7 +357,15 @@ fn a_terminal_of_an_app_without_a_socket_has_neither_variable() {
     let h = Harness::new();
     let (_ws, root) = workspace();
     let t = Tapped::new(&h);
-    let mut a = Access { h: &h, t, forwarded: mpsc::channel().1, folder: tempfile::tempdir().unwrap(), root, _ws };
+    let mut a = Access {
+        h: &h,
+        t,
+        forwarded: mpsc::channel().1,
+        cancelled: mpsc::channel().1,
+        folder: tempfile::tempdir().unwrap(),
+        root,
+        _ws,
+    };
 
     let (_, vars) = a.terminal();
 
@@ -695,6 +719,110 @@ fn commands_reach_the_page_one_at_a_time_in_the_order_they_arrived() {
     assert_eq!(reply_on(second), json!({ "result": 2 }));
     a.reply(&taken["id"], &json!({ "result": 1 }));
     assert_eq!(reply_on(first), json!({ "result": 1 }));
+}
+
+// ------------------------------------------------- a program that goes away while the page works (#337)
+
+#[test]
+fn a_dropped_connection_cancels_its_command_in_the_page() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    // A send waiting on the user: the page took it and hasn't replied.
+    let waiting = send(&vars, &request(&vars.token));
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    assert!(a.nothing_cancelled(), "a command was cancelled while its program waited");
+    drop(waiting);
+
+    assert_eq!(a.cancelled(), json!({ "id": taken["id"] }));
+    // What the page says about it afterwards goes nowhere, and the next command is answered as usual.
+    a.reply(&taken["id"], &json!({ "error": { "code": "declined", "message": "late" } }));
+    let next = send(&vars, &request(&vars.token));
+    a.reply(&a.forwarded()["id"], &json!({ "result": "next" }));
+    assert_eq!(reply_on(next), json!({ "result": "next" }));
+    assert!(a.nothing_cancelled(), "an answered command was cancelled");
+}
+
+#[test]
+fn the_cli_waits_as_long_as_the_page_takes_and_interrupting_it_cancels_its_command() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let mut cli = a.httpdesk(&vars, &["status"]);
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(cli.try_wait().unwrap().is_none(), "the CLI gave up while the page was working");
+    assert!(a.nothing_cancelled());
+
+    // Ctrl+C in the Terminal.
+    #[cfg(unix)]
+    // SAFETY: signals the child this test started, which it still holds.
+    unsafe {
+        libc::kill(cli.id() as libc::pid_t, libc::SIGINT)
+    };
+    #[cfg(windows)]
+    cli.kill().unwrap();
+
+    assert_eq!(a.cancelled(), json!({ "id": taken["id"] }));
+    let ended = cli.wait().unwrap();
+    #[cfg(unix)]
+    assert_eq!(ended.code(), None, "the CLI ended by itself, not by the interrupt");
+    #[cfg(windows)]
+    assert!(!ended.success());
+}
+
+#[test]
+fn closing_a_terminal_cancels_the_command_its_program_waits_on() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (closed, closed_vars) = a.terminal();
+    let (_, open_vars) = a.terminal();
+
+    let waiting = send(&closed_vars, &request(&closed_vars.token));
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    let other = send(&open_vars, &request(&open_vars.token));
+    let others = a.forwarded();
+    a.accept(&others["id"]);
+
+    h.ok("terminal_close", json!({ "id": closed }));
+
+    assert_eq!(a.cancelled(), json!({ "id": taken["id"] }));
+    // A program that outlived its Terminal is told, and exits as refused.
+    let reply = reply_on(waiting);
+    assert_eq!(error_code(&reply), "cancelled");
+    assert_eq!(reply["error"]["message"], "The Terminal this was run in has closed, so it was cancelled.");
+    // The other Terminal's command is still the page's to answer.
+    assert!(a.nothing_cancelled(), "another Terminal's command was cancelled");
+    a.reply(&others["id"], &json!({ "result": "still here" }));
+    assert_eq!(reply_on(other), json!({ "result": "still here" }));
+}
+
+#[test]
+fn a_command_whose_program_went_away_before_its_turn_never_reaches_the_page() {
+    let h = Harness::new();
+    h.app.state::<crate::AppState>().live.answer_within_for_tests(Duration::from_millis(1500));
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+    let command = |name: &str| json!({ "version": 1, "token": vars.token, "command": name, "args": {} }).to_string();
+
+    // The page is slow to take the first, so the second waits its turn; its program leaves meanwhile.
+    let first = send(&vars, &command("first"));
+    let taken = a.forwarded();
+    drop(send(&vars, &command("second")));
+    std::thread::sleep(Duration::from_millis(700));
+    a.reply(&taken["id"], &json!({ "result": 1 }));
+    assert_eq!(reply_on(first), json!({ "result": 1 }));
+
+    let third = send(&vars, &command("third"));
+    let next = a.forwarded();
+    assert_eq!(next["command"], "third", "a command no program waits for reached the page");
+    a.reply(&next["id"], &json!({ "result": 3 }));
+    assert_eq!(reply_on(third), json!({ "result": 3 }));
 }
 
 // ------------------------------------------------- "Let programs in Terminals use HttpDesk" (#332)

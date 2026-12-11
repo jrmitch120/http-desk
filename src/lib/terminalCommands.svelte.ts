@@ -6,6 +6,11 @@
 // shell, which hands the reply to the CLI as it is. So everything a Terminal
 // does goes through the window's own code and shows in it.
 //
+// A command can take as long as the user does (a send waits on its dialogs). When
+// the program that ran it goes away meanwhile (interrupted, or its Terminal closed),
+// the shell says so with a `terminal-command-cancelled` event carrying the command's
+// id, and the command stops: its dialog closes and its send is cancelled.
+//
 // The message, the reply and the error codes are the protocol's
 // (crates/httpdesk-core/src/live.rs); sample messages and replies both sides'
 // tests read are in crates/httpdesk-core/tests/fixtures/forwarded-commands.json.
@@ -40,8 +45,11 @@ export interface TerminalOrigin {
 /** What the page answers a forwarded command with. */
 export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string } };
 
-/** Does one command and returns its result (any JSON), or throws a `Refusal`. */
-type TerminalCommand = (args: Record<string, unknown>, from: TerminalOrigin) => unknown | Promise<unknown>;
+/**
+ * Does one command and returns its result (any JSON), or throws a `Refusal`. `stopped`
+ * aborts when the program that ran it no longer waits for the answer.
+ */
+type TerminalCommand = (args: Record<string, unknown>, from: TerminalOrigin, stopped: AbortSignal) => unknown | Promise<unknown>;
 
 /** `httpdesk status`: what the window has open. */
 function status() {
@@ -119,29 +127,50 @@ const COMMANDS = new Map<string, TerminalCommand>([
 ]);
 
 /**
- * Why no command can run now, or null when one can: the window is still starting,
- * has no workspace, or shows a modal or dialog (as `canRun` has it for menu
- * commands). Asked when a command arrives, never while it runs: its own dialogs
+ * The commands that only read what the window has. They are answered while the window
+ * shows a dialog a Terminal send waits on, which isn't a modal of the window's own;
+ * the others would change the window under the question the user is reading.
+ */
+const READS = new Set(["status", "problems", "response"]);
+
+/**
+ * Why command `name` can't run now, or null when it can: the window is still
+ * starting, has no workspace, or shows a modal or dialog (as `canRun` has it for
+ * menu commands). Asked when a command arrives, never while it runs: its own dialogs
  * don't stop it.
  */
-function notReady(): string | null {
+function notReady(name: string): string | null {
   if (app.starting || !app.root) return "HttpDesk isn't ready: its window is still loading. Try again.";
-  if (modalOpen()) return "HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed.";
-  return null;
+  if (!modalOpen()) return null;
+  if (!app.dialogAskedByTerminal) return "HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed.";
+  if (READS.has(name)) return null;
+  return "HttpDesk isn't ready: its window is asking the user about a request a Terminal is sending. Try again once that is answered.";
+}
+
+/** The commands under way, by id: what stops each when the shell says its program has gone. */
+const running = new Map<number, AbortController>();
+
+/** The shell says the program that ran command `id` no longer waits for it: the command stops, if it is still under way. */
+export function cancelTerminalCommand(id: number): void {
+  running.get(id)?.abort();
 }
 
 /** Does the forwarded command `message` if it can run now, and returns the reply for the shell. */
 export async function runTerminalCommand(message: ForwardedCommand): Promise<TerminalReply> {
   const refuse = (code: TerminalErrorCode, text: string): TerminalReply => ({ error: { code, message: text } });
-  const busy = notReady();
+  const busy = notReady(message.command);
   if (busy) return refuse("not-ready", busy);
   const command = COMMANDS.get(message.command);
   if (!command) return refuse("unknown-command", `HttpDesk has no command ${message.command}.`);
+  const stop = new AbortController();
+  running.set(message.id, stop);
   try {
-    return { result: await command(message.args ?? {}, message.terminal) };
+    return { result: await command(message.args ?? {}, message.terminal, stop.signal) };
   } catch (e) {
     if (e instanceof Refusal) return refuse(e.code, e.message);
     throw e;
+  } finally {
+    running.delete(message.id);
   }
 }
 
@@ -160,4 +189,5 @@ export async function startTerminalCommands(): Promise<void> {
       .then((reply) => api.terminalCommandReply(message.id, reply))
       .catch((e) => console.warn("terminal_command_reply failed", e));
   });
+  await listen<{ id: number }>("terminal-command-cancelled", ({ payload }) => cancelTerminalCommand(payload.id));
 }

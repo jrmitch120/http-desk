@@ -147,8 +147,10 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
  * and before anything is opened or sent when `args.env` isn't the selected environment
  * or the request has unsaved edits (neither its text in the window nor the file's is
  * what both sides expect to go out).
+ * While it waits on the user its dialog says which Terminal asked; `stopped` aborting
+ * (the program went away) closes that dialog and cancels the send.
  */
-export async function send(args: Record<string, unknown>, from: TerminalOrigin): Promise<SendResult> {
+export async function send(args: Record<string, unknown>, from: TerminalOrigin, stopped?: AbortSignal): Promise<SendResult> {
   const { path, key, name } = await addressedRequest(args);
   assertEnvironment(args.env);
   // Text typed a moment ago counts.
@@ -162,7 +164,7 @@ export async function send(args: Record<string, unknown>, from: TerminalOrigin):
   if (!isRequestTab(tab) || tab.path !== path || tab.key !== key) throw new Refusal("blocked", `HttpDesk couldn't open ${name} in a tab.`);
 
   // History marks the send with the Terminal, by its Terminal name now if it has one.
-  const outcome = await app.sendTab(tab.id, { id: from.id, name: app.terminals.withShellId(from.id)?.name ?? null });
+  const outcome = await app.sendTab(tab.id, { id: from.id, name: app.terminals.withShellId(from.id)?.name ?? null }, stopped);
   // The shell keeps the request as sent, masked, until it is taken: taken however the send ended.
   const sent = "runId" in outcome && outcome.runId ? await api.maskedSentRequest(outcome.runId).catch(() => null) : null;
   switch (outcome.kind) {

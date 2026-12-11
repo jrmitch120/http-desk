@@ -5,7 +5,7 @@
 // unsent runs no script, so it never asks.
 import { api, errorMessage } from "./api";
 import { requestVariableReads } from "./checks";
-import { CANCEL, type DialogButton } from "./dialog";
+import { CANCEL, type DialogAsker, type DialogButton } from "./dialog";
 import { getDirective, hasScripts } from "./http";
 import type { AppSettings, ExchangeShape, Request } from "./types";
 
@@ -14,7 +14,8 @@ export interface TrustHost {
   readonly root: string | null;
   readonly settings: AppSettings | null;
   toast(kind: "error", message: string): void;
-  choose(title: string, message: string, buttons: DialogButton[]): Promise<{ button: string }>;
+  /** `asker`: who the question is shown for, when the user didn't cause it. */
+  choose(title: string, message: string, buttons: DialogButton[], asker?: DialogAsker): Promise<{ button: string }>;
   /** The shape of the latest exchange of the request named `name` in file `path`: null if it hasn't been sent. */
   exchangeShape(path: string, name: string): Promise<ExchangeShape | null>;
 }
@@ -76,9 +77,9 @@ export class Trust {
    * Whether a send (or a run: `what`) that would run a script runs it ("run"), sends
    * without it ("skip"), or doesn't send ("cancel"). Asks the first time in a
    * workspace that isn't trusted; "Trust and run" is stored by the shell, in the app
-   * settings.
+   * settings. `asker` is the Terminal a Terminal send is made for: the question names it.
    */
-  async scriptsAllowed(what: "send" | "run" = "send"): Promise<ScriptsChoice> {
+  async scriptsAllowed(what: "send" | "run" = "send", asker?: DialogAsker): Promise<ScriptsChoice> {
     if (this.trusted) return "run";
     const { root } = this.host;
     if (root && this.skippedIn === root) return "skip";
@@ -90,6 +91,7 @@ export class Trust {
         { label: what === "run" ? "Run without scripts" : "Send without scripts", value: "skip" },
         { label: "Trust and run", value: "trust", role: "primary" },
       ],
+      asker,
     );
     if (r.button === "skip") {
       this.skippedIn = root;
