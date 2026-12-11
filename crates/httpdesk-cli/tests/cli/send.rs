@@ -43,7 +43,7 @@ fn send_asks_the_app_to_send_the_request_of_the_file_named_from_the_working_fold
     ws.httpdesk_in_with("api", &app.env(), &["send", "--full", "./pets.http#Create pet"]);
     ws.httpdesk_in_with("api", &app.env(), &["send", "../api/pets.http#login"]);
 
-    let file = ws.root().join("api/pets.http");
+    let file = ws.app_root().join("api").join("pets.http");
     let asked: Vec<Value> = app.requests().iter().map(|r| json!([r["command"], r["args"]])).collect();
     assert_eq!(
         asked,
