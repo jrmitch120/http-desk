@@ -5,8 +5,8 @@
 
 use serde_json::{json, Value};
 
+use crate::address::RequestAddress;
 use crate::report::Format;
-use crate::request_address::RequestAddress;
 use crate::{live, Outcome};
 
 const HELP: &str = "\
@@ -57,7 +57,9 @@ pub fn run(args: &[String]) -> Outcome {
     let Some(address) = address else {
         return crate::usage_error("send: name the request to send: <file>#<request>");
     };
-    let sent = live::call("send", json!({ "file": address.file, "request": address.request, "full": full }));
+    let mut args = address.args();
+    args["full"] = json!(full);
+    let sent = live::call("send", args);
     // The send went out and failed (a failed test, a script error): what came back is
     // still printed, then the reason.
     let failed = sent.as_ref().ok().and_then(|sent| sent["failed"].as_str().map(str::to_string));

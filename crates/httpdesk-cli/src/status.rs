@@ -1,11 +1,9 @@
 //! `httpdesk status`: what the HttpDesk window this Terminal is in has open.
 
-use std::path::Path;
-
 use serde_json::{json, Value};
 
 use crate::report::Format;
-use crate::{live, Outcome};
+use crate::{address, live, Outcome};
 
 const HELP: &str = "\
 Usage: httpdesk status [--json]
@@ -59,17 +57,8 @@ fn tab(tab: &Value) -> String {
     let Some(file) = tab["file"].as_str() else {
         return "none".to_string();
     };
-    let file = from_here(Path::new(file));
     match tab["request"].as_str() {
-        Some(request) => format!("{file}#{request}"),
-        None => file,
+        Some(_) => address::shown(tab),
+        None => address::from_here(std::path::Path::new(file)),
     }
-}
-
-/// `path` (absolute, as the app gives it) from the working directory when it is in it,
-/// else as it is.
-pub fn from_here(path: &Path) -> String {
-    let here = std::env::current_dir().ok().map(|dir| dunce::canonicalize(&dir).unwrap_or(dir));
-    let shown = here.as_deref().and_then(|here| path.strip_prefix(here).ok()).unwrap_or(path);
-    shown.display().to_string()
 }
