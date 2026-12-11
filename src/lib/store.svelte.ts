@@ -359,6 +359,13 @@ class AppStore {
   setPreviewTabs(on: boolean): Promise<boolean> {
     return this.updateSettings({ previewTabs: on });
   }
+  /** "Let programs in Terminals use HttpDesk": on unless a saved `terminalAccess: false` turns it off (as lib.rs reads it). */
+  terminalAccess = $derived(this.settings?.terminalAccess !== false);
+  /** Turns Terminal access on or off. The shell closes its socket at once when it is saved off,
+   *  and Terminals started after it is saved on can use the app. */
+  setTerminalAccess(on: boolean): Promise<boolean> {
+    return this.updateSettings({ terminalAccess: on });
+  }
   /** The switch "New requests take the file's shared authorization and headers": on unless a
    *  saved `newRequestsTakeShared: false` turns it off (as lib.rs reads it). */
   newRequestsTakeShared = $derived(this.settings?.newRequestsTakeShared !== false);

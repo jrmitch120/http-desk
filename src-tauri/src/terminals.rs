@@ -107,8 +107,8 @@ struct Terminal {
     pid: Option<u32>,
     /// What lets programs in this Terminal use the app (ADR-0016), given to its shell as
     /// `HTTPDESK_TOKEN`. Kept nowhere else, so it ends with the Terminal. None when the
-    /// app has no socket for them to reach.
-    token: Option<String>,
+    /// app has no socket for them to reach, and once access is turned off ([`Terminals::end_access`]).
+    token: Mutex<Option<String>>,
     /// Set when the Terminal is closed: nothing more goes to its sink.
     closed: Arc<AtomicBool>,
     exited: Arc<Exited>,
@@ -212,7 +212,7 @@ impl Terminals {
             master: Mutex::new(pair.master),
             killer: Mutex::new(child.clone_killer()),
             pid: child.process_id(),
-            token,
+            token: Mutex::new(token),
             closed: closed.clone(),
             exited: exited.clone(),
             undrawn: undrawn.clone(),
@@ -338,13 +338,26 @@ impl Terminals {
         all.iter().for_each(|t| t.reap());
     }
 
+    /// Ends every open Terminal's access to the app: their tokens stop working for good,
+    /// also once access is turned back on (that is for Terminals started afterwards).
+    pub fn end_access(&self) {
+        for terminal in self.0.terminals.lock().unwrap().values() {
+            terminal.token.lock().unwrap().take();
+        }
+    }
+
     /// The Terminal `token` was given to, while it is running: none once it has closed,
     /// or another workspace has opened.
     pub fn holding(&self, token: &str) -> Option<u32> {
         let terminals = self.0.terminals.lock().unwrap();
         // Every token is compared, so the time taken says nothing about any of them.
         terminals.iter().fold(None, |found, (id, terminal)| {
-            let held = terminal.token.as_deref().is_some_and(|held| httpdesk_core::live::same_token(token, held));
+            let held = terminal
+                .token
+                .lock()
+                .unwrap()
+                .as_deref()
+                .is_some_and(|held| httpdesk_core::live::same_token(token, held));
             if held {
                 Some(*id)
             } else {

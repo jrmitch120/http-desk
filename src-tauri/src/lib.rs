@@ -85,6 +85,11 @@ struct AppSettings {
     /// kept tab. On by default, also for settings saved before it existed.
     #[serde(deserialize_with = "on_unless_false")]
     preview_tabs: bool,
+    /// "Let programs in Terminals use HttpDesk" (Settings → General, ADR-0016): while off,
+    /// the app has no socket and Terminals get neither `HTTPDESK_SOCKET` nor `HTTPDESK_TOKEN`.
+    /// On by default, also for settings saved before it existed.
+    #[serde(deserialize_with = "on_unless_false")]
+    terminal_access: bool,
     /// Sidebar width in px. A float, so no value the frontend writes fails to load.
     sidebar_width: f64,
     /// The sidebar is collapsed to its rail (View → Show Sidebar). Its width is kept meanwhile.
@@ -291,6 +296,7 @@ impl Default for AppSettings {
             check_updates: true,
             show_descriptions: true,
             preview_tabs: true,
+            terminal_access: true,
             sidebar_width: 280.0,
             sidebar_hidden: false,
             show_all_files: false,
@@ -1517,7 +1523,19 @@ fn save_settings<R: tauri::Runtime>(
     if retention != current.history.retention() {
         state.history.trim(retention);
     }
+    let access = (current.terminal_access != settings.terminal_access).then_some(settings.terminal_access);
     *current = settings;
+    drop(current);
+    match access {
+        // Terminals started from now on can use the app.
+        Some(true) => live::start(&app),
+        // At once: Terminals already open lose the app too, and don't get it back.
+        Some(false) => {
+            state.live.stop();
+            state.terminals.end_access();
+        }
+        None => {}
+    }
     saved
 }
 

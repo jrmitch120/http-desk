@@ -803,6 +803,9 @@ export interface AppSettings {
   showDescriptions: boolean;
   /** The Preview tabs switch (Settings → General): while off, every navigation opens a kept tab. On by default. */
   previewTabs: boolean;
+  /** "Let programs in Terminals use HttpDesk" (Settings → General, ADR-0016): while off, the shell
+   *  has no socket and Terminals get neither `HTTPDESK_SOCKET` nor `HTTPDESK_TOKEN`. On unless `false`. */
+  terminalAccess?: boolean;
   /** The Show all files switch (Settings → General, the Explorer's toolbar): while on, the
    *  Explorer lists every file outside ignored folders, not only Request files. Off unless `true`. */
   showAllFiles?: boolean;
