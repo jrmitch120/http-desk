@@ -25,8 +25,9 @@ pub const HEADER_DOC_DIRECTIVE: &str = "header";
 const KNOWN_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"];
 
 /// `# @tag` names JetBrains, VS Code or HttpDesk reads (matched ignoring case, as
-/// VS Code does). See docs/research/http-comment-compat.md, Q2.
-const KNOWN_DIRECTIVES: &[&str] = &[
+/// VS Code does). See docs/research/http-comment-compat.md, Q2. `httpdesk guide`'s
+/// directives table is generated from this list (crates/httpdesk-cli/build.rs).
+pub const KNOWN_DIRECTIVES: &[&str] = &[
     // JetBrains
     "name",
     "no-redirect",
@@ -252,7 +253,7 @@ pub(crate) fn is_variable_name(name: &str) -> bool {
 
 /// The directive a preamble comment's body (after `#` or `//`) is: `# @name` or
 /// `#@name`. An indented `#   @x` is description text.
-pub(crate) fn preamble_directive(c: &str) -> Option<Directive> {
+pub fn preamble_directive(c: &str) -> Option<Directive> {
     if strip_one_space(c).starts_with('@') {
         parse_directive(c)
     } else {
@@ -712,7 +713,18 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
             } else {
                 None
             }
-        } else if comment_body(t).is_some() {
+        } else if let Some(c) = comment_body(t) {
+            // A header "commented out" the way Rider does it: only `#~` is a switched-off one.
+            let header = t.starts_with('#').then(|| c.trim_start()).filter(|c| looks_like_header(c));
+            if let Some((n, v)) = header.and_then(split_header) {
+                problems.push(problem_at(
+                    &lines,
+                    idx - 1,
+                    Severity::Warning,
+                    ProblemCode::CommentedOutHeader,
+                    &format!("HttpDesk doesn't show this as a switched-off header: to HttpDesk it's a comment. Write `{DISABLED_MARKER} {n}: {v}` to show it as a header that's switched off"),
+                ));
+            }
             None
         } else if let Some((n, v)) = split_header(t) {
             header_items.push((0, KeyValue::new(n.clone(), v)));
@@ -754,6 +766,18 @@ fn read_block(raw: &str, problems: &mut Vec<Problem>, files: &mut Vec<BodyFile>)
         ));
     }
     let body_lines = trim_blank_lines(&rest[..handler_at]);
+    // `#` doesn't switch body lines off: a body of nothing but comments is still sent.
+    let plain_comment = |l: &&str| l.trim_start().starts_with('#') && !l.trim_start().starts_with(DISABLED_MARKER);
+    let written: Vec<&&str> = body_lines.iter().filter(|l| !l.trim().is_empty()).collect();
+    if !written.is_empty() && written.iter().all(|l| plain_comment(l)) {
+        problems.push(problem_at(
+            &lines,
+            body_at,
+            Severity::Warning,
+            ProblemCode::CommentedOutBody,
+            "Still sent as the body: `#` doesn't switch body lines off. To switch the body off, start each line with `#~|` and put them right under the headers, with no blank line",
+        ));
+    }
     let handler_lines = trim_blank_lines(&rest[handler_at..]);
     if !handler_lines.is_empty() {
         req.response_handler = Some(handler_lines.join("\n"));

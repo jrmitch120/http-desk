@@ -2057,6 +2057,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "httpdesk-cli"
+version = "0.5.0"
+dependencies = [
+ "dirs",
+ "dunce",
+ "httpdesk-core",
+ "httpdesk-text",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "httpdesk-core"
 version = "0.5.0"
 dependencies = [

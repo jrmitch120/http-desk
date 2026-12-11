@@ -3697,7 +3697,11 @@ describe("saving while a request's source doesn't parse (#164)", () => {
     const typed = `${LIST}### Typed too\nGET {{host}}/typed\n\n# a note\n`;
     await app.texts.edit(PATH, sourceView(list.key), typed);
     expect(app.texts.isInvalid(PATH, sourceView(list.key))).toBe(true);
-    expect(app.texts.typed(PATH, sourceView(list.key))?.problems.map((p) => [p.line, p.code])).toEqual([[6, "text-after-request"]]);
+    // (`# a note` after the blank line is the typed request's body, sent as written.)
+    expect(app.texts.typed(PATH, sourceView(list.key))?.problems.map((p) => [p.line, p.code])).toEqual([
+      [6, "text-after-request"],
+      [9, "commented-out-body"],
+    ]);
 
     const saving = app.saveTab(list);
     expect(await answer("written")).toBe('Save "List" as written?');

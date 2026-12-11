@@ -81,8 +81,13 @@ _Avoid_: call, transaction
 
 **History**:
 The Exchanges HttpDesk has recorded for a workspace, newest first, kept on disk outside the workspace so they are never committed or shared.
-Only sends the user makes from a tab are recorded; a Run's sends and requests marked `# @no-log` are not, and nothing is while the **History switch** (one app setting, on by default) is off. One item is a **History entry**.
+Sends the user makes from a tab and Terminal sends are recorded; a Run's sends and requests marked `# @no-log` are not, and nothing is while the **History switch** (one app setting, on by default) is off. One item is a **History entry**.
 _Avoid_: log, request log
+
+**Terminal send**:
+A send that a program in a Terminal asked HttpDesk to make: it goes out as if the user pressed Send, is shown in the window and recorded in History, and is marked with its Terminal.
+It may be an agent's or the user's own command; HttpDesk can't tell them apart and doesn't try. The environment is the one the user selected, which a Terminal send never changes.
+_Avoid_: agent send, remote send, CLI send
 
 **Session**:
 What HttpDesk remembers about a workspace from one send to the next: the latest exchange of each named request, Global variables, cookies, prompt answers and Acquired tokens.
@@ -130,7 +135,7 @@ _Avoid_: session, workbench, restore state
 
 **Preview tab**:
 A tab that navigating to a request or file opens, and that the next navigation replaces in place instead of opening another tab beside it. A workspace has at most one.
-Changing its request from it, sending from it or double-clicking it makes it a **kept tab**, which only the user closes. A Preview tab whose request disappears closes; it never becomes an Orphaned tab. While the **Preview tabs** switch (one app setting, on by default) is off, every tab is kept.
+Changing its request from it, sending from it or double-clicking it makes it a **kept tab**, which only the user closes. A Terminal send doesn't keep it. A Preview tab whose request disappears closes; it never becomes an Orphaned tab. While the **Preview tabs** switch (one app setting, on by default) is off, every tab is kept.
 _Avoid_: transient tab, temporary tab, italic tab, pinned tab
 
 **Response position**:
@@ -168,7 +173,7 @@ _Avoid_: stale tab, dead tab
 
 **Terminal**:
 A shell the user started inside HttpDesk, running in the workspace folder.
-It belongs to the workspace: it ends when another workspace opens or HttpDesk quits, and never comes back after a restart. It isn't gated by Trusted workspace, since it runs only what the user types.
+It belongs to the workspace: it ends when another workspace opens or HttpDesk quits, and never comes back after a restart. It isn't gated by Trusted workspace: it starts only when the user opens one, and what runs in it is the user's doing. A Terminal send is gated like any send.
 _Avoid_: shell session, console, session
 
 **Terminal name**:

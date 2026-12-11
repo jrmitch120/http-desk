@@ -1,0 +1,13 @@
+@local = {{host}}/local
+
+### Everything here is defined
+# @prompt otp One-time code
+GET {{local}}/{{version}}?otp={{otp}}&id={{$uuid}}
+X-Number: {{$random.integer(1, 9)}}
+X-Api-Key: {{apiKey}}
+X-Session: {{sessionId}}
+X-Csrf: {{csrf}}
+
+> {%
+  client.global.set("csrf", response.headers.valueOf("X-Csrf"));
+%}

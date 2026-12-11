@@ -2,6 +2,8 @@ node_modules/
 dist/
 target/
 src-tauri/gen/schemas/
+# The httpdesk CLI built for bundling (scripts/build-cli.mjs --bundle).
+src-tauri/cli/
 .DS_Store
 *.httpdesk-tmp
 http-client.private.env.json

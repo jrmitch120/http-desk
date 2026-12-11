@@ -367,7 +367,7 @@ fn build_body(body: &Body, resolver: &Resolver, read: ReadFile) -> Result<Option
 }
 
 /// A `#` or `//` comment line, `#~` disabled ones included, indented or not.
-fn is_comment(line: &str) -> bool {
+pub(crate) fn is_comment(line: &str) -> bool {
     parser::comment_body(line.trim()).is_some()
 }
 
@@ -436,6 +436,14 @@ pub fn auth_references(req: &Request, resolver: &Resolver, base_dir: &Path) -> V
     let read = |path: &str| if filled_in { read_file(base_dir, path) } else { Ok(Vec::new()) };
     let _ = build_body(&req.body, &probe, &read);
     probe.auth_references()
+}
+
+/// Resolves with `resolver` everything of `req` a send resolves: its URL, params,
+/// headers, auth and body. Nothing is made of it; `resolver` then lists what it met
+/// (its Undefined variables, its Circular references). No file is read.
+pub(crate) fn resolve_sent(req: &Request, resolver: &Resolver) {
+    let _ = head(req, resolver);
+    let _ = build_body(&req.body, resolver, &|_| Ok(Vec::new()));
 }
 
 /// Fails when a `{{$auth.…}}` reference `resolver` met can't be satisfied, with the first.

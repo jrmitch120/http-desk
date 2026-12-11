@@ -4,7 +4,7 @@
   "version": "0.5.0",
   "identifier": "io.github.jrmitch120.httpdesk",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "pnpm build:cli && pnpm dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"

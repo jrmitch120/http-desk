@@ -423,6 +423,188 @@ fn the_shell_is_told_which_terminal_it_runs_in() {
     t.expect(id, &format!("[xterm-256color truecolor HttpDesk {}]", env!("CARGO_PKG_VERSION")));
 }
 
+/// A stand-in for the bundled `httpdesk` CLI, in its own `cli` folder under `base`:
+/// a script that says it ran and with what. Returns the program's path.
+#[cfg(unix)]
+fn fake_cli(base: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = base.join("cli").join("httpdesk");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(&program, "#!/bin/sh\necho \"<the cli ran with $*>\"\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+#[cfg(unix)]
+#[test]
+fn a_started_terminal_runs_httpdesk_from_path_and_has_its_path_in_httpdesk_cli() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let app = tempfile::tempdir().unwrap();
+    let cli = fake_cli(&crate::paths::canonicalize(app.path()).unwrap());
+    let mut t = Tapped::new(&h);
+    h.app.state::<crate::AppState>().terminals.use_cli(Some(&cli));
+    let app_path = std::env::var_os("PATH");
+    let id = t.start(&root);
+
+    t.enter(id, "httpdesk --version");
+    t.expect(id, "<the cli ran with --version>");
+    // The CLI's folder comes first; the rest of PATH is the app's.
+    t.enter(id, r#"echo "[${PATH%%:*}]" "[${PATH#*:}]" "[$HTTPDESK_CLI]""#);
+    t.expect(
+        id,
+        &format!(
+            "[{}] [{}] [{}]",
+            cli.parent().unwrap().display(),
+            app_path.clone().unwrap_or_default().to_string_lossy(),
+            cli.display()
+        ),
+    );
+    // A startup file that resets PATH still leaves the program's own path.
+    t.enter(id, r#"PATH=/usr/bin:/bin; "$HTTPDESK_CLI" check"#);
+    t.expect(id, "<the cli ran with check>");
+
+    assert_eq!(std::env::var_os("PATH"), app_path, "the app's own PATH is unchanged");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_started_terminal_has_the_cli_folder_on_path_and_its_path_in_httpdesk_cli() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let app = tempfile::tempdir().unwrap();
+    let cli = crate::paths::canonicalize(app.path()).unwrap().join("cli").join("httpdesk.exe");
+    std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    std::fs::write(&cli, b"").unwrap();
+    let mut t = Tapped::new(&h);
+    h.app.state::<crate::AppState>().terminals.use_cli(Some(&cli));
+    let app_path = std::env::var_os("PATH");
+    let id = t.start(&root);
+
+    // `where` finds the program by name on PATH, as the shell would run it.
+    t.enter(id, "echo [%HTTPDESK_CLI%] & where httpdesk");
+
+    t.expect(id, &format!("[{}]", cli.display()));
+    t.expect(id, &format!("{}\r", cli.display()));
+    assert_eq!(std::env::var_os("PATH"), app_path, "the app's own PATH is unchanged");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminal_of_an_app_without_the_cli_gets_the_apps_path_and_no_httpdesk_cli() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let mut t = Tapped::new(&h);
+    h.app.state::<crate::AppState>().terminals.use_cli(None);
+    let id = t.start(&root);
+
+    t.enter(id, r#"echo "[$PATH]" "[${HTTPDESK_CLI-unset}]""#);
+
+    let app_path = std::env::var_os("PATH").unwrap_or_default();
+    t.expect(id, &format!("[{}] [unset]", app_path.to_string_lossy()));
+}
+
+/// The Standalone build (#329) carries the CLI embedded in its program file: these
+/// tests have it carry a stand-in script instead of the real program.
+#[cfg(all(unix, feature = "standalone"))]
+mod standalone {
+    use std::path::PathBuf;
+
+    use tauri::Manager;
+
+    use super::{workspace, Tapped};
+    use crate::ipc_tests::Harness;
+
+    /// A stand-in for the CLI the Standalone build carries, saying which `version` ran.
+    fn embedded(version: &str) -> Vec<u8> {
+        format!("#!/bin/sh\necho \"<the {version} cli ran with $*>\"\n").into_bytes()
+    }
+
+    /// An app whose program carries `bytes` as its CLI.
+    fn carrying(bytes: Vec<u8>) -> Harness {
+        let h = Harness::new();
+        h.app.manage(crate::cli::Embedded(bytes));
+        h
+    }
+
+    /// Where the Standalone build writes its CLI: beside its settings.
+    fn written(h: &Harness) -> PathBuf {
+        h.cfg.path().join("cli").join("httpdesk")
+    }
+
+    #[test]
+    fn the_first_terminal_writes_the_embedded_cli_beside_the_settings_and_runs_it() {
+        let h = carrying(embedded("1.0"));
+        let (_ws, root) = workspace();
+        let mut t = Tapped::new(&h);
+        let id = t.start(&root);
+
+        t.enter(id, r#"httpdesk --version; echo "[$HTTPDESK_CLI]""#);
+
+        t.expect(id, "<the 1.0 cli ran with --version>");
+        t.expect(id, &format!("[{}]", written(&h).display()));
+        assert_eq!(std::fs::read(written(&h)).unwrap(), embedded("1.0"));
+    }
+
+    #[test]
+    fn later_terminals_reuse_the_written_cli() {
+        let h = carrying(embedded("1.0"));
+        let (_ws, root) = workspace();
+        let mut t = Tapped::new(&h);
+        let first = t.start(&root);
+        t.enter(first, "httpdesk one");
+        t.expect(first, "<the 1.0 cli ran with one>");
+        // Dated long ago: a copy written again would be dated now.
+        let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(written(&h)).unwrap().set_modified(long_ago).unwrap();
+
+        let second = t.start(&root);
+        t.enter(second, "httpdesk two");
+
+        t.expect(second, "<the 1.0 cli ran with two>");
+        assert_eq!(std::fs::metadata(written(&h)).unwrap().modified().unwrap(), long_ago);
+    }
+
+    #[test]
+    fn a_copy_left_by_an_older_or_newer_version_is_replaced_with_this_versions() {
+        for other in ["0.9", "10.0"] {
+            let h = carrying(embedded("1.0"));
+            write_program(&written(&h), &embedded(other));
+            let (_ws, root) = workspace();
+            let mut t = Tapped::new(&h);
+            let id = t.start(&root);
+
+            t.enter(id, "httpdesk --version");
+
+            t.expect(id, "<the 1.0 cli ran with --version>");
+            assert_eq!(std::fs::read(written(&h)).unwrap(), embedded("1.0"), "over {other}'s");
+        }
+    }
+
+    #[test]
+    fn a_terminal_starts_without_the_cli_when_it_cannot_be_written() {
+        let h = carrying(embedded("1.0"));
+        // A file where the CLI's folder would go.
+        std::fs::write(h.cfg.path().join("cli"), b"not a folder").unwrap();
+        let (_ws, root) = workspace();
+        let mut t = Tapped::new(&h);
+        let id = t.start(&root);
+
+        t.enter(id, r#"echo "[$PATH]" "[${HTTPDESK_CLI-unset}]""#);
+
+        let app_path = std::env::var_os("PATH").unwrap_or_default();
+        t.expect(id, &format!("[{}] [unset]", app_path.to_string_lossy()));
+    }
+
+    /// Writes `bytes` as a program at `path`, as another version would have.
+    fn write_program(path: &std::path::Path, bytes: &[u8]) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn the_shell_gets_a_utf8_locale_when_the_app_has_none() {

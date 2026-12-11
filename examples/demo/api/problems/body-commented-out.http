@@ -1,0 +1,20 @@
+# A body "commented out" with `#` is still sent: `#` lines after the blank line
+# are body text, so HttpDesk sends them and the editor warns. `#~|` lines right
+# under the headers, with no blank line, switch a body off.
+
+@echo = https://httpbin.org/anything
+
+### 1. Every line starts with `#`: still sent as the body, with a warning
+POST {{echo}}/commented-out
+Content-Type: application/json
+
+# {
+#   "name": "Rex"
+# }
+
+### 2. Switched off with `#~|`: not sent, nothing to warn about
+POST {{echo}}/switched-off
+Content-Type: application/json
+#~| {
+#~|   "name": "Rex"
+#~| }
