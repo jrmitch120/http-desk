@@ -17,5 +17,7 @@ mod portability;
 #[cfg(unix)]
 mod problems;
 #[cfg(unix)]
+mod response;
+#[cfg(unix)]
 mod send;
 mod support;

@@ -62,6 +62,7 @@ import type {
   RunProgress,
   SearchHit,
   SendError,
+  SentRequest,
   StoredCookie,
   TestResult,
   TreeNode,
@@ -114,6 +115,11 @@ export interface RunState {
   fromHistory?: string;
   /** The Terminal whose program made this send (a Terminal send, ADR-0016); none for the user's own. */
   origin?: SendOrigin;
+  /**
+   * The request as `response` went out, masked as History masks it: kept for a
+   * Terminal send (`keepSentRequest`) so `httpdesk response` can echo it as `send` did.
+   */
+  sentRequest?: SentRequest;
 }
 
 /** Who a send is made for when it isn't the user's own: the Terminal whose program asked (its id in the shell). */
@@ -2009,6 +2015,7 @@ class AppStore {
     // A response from History stays marked until a live one replaces it.
     const fromHistory = this.runs[tabId]?.fromHistory;
     const bodyKept = fromHistory && this.runs[tabId]?.bodyKept;
+    const previousSent = this.runs[tabId]?.sentRequest;
     this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous, origin };
     // Whether the send may acquire a token: a reference the request writes, or one held in
     // the value of a variable it can use, its environment's included.
@@ -2039,7 +2046,16 @@ class AppStore {
       if (scripts === "run" || usesAuth) this.sessionVersion++;
       if (this.runs[tabId]?.runId !== runId) return { kind: "gone", runId };
       if (this.cancelled.delete(runId)) {
-        this.runs[tabId] = { runId, loading: false, startedAt: 0, cancelled: true, response: previous, fromHistory: previous && fromHistory, bodyKept: (previous && bodyKept) || undefined };
+        this.runs[tabId] = {
+          runId,
+          loading: false,
+          startedAt: 0,
+          cancelled: true,
+          response: previous,
+          fromHistory: previous && fromHistory,
+          bodyKept: (previous && bodyKept) || undefined,
+          sentRequest: (previous && previousSent) || undefined,
+        };
         return { kind: "cancelled", runId };
       }
       const error = toSendError(e);
@@ -2107,6 +2123,12 @@ class AppStore {
       { label: `Send ${verb}`, value: "send", role: "primary", danger: true },
     ]);
     return r.button === "send";
+  }
+
+  /** Keeps the request as sent (masked) with the response of send `runId`, while its tab still shows that response. */
+  keepSentRequest(runId: string, request: SentRequest) {
+    const run = Object.values(this.runs).find((r) => r.runId === runId);
+    if (run?.response && !run.loading) run.sentRequest = request;
   }
 
   /** Records the bytes received so far for a send that is still loading; a
