@@ -137,6 +137,8 @@ export interface MockState {
     showSource: boolean;
     showAllFiles: boolean;
     newRequestsTakeShared: boolean;
+    /** "Let programs in Terminals use HttpDesk" (Settings → General). */
+    terminalAccess: boolean;
     portabilityEditors: { vscode: boolean; rider: boolean };
     portabilityWarnings: boolean;
     envView: "matrix" | "list";
