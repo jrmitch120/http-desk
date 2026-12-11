@@ -42,9 +42,9 @@ pub struct Connection {
     token: String,
 }
 
+/// A Unix domain socket; on Windows a named pipe, which opens as a file does.
 #[cfg(unix)]
 type Stream = std::os::unix::net::UnixStream;
-// The Windows pipe is #331: until then no socket answers there.
 #[cfg(not(unix))]
 type Stream = std::fs::File;
 
@@ -83,7 +83,38 @@ fn connect(socket: &std::path::Path) -> Option<Stream> {
     Stream::connect(socket).ok()
 }
 
-#[cfg(not(unix))]
+/// Opens the app's named pipe. Only a local pipe's name is opened: the request, with
+/// the token in it, is never written to a file or sent to another machine.
+#[cfg(windows)]
+fn connect(socket: &std::path::Path) -> Option<Stream> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+
+    /// The app may know who connected and no more: it can't act as this user.
+    const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
+    /// ERROR_PIPE_BUSY: the pipe is there and taking another connection just now.
+    const PIPE_BUSY: i32 = 231;
+    /// How long a busy pipe is tried again for.
+    const BUSY_FOR: Duration = Duration::from_secs(5);
+
+    if !socket.to_str()?.starts_with(r"\\.\pipe\") {
+        return None;
+    }
+    let tried_until = Instant::now() + BUSY_FOR;
+    loop {
+        let opened =
+            std::fs::OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION).open(socket);
+        match opened {
+            Ok(pipe) => return Some(pipe),
+            Err(e) if e.raw_os_error() == Some(PIPE_BUSY) && Instant::now() < tried_until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn connect(_socket: &std::path::Path) -> Option<Stream> {
     None
 }

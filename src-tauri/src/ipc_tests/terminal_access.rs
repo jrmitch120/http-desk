@@ -4,11 +4,12 @@
 //! The sample commands and replies are the ones the page's own suite reads
 //! (`forwarded-commands.json`, see its `about`).
 //!
-//! Unix only until the Windows pipe exists (#331).
+//! The socket is a Unix domain socket in a folder, and on Windows a named pipe: what
+//! is said over it is tested on both, and what keeps other users out on each.
 
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, OnceLock};
@@ -62,7 +63,8 @@ struct Access<'h> {
     h: &'h Harness,
     t: Tapped<'h>,
     forwarded: mpsc::Receiver<Value>,
-    /// The folder the socket is in.
+    /// The folder the socket is in (on Windows, nothing is).
+    #[cfg_attr(windows, allow(dead_code))]
     folder: tempfile::TempDir,
     root: PathBuf,
     _ws: tempfile::TempDir,
@@ -102,6 +104,7 @@ impl<'h> Access<'h> {
     }
 
     /// What Terminal `id`'s shell has in `HTTPDESK_SOCKET` and `HTTPDESK_TOKEN` (empty: unset).
+    #[cfg(unix)]
     fn vars(&mut self, id: u32) -> Vars {
         // The typed line is echoed with the `$`; only the shell's answer has `=[`.
         self.t.enter(id, r#"echo "vars=[$HTTPDESK_SOCKET|$HTTPDESK_TOKEN]""#);
@@ -113,6 +116,24 @@ impl<'h> Access<'h> {
         };
         self.t.until(id, "the shell printing its variables", |t| answer(&t.text(id)).is_some());
         answer(&self.t.text(id)).unwrap()
+    }
+
+    /// What Terminal `id`'s shell has in `HTTPDESK_SOCKET` and `HTTPDESK_TOKEN` (empty: unset).
+    #[cfg(windows)]
+    fn vars(&mut self, id: u32) -> Vars {
+        // `set` lists the variables whose names start so, one `NAME=value` a line. The
+        // typed line is echoed with the `^`; only the shell's answer has the word whole.
+        self.t.enter(id, "set HTTPDESK_& echo vars-d^one");
+        self.t.until(id, "the shell listing its variables", |t| t.text(id).contains("vars-done"));
+        let text = self.t.text(id);
+        let value = |name: &str| {
+            let (_, after) = text.split_once(&format!("{name}="))?;
+            Some(after.split(|c: char| c.is_control()).next().unwrap_or_default().to_string())
+        };
+        Vars {
+            socket: value("HTTPDESK_SOCKET").unwrap_or_default(),
+            token: value("HTTPDESK_TOKEN").unwrap_or_default(),
+        }
     }
 
     /// Starts `httpdesk args…` in the workspace root, as a program in the Terminal with `vars` is.
@@ -154,9 +175,21 @@ impl<'h> Access<'h> {
     fn cases(&self) -> Vec<Value> {
         let path =
             concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/httpdesk-core/tests/fixtures/forwarded-commands.json");
-        let root = serde_json::to_string(&self.root.to_string_lossy()).unwrap();
+        // On Windows with `/` too, as the rest of each sample path has.
+        let root = slashed(&Value::from(self.root.to_string_lossy())).to_string();
         let text = std::fs::read_to_string(path).unwrap().replace("/demo", root.trim_matches('"'));
         serde_json::from_str::<Value>(&text).unwrap()["cases"].as_array().unwrap().clone()
+    }
+}
+
+/// `value` with every `\\` in its text a `/`, on Windows: the sample commands write paths
+/// with `/`, and there the CLI sends them with `\\`. Elsewhere, `value` as it is.
+fn slashed(value: &Value) -> Value {
+    match value {
+        Value::String(text) if cfg!(windows) => Value::String(text.replace('\\', "/")),
+        Value::Array(all) => all.iter().map(slashed).collect(),
+        Value::Object(all) => all.iter().map(|(key, value)| (key.clone(), slashed(value))).collect(),
+        other => other.clone(),
     }
 }
 
@@ -170,18 +203,54 @@ fn finish(child: Child) -> Run {
     }
 }
 
+/// A connection to the app's socket, as a program in a Terminal makes one.
+#[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;
+/// A named pipe opens as a file does.
+#[cfg(windows)]
+type Stream = std::fs::File;
+
+#[cfg(unix)]
+fn connect(socket: &str) -> std::io::Result<Stream> {
+    Stream::connect(socket)
+}
+
+#[cfg(windows)]
+fn connect(socket: &str) -> std::io::Result<Stream> {
+    /// ERROR_PIPE_BUSY: the pipe is taking another connection just now.
+    const BUSY: i32 = 231;
+    let tried_until = std::time::Instant::now() + WAIT;
+    loop {
+        match std::fs::OpenOptions::new().read(true).write(true).open(socket) {
+            Err(e) if e.raw_os_error() == Some(BUSY) && std::time::Instant::now() < tried_until => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            opened => return opened,
+        }
+    }
+}
+
+/// Whether anything listens on the socket `vars` names.
+fn listening(vars: &Vars) -> bool {
+    connect(&vars.socket).is_ok()
+}
+
 /// A connection to the socket with `line` sent on it: a request under way.
-fn send(vars: &Vars, line: &str) -> UnixStream {
-    let mut stream = UnixStream::connect(&vars.socket).expect("the socket takes connections");
-    stream.set_read_timeout(Some(WAIT)).unwrap();
+fn send(vars: &Vars, line: &str) -> Stream {
+    let mut stream = connect(&vars.socket).expect("the socket takes connections");
     writeln!(stream, "{line}").unwrap();
     stream
 }
 
 /// The reply line on `stream`.
-fn reply_on(stream: UnixStream) -> Value {
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).expect("the app replies");
+fn reply_on(stream: Stream) -> Value {
+    // Read on a thread of its own: a reply that never comes fails the test and doesn't hang it.
+    let (tx, read) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = tx.send(BufReader::new(stream).read_line(&mut line).map(|_| line));
+    });
+    let line = read.recv_timeout(WAIT).expect("the app replies in time").expect("the app replies");
     serde_json::from_str(&line).unwrap_or_else(|e| panic!("not a reply ({e}): {line:?}"))
 }
 
@@ -215,7 +284,7 @@ fn each_sample_command_reaches_the_page_with_its_terminal_and_the_reply_reaches_
         let command = forwarded.as_object_mut().unwrap().remove("id").expect("a forwarded command has an id");
         let mut sample = case["message"].clone();
         sample.as_object_mut().unwrap().remove("id");
-        assert_eq!(forwarded, sample, "{name}");
+        assert_eq!(slashed(&forwarded), sample, "{name}");
         a.reply(&command, &case["reply"]);
         let run = finish(running);
 
@@ -252,8 +321,13 @@ fn a_started_terminal_has_the_socket_and_a_token_of_its_own() {
     let (_, first) = a.terminal();
     let (_, second) = a.terminal();
 
-    let socket = a.folder.path().join("httpdesk").join(format!("{}.sock", std::process::id()));
-    assert_eq!(first.socket, socket.to_string_lossy());
+    #[cfg(unix)]
+    {
+        let socket = a.folder.path().join("httpdesk").join(format!("{}.sock", std::process::id()));
+        assert_eq!(first.socket, socket.to_string_lossy());
+    }
+    #[cfg(windows)]
+    assert!(first.socket.starts_with(r"\\.\pipe\httpdesk-"), "{:?}", first.socket);
     assert_eq!(second.socket, first.socket);
     assert!(first.token.len() >= 32, "a token is long enough not to be guessed: {:?}", first.token);
     assert_ne!(first.token, second.token);
@@ -374,6 +448,7 @@ fn a_request_of_another_protocol_version_is_told_to_open_a_new_terminal() {
     assert!(a.nothing_forwarded());
 }
 
+#[cfg(unix)]
 #[test]
 fn the_sockets_folder_is_the_users_alone() {
     let h = Harness::new();
@@ -385,6 +460,7 @@ fn the_sockets_folder_is_the_users_alone() {
     assert_eq!(mode & 0o777, 0o700, "{mode:o}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_folder_others_could_open_is_closed_to_them_and_a_stale_socket_is_replaced() {
     let h = Harness::new();
@@ -409,6 +485,7 @@ fn a_folder_others_could_open_is_closed_to_them_and_a_stale_socket_is_replaced()
     assert_eq!(error_code(&ask(&vars, &request("not a token"))), "bad-token");
 }
 
+#[cfg(unix)]
 #[test]
 fn no_socket_opens_in_a_folder_that_is_a_link_to_somewhere_else() {
     let h = Harness::new();
@@ -423,16 +500,131 @@ fn no_socket_opens_in_a_folder_that_is_a_link_to_somewhere_else() {
     assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
 }
 
+/// The pipe's name is all that leads to it: it is new each time the app opens one, and
+/// long enough not to be guessed.
+#[cfg(windows)]
+#[test]
+fn each_running_app_has_a_pipe_with_a_random_name_of_its_own() {
+    let (h, other) = (Harness::new(), Harness::new());
+    let (mut a, mut b) = (Access::new(&h), Access::new(&other));
+
+    let (first, second) = (a.terminal().1.socket, b.terminal().1.socket);
+
+    let random = |name: &str| name.strip_prefix(r"\\.\pipe\httpdesk-").map(str::len);
+    assert!(random(&first) >= Some(32) && random(&second) >= Some(32), "{first:?}, {second:?}");
+    assert_ne!(first, second);
+    // Opened again (the switch in Settings turned off and on), the app's pipe is another.
+    let live = &h.app.state::<crate::AppState>().live;
+    live.stop();
+    crate::live::start(h.app.handle());
+    assert_ne!(a.terminal().1.socket, first);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_pipe_admits_only_the_user_the_app_runs_as() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let pipe = connect(&vars.socket).unwrap();
+
+    // Owned by this user; a protected access list (nothing inherited) whose one entry allows this user.
+    let user = windows::user();
+    let security = windows::security_of(&pipe);
+    let (owner, list) = security.split_once("D:").unwrap_or_else(|| panic!("no access list: {security}"));
+    assert_eq!(owner, format!("O:{user}"), "{security}");
+    assert!(list.starts_with("P(A;;") && list.ends_with(&format!(";;;{user})")), "{security}");
+    assert_eq!(list.matches('(').count(), 1, "{security}");
+}
+
+/// What Windows says of who may open a pipe, for the test above.
+#[cfg(windows)]
+mod windows {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HANDLE};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW, GetSecurityInfo, SDDL_REVISION_1,
+        SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    /// Reads the 0-terminated UTF-16 text at `text` and frees it.
+    unsafe fn take(text: *mut u16) -> String {
+        let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+        let read = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+        LocalFree(text.cast());
+        read
+    }
+
+    /// The user the tests run as: its security identifier, written out.
+    pub fn user() -> String {
+        // SAFETY: each call is given places of the size it is told, and its result is
+        // checked before what it filled in is read.
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token), 0);
+            let token = OwnedHandle::from_raw_handle(token);
+            let mut buffer = [0u64; 64];
+            let (room, mut size) = (std::mem::size_of_val(&buffer) as u32, 0);
+            let asked =
+                GetTokenInformation(token.as_raw_handle(), TokenUser, buffer.as_mut_ptr().cast(), room, &mut size);
+            assert_ne!(asked, 0, "{}", std::io::Error::last_os_error());
+            let mut text = std::ptr::null_mut();
+            assert_ne!(ConvertSidToStringSidW((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut text), 0);
+            take(text)
+        }
+    }
+
+    /// The owner and access list of the pipe `connection` is to, as Windows writes them out (SDDL).
+    pub fn security_of(connection: &std::fs::File) -> String {
+        const WHAT: u32 = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        // SAFETY: as above; the descriptor GetSecurityInfo allocates is freed once it is written out.
+        unsafe {
+            let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            let got = GetSecurityInfo(
+                connection.as_raw_handle(),
+                SE_KERNEL_OBJECT,
+                WHAT,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut descriptor,
+            );
+            assert_eq!(got, ERROR_SUCCESS, "the pipe's security can be read");
+            let mut text = std::ptr::null_mut();
+            let written = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                SDDL_REVISION_1,
+                WHAT,
+                &mut text,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(written, 0, "{}", std::io::Error::last_os_error());
+            LocalFree(descriptor);
+            take(text)
+        }
+    }
+}
+
 #[test]
 fn quitting_the_app_removes_the_socket() {
     let h = Harness::new();
     let mut a = Access::new(&h);
     let (_, vars) = a.terminal();
-    assert!(Path::new(&vars.socket).exists());
+    assert!(listening(&vars));
 
     crate::on_run_event(h.app.handle(), &tauri::RunEvent::Exit);
 
-    assert!(!Path::new(&vars.socket).exists(), "the socket outlived the app");
+    #[cfg(unix)]
+    assert!(!Path::new(&vars.socket).exists(), "the socket's file outlived the app");
+    assert!(!listening(&vars), "the socket outlived the app");
     let run = finish(a.httpdesk(&vars, &["status"]));
     assert_eq!(run.code, Some(3));
     assert!(run.stderr.starts_with("httpdesk: HttpDesk isn't connected"), "{}", run.stderr);
@@ -511,7 +703,7 @@ fn switch_access(h: &Harness, on: bool) {
     h.ok("save_settings", json!({ "settings": settings }));
 }
 
-/// No socket file, or anything else, in the folder sockets go in.
+/// No socket file, or anything else, in the folder sockets go in. (On Windows nothing ever is.)
 fn no_socket_in(folder: &Path) -> bool {
     std::fs::read_dir(folder).map_or(true, |mut entries| entries.next().is_none())
 }
@@ -557,11 +749,12 @@ fn turning_access_off_closes_the_socket_at_once_so_open_terminals_are_not_connec
     let h = Harness::new();
     let mut a = Access::new(&h);
     let (_, vars) = a.terminal();
-    assert!(Path::new(&vars.socket).exists());
+    assert!(listening(&vars));
 
     switch_access(&h, false);
 
-    assert!(no_socket_in(&a.folder.path().join("httpdesk")), "the socket outlived the switch");
+    assert!(no_socket_in(&a.folder.path().join("httpdesk")), "the socket's file outlived the switch");
+    assert!(!listening(&vars), "the socket outlived the switch");
     let run = finish(a.httpdesk(&vars, &["status"]));
     assert_eq!((run.stdout.as_str(), run.code), ("", Some(3)));
     assert!(run.stderr.starts_with("httpdesk: HttpDesk isn't connected"), "{}", run.stderr);
@@ -586,6 +779,8 @@ fn turning_access_back_on_gives_it_to_terminals_started_afterwards() {
     switch_access(&h, true);
     let (after, vars) = a.terminal();
 
+    // (A Windows pipe has a new name each time it opens.)
+    #[cfg(unix)]
     assert_eq!(vars.socket, before.socket, "the socket is back where it was");
     let running = a.httpdesk(&vars, &["status", "--json"]);
     let forwarded = a.forwarded();

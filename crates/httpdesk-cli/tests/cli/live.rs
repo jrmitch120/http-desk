@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use crate::fake_app::{cases, gone, refusal, FakeApp, TOKEN};
+use crate::fake_app::{cases, gone, refusal, slashed, FakeApp, TOKEN};
 use crate::support::Workspace;
 
 #[test]
@@ -27,7 +27,7 @@ fn each_sample_reply_is_printed_as_lines_and_as_json() {
         // What the app forwards to its page is what the CLI asked, under the Terminal's name.
         for request in app.requests() {
             assert_eq!(
-                (&request["command"], &request["args"]),
+                (&request["command"], &slashed(&request["args"])),
                 (&case.message["command"], &case.message["args"]),
                 "{}",
                 case.name
@@ -78,9 +78,10 @@ fn status_names_a_production_environment_and_a_window_with_nothing_open() {
 fn the_active_tabs_file_is_named_from_the_folder_the_command_runs_in() {
     let ws = Workspace::new();
     ws.write("api/pets.http", "GET https://example.com\n");
+    let root = ws.app_root();
     let app = FakeApp::replying(json!({ "result": {
-        "workspace": ws.root(), "environment": null, "production": false,
-        "tab": { "file": ws.root().join("api/pets.http"), "request": "List pets" }, "trusted": true,
+        "workspace": root, "environment": null, "production": false,
+        "tab": { "file": root.join("api").join("pets.http"), "request": "List pets" }, "trusted": true,
     } }));
 
     let run = ws.httpdesk_in_with("api", &app.env(), &["status"]);

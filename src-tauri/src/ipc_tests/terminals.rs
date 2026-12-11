@@ -102,7 +102,6 @@ impl<'h> Tapped<'h> {
     }
 
     /// Whether Terminal `id`'s shell has exited by itself.
-    #[cfg(unix)]
     pub(super) fn exited(&self, id: u32) -> bool {
         self.seen.iter().any(|(of, o)| *of == id && matches!(o, Output::Exit(_)))
     }
