@@ -2709,7 +2709,8 @@ HttpDesk" is `AppSettings.terminal_access` (`terminalAccess`), on by default and
 settings saved before it existed (`on_unless_false`). While it is off, `live::start`
 opens no socket, so `address()` is none and new Terminals get neither variable.
 `save_settings` acts on a change at once: off closes the socket (`Server::stop`, which
-also fails every command waiting on the page) and ends every open Terminal's token
+also cancels every command waiting on the page, telling the page so: a send that is
+going out doesn't carry on for a program that was turned away) and ends every open Terminal's token
 (`Terminals::end_access`), so those Terminals stay without access even once it is
 turned back on; on opens the socket again for Terminals started afterwards. The CLI
 needs no setting of its own: with no socket it reports "not connected" (exit 3), and
@@ -2768,7 +2769,8 @@ answered the one before. A command the page has accepted waits for its reply wit
 time limit (a send can wait on the user in a dialog) and holds up nothing else. A page
 that says nothing for 3 seconds isn't loaded or isn't listening: the command fails as
 `not-ready`, and a late reply to it is dropped. Commands still waiting when the page
-reloads (`page_loaded`) or the socket closes fail as `not-ready` too.
+reloads (`page_loaded`) fail as `not-ready` too; those still waiting when the socket
+closes are cancelled (below).
 
 **A cancelled command** (#337). While a command waits for the page's reply, its
 connection's thread looks every 200 ms (`LOOK_EVERY`) whether the program still waits
@@ -2792,8 +2794,9 @@ the page ignores an id it doesn't have). The page (`cancelTerminalCommand`) abor
 `AbortSignal` the command was given: for a send, the dialog it waits on closes as
 cancelled and a send that is going out is cancelled as the tab's Cancel button does
 it. A `Connection` that can't tell (the default `hung_up`) is cancelled only by its
-Terminal closing. Not covered: commands failed by `Server::stop` or a reload are
-answered `not-ready` and the page isn't told (on a reload it is gone anyway).
+Terminal closing. Closing the socket (`Server::stop`: access turned off, or the app
+quitting) cancels every waiting command the same way, answered `cancelled`. A reload
+doesn't: its commands are answered `not-ready` and the page, which is gone, isn't told.
 
 **The page** (`src/lib/terminalCommands.svelte.ts`, started beside the native menu in
 `App.svelte`). `runTerminalCommand(message)` is the one entry: it refuses with
@@ -3000,6 +3003,9 @@ name, the reply for accept, decline and "Send without scripts", a cancelled comm
 closing its dialog or cancelling its send, and which commands are answered meanwhile),
 `tests/cli/send.rs` (what the CLI asks, prints and exits with) and
 `ipc_tests/terminal_send.rs` (the shell masking the request of a send with an origin).
+What a Terminal can't do (ADR-0016) is checked whole in `e2e/terminal-boundary.spec.ts`:
+every command, its refusals and arguments that ask for more leave the saved settings
+(trust among them), the env files and the selected environment as they were.
 
 ### Test strategy
 
