@@ -229,6 +229,9 @@ test("while a Terminal send waits on the user, commands that only read are answe
   await expect(production(page)).toBeVisible();
 
   expect(await terminalCommand(page, { id: ++ids, terminal: { id: 4 }, command: "status", args: {} })).toMatchObject({ result: { workspace: "/demo", environment: "local", production: true } });
+  expect(await terminalCommand(page, { id: ++ids, terminal: { id: 4 }, command: "response", args: { file: "/demo/api/pets.http", request: "Create pet", full: false } })).toMatchObject({
+    error: { code: "not-sent-yet" },
+  });
   // Nothing that sends or changes what the window shows, while the user is being asked.
   expect(await reply(page, sendCommand("api/pets.http", "Create pet", 4))).toMatchObject({ error: { code: "not-ready" } });
   expect(await terminalCommand(page, { id: ++ids, terminal: { id: 4 }, command: "open", args: { file: "/demo/api/pets.http", request: "List pets" } })).toEqual({
