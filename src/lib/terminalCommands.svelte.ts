@@ -1,0 +1,128 @@
+// Commands programs in Terminals run in the app (ADR-0016). The `httpdesk` CLI
+// asks the shell's socket (src-tauri/src/live.rs), which checks the Terminal's
+// token and forwards the command here as a `terminal-command` event. The page
+// does what it asks, under the rules a menu command runs under (ADR-0005: no
+// app command acts while a modal or dialog is on screen), and replies to the
+// shell, which hands the reply to the CLI as it is. So everything a Terminal
+// does goes through the window's own code and shows in it.
+//
+// The message, the reply and the error codes are the protocol's
+// (crates/httpdesk-core/src/live.rs); sample messages and replies both sides'
+// tests read are in crates/httpdesk-core/tests/fixtures/forwarded-commands.json.
+import { listen } from "@tauri-apps/api/event";
+import { api } from "./api";
+import { displayName } from "./http";
+import { modalOpen } from "./modal.svelte";
+import { app } from "./store.svelte";
+import { isRequestTab } from "./tabView";
+
+/** A command as the shell forwards it. */
+export interface ForwardedCommand {
+  /** The shell's number for this command: the reply carries it back. */
+  id: number;
+  /** The Terminal whose program ran the command (its id on the shell side). */
+  terminal: TerminalOrigin;
+  /** The command's name (`status`). */
+  command: string;
+  args: Record<string, unknown>;
+}
+
+/** The Terminal a command came from. */
+export interface TerminalOrigin {
+  id: number;
+}
+
+/** Why a command wasn't done: `ErrorCode` in the core's `live.rs`, as the CLI and `--json` spell it. */
+export type TerminalErrorCode =
+  | "not-ready"
+  | "unknown-command"
+  | "bad-arguments"
+  | "not-found"
+  | "ambiguous"
+  | "outside-workspace"
+  | "unsaved-edits"
+  | "wrong-environment"
+  | "already-sending"
+  | "declined"
+  | "blocked"
+  | "cancelled"
+  | "not-sent-yet"
+  | "send-failed";
+
+/** What the page answers a forwarded command with. */
+export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string } };
+
+/** Thrown by a command to refuse: the reply is the error with this code and message. */
+export class Refusal extends Error {
+  constructor(
+    readonly code: TerminalErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Does one command and returns its result (any JSON), or throws a `Refusal`. */
+type TerminalCommand = (args: Record<string, unknown>, from: TerminalOrigin) => unknown | Promise<unknown>;
+
+/** `httpdesk status`: what the window has open. */
+function status() {
+  const tab = app.activeTab;
+  const request = app.requestFor(tab);
+  const environment = app.envName;
+  return {
+    workspace: app.root,
+    environment,
+    production: environment !== null && app.environmentSettings(environment).production === true,
+    // A file view has no request of its own.
+    tab: tab && { file: tab.path, request: isRequestTab(tab) && request ? displayName(request) : null },
+    trusted: app.trusted,
+  };
+}
+
+/** Every command a Terminal can run, by the name the CLI sends. */
+const COMMANDS = new Map<string, TerminalCommand>([["status", status]]);
+
+/**
+ * Why no command can run now, or null when one can: the window is still starting,
+ * has no workspace, or shows a modal or dialog (as `canRun` has it for menu
+ * commands). Asked when a command arrives, never while it runs: its own dialogs
+ * don't stop it.
+ */
+function notReady(): string | null {
+  if (app.starting || !app.root) return "HttpDesk isn't ready: its window is still loading. Try again.";
+  if (modalOpen()) return "HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed.";
+  return null;
+}
+
+/** Does the forwarded command `message` if it can run now, and returns the reply for the shell. */
+export async function runTerminalCommand(message: ForwardedCommand): Promise<TerminalReply> {
+  const refuse = (code: TerminalErrorCode, text: string): TerminalReply => ({ error: { code, message: text } });
+  const busy = notReady();
+  if (busy) return refuse("not-ready", busy);
+  const command = COMMANDS.get(message.command);
+  if (!command) return refuse("unknown-command", `HttpDesk has no command ${message.command}.`);
+  try {
+    return { result: await command(message.args ?? {}, message.terminal) };
+  } catch (e) {
+    if (e instanceof Refusal) return refuse(e.code, e.message);
+    throw e;
+  }
+}
+
+/** Starts taking the commands the shell forwards, for the life of the page. */
+export async function startTerminalCommands(): Promise<void> {
+  await listen<ForwardedCommand>("terminal-command", ({ payload: message }) => {
+    // Said first: the shell then waits for the reply however long the command takes
+    // (it gives up on a page that says nothing).
+    api.terminalCommandAccepted(message.id).catch(() => {});
+    runTerminalCommand(message)
+      .catch((e): TerminalReply => {
+        console.warn(`Terminal command ${message.command} failed`, e);
+        // The command is this build's and it broke: nothing the caller can fix by retrying at once.
+        return { error: { code: "blocked", message: `HttpDesk couldn't do that: ${e instanceof Error ? e.message : String(e)}` } };
+      })
+      .then((reply) => api.terminalCommandReply(message.id, reply))
+      .catch((e) => console.warn("terminal_command_reply failed", e));
+  });
+}

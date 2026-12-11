@@ -112,6 +112,8 @@ export const LOCAL_SECURITY = {
 
 /** What the mocked backend exposes to tests as `window.__mock` (see src/dev/mock.ts). */
 export interface MockState {
+  /** The id of each forwarded Terminal command the page said it took, in order. */
+  terminalCommandsAccepted: number[];
   sent: { method: string; url: string }[];
   /** The Prompt variable values each send got, in order. */
   sentPrompts: Record<string, string>[];
@@ -236,6 +238,19 @@ export function menuStateChanges(page: Page): Promise<MenuStateChange[][]> {
 /** Clicks a native menu item: the menu event the shell sends, carrying the item's id. */
 export function menuClick(page: Page, id: string): Promise<void> {
   return page.evaluate((i) => (window as unknown as { __mock: { menuClick: (id: string) => Promise<void> } }).__mock.menuClick(i), id);
+}
+
+/** A command a program in a Terminal ran, as the shell forwards it to the page (ADR-0016). */
+export interface ForwardedCommand {
+  id: number;
+  terminal: { id: number };
+  command: string;
+  args: Record<string, unknown>;
+}
+
+/** Forwards `message` to the page as the shell does, and resolves with the reply the page gives the shell for it. */
+export function terminalCommand(page: Page, message: ForwardedCommand): Promise<unknown> {
+  return page.evaluate((m) => (window as unknown as { __mock: { terminalCommand: (m: ForwardedCommand) => Promise<unknown> } }).__mock.terminalCommand(m), message);
 }
 
 /** One value of the mock's test-facing state, read from the page. */

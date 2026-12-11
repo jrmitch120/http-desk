@@ -45,7 +45,8 @@ use unix as os;
 /// start with no way to the app and the CLI says it isn't connected.
 #[cfg(not(unix))]
 mod os {
-    pub struct Socket;
+    /// Never made: nothing listens.
+    pub enum Socket {}
 
     impl Socket {
         pub fn open(_folder: std::path::PathBuf, _serve: super::Serve) -> std::io::Result<Self> {
@@ -53,7 +54,7 @@ mod os {
         }
 
         pub fn address(&self) -> std::ffi::OsString {
-            Default::default()
+            match *self {}
         }
     }
 
@@ -182,13 +183,13 @@ impl Server {
     }
 
     /// Keeps the socket in `folder` (before `start`).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn use_folder(&self, folder: &std::path::Path) {
         *self.folder.lock().unwrap() = Some(folder.to_path_buf());
     }
 
     /// Gives the page `limit` to say a command is its own (before `start`).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn answer_within_for_tests(&self, limit: Duration) {
         *self.answer_within.lock().unwrap() = Some(limit);
     }

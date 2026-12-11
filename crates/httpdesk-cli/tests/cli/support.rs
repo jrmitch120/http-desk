@@ -93,11 +93,13 @@ impl Workspace {
 
     /// Runs `httpdesk args…` in the workspace root with the variables `env` besides,
     /// as a Terminal of the app sets them.
+    #[cfg(unix)]
     pub fn httpdesk_with(&self, env: &[(&str, String)], args: &[&str]) -> Run {
         self.httpdesk_in_with("", env, args)
     }
 
     /// [`Workspace::httpdesk_with`], in the folder `rel` of the workspace.
+    #[cfg(unix)]
     pub fn httpdesk_in_with(&self, rel: &str, env: &[(&str, String)], args: &[&str]) -> Run {
         let mut command = command(&self.root.join(rel), self.config.path(), args);
         command.envs(env.iter().map(|(name, value)| (name, value)));
