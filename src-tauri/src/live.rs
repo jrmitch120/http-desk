@@ -1,0 +1,302 @@
+//! Lets programs in Terminals use the app (ADR-0016): a local socket the `httpdesk`
+//! CLI connects to, with a Terminal's token, to run a command in the window.
+//!
+//! One request line and one reply line per connection (`httpdesk_core::live`). A
+//! request is checked here (its version, then its token, which names its Terminal)
+//! and then forwarded to the page as a `terminal-command` event:
+//!
+//! ```json
+//! { "id": 7, "terminal": { "id": 2 }, "command": "status", "args": {} }
+//! ```
+//!
+//! The page handles it like a menu command and answers by invoking
+//! `terminal_command_reply` with the same `id` and a reply, which goes back to the
+//! CLI as it is. Nothing here does what a command asks: the page's rules apply
+//! because the page does it.
+//!
+//! Commands reach the page one at a time, in the order they arrived. Each is the
+//! page's once it says so (`terminal_command_accepted`, or its reply): from then the
+//! next is forwarded, and this one waits for its reply however long that takes (a
+//! send can wait on the user). A page that says nothing within [`ANSWER_WITHIN`]
+//! isn't there or isn't listening, and the command fails as not ready. So does every
+//! command still waiting when the page reloads or the socket closes.
+//!
+//! The socket itself is the OS's part (`unix`; the Windows pipe is to come).
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use httpdesk_core::live::{ErrorCode, Reply, Request, MAX_REQUEST_BYTES};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::AppState;
+
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as os;
+
+/// Where there is no socket yet (the Windows pipe is to come): none opens, so Terminals
+/// start with no way to the app and the CLI says it isn't connected.
+#[cfg(not(unix))]
+mod os {
+    /// Never made: nothing listens.
+    pub enum Socket {}
+
+    impl Socket {
+        pub fn open(_folder: std::path::PathBuf, _serve: super::Serve) -> std::io::Result<Self> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+
+        pub fn address(&self) -> std::ffi::OsString {
+            match *self {}
+        }
+    }
+
+    pub fn folder() -> std::path::PathBuf {
+        Default::default()
+    }
+}
+
+/// The event a forwarded command reaches the page as.
+pub const COMMAND_EVENT: &str = "terminal-command";
+
+/// How long the page has to say a forwarded command is its own.
+const ANSWER_WITHIN: Duration = Duration::from_secs(3);
+
+/// One end of a connection from the CLI.
+pub trait Connection: Read + Write + Send {}
+impl<T: Read + Write + Send> Connection for T {}
+
+/// What takes each connection the socket accepts, on a thread of its own.
+type Serve = Arc<dyn Fn(Box<dyn Connection>) + Send + Sync>;
+
+/// The app's socket for its Terminals, and the commands waiting on the page.
+#[derive(Default)]
+pub struct Server {
+    waiting: Arc<Waiting>,
+    listening: Mutex<Option<Listening>>,
+    /// How long tests give the page instead of [`ANSWER_WITHIN`].
+    #[cfg(test)]
+    answer_within: Mutex<Option<Duration>>,
+    /// The folder tests keep the socket in: every app in the test process has the same process id.
+    #[cfg(test)]
+    folder: Mutex<Option<std::path::PathBuf>>,
+}
+
+/// The open socket. Dropping it closes the socket and ends the forwarding thread.
+struct Listening {
+    socket: os::Socket,
+}
+
+impl Server {
+    /// Opens the socket and starts forwarding its commands to `app`'s page. Without
+    /// a socket (it couldn't be made) Terminals start as before, with no way to the app.
+    pub fn start<R: tauri::Runtime>(&self, app: &AppHandle<R>) {
+        let mut listening = self.listening.lock().unwrap();
+        if listening.is_some() {
+            return;
+        }
+        let (forward, forwarded) = mpsc::channel::<(u64, Value)>();
+        let waiting = self.waiting.clone();
+        let page = app.clone();
+        let answer_within = self.answer_within();
+        std::thread::spawn(move || {
+            // Ends when the socket closes: every sender goes with it and its connections.
+            for (id, message) in forwarded {
+                let delivered = page.emit(COMMAND_EVENT, message).is_ok();
+                if !(delivered && waiting.taken(id, answer_within)) {
+                    waiting.answer(id, Reply::not_ready().to_value());
+                }
+            }
+        });
+        let waiting = self.waiting.clone();
+        let app = app.clone();
+        let serve: Serve = Arc::new(move |mut connection| {
+            let terminal_of = |token: &str| app.state::<AppState>().terminals.holding(token);
+            let reply = answer(&mut connection, terminal_of, |terminal, request| {
+                let (id, answered) = waiting.add();
+                let message = json!({
+                    "id": id,
+                    "terminal": { "id": terminal },
+                    "command": request.command,
+                    "args": request.args,
+                });
+                if forward.send((id, message)).is_err() {
+                    waiting.answer(id, Reply::not_ready().to_value());
+                }
+                answered.wait()
+            });
+            let _ = writeln!(connection, "{reply}");
+        });
+        match os::Socket::open(self.folder(), serve) {
+            Ok(socket) => *listening = Some(Listening { socket }),
+            Err(e) => eprintln!("Terminals can't reach HttpDesk: its socket couldn't be opened: {e}"),
+        }
+    }
+
+    /// Closes the socket and removes it. Commands still waiting on the page fail as not ready.
+    pub fn stop(&self) {
+        self.listening.lock().unwrap().take();
+        self.waiting.fail_all();
+    }
+
+    /// What a Terminal's shell gets as `HTTPDESK_SOCKET`; none while there's no socket.
+    pub fn address(&self) -> Option<OsString> {
+        self.listening.lock().unwrap().as_ref().map(|l| l.socket.address())
+    }
+
+    /// The page that was to answer has gone (a reload): what it hadn't answered fails as not ready.
+    pub fn page_gone(&self) {
+        self.waiting.fail_all();
+    }
+
+    /// The page says command `id` is its own: it will reply, in its own time.
+    pub fn accepted(&self, id: u64) {
+        self.waiting.accepted(id);
+    }
+
+    /// The page's reply to command `id`.
+    pub fn reply(&self, id: u64, reply: Value) {
+        self.waiting.answer(id, reply);
+    }
+
+    fn answer_within(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(limit) = *self.answer_within.lock().unwrap() {
+            return limit;
+        }
+        ANSWER_WITHIN
+    }
+
+    fn folder(&self) -> std::path::PathBuf {
+        #[cfg(test)]
+        if let Some(folder) = self.folder.lock().unwrap().clone() {
+            return folder;
+        }
+        os::folder()
+    }
+
+    /// Keeps the socket in `folder` (before `start`).
+    #[cfg(all(test, unix))]
+    pub fn use_folder(&self, folder: &std::path::Path) {
+        *self.folder.lock().unwrap() = Some(folder.to_path_buf());
+    }
+
+    /// Gives the page `limit` to say a command is its own (before `start`).
+    #[cfg(all(test, unix))]
+    pub fn answer_within_for_tests(&self, limit: Duration) {
+        *self.answer_within.lock().unwrap() = Some(limit);
+    }
+}
+
+/// Reads the request on `connection` and returns the reply to write: a refusal, or what
+/// `forward` returns for a request whose version and token are good (the Terminal
+/// `terminal_of` finds for the token).
+fn answer(
+    connection: &mut dyn Connection,
+    terminal_of: impl Fn(&str) -> Option<u32>,
+    forward: impl FnOnce(u32, Request) -> Value,
+) -> Value {
+    let mut line = String::new();
+    // One byte over the limit shows a line that is too long.
+    let read = BufReader::new(connection.take(MAX_REQUEST_BYTES as u64 + 1)).read_line(&mut line);
+    if read.is_err() || line.len() > MAX_REQUEST_BYTES {
+        return Reply::error(ErrorCode::BadRequest, "That isn't a request HttpDesk understands.").to_value();
+    }
+    let request = match Request::parse(&line) {
+        Ok(request) => request,
+        Err(refusal) => return refusal.to_value(),
+    };
+    match terminal_of(&request.token) {
+        Some(terminal) => forward(terminal, request),
+        None => Reply::bad_token().to_value(),
+    }
+}
+
+/// The commands forwarded to the page and not yet answered, by id.
+#[derive(Default)]
+struct Waiting {
+    last_id: AtomicU64,
+    commands: Mutex<HashMap<u64, Arc<Answered>>>,
+}
+
+/// One forwarded command's progress: whether the page has taken it, and its reply.
+#[derive(Default)]
+struct Answered(Mutex<(bool, Option<Value>)>, Condvar);
+
+impl Answered {
+    /// The reply, however long it takes.
+    fn wait(&self) -> Value {
+        let mut state = self.1.wait_while(self.0.lock().unwrap(), |(_, reply)| reply.is_none()).unwrap();
+        state.1.take().expect("waited for the reply")
+    }
+}
+
+impl Waiting {
+    /// A new command, with the id the page will answer it by.
+    fn add(&self) -> (u64, Arc<Answered>) {
+        let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let answered = Arc::new(Answered::default());
+        self.commands.lock().unwrap().insert(id, answered.clone());
+        (id, answered)
+    }
+
+    fn accepted(&self, id: u64) {
+        if let Some(command) = self.commands.lock().unwrap().get(&id) {
+            command.0.lock().unwrap().0 = true;
+            command.1.notify_all();
+        }
+    }
+
+    /// Gives command `id` its reply. Nothing to do for a command already answered
+    /// (a page that replies after it was given up on).
+    fn answer(&self, id: u64, reply: Value) {
+        if let Some(command) = self.commands.lock().unwrap().remove(&id) {
+            command.0.lock().unwrap().1 = Some(reply);
+            command.1.notify_all();
+        }
+    }
+
+    /// Whether the page takes command `id` (says it has, or replies) within `limit`.
+    fn taken(&self, id: u64, limit: Duration) -> bool {
+        let Some(command) = self.commands.lock().unwrap().get(&id).cloned() else {
+            // Answered already.
+            return true;
+        };
+        let untaken = |state: &mut (bool, Option<Value>)| !state.0 && state.1.is_none();
+        let (state, _) = command.1.wait_timeout_while(command.0.lock().unwrap(), limit, untaken).unwrap();
+        state.0 || state.1.is_some()
+    }
+
+    fn fail_all(&self) {
+        let all: Vec<u64> = self.commands.lock().unwrap().keys().copied().collect();
+        for id in all {
+            self.answer(id, Reply::not_ready().to_value());
+        }
+    }
+}
+
+// ------------------------------------------------------------------ commands
+
+/// Opens the app's socket for its Terminals. At setup, once settings are loaded.
+pub fn start<R: tauri::Runtime>(app: &AppHandle<R>) {
+    app.state::<AppState>().live.start(app);
+}
+
+/// The page has taken forwarded command `id` and will reply to it.
+#[tauri::command]
+pub fn terminal_command_accepted(state: tauri::State<'_, AppState>, id: u64) {
+    state.live.accepted(id);
+}
+
+/// The page's reply to forwarded command `id`: `{"result":…}` or `{"error":{"code","message"}}`.
+#[tauri::command]
+pub fn terminal_command_reply(state: tauri::State<'_, AppState>, id: u64, reply: Value) {
+    state.live.reply(id, reply);
+}

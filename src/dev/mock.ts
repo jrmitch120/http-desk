@@ -920,7 +920,28 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   fakeTerminal(id)?.output.onmessage(Uint8Array.from(bytes).buffer);
 }
 
+// ------------------------------------------------------------------ Terminal commands
+// A command a program in a Terminal ran (ADR-0016), as the shell forwards it to the
+// page: `__mock.terminalCommand(message)` sends the `terminal-command` event and
+// resolves with the reply the page gives for it (`terminal_command_reply`).
+/** The forwarded commands the page hasn't replied to yet, by id. */
+const terminalCommandsWaiting = new Map<number, (reply: unknown) => void>();
+/** The id of each forwarded command the page said it took, in order. */
+const terminalCommandsAccepted: number[] = [];
+function terminalCommand(message: { id: number }): Promise<unknown> {
+  return new Promise((resolve) => {
+    terminalCommandsWaiting.set(message.id, resolve);
+    void emit("terminal-command", message);
+  });
+}
+
 (window as unknown as { __mock: unknown }).__mock = {
+  /** Forwards `message` to the page as the shell does a Terminal's command; resolves with the page's reply. */
+  terminalCommand,
+  /** The id of each forwarded command the page said it took (`terminal_command_accepted`), in order. */
+  get terminalCommandsAccepted() {
+    return [...terminalCommandsAccepted];
+  },
   /** The fake Terminals running now, with everything written to each. */
   get terminals() {
     return fakeTerminals.map(({ id, cwd, cols, rows, bytes, written, acked, program }) => ({ id, cwd, cols, rows, bytes: [...bytes], written, acked, program }));
@@ -2112,6 +2133,13 @@ mockIPC(
       case "save_layout":
         layouts[args.root] = clone(args.layout);
         sessionStorage.setItem(SAVED_LAYOUTS, JSON.stringify(layouts));
+        return null;
+      case "terminal_command_accepted":
+        terminalCommandsAccepted.push(args.id);
+        return null;
+      case "terminal_command_reply":
+        terminalCommandsWaiting.get(args.id)?.(clone(args.reply));
+        terminalCommandsWaiting.delete(args.id);
         return null;
       case "set_menu":
         menuBar = clone(args.layout);

@@ -15,17 +15,17 @@ use super::Harness;
 use crate::terminals::Output;
 
 /// Long enough for a loaded CI machine; a passing test never waits this long.
-const WAIT: Duration = Duration::from_secs(20);
+pub(super) const WAIT: Duration = Duration::from_secs(20);
 
 /// The Terminals of one app, with everything they have written so far.
-struct Tapped<'h> {
+pub(super) struct Tapped<'h> {
     h: &'h Harness,
     events: mpsc::Receiver<(u32, Output)>,
     seen: Vec<(u32, Output)>,
 }
 
 impl<'h> Tapped<'h> {
-    fn new(h: &'h Harness) -> Self {
+    pub(super) fn new(h: &'h Harness) -> Self {
         let terminals = &h.app.state::<crate::AppState>().terminals;
         #[cfg(unix)]
         terminals.use_shell("/bin/sh", &[]);
@@ -39,7 +39,7 @@ impl<'h> Tapped<'h> {
     }
 
     /// Starts a Terminal in `cwd` as the page does, wide enough that no test's line wraps.
-    fn start(&self, cwd: &Path) -> u32 {
+    pub(super) fn start(&self, cwd: &Path) -> u32 {
         let id =
             self.h.ok("terminal_start", json!({ "cwd": cwd, "cols": 200, "rows": 24, "onOutput": "__CHANNEL__:7" }));
         id["id"].as_u64().expect("a Terminal id") as u32
@@ -62,7 +62,7 @@ impl<'h> Tapped<'h> {
     }
 
     /// Types `text` and Enter into Terminal `id`.
-    fn enter(&self, id: u32, text: &str) {
+    pub(super) fn enter(&self, id: u32, text: &str) {
         let newline = if cfg!(windows) { "\r\n" } else { "\n" };
         self.write(id, format!("{text}{newline}").as_bytes());
     }
@@ -91,7 +91,7 @@ impl<'h> Tapped<'h> {
     }
 
     /// Everything Terminal `id` has written, as text.
-    fn text(&self, id: u32) -> String {
+    pub(super) fn text(&self, id: u32) -> String {
         let bytes: Vec<u8> = self
             .seen
             .iter()
@@ -101,8 +101,14 @@ impl<'h> Tapped<'h> {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
+    /// Whether Terminal `id`'s shell has exited by itself.
+    #[cfg(unix)]
+    pub(super) fn exited(&self, id: u32) -> bool {
+        self.seen.iter().any(|(of, o)| *of == id && matches!(o, Output::Exit(_)))
+    }
+
     /// Waits until `done` holds of what has arrived, failing with `what` and Terminal `id`'s text if it never does.
-    fn until(&mut self, id: u32, what: &str, done: impl Fn(&Self) -> bool) {
+    pub(super) fn until(&mut self, id: u32, what: &str, done: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + WAIT;
         while !done(self) {
             let left = deadline.checked_duration_since(Instant::now()).unwrap_or_default();
@@ -135,7 +141,7 @@ impl<'h> Tapped<'h> {
     }
 }
 
-fn workspace() -> (tempfile::TempDir, std::path::PathBuf) {
+pub(super) fn workspace() -> (tempfile::TempDir, std::path::PathBuf) {
     let ws = tempfile::tempdir().unwrap();
     let root = crate::paths::canonicalize(ws.path()).unwrap();
     (ws, root)

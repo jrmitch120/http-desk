@@ -31,6 +31,7 @@ mod deleting;
 mod history;
 mod json_docs;
 mod layout;
+mod live;
 mod menu;
 mod menu_theme;
 mod opening;
@@ -340,6 +341,8 @@ struct AppState {
     settings: Mutex<AppSettings>,
     /// The open workspace's Terminals (see terminals.rs).
     terminals: terminals::Terminals,
+    /// The socket programs in Terminals reach the app by (see live.rs, ADR-0016).
+    live: live::Server,
     /// Whether an open file has unsaved edits (reported by the frontend), so a
     /// logout asks first. See quit.rs.
     unsaved: AtomicBool,
@@ -1310,6 +1313,8 @@ fn release_response(state: State<'_, AppState>, response_id: String) {
 fn page_loaded(state: &AppState) {
     drop_kept(state, None);
     state.terminals.close_all();
+    // Nor does anything answer the commands the last page was forwarded.
+    state.live.page_gone();
 }
 
 /// Drops response `response_id`'s kept body, or every kept body (`None`), with
@@ -1704,6 +1709,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
         .setup(move |app| {
             load_settings(app.handle());
             start_history(app.handle());
+            live::start(app.handle());
             Ok(after_setup(app)?)
         })
         .invoke_handler(tauri::generate_handler![
@@ -1797,6 +1803,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             terminals::terminal_resize,
             terminals::terminal_close,
             terminals::terminal_foreground,
+            live::terminal_command_accepted,
+            live::terminal_command_reply,
         ])
 }
 
@@ -1818,7 +1826,10 @@ pub mod test_support {
 fn on_run_event<R: tauri::Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
     // No shell the app started outlives it (ADR-0012).
     if let tauri::RunEvent::Exit = event {
-        app.state::<AppState>().terminals.close_all();
+        let state = app.state::<AppState>();
+        state.terminals.close_all();
+        // Nor does its socket: the file goes with the app.
+        state.live.stop();
     }
 }
 

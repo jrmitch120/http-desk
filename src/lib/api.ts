@@ -99,6 +99,10 @@ export const api = {
   terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
   /** The program running in Terminal `id`'s foreground (`claude`), or null while only its shell is. Always null on Windows. */
   terminalForeground: (id: number) => invoke<string | null>("terminal_foreground", { id }),
+  /** Tells the shell the page has taken the forwarded Terminal command `id` (ADR-0016) and will reply to it. */
+  terminalCommandAccepted: (id: number) => invoke<void>("terminal_command_accepted", { id }),
+  /** The page's reply to the forwarded Terminal command `id`: `{ result }` or `{ error: { code, message } }`. */
+  terminalCommandReply: (id: number, reply: unknown) => invoke<void>("terminal_command_reply", { id, reply }),
   /** Opens a link from a Terminal's output in the browser. The shell opens only http and https URLs. */
   openTerminalLink: (url: string) => invoke<void>("open_terminal_link", { url }),
   getTree: () => invoke<TreeNode>("get_tree"),

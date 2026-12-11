@@ -1,0 +1,66 @@
+{
+  "about": [
+    "Commands the app forwards from a Terminal to its page, and the page's replies (ADR-0016). Three suites read this file,",
+    "so the sides can't drift apart:",
+    "- the shell's (src-tauri/src/ipc_tests/terminal_access.rs) runs the real `httpdesk` with `cli.args` in Terminal",
+    "  `message.terminal.id`, checks the app forwards `message` (but for `id`, which the app numbers), answers `reply` as",
+    "  the page and checks what the CLI prints and exits with;",
+    "- the page's (e2e/terminal-commands.spec.ts) sets the window up by `window` (the mock workspace /demo; `open` is a",
+    "  request to open, as the folders, file and request to click in the Explorer), delivers `message` and checks the",
+    "  page answers `reply`;",
+    "- the CLI's (crates/httpdesk-cli/tests/cli/live.rs) serves `reply` from a fake app and checks `cli`.",
+    "Paths are absolute, as the CLI sends and the page answers them, and `/demo` is the workspace root: the mock's own,",
+    "and the suites with a real folder put its path there instead. The CLI runs in the workspace root. `cli.stdout` is",
+    "the lines printed without `--json`; with it the CLI prints `cli.json`. Add cases at",
+    "the end, one command or refusal each."
+  ],
+  "cases": [
+    {
+      "name": "status with a request open",
+      "window": { "open": ["api", "pets.http", "List pets"] },
+      "message": { "id": 1, "terminal": { "id": 1 }, "command": "status", "args": {} },
+      "reply": {
+        "result": {
+          "workspace": "/demo",
+          "environment": "local",
+          "production": false,
+          "tab": { "file": "/demo/api/pets.http", "request": "List pets" },
+          "trusted": false
+        }
+      },
+      "cli": {
+        "args": ["status"],
+        "stdout": [
+          "connected: yes",
+          "workspace: /demo",
+          "environment: local",
+          "tab: api/pets.http#List pets",
+          "trusted: no"
+        ],
+        "json": {
+          "connected": true,
+          "workspace": "/demo",
+          "environment": "local",
+          "production": false,
+          "tab": { "file": "/demo/api/pets.http", "request": "List pets" },
+          "trusted": false
+        },
+        "exit": 0
+      }
+    },
+    {
+      "name": "status with nothing open",
+      "window": {},
+      "message": { "id": 2, "terminal": { "id": 1 }, "command": "status", "args": {} },
+      "reply": {
+        "result": { "workspace": "/demo", "environment": "local", "production": false, "tab": null, "trusted": false }
+      },
+      "cli": {
+        "args": ["status"],
+        "stdout": ["connected: yes", "workspace: /demo", "environment: local", "tab: none", "trusted: no"],
+        "json": { "connected": true, "workspace": "/demo", "environment": "local", "production": false, "tab": null, "trusted": false },
+        "exit": 0
+      }
+    }
+  ]
+}
