@@ -10,7 +10,7 @@ use crate::report::Format;
 use crate::{live, Outcome};
 
 const HELP: &str = "\
-Usage: httpdesk send [--full] [--json] <file>#<request>
+Usage: httpdesk send [--env <name>] [--full] [--json] <file>#<request>
 
 Sends a request from the HttpDesk window this Terminal is in, as if Send had been
 pressed there: with the selected environment and the window's Session (its Global
@@ -23,21 +23,34 @@ Prints the request as sent (`>` lines; Secrets, prompt answers and credential
 headers masked), the status and response headers (`<` lines), the first 4 KB of
 the body, the test results and what the scripts logged.
 
+HttpDesk refuses to send, and says why, when the request has unsaved edits in the
+window, when it is already being sent, when `--env` names another environment
+than the selected one, and when the send is blocked before anything goes out (a
+request to send first, a body file that isn't there, a pre-request script that
+fails). Nothing is sent then.
+
 Options:
-  --full   Print the whole body
-  --json   Print one JSON object: request, response (status, statusText, headers,
-           body: text, size, more), tests, logs, warnings, failed
+  --env <name>  Send only if <name> is the environment selected in the window.
+                Nothing here changes the selection: ask the user to switch
+  --full        Print the whole body
+  --json        Print one JSON object: request, response (status, statusText,
+                headers, body: text, size, more), tests, logs, warnings, failed.
+                A refusal is an `error` with a `code` and a `message`, its code one of
+                unsaved-edits, wrong-environment, already-sending, blocked,
+                declined, cancelled
 
 Exit status: 0 sent (an error status alone is still 0), 1 the send failed (a network
-error, a script error, a failed test), 2 a bad command line, 3 HttpDesk isn't
-connected or isn't ready, 4 HttpDesk refused it or it was cancelled.
+error, a response handler error, a failed test), 2 a bad command line, 3 HttpDesk
+isn't connected or isn't ready, 4 HttpDesk refused it or it was cancelled.
 ";
 
 pub fn run(args: &[String]) -> Outcome {
     let mut format = Format::Lines;
     let mut full = false;
+    let mut environment = None;
     let mut address = None;
-    for arg in args {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => format = Format::Json,
             "--full" => full = true,
@@ -45,6 +58,14 @@ pub fn run(args: &[String]) -> Outcome {
                 print!("{HELP}");
                 return Outcome::Clean;
             }
+            "--env" => match args.next() {
+                Some(name) if !name.is_empty() => environment = Some(name.clone()),
+                _ => return crate::usage_error("send: --env needs the name of an environment"),
+            },
+            flag if flag.starts_with("--env=") => match &flag["--env=".len()..] {
+                "" => return crate::usage_error("send: --env needs the name of an environment"),
+                name => environment = Some(name.to_string()),
+            },
             // A request's file never starts with `-` here: write `./-odd.http#name`.
             flag if flag.starts_with('-') => return crate::usage_error(&format!("send: unknown option {flag}")),
             _ if address.is_some() => return crate::usage_error(&format!("send: takes one request, got {arg} too")),
@@ -59,6 +80,10 @@ pub fn run(args: &[String]) -> Outcome {
     };
     let mut args = address.args();
     args["full"] = json!(full);
+    // An assertion, not a choice: the app refuses unless this environment is the selected one.
+    if let Some(environment) = environment {
+        args["env"] = json!(environment);
+    }
     let sent = live::call("send", args);
     // The send went out and failed (a failed test, a script error): what came back is
     // still printed, then the reason.

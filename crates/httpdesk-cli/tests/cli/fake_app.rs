@@ -86,6 +86,8 @@ pub struct Case {
     pub reply: Value,
     pub args: Vec<String>,
     pub stdout: Vec<String>,
+    /// The lines on standard error, for a case that says them.
+    pub stderr: Option<Vec<String>>,
     pub json: Value,
     pub exit: i32,
 }
@@ -107,6 +109,7 @@ pub fn cases(root: &std::path::Path) -> Vec<Case> {
             reply: case["reply"].clone(),
             args: strings(&case["cli"]["args"]),
             stdout: strings(&case["cli"]["stdout"]),
+            stderr: case["cli"].get("stderr").map(strings),
             json: case["cli"]["json"].clone(),
             exit: case["cli"]["exit"].as_i64().unwrap() as i32,
         })

@@ -2815,10 +2815,15 @@ error. Tests: `e2e/terminal-problems.spec.ts` (the panel's order, unsaved edits)
 `tests/cli/problems.rs`.
 
 **`send`** (#335; `src/lib/terminalSend.svelte.ts`, `crates/httpdesk-cli/src/send.rs`).
-`httpdesk send [--full] [--json] <file>#<request>` makes a **Terminal send**. The CLI
+`httpdesk send [--env <name>] [--full] [--json] <file>#<request>` makes a **Terminal send**. The CLI
 names the request as every live command does (`address.rs`) and sends
-`{ "file", "request", "full" }`. The page finds the request (`addressedRequest` in
-`terminalAddress.svelte.ts`, with its refusals). It then opens the
+`{ "file", "request", "full" }`, and `"env"` with `--env`. The page finds the request
+(`addressedRequest` in `terminalAddress.svelte.ts`, with its refusals), and refuses
+before it opens or sends anything (#336) when `env` isn't the selected environment
+(`wrong-environment`: `--env` is an assertion, the reason names the selected one and
+says to ask the user to switch, and the selection never changes) or the request has
+unsaved edits (`unsaved-edits`, `isRequestDirty` once text just typed is read:
+neither the window's text nor the file's is sent). It then opens the
 request as a navigation does (`openRequest` with `preview`: the tab it is open in, else
 the Preview tab) and sends it with `AppStore.sendTab(tabId, origin)`. That is the one
 send flow: `send(tabId)`, the user's own, is `keepTab` and then `sendTab`, so a Terminal
@@ -2841,11 +2846,16 @@ characters), or all of it with `full`; `size` is the body's bytes and `more` how
 `failed` is null unless a response came and the send still failed: a test that failed
 or a response handler that broke, with the reason. The CLI then prints the result and
 exits 1; an error status alone is not a failure. A send that got no response is an
-error reply: `send-failed` with what the tab's error panel says (a network error, a
-pre-request script that failed; exit 1), `cancelled` when the user cancelled it from
-the window or closed its tab, `declined` when the user said no to the Prompt variables
-form, the production confirmation or the trust question, `already-sending` (all exit
-4).
+error reply with what the tab's error panel says: `send-failed` when it went out (a
+network error; exit 1), `blocked` when the app stopped it before anything went out
+(`BLOCKED` in `terminalSend.svelte.ts`: an unsent request or an unmatched path behind
+a Request variable, a file that can't be read, a pre-request script that failed,
+scripts that aren't trusted, an undefined or circular variable in the URL, an invalid
+URL, a token that couldn't be had). The others are `cancelled` when the user
+cancelled it from the window or closed its tab, `declined` when the user said no to
+the Prompt variables form, the production confirmation or the trust question, and
+`already-sending` when the request's tab is sending already (the first send
+carries on). All of these but `send-failed` exit 4, and each code is stable.
 
 `request` is the request as sent with credential headers, Secret values and prompt
 answers masked as History masks them (ADR-0009), and the page never masks: a
@@ -2873,6 +2883,8 @@ test runs socket → real webview → page. A Terminal send has its own tests at
 `e2e/terminal-send.spec.ts` (the window showing it, the Preview tab staying one, the
 selected environment and the Session used and changed, the reply's shape, the 4 KB cut
 and `full`, the masked request, failures, cancelling, addressing),
+`e2e/terminal-send-refusals.spec.ts` (unsaved edits, `env` against the selection,
+already sending, and each blocked send, with nothing sent),
 `tests/cli/send.rs` (what the CLI asks, prints and exits with) and
 `ipc_tests/terminal_send.rs` (the shell masking the request of a send with an origin).
 

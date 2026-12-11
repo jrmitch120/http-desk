@@ -89,18 +89,47 @@ export async function sendResult(response: HttpResponse, request: SentRequest | 
 }
 
 /**
- * The code a send the shell refused or that got no response is reported with. Every
- * kind is a failed send for now; the kinds that mean nothing went out are to be told
- * apart as blocked.
+ * The kinds of failed send that mean the app blocked it and nothing went out: it
+ * couldn't work out what to send, or a step before the request failed (a token, a
+ * pre-request script). The others went out and got no response.
  */
-function failureCode(_error: SendError): TerminalErrorCode {
-  return "send-failed";
+const BLOCKED: ReadonlySet<SendError["kind"]> = new Set([
+  "unsentRequest",
+  "unmatchedPath",
+  "file",
+  "preRequestScript",
+  "untrustedWorkspace",
+  "unresolvedVariable",
+  "circularVariable",
+  "invalidUrl",
+  "auth",
+]);
+
+/** The code a send that got no response is reported with: blocked before anything went out, or failed on its way. */
+function failureCode(error: SendError): TerminalErrorCode {
+  return BLOCKED.has(error.kind) ? "blocked" : "send-failed";
 }
 
 /** A failed send's reason on one line: what the tab's error panel says. */
 function failureMessage(error: SendError): string {
   const { heading, hint } = describeSendError(error);
-  return [`${heading}:`, error.message, hint].filter(Boolean).join(" ");
+  // (The hint of an unsent request offers the panel's button, and its message already names the request to send first.)
+  return [`${heading}:`, error.message, error.kind === "unsentRequest" ? null : hint].filter(Boolean).join(" ");
+}
+
+/**
+ * Refuses a send that asserts environment `asked` (`httpdesk send --env`) unless it
+ * is the selected one. A Terminal never changes the selection: the user does.
+ */
+function assertEnvironment(asked: unknown): void {
+  if (asked === undefined || asked === null) return;
+  if (typeof asked !== "string" || !asked) throw new Refusal("bad-arguments", "send: `env` is the name of an environment.");
+  if (asked === app.envName) return;
+  const selected = app.envName ? `The environment selected in HttpDesk is "${app.envName}"` : "No environment is selected in HttpDesk";
+  throw new Refusal(
+    "wrong-environment",
+    `${selected}, not "${asked}", so nothing was sent. Ask the user to select "${asked}" there: a Terminal can't change the selected environment.`,
+  );
 }
 
 const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], string> = {
@@ -112,10 +141,19 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
 /**
  * `httpdesk send`: sends the request `args` name (`file`, `request`) for the program
  * in Terminal `from`, and answers with its `SendResult` (the whole body with
- * `args.full`) once the response is in. Refuses with the reason when no response came.
+ * `args.full`) once the response is in. Refuses with the reason when no response came,
+ * and before anything is opened or sent when `args.env` isn't the selected environment
+ * or the request has unsaved edits (neither its text in the window nor the file's is
+ * what both sides expect to go out).
  */
 export async function send(args: Record<string, unknown>, from: TerminalOrigin): Promise<SendResult> {
   const { path, key, name } = await addressedRequest(args);
+  assertEnvironment(args.env);
+  // Text typed a moment ago counts.
+  if (app.texts.waiting(path)) await app.texts.readNow(path);
+  if (app.isRequestDirty(path, key)) {
+    throw new Refusal("unsaved-edits", `${name} has unsaved edits in HttpDesk, so nothing was sent. Ask the user to save or discard them, then send again.`);
+  }
   // Shown to the user: the tab it is open in, else the Preview tab.
   await app.openRequest(path, { key }, { preview: true });
   const tab = app.activeTab;
