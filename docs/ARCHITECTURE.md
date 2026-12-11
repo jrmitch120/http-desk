@@ -2930,6 +2930,25 @@ response headers on `<` lines, a blank line and the body (with a note of what wa
 or that it isn't text), then `tests:`, `log:` and `warning:` lines; a failure's reason
 goes to standard error.
 
+**`response`** (#339; `response` in `src/lib/terminalSend.svelte.ts`,
+`crates/httpdesk-cli/src/response.rs`). `httpdesk response [--full] [--json]
+<file>#<request>` reads the latest response the window holds for a request without
+sending it or opening or changing a tab. It is addressed as `send` is and sends the same
+`{ "file", "request", "full" }`; the CLI shares `send`'s option loop and printing
+(`send::call`, whose `--full` hint names the command). The page finds the request's tab
+and answers from its `RunState` with `sendResult`, so the result is `send`'s shape.
+Responses live only on a tab's run (ADR-0006: closing the tab releases the body), so a
+request with no tab has none. `request` is the masked request a Terminal send took from
+the shell, kept on the run as `RunState.sentRequest` (`AppStore.keepSentRequest`) and
+carried over a later cancelled send as the response is; after the user's own send it is
+null (the shell keeps a masked request only for sends with an origin), and the CLI
+prints no `>` lines. Refusals: `not-sent-yet` (exit 4) when the request has no tab, its
+tab has no response, its tab shows a response from History (not from this run of the
+window), or its send is still going out; and, when the tab's last send got no response,
+the error `send` gave for it (`send-failed`, exit 1). A failed test is `failed` as in
+`send` (exit 1). Tests: `e2e/terminal-response.spec.ts`, `tests/cli/response.rs`, and
+the fixture's "the response of a request not sent yet".
+
 **Tests.** Two seams and one file between them (#321): `forwarded-commands.json` in the
 core's fixtures holds sample forwarded messages, the page's reply to each and what the
 CLI prints for it. Seam 1 (`src-tauri/src/ipc_tests/terminal_access.rs`) runs the real

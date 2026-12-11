@@ -150,6 +150,18 @@
         "json": {"request": {"method": "GET", "url": "http://127.0.0.1:8765/pets?limit=20", "headers": [["Authorization", "••••••••"], ["Accept", "application/json"], ["User-Agent", "HttpDesk/0.1.0"], ["Accept-Encoding", "gzip, deflate, br, zstd"]], "body": null}, "response": {"status": 200, "statusText": "OK", "headers": [["content-type", "application/json"], ["content-length", "144"], ["x-powered-by", "echo"], ["date", "Wed, 04 Nov 2026 07:00:00 GMT"]], "body": {"text": "{\"items\":[{\"id\":1,\"name\":\"Rex\",\"tags\":[\"good\",\"dog\"],\"active\":true},{\"id\":2,\"name\":\"Tom\",\"tags\":[],\"active\":false,\"owner\":null}],\"method\":\"GET\"}", "size": 144, "more": 0}}, "tests": [], "logs": [], "warnings": [], "failed": null},
         "exit": 0
       }
+    },
+    {
+      "name": "the response of a request not sent yet",
+      "window": {},
+      "message": { "id": 9, "terminal": { "id": 1 }, "command": "response", "args": { "file": "/demo/api/pets.http", "request": "List pets", "full": false } },
+      "reply": { "error": { "code": "not-sent-yet", "message": "List pets hasn't been sent since HttpDesk opened this workspace: `httpdesk send` sends it." } },
+      "cli": {
+        "args": ["response", "api/pets.http#List pets"],
+        "stdout": [],
+        "json": { "error": { "code": "not-sent-yet", "message": "List pets hasn't been sent since HttpDesk opened this workspace: `httpdesk send` sends it." } },
+        "exit": 4
+      }
     }
   ]
 }
