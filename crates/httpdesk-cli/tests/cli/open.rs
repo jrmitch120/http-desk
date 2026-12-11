@@ -30,13 +30,13 @@ fn a_request_is_named_by_its_file_from_the_working_directory_and_its_name_after_
     // A file that isn't there is still sent, absolute: the app says it doesn't exist.
     ws.httpdesk_in_with("api", &app.env(), &["open", "../new/orders.http#List orders"]);
 
-    let pets = ws.root().join("api/pets.http");
+    let pets = ws.app_root().join("api").join("pets.http");
     assert_eq!(
         asked(&app),
         [
             json!({ "file": pets, "request": "Get pet #2" }),
             json!({ "file": pets, "request": "List pets" }),
-            json!({ "file": ws.root().join("new/orders.http"), "request": "List orders" }),
+            json!({ "file": ws.app_root().join("new").join("orders.http"), "request": "List orders" }),
         ]
     );
 }
@@ -47,13 +47,15 @@ fn a_line_is_named_after_the_last_colon_and_the_problems_panel_by_its_name() {
     let app = obliging();
 
     let run = ws.httpdesk_with(&app.env(), &["open", "api/pets.http:7"]);
-    assert_eq!((run.stdout.as_str(), run.code), ("opened api/pets.http:7\n", 0), "{}", run.stderr);
+    // The app answers with the path it was sent, which Windows writes with `\\`.
+    let opened = if cfg!(windows) { "opened api\\pets.http:7\n" } else { "opened api/pets.http:7\n" };
+    assert_eq!((run.stdout.as_str(), run.code), (opened, 0), "{}", run.stderr);
     let run = ws.httpdesk_with(&app.env(), &["open", "problems", "--json"]);
     assert_eq!((run.json(), run.code), (json!({ "panel": "problems" }), 0));
 
     assert_eq!(
         asked(&app),
-        [json!({ "file": ws.root().join("api/pets.http"), "line": 7 }), json!({ "panel": "problems" })]
+        [json!({ "file": ws.app_root().join("api").join("pets.http"), "line": 7 }), json!({ "panel": "problems" })]
     );
 }
 

@@ -16,8 +16,8 @@ fn panel(problems: Value) -> FakeApp {
 fn a_note_names_its_editor_and_warnings_and_notes_alone_exit_0() {
     let ws = Workspace::new();
     let app = panel(json!([
-        { "file": ws.root().join("a.http"), "line": 3, "column": 7, "severity": "warning", "code": "undefined-variable", "message": "{{host}} is undefined" },
-        { "file": ws.root().join("a.http"), "line": 5, "column": 1, "severity": "note", "code": "response-handler", "editor": "vscode", "message": "VS Code ignores it" },
+        { "file": ws.app_root().join("a.http"), "line": 3, "column": 7, "severity": "warning", "code": "undefined-variable", "message": "{{host}} is undefined" },
+        { "file": ws.app_root().join("a.http"), "line": 5, "column": 1, "severity": "note", "code": "response-handler", "editor": "vscode", "message": "VS Code ignores it" },
     ]));
 
     let run = ws.httpdesk_with(&app.env(), &["problems"]);
@@ -44,8 +44,8 @@ fn files_are_shown_from_the_folder_the_command_runs_in_as_check_shows_them() {
     let ws = Workspace::new();
     ws.write("api/pets.http", "GET https://example.com\n");
     let app = panel(json!([
-        { "file": ws.root().join("top.http"), "line": 1, "column": 1, "severity": "error", "code": "missing-file", "message": "gone" },
-        { "file": ws.root().join("api/pets.http"), "line": 2, "column": 1, "severity": "error", "code": "missing-file", "message": "gone" },
+        { "file": ws.app_root().join("top.http"), "line": 1, "column": 1, "severity": "error", "code": "missing-file", "message": "gone" },
+        { "file": ws.app_root().join("api/pets.http"), "line": 2, "column": 1, "severity": "error", "code": "missing-file", "message": "gone" },
     ]));
 
     let run = ws.httpdesk_in_with("api", &app.env(), &["problems"]);

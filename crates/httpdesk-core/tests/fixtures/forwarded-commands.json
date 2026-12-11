@@ -10,7 +10,8 @@
     "  page answers `reply`;",
     "- the CLI's (crates/httpdesk-cli/tests/cli/live.rs) serves `reply` from a fake app and checks `cli`.",
     "Paths are absolute, as the CLI sends and the page answers them, and `/demo` is the workspace root: the mock's own,",
-    "and the suites with a real folder put its path there instead. The CLI runs in the workspace root. `cli.stdout` is",
+    "and the suites with a real folder put its path there instead (on Windows written with `/`, and what the CLI sends",
+    "is compared with its `\\` read as `/`). The CLI runs in the workspace root. `cli.stdout` is",
     "the lines printed without `--json` (and `cli.stderr`, where a case has it, the lines on standard error); with it the CLI prints `cli.json`. Add cases at",
     "the end, one command or refusal each."
   ],
