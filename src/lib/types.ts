@@ -462,6 +462,18 @@ export interface HistorySummary {
   /** Why no response came back (the send error's message). */
   error: string | null;
   cancelled: boolean;
+  /** The Terminal a Terminal send came from; null for the user's own send (and entries from before sends were marked). */
+  origin: SendOrigin | null;
+}
+
+/**
+ * The Terminal a Terminal send came from (ADR-0016; core `history::Origin`): its id in
+ * the shell (the Terminal's number) and its Terminal name at the time of the send, if
+ * it had one. History marks the send's entry with it.
+ */
+export interface SendOrigin {
+  id: number;
+  name: string | null;
 }
 
 /** One History entry, whole (`history::Entry`), as `open_history_entry` gives it. */

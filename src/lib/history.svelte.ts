@@ -115,6 +115,7 @@ function runOf(whole: HistoryEntry, fromHistory?: string): Omit<RunState, "runId
     cancelled: whole.cancelled || undefined,
     bodyKept: whole.bodyKept,
     fromHistory,
+    origin: whole.origin ?? undefined,
   };
 }
 

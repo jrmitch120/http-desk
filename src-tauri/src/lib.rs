@@ -865,7 +865,11 @@ async fn send_request<R: tauri::Runtime>(
     request_key: Option<String>,
     request_names: Option<Vec<String>>,
     skip_scripts: Option<bool>,
-    origin: Option<SendOrigin>,
+    // The Terminal a Terminal send was made for (ADR-0016): the page says so when it
+    // sends what a Terminal's `httpdesk send` asked for, with the Terminal's id (the
+    // shell's own, `Terminals`) and its Terminal name then. History marks the entry
+    // with it; the page is trusted with it, as with everything it sends.
+    origin: Option<history::Origin>,
 ) -> Result<HttpResponse, ExecError> {
     let ctx = send_context(&state, environment, skip_scripts.unwrap_or(false), signing_in(&app, &run_id));
     let out =
@@ -875,8 +879,9 @@ async fn send_request<R: tauri::Runtime>(
         let _ = emitter.emit("send-progress", SendProgress { run_id: progress_id.clone(), received });
     };
     // Recorded only with the History switch on now and when the send finishes.
-    let pending =
-        history::Pending::begin(ctx.root.as_deref(), &out).filter(|_| state.settings.lock().unwrap().history.enabled);
+    let pending = history::Pending::begin(ctx.root.as_deref(), &out)
+        .filter(|_| state.settings.lock().unwrap().history.enabled)
+        .map(|p| p.from_terminal(origin.clone()));
     // A Terminal send notes what to mask too, recorded or not: its request goes back masked.
     let attempt = Arc::new(match pending.is_some() || origin.is_some() {
         true => send::Attempt::for_history(),
@@ -919,16 +924,6 @@ async fn send_request<R: tauri::Runtime>(
         Err(e) if e.is_cancelled() => Err(ExecError::Other("Request cancelled".into())),
         Err(e) => Err(ExecError::Other(e.to_string())),
     }
-}
-
-/// The Terminal a Terminal send was made for (ADR-0016): the page says so when it
-/// sends what a Terminal's `httpdesk send` asked for. Its id is the shell's own
-/// (`Terminals`); the page is trusted with it, as with everything it sends.
-#[derive(Deserialize)]
-struct SendOrigin {
-    /// Not read yet: History will mark the entry with it.
-    #[allow(dead_code)]
-    id: u32,
 }
 
 /// The request Terminal send `run_id` put on the wire, masked as History masks it
