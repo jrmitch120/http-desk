@@ -2,7 +2,9 @@
   The Terminal panel's tabs, in the panel area's header (PanelArea.svelte): one
   tab per Terminal, saying its Terminal name, else its Terminal title, else the
   program running in it, else its shell (`Terminal.tab`, src/lib/terminalTab.ts),
-  then New Terminal. A tab's ×
+  then New Terminal. A Terminal with no Terminal name shows its Terminal number
+  before that, small and muted (drawn by CSS, so it isn't part of the tab's text or
+  name; its tooltip says "(Terminal 2)"): what a Terminal send calls it by. A tab's ×
   and a middle-click end its Terminal. Keys as on the file tabs (`tabStripKey`,
   src/lib/tabStrip.ts): Left/Right (wrapping) and Home/End move focus between tabs,
   Enter and Space show the focused one.
@@ -156,6 +158,8 @@
           onblur={fieldBlur}
         />
       {:else}
+        {@const number = terminal.tab.number}
+        {#if number !== null}<span class="number" data-number={number}></span>{/if}
         <span class="name ellipsis">{terminal.label}</span>
       {/if}
       <button class="close" aria-label="Close Terminal" use:tooltip onclick={(e) => (e.stopPropagation(), app.terminals.close(terminal))}>
@@ -208,6 +212,16 @@
   }
   .name {
     min-width: 0;
+  }
+  .number {
+    flex: none;
+    margin-right: 3px;
+    color: var(--faint);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .number::before {
+    content: attr(data-number);
   }
   /* In place of the name; no wider than a tab's name can be, so the tab doesn't grow past its limit. */
   .rename {

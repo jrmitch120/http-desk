@@ -5,7 +5,10 @@
 //! - `directives`: the parser's `KNOWN_DIRECTIVES`, each with which editors read it
 //!   (the portability `TABLE`) and what it does ([`DIRECTIVES`] below).
 //!
-//! The result is `$OUT_DIR/guide.md`, which `src/guide.rs` compiles in.
+//! Lines between `<!-- connected -->` and `<!-- end -->` are only for a Terminal whose
+//! HttpDesk answers (the live commands); those between `<!-- not connected -->` and
+//! `<!-- end -->` only for anywhere else. So there are two guides, `$OUT_DIR/guide.md`
+//! and `$OUT_DIR/guide-connected.md`, which `src/guide.rs` compiles in.
 
 use std::path::Path;
 
@@ -63,8 +66,31 @@ fn main() {
             None => guide.push_str(line),
         }
     }
-    let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("guide.md");
-    std::fs::write(out, guide).unwrap();
+    let out = Path::new(&std::env::var("OUT_DIR").unwrap()).to_path_buf();
+    std::fs::write(out.join("guide.md"), only(&guide, false)).unwrap();
+    std::fs::write(out.join("guide-connected.md"), only(&guide, true)).unwrap();
+}
+
+/// The guide for a Terminal whose app answers (`connected`) or for anywhere else: the
+/// lines marked for the other dropped, and the marks with them.
+fn only(guide: &str, connected: bool) -> String {
+    let mut kept = String::new();
+    // Whether the lines here are for `connected`; none outside a marked part.
+    let mut part: Option<bool> = None;
+    for line in guide.split_inclusive('\n') {
+        match line.trim() {
+            "<!-- connected -->" => part = Some(true),
+            "<!-- not connected -->" => part = Some(false),
+            "<!-- end -->" => {
+                assert!(part.is_some(), "src/guide.md has an `<!-- end -->` that ends nothing");
+                part = None
+            }
+            _ if part.is_none_or(|part| part == connected) => kept.push_str(line),
+            _ => {}
+        }
+    }
+    assert!(part.is_none(), "src/guide.md has a connected or not-connected part with no `<!-- end -->`");
+    kept
 }
 
 /// The file at `path`, rebuilding the guide when it changes.

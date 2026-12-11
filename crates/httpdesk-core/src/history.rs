@@ -10,7 +10,7 @@
 //! exists, so nothing unmasked reaches the [`Store`]. Responses are kept as received.
 //!
 //! The shell decides which sends are recorded (only a tab's: `send_request`) and
-//! writes off the main thread.
+//! writes off the main thread. A Terminal send's entry is marked with its [`Origin`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -114,6 +114,32 @@ impl Masking {
     }
 }
 
+/// The request a send put on the wire, masked as its History entry's is, whether or
+/// not History records it: what a Terminal send hands back to the Terminal's program
+/// (ADR-0016). The request `sent`'s response carries (the last one, after redirects,
+/// with the cookies the jar added), else, for a send that got no response, the one
+/// `attempt` saw go out. `None` if nothing went out, or the attempt wasn't made
+/// [`Attempt::for_history`]. Call it before [`Pending::finish`], which takes what the
+/// attempt kept.
+pub fn masked_request(attempt: &Attempt, sent: Option<&Sent>) -> Option<SentRequest> {
+    let masking = Masking { values: attempt.masked_values()? };
+    let request = sent.map(|sent| sent.response.request.clone()).or_else(|| attempt.request())?;
+    Some(masking.request(request))
+}
+
+/// The Terminal a Terminal send came from (ADR-0016), as History marks its entry:
+/// the Terminal number its tab showed (the page numbers a window's Terminals 1, 2, 3…;
+/// not the shell's id for it, which counts every window's) and its Terminal name at
+/// the time of the send, if it had one. No number when the window no longer had the
+/// Terminal. A send the user made has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    #[serde(default)]
+    pub number: Option<u32>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
 /// How a recorded send ended.
 pub enum Finished<'a> {
     Sent(&'a Sent),
@@ -130,6 +156,7 @@ pub struct Pending {
     method: String,
     url: String,
     source: String,
+    origin: Option<Origin>,
     at: DateTime<Utc>,
     started: Instant,
 }
@@ -151,9 +178,15 @@ impl Pending {
             method: request.method.clone(),
             url: request.url.clone(),
             source: crate::serializer::request_text(request),
+            origin: None,
             at: Utc::now(),
             started: Instant::now(),
         })
+    }
+
+    /// Marks the entry with the Terminal the send came from (`None`: the user's own).
+    pub fn from_terminal(self, origin: Option<Origin>) -> Pending {
+        Pending { origin, ..self }
     }
 
     /// The entry for the send once it has `finished`, with what `attempt` (made
@@ -317,6 +350,9 @@ pub struct Summary {
     /// Why no response came back (the send error's message).
     pub error: Option<String>,
     pub cancelled: bool,
+    /// The Terminal a Terminal send came from; `None` for the user's own send, and for
+    /// every entry recorded before sends were marked.
+    pub origin: Option<Origin>,
 }
 
 /// One History entry, whole: what [`Store::get`] reads.
@@ -393,12 +429,19 @@ CREATE INDEX IF NOT EXISTS entries_by_name ON entries (workspace, file, name, ti
 CREATE INDEX IF NOT EXISTS entries_by_time ON entries (workspace, time_ms);
 CREATE INDEX IF NOT EXISTS entries_by_class ON entries (workspace, status / 100, time_ms);
 CREATE INDEX IF NOT EXISTS entries_by_age ON entries (time_ms);
-PRAGMA user_version = 1;
 ";
+
+/// What changes a store of each earlier version (`user_version`) into the next, in
+/// order: a store of version `n` runs `MIGRATIONS[n - 1..]`. [`SCHEMA`] is version 1,
+/// so a new store runs them all. Only ever append to it.
+const MIGRATIONS: [&str; 1] = [
+    // 2: a Terminal send's entry is marked with its Terminal (`Origin`, as JSON).
+    "ALTER TABLE entries ADD COLUMN origin TEXT;",
+];
 
 /// The columns a [`Summary`] reads, in [`summary`]'s order.
 const SUMMARY_COLUMNS: &str = "id, time_ms, file, name, method, url, sent_method, sent_url, status, status_text, \
-     duration_ms, size, error, cancelled";
+     duration_ms, size, error, cancelled, origin";
 
 impl Store {
     /// Opens the store at `path`, creating it (and its folder) if needed.
@@ -409,6 +452,7 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Store { conn })
     }
 
@@ -443,8 +487,8 @@ impl Store {
             + body.as_ref().map_or(0, Vec::len);
         self.conn.execute(
             "INSERT INTO entries (workspace, file, name, method, url, time_ms, duration_ms, sent_method, sent_url,
-                status, status_text, size, error, cancelled, request, source, response, body, stored_size)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+                status, status_text, size, error, cancelled, request, source, response, body, stored_size, origin)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 workspace_key(&p.workspace),
                 p.file,
@@ -468,6 +512,7 @@ impl Store {
                 response,
                 body,
                 stored_size as i64,
+                p.origin.as_ref().map(serde_json::to_string).transpose()?,
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -640,6 +685,24 @@ fn previewed(mut request: SentRequest) -> SentRequest {
     request
 }
 
+/// Brings the store `conn` has open up to the current version, one migration at a
+/// time, all of them or none ([`MIGRATIONS`]). A store from a newer HttpDesk is left
+/// as it is.
+fn migrate(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let from = version.max(1) as usize;
+    if from > MIGRATIONS.len() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    for migration in &MIGRATIONS[from - 1..] {
+        tx.execute_batch(migration)?;
+    }
+    tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64 + 1)?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// What a workspace's entries are kept under: its canonical path.
 fn workspace_key(root: &Path) -> String {
     root.to_string_lossy().into_owned()
@@ -662,5 +725,6 @@ fn summary(row: &Row) -> rusqlite::Result<Summary> {
         size: row.get(11)?,
         error: error.and_then(|e| serde_json::from_str::<Value>(&e).ok()?.get("message")?.as_str().map(str::to_string)),
         cancelled: row.get(13)?,
+        origin: row.get::<_, Option<String>>(14)?.and_then(|o| serde_json::from_str(&o).ok()),
     })
 }

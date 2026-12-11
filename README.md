@@ -126,7 +126,9 @@ doesn't take part.
 - `httpdesk guide` prints HttpDesk's `.http` syntax for agents: switching things off
   with `#~`, descriptions, auth, variables and environments, chaining, scripts. Tell an
   agent to read it before it edits `.http` files.
-- `httpdesk --help` lists the commands.
+- `httpdesk --help` lists the commands, including the live ones (`status`, `send`,
+  `response`, `open`, `problems`), which work only in a Terminal in HttpDesk, with its window. There
+  `httpdesk guide` explains them and `httpdesk check` ends by naming `send`.
 
 The command comes with the app and nothing is installed system-wide: a Terminal puts
 the app's own `cli` folder first on its PATH, and sets `HTTPDESK_CLI` to the program's

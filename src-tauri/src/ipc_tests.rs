@@ -28,7 +28,9 @@ mod script_files;
 mod scripts;
 mod session;
 mod source;
+mod terminal_access;
 mod terminal_links;
+mod terminal_send;
 mod terminals;
 mod usages;
 mod watcher;
@@ -1146,6 +1148,14 @@ fn keep_alive_server(count: usize) -> String {
                     Ok(0) | Err(_) => return,
                     Ok(_) => buf.push(byte[0]),
                 }
+            }
+            // Read the body too: on Windows a socket closed with bytes still unread is reset,
+            // and the reset can reach the client before the response does.
+            let head = String::from_utf8_lossy(&buf).to_ascii_lowercase();
+            let length =
+                head.lines().find_map(|l| l.strip_prefix("content-length:")).map(|n| n.trim().parse().unwrap());
+            if stream.read_exact(&mut vec![0; length.unwrap_or(0)]).is_err() {
+                return;
             }
             let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\n\r\nok");
         }

@@ -1,0 +1,169 @@
+{
+  "about": [
+    "Commands the app forwards from a Terminal to its page, and the page's replies (ADR-0016). Three suites read this file,",
+    "so the sides can't drift apart:",
+    "- the shell's (src-tauri/src/ipc_tests/terminal_access.rs) runs the real `httpdesk` with `cli.args` in Terminal",
+    "  `message.terminal.id`, checks the app forwards `message` (but for `id`, which the app numbers), answers `reply` as",
+    "  the page and checks what the CLI prints and exits with;",
+    "- the page's (e2e/terminal-commands.spec.ts) sets the window up by `window` (the mock workspace /demo; `query` is the mock's",
+    "  URL query, `?problems=1`; `open` is a request to open, as the folders, file and request to click in the Explorer), delivers `message` and checks the",
+    "  page answers `reply`;",
+    "- the CLI's (crates/httpdesk-cli/tests/cli/live.rs) serves `reply` from a fake app and checks `cli`.",
+    "Paths are absolute, as the CLI sends and the page answers them, and `/demo` is the workspace root: the mock's own,",
+    "and the suites with a real folder put its path there instead (on Windows written with `/`, and what the CLI sends",
+    "is compared with its `\\` read as `/`). The CLI runs in the workspace root. `cli.stdout` is",
+    "the lines printed without `--json` (and `cli.stderr`, where a case has it, the lines on standard error); with it the CLI prints `cli.json`. Add cases at",
+    "the end, one command or refusal each."
+  ],
+  "cases": [
+    {
+      "name": "status with a request open",
+      "window": { "open": ["api", "pets.http", "List pets"] },
+      "message": { "id": 1, "terminal": { "id": 1 }, "command": "status", "args": {} },
+      "reply": {
+        "result": {
+          "workspace": "/demo",
+          "environment": "local",
+          "production": false,
+          "tab": { "file": "/demo/api/pets.http", "request": "List pets" },
+          "trusted": false
+        }
+      },
+      "cli": {
+        "args": ["status"],
+        "stdout": [
+          "connected: yes",
+          "workspace: /demo",
+          "environment: local",
+          "tab: api/pets.http#List pets",
+          "trusted: no"
+        ],
+        "json": {
+          "connected": true,
+          "workspace": "/demo",
+          "environment": "local",
+          "production": false,
+          "tab": { "file": "/demo/api/pets.http", "request": "List pets" },
+          "trusted": false
+        },
+        "exit": 0
+      }
+    },
+    {
+      "name": "status with nothing open",
+      "window": {},
+      "message": { "id": 2, "terminal": { "id": 1 }, "command": "status", "args": {} },
+      "reply": {
+        "result": { "workspace": "/demo", "environment": "local", "production": false, "tab": null, "trusted": false }
+      },
+      "cli": {
+        "args": ["status"],
+        "stdout": ["connected: yes", "workspace: /demo", "environment: local", "tab: none", "trusted: no"],
+        "json": { "connected": true, "workspace": "/demo", "environment": "local", "production": false, "tab": null, "trusted": false },
+        "exit": 0
+      }
+    },
+    {
+      "name": "problems in a workspace with a broken request line and a missing body file",
+      "window": { "query": "?problems=1" },
+      "message": { "id": 3, "terminal": { "id": 1 }, "command": "problems", "args": {} },
+      "reply": {
+        "result": [
+          { "file": "/demo/problems/broken.http", "line": 2, "column": 1, "severity": "error", "code": "unparseable-request-line", "message": "Can't read this request line: it should be a method, a URL and an optional HTTP version, and a URL can't contain spaces" },
+          { "file": "/demo/problems/upload.http", "line": 5, "column": 1, "severity": "error", "code": "missing-file", "message": "./missing.json doesn't exist (relative to this file's folder), so the body can't be read from it" }
+        ]
+      },
+      "cli": {
+        "args": ["problems"],
+        "stdout": [
+          "problems/broken.http:2:1: error unparseable-request-line: Can't read this request line: it should be a method, a URL and an optional HTTP version, and a URL can't contain spaces",
+          "problems/upload.http:5:1: error missing-file: ./missing.json doesn't exist (relative to this file's folder), so the body can't be read from it"
+        ],
+        "json": [
+          { "file": "problems/broken.http", "line": 2, "column": 1, "severity": "error", "code": "unparseable-request-line", "message": "Can't read this request line: it should be a method, a URL and an optional HTTP version, and a URL can't contain spaces" },
+          { "file": "problems/upload.http", "line": 5, "column": 1, "severity": "error", "code": "missing-file", "message": "./missing.json doesn't exist (relative to this file's folder), so the body can't be read from it" }
+        ],
+        "exit": 1
+      }
+    },
+    {
+      "name": "open a request by its name",
+      "window": {},
+      "message": { "id": 4, "terminal": { "id": 1 }, "command": "open", "args": { "file": "/demo/api/pets.http", "request": "Create pet" } },
+      "reply": { "result": { "file": "/demo/api/pets.http", "request": "Create pet" } },
+      "cli": {
+        "args": ["open", "api/pets.http#Create pet"],
+        "stdout": ["opened api/pets.http#Create pet"],
+        "json": { "file": "/demo/api/pets.http", "request": "Create pet" },
+        "exit": 0
+      }
+    },
+    {
+      "name": "open a file at a line",
+      "window": {},
+      "message": { "id": 5, "terminal": { "id": 1 }, "command": "open", "args": { "file": "/demo/api/pets.http", "line": 15 } },
+      "reply": { "result": { "file": "/demo/api/pets.http", "line": 15 } },
+      "cli": {
+        "args": ["open", "api/pets.http:15"],
+        "stdout": ["opened api/pets.http:15"],
+        "json": { "file": "/demo/api/pets.http", "line": 15 },
+        "exit": 0
+      }
+    },
+    {
+      "name": "open the Problems panel",
+      "window": {},
+      "message": { "id": 6, "terminal": { "id": 1 }, "command": "open", "args": { "panel": "problems" } },
+      "reply": { "result": { "panel": "problems" } },
+      "cli": {
+        "args": ["open", "problems"],
+        "stdout": ["opened the Problems panel"],
+        "json": { "panel": "problems" },
+        "exit": 0
+      }
+    },
+    {
+      "name": "open a request the file doesn't have",
+      "window": {},
+      "message": { "id": 7, "terminal": { "id": 1 }, "command": "open", "args": { "file": "/demo/api/pets.http", "request": "Delete pet" } },
+      "reply": { "error": { "code": "not-found", "message": "api/pets.http has no request named Delete pet." } },
+      "cli": {
+        "args": ["open", "api/pets.http#Delete pet"],
+        "stdout": [],
+        "json": { "error": { "code": "not-found", "message": "api/pets.http has no request named Delete pet." } },
+        "exit": 2
+      }
+    },
+    {
+      "name": "send a request that isn't open",
+      "window": {},
+      "message": {
+        "id": 8,
+        "terminal": { "id": 1 },
+        "command": "send",
+        "args": { "file": "/demo/api/pets.http", "request": "List pets", "full": false }
+      },
+      "reply": { "result": {"request": {"method": "GET", "url": "http://127.0.0.1:8765/pets?limit=20", "headers": [["Authorization", "••••••••"], ["Accept", "application/json"], ["User-Agent", "HttpDesk/0.1.0"], ["Accept-Encoding", "gzip, deflate, br, zstd"]], "body": null}, "response": {"status": 200, "statusText": "OK", "headers": [["content-type", "application/json"], ["content-length", "144"], ["x-powered-by", "echo"], ["date", "Wed, 04 Nov 2026 07:00:00 GMT"]], "body": {"text": "{\"items\":[{\"id\":1,\"name\":\"Rex\",\"tags\":[\"good\",\"dog\"],\"active\":true},{\"id\":2,\"name\":\"Tom\",\"tags\":[],\"active\":false,\"owner\":null}],\"method\":\"GET\"}", "size": 144, "more": 0}}, "tests": [], "logs": [], "warnings": [], "failed": null} },
+      "cli": {
+        "args": ["send", "api/pets.http#List pets"],
+        "stdout": ["> GET http://127.0.0.1:8765/pets?limit=20", "> Authorization: ••••••••", "> Accept: application/json", "> User-Agent: HttpDesk/0.1.0", "> Accept-Encoding: gzip, deflate, br, zstd", "< 200 OK", "< content-type: application/json", "< content-length: 144", "< x-powered-by: echo", "< date: Wed, 04 Nov 2026 07:00:00 GMT", "", "{\"items\":[{\"id\":1,\"name\":\"Rex\",\"tags\":[\"good\",\"dog\"],\"active\":true},{\"id\":2,\"name\":\"Tom\",\"tags\":[],\"active\":false,\"owner\":null}],\"method\":\"GET\"}"],
+        "json": {"request": {"method": "GET", "url": "http://127.0.0.1:8765/pets?limit=20", "headers": [["Authorization", "••••••••"], ["Accept", "application/json"], ["User-Agent", "HttpDesk/0.1.0"], ["Accept-Encoding", "gzip, deflate, br, zstd"]], "body": null}, "response": {"status": 200, "statusText": "OK", "headers": [["content-type", "application/json"], ["content-length", "144"], ["x-powered-by", "echo"], ["date", "Wed, 04 Nov 2026 07:00:00 GMT"]], "body": {"text": "{\"items\":[{\"id\":1,\"name\":\"Rex\",\"tags\":[\"good\",\"dog\"],\"active\":true},{\"id\":2,\"name\":\"Tom\",\"tags\":[],\"active\":false,\"owner\":null}],\"method\":\"GET\"}", "size": 144, "more": 0}}, "tests": [], "logs": [], "warnings": [], "failed": null},
+        "exit": 0
+      }
+    },
+    {
+      "name": "the response of a request not sent yet",
+      "window": {},
+      "message": { "id": 9, "terminal": { "id": 1 }, "command": "response", "args": { "file": "/demo/api/pets.http", "request": "List pets", "full": false } },
+      "reply": { "error": { "code": "not-sent-yet", "message": "List pets hasn't been sent since HttpDesk opened this workspace: `httpdesk send` sends it." } },
+      "cli": {
+        "args": ["response", "api/pets.http#List pets"],
+        "stdout": [],
+        "json": { "error": { "code": "not-sent-yet", "message": "List pets hasn't been sent since HttpDesk opened this workspace: `httpdesk send` sends it." } },
+        "exit": 4
+      }
+    },
+    {"name": "send asserting an environment that isn't the selected one", "window": {}, "message": {"id": 10, "terminal": {"id": 1}, "command": "send", "args": {"file": "/demo/api/pets.http", "request": "List pets", "full": false, "env": "staging"}}, "reply": {"error": {"code": "wrong-environment", "message": "The environment selected in HttpDesk is \"local\", not \"staging\", so nothing was sent. Ask the user to select \"staging\" there: a Terminal can't change the selected environment."}}, "cli": {"args": ["send", "--env", "staging", "api/pets.http#List pets"], "stdout": [], "stderr": ["httpdesk: The environment selected in HttpDesk is \"local\", not \"staging\", so nothing was sent. Ask the user to select \"staging\" there: a Terminal can't change the selected environment."], "json": {"error": {"code": "wrong-environment", "message": "The environment selected in HttpDesk is \"local\", not \"staging\", so nothing was sent. Ask the user to select \"staging\" there: a Terminal can't change the selected environment."}}, "exit": 4}},
+    {"name": "send a request that reads a request not sent yet", "window": {"query": "?chain=1"}, "message": {"id": 11, "terminal": {"id": 1}, "command": "send", "args": {"file": "/demo/api/pets.http", "request": "Get pet image", "full": false}}, "reply": {"error": {"code": "blocked", "message": "Request not sent in this Session: This request reads the latest exchange of `createPet`, which hasn't been sent in this Session. Send `createPet` first."}}, "cli": {"args": ["send", "api/pets.http#Get pet image"], "stdout": [], "stderr": ["httpdesk: Request not sent in this Session: This request reads the latest exchange of `createPet`, which hasn't been sent in this Session. Send `createPet` first."], "json": {"error": {"code": "blocked", "message": "Request not sent in this Session: This request reads the latest exchange of `createPet`, which hasn't been sent in this Session. Send `createPet` first."}}, "exit": 4}}
+  ]
+}

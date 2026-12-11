@@ -18,7 +18,8 @@ import type { BodyFetchView } from "../lib/api";
 import { currentOS, forceOS } from "../lib/platform";
 import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
-import type { AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SentRequest, StoredCookie } from "../lib/types";
+import type { AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
+import type { ForwardedCommand } from "../lib/terminalCommands.svelte";
 
 /** What the shell rejects with for a response id whose body has been released. */
 const RESPONSE_GONE = "Response is no longer available";
@@ -687,6 +688,7 @@ let settings = {
   checkUpdates: true,
   showDescriptions: true,
   previewTabs: true,
+  terminalAccess: true,
   // `?allFiles=1` starts with Show all files on, as if the user had turned it on.
   showAllFiles: new URLSearchParams(location.search).get("allFiles") === "1",
   newRequestsTakeShared: true,
@@ -742,6 +744,10 @@ const jarKey = (c: Pick<StoredCookie, "domain" | "path" | "name">) => `${c.domai
 /** The Cookie header the jar gave each `send_request`, in order ("" for none). Unlike the shell's
  *  jar it sends every cookie it holds, whatever the URL. */
 const sentCookies: string[] = [];
+/** Who each send from a tab was made for (`send_request`'s `origin`): a Terminal's number and name, or null for the user's own. In order. */
+const sentOrigins: (SendOrigin | null)[] = [];
+/** The request each Terminal send put on the wire, masked, by run id, until taken (`masked_sent_request`). */
+const maskedSent = new Map<string, SentRequest>();
 /** Keeps the cookies a mock response set, as the shell's jar would. */
 function keepCookies(cookies: ResponseCookie[]) {
   for (const c of cookies) {
@@ -894,7 +900,9 @@ window.addEventListener(
 // Its shell is `zsh`. A test tells it which program is in its foreground
 // (`__mock.terminalProgram`), makes its shell exit (`terminalExit`), and makes
 // starts fail, as a shell that isn't there does: every one with `?terminal=fail`,
-// or from when `__mock.terminalFails` is set.
+// or from when `__mock.terminalFails` is set. The shell numbers the Terminals of
+// every window from one count: `?otherWindowTerminals=<n>` stands for another
+// window having started `n` already, so this window's ids start after them.
 type FakeTerminal = {
   id: number;
   cwd: string;
@@ -911,6 +919,7 @@ type FakeTerminal = {
 };
 let fakeTerminals: FakeTerminal[] = [];
 let terminalsStarted = 0;
+const otherWindowTerminals = Number(new URLSearchParams(location.search).get("otherWindowTerminals") ?? 0);
 let terminalFails = new URLSearchParams(location.search).get("terminal") === "fail";
 /** The id each `terminal_foreground` asked about, in order. */
 const terminalForegroundAsked: number[] = [];
@@ -920,7 +929,33 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   fakeTerminal(id)?.output.onmessage(Uint8Array.from(bytes).buffer);
 }
 
+// ------------------------------------------------------------------ Terminal commands
+// A command a program in a Terminal ran (ADR-0016), as the shell forwards it to the
+// page: `__mock.terminalCommand(message)` sends the `terminal-command` event and
+// resolves with the reply the page gives for it (`terminal_command_reply`).
+/** The forwarded commands the page hasn't replied to yet, by id. */
+const terminalCommandsWaiting = new Map<number, (reply: unknown) => void>();
+/** The id of each forwarded command the page said it took, in order. */
+const terminalCommandsAccepted: number[] = [];
+function terminalCommand(message: ForwardedCommand): Promise<unknown> {
+  return new Promise((resolve) => {
+    terminalCommandsWaiting.set(message.id, resolve);
+    void emit("terminal-command", message);
+  });
+}
+/** The shell's word that forwarded command `id` is cancelled (its program went away, or its Terminal closed). */
+function cancelTerminalCommand(id: number): void {
+  void emit("terminal-command-cancelled", { id });
+}
+
 (window as unknown as { __mock: unknown }).__mock = {
+  /** Forwards `message` to the page as the shell does a Terminal's command; resolves with the page's reply. */
+  terminalCommand,
+  cancelTerminalCommand,
+  /** The id of each forwarded command the page said it took (`terminal_command_accepted`), in order. */
+  get terminalCommandsAccepted() {
+    return [...terminalCommandsAccepted];
+  },
   /** The fake Terminals running now, with everything written to each. */
   get terminals() {
     return fakeTerminals.map(({ id, cwd, cols, rows, bytes, written, acked, program }) => ({ id, cwd, cols, rows, bytes: [...bytes], written, acked, program }));
@@ -962,6 +997,8 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
   sentPrompts,
   sentSkipScripts,
   sentCookies,
+  /** Who each send from a tab was made for: `{ id }` of the Terminal for a Terminal send, null for the user's own. */
+  sentOrigins,
   runOptions,
   openapiOptions,
   get savedPaths() {
@@ -1319,6 +1356,7 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
       status: response?.status ?? null, statusText: response?.statusText ?? null,
       durationMs: response?.timeMs ?? performance.now() - started, size: response?.bodySize ?? null,
       error: outcome.sendError?.message ?? null, source: invokeCore<string>("request_text", { request: r }), ...outcome,
+      origin: args.origin ? clone(args.origin) : null,
       request: masked(capRequest(outcome.request), values),
     });
     try {
@@ -1331,15 +1369,22 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
     method: r.method, url: r.url, bodyPreview: r.body.enabled ? r.body.text : null, bodySize: r.body.enabled ? r.body.text.length : 0,
     headers: r.headers.items.filter((h: { enabled: boolean }) => h.enabled).map((h: { name: string; value: string }) => [h.name, h.value]),
   });
+  sentOrigins.push(args.origin ? clone(args.origin) : null);
+  // Like the shell: a Terminal send's request as sent is kept, masked, for the page to take.
+  const keepMasked = (request: SentRequest) => {
+    if (args.origin) maskedSent.set(args.runId, masked(clone(request), values));
+  };
   let response: HttpResponse;
   try {
     // Some canned replies leave out tests and logs, which the viewer reads as none.
     response = (await mockSend(args)) as HttpResponse;
   } catch (e: any) {
+    if (e === "cancelled" || RECORDED_ERRORS.has(e?.kind)) keepMasked(attempted());
     if (e === "cancelled") record({ request: attempted(), response: null, sendError: null, body: null, cancelled: true });
     else if (RECORDED_ERRORS.has(e?.kind)) record({ request: attempted(), response: null, sendError: clone(e), body: null, cancelled: false });
     throw e;
   }
+  keepMasked(response.request);
   const { id, ...stored } = response;
   const text = textBodies.get(id);
   const bytes = binaryBodies.get(id);
@@ -1374,6 +1419,8 @@ function listHistory(query: HistoryQuery): HistorySummary[] {
     .map((e) => ({
       id: e.id, time: e.time, link: linkOf(e), method: e.method, url: e.url, status: e.status,
       statusText: e.statusText, durationMs: e.durationMs, size: e.size, error: e.error, cancelled: e.cancelled,
+      // Entries kept before sends were marked have none, like the shell's store before its migration.
+      origin: e.origin ?? null,
     }));
 }
 
@@ -1387,7 +1434,8 @@ function openHistoryEntry(id: number): HistoryEntry {
   const e = historyEntries.find((h) => h.id === id && h.workspace === ROOT);
   if (!e) throw "This History entry no longer exists";
   historyOpened.push(id);
-  const { workspace: _w, file: _f, name: _n, writtenMethod: _m, writtenUrl: _u, body, response, bodyKept = "whole", ...entry } = clone(e);
+  const { workspace: _w, file: _f, name: _n, writtenMethod: _m, writtenUrl: _u, body, response, bodyKept = "whole", origin = null, ...rest } = clone(e);
+  const entry = { ...rest, origin };
   const request = previewedRequest(entry.request);
   const link = linkOf(e);
   if (!response) return { ...entry, link, request, response: null, bodyKept };
@@ -2052,7 +2100,7 @@ mockIPC(
         return true;
       case "terminal_start": {
         if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
-        const terminal: FakeTerminal = { id: ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };
+        const terminal: FakeTerminal = { id: otherWindowTerminals + ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };
         fakeTerminals.push(terminal);
         queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode("$ ")));
         return { id: terminal.id, shell: "zsh" };
@@ -2112,6 +2160,13 @@ mockIPC(
       case "save_layout":
         layouts[args.root] = clone(args.layout);
         sessionStorage.setItem(SAVED_LAYOUTS, JSON.stringify(layouts));
+        return null;
+      case "terminal_command_accepted":
+        terminalCommandsAccepted.push(args.id);
+        return null;
+      case "terminal_command_reply":
+        terminalCommandsWaiting.get(args.id)?.(clone(args.reply));
+        terminalCommandsWaiting.delete(args.id);
         return null;
       case "set_menu":
         menuBar = clone(args.layout);
@@ -2326,6 +2381,11 @@ mockIPC(
       case "send_request":
         // Only a tab's sends are recorded: a Run's go through `mockSend` alone.
         return sendFromTab(args);
+      case "masked_sent_request": {
+        const request = maskedSent.get(args.runId) ?? null;
+        maskedSent.delete(args.runId);
+        return request;
+      }
       case "list_history":
         return listHistory(args.query);
       case "open_history_entry":

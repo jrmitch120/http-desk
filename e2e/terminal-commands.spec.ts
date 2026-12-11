@@ -1,0 +1,73 @@
+// #330 (ADR-0016): commands programs in Terminals run reach the page as the
+// `terminal-command` event the shell forwards, and the page replies to the shell.
+// The mock delivers the message and hands back the reply (`terminalCommand`). The
+// sample messages and replies are the ones the shell's and the CLI's suites read
+// (crates/httpdesk-core/tests/fixtures/forwarded-commands.json, see its `about`).
+import { expect, test, type Page } from "@playwright/test";
+import shared from "../crates/httpdesk-core/tests/fixtures/forwarded-commands.json" with { type: "json" };
+import { dialog, menuClick, mockState, openApp, openRequest, terminalCommand, type ForwardedCommand } from "./helpers";
+
+interface Case {
+  name: string;
+  /** How the window is when the command arrives: `query` is the mock's (`?problems=1`), `open` a request to open (folders, file, request). */
+  window: { query?: string; open?: string[] };
+  message: ForwardedCommand;
+  reply: unknown;
+}
+
+const status: ForwardedCommand = { id: 40, terminal: { id: 1 }, command: "status", args: {} };
+const result = async (page: Page, message: ForwardedCommand) => ((await terminalCommand(page, message)) as { result: Record<string, unknown> }).result;
+const errorCode = async (page: Page, message: ForwardedCommand) => ((await terminalCommand(page, message)) as { error: { code: string; message: string } }).error.code;
+
+for (const c of shared.cases as Case[]) {
+  test(`the page answers the sample command: ${c.name}`, async ({ page }) => {
+    await openApp(page, c.window.query);
+    if (c.window.open) await openRequest(page, c.window.open.slice(0, -1), c.window.open.at(-1)!);
+
+    expect(await terminalCommand(page, c.message)).toEqual(c.reply);
+    // The shell was told the command was taken, so it waits for the reply however long it takes.
+    expect(await mockState(page, "terminalCommandsAccepted")).toEqual([c.message.id]);
+  });
+}
+
+test("status says a Production environment is one, that a trusted workspace is, and names a file view by its file alone", async ({ page }) => {
+  await openApp(page, "?trusted=1");
+  await page.getByRole("button", { name: "Manage environments" }).click();
+  await dialog(page, "Environments").getByRole("checkbox", { name: "Production" }).click();
+  await dialog(page, "Environments").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog(page, "Environments")).toBeHidden();
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await page.getByRole("button", { name: "View file as text" }).click();
+  await expect(page.locator(".file-view .file-code")).toBeVisible();
+
+  expect(await result(page, status)).toEqual({
+    workspace: "/demo",
+    environment: "local",
+    production: true,
+    tab: { file: "/demo/api/pets.http", request: null },
+    trusted: true,
+  });
+});
+
+test("a command that arrives while the window shows a modal of its own fails as not ready", async ({ page }) => {
+  await openApp(page);
+  await menuClick(page, "settings");
+  await expect(dialog(page, "Settings")).toBeVisible();
+
+  expect(await terminalCommand(page, status)).toEqual({
+    error: { code: "not-ready", message: "HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed." },
+  });
+
+  await page.keyboard.press("Escape");
+  await expect(dialog(page, "Settings")).toHaveCount(0);
+  expect(await result(page, { ...status, id: 41 })).toMatchObject({ workspace: "/demo" });
+});
+
+test("a command the page doesn't know is refused by name", async ({ page }) => {
+  await openApp(page);
+
+  expect(await terminalCommand(page, { ...status, command: "selfdestruct" })).toEqual({
+    error: { code: "unknown-command", message: "HttpDesk has no command selfdestruct." },
+  });
+  expect(await errorCode(page, { ...status, id: 41, command: "toString" })).toBe("unknown-command");
+});

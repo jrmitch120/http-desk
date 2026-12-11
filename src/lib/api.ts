@@ -35,6 +35,8 @@ import type {
   RequestVariableReading,
   RunRequestReport,
   SearchHit,
+  SendOrigin,
+  SentRequest,
   SpecSummary,
   StoredCookie,
   GlobalVariable,
@@ -99,6 +101,10 @@ export const api = {
   terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
   /** The program running in Terminal `id`'s foreground (`claude`), or null while only its shell is. Always null on Windows. */
   terminalForeground: (id: number) => invoke<string | null>("terminal_foreground", { id }),
+  /** Tells the shell the page has taken the forwarded Terminal command `id` (ADR-0016) and will reply to it. */
+  terminalCommandAccepted: (id: number) => invoke<void>("terminal_command_accepted", { id }),
+  /** The page's reply to the forwarded Terminal command `id`: `{ result }` or `{ error: { code, message } }`. */
+  terminalCommandReply: (id: number, reply: unknown) => invoke<void>("terminal_command_reply", { id, reply }),
   /** Opens a link from a Terminal's output in the browser. The shell opens only http and https URLs. */
   openTerminalLink: (url: string) => invoke<void>("open_terminal_link", { url }),
   getTree: () => invoke<TreeNode>("get_tree"),
@@ -146,7 +152,13 @@ export const api = {
 
   /** Sends the request, then runs its response handler unless `skipScripts`. A request
    *  with a script in a workspace that isn't trusted fails `untrustedWorkspace`, unsent. */
-  sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean }) => invoke<HttpResponse>("send_request", args),
+  sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean; origin?: SendOrigin }) => invoke<HttpResponse>("send_request", args),
+  /**
+   * The request Terminal send `runId` (a `sendRequest` with an `origin`) put on the wire,
+   * masked as History masks it: credential headers, Secret values and prompt answers.
+   * Handed over once; null if nothing went out.
+   */
+  maskedSentRequest: (runId: string) => invoke<SentRequest | null>("masked_sent_request", { runId }),
   /**
    * Acquires a token for an Auth configuration: "Acquire or refresh" leaves a valid
    * Acquired token alone (the Get token of a send that "Acquire Automatically": false

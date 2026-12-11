@@ -135,7 +135,7 @@ test("on Windows a title shows as it is set and stays until a program sets an em
   await setTitle(page, 2, "Administrator: build");
 
   await expect(tabs(page)).toHaveText(["zsh", "Administrator: build"], PROMPTLY);
-  await expectTooltip(page, 1, "Administrator: build");
+  await expectTooltip(page, 1, "Administrator: build (Terminal 2)");
 
   // The foreground is asked again and again meanwhile; the title stays.
   const asked = (await mock(page, (m) => m.terminalForegroundAsked)).length;
@@ -200,7 +200,7 @@ test("a title reaches the tab as plain single-line text, capped; one empty once 
   await setTitle(page, 1, "x".repeat(300));
 
   await expect(tabs(page).nth(0)).toHaveAccessibleName("x".repeat(256), PROMPTLY);
-  await expectTooltip(page, 0, `${"x".repeat(256)} — claude`);
+  await expectTooltip(page, 0, `${"x".repeat(256)} — claude (Terminal 1)`);
 
   await setTitle(page, 1, "\x01\x02 \x03");
 
@@ -216,7 +216,7 @@ test("the tooltip gives the full title, and the running program", async ({ page 
   await setTitle(page, 1, title);
 
   await expect(tabs(page).nth(0)).toHaveAccessibleName(title);
-  await expectTooltip(page, 0, `${title} — claude`);
+  await expectTooltip(page, 0, `${title} — claude (Terminal 1)`);
 });
 
 test("the bottom bar's Terminal item and the leave-workspace warning still name programs, not titles", async ({ page }) => {

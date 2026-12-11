@@ -6,6 +6,8 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { BodyFetchView } from "../src/lib/api";
 import type { HistoryEntry, RunRequestReport } from "../src/lib/types";
+import type { ForwardedCommand } from "../src/lib/terminalCommands.svelte";
+import type { SendResult } from "../src/lib/terminalSend.svelte";
 
 /**
  * Loads the app and waits for the mocked workspace tree to appear.
@@ -112,6 +114,8 @@ export const LOCAL_SECURITY = {
 
 /** What the mocked backend exposes to tests as `window.__mock` (see src/dev/mock.ts). */
 export interface MockState {
+  /** The id of each forwarded Terminal command the page said it took, in order. */
+  terminalCommandsAccepted: number[];
   sent: { method: string; url: string }[];
   /** The Prompt variable values each send got, in order. */
   sentPrompts: Record<string, string>[];
@@ -119,6 +123,8 @@ export interface MockState {
   sentSkipScripts: boolean[];
   /** The Cookie header the Session's jar gave each send, in order ("" for none). */
   sentCookies: string[];
+  /** Who each send from a tab was made for, in order: the Terminal (`{ id }`) of a Terminal send, null for the user's own. */
+  sentOrigins: ({ number: number | null; name: string | null } | null)[];
   /** The options each run got, in order. */
   runOptions: { skipScripts?: boolean; delayMs?: number; stopOnFailure?: boolean }[];
   /** The options each OpenAPI generation got, dry runs included, in order. */
@@ -135,6 +141,8 @@ export interface MockState {
     showSource: boolean;
     showAllFiles: boolean;
     newRequestsTakeShared: boolean;
+    /** "Let programs in Terminals use HttpDesk" (Settings → General). */
+    terminalAccess: boolean;
     portabilityEditors: { vscode: boolean; rider: boolean };
     portabilityWarnings: boolean;
     envView: "matrix" | "list";
@@ -236,6 +244,84 @@ export function menuStateChanges(page: Page): Promise<MenuStateChange[][]> {
 /** Clicks a native menu item: the menu event the shell sends, carrying the item's id. */
 export function menuClick(page: Page, id: string): Promise<void> {
   return page.evaluate((i) => (window as unknown as { __mock: { menuClick: (id: string) => Promise<void> } }).__mock.menuClick(i), id);
+}
+
+/** A command a program in a Terminal ran, as the shell forwards it to the page (ADR-0016): the page's own type. */
+export type { ForwardedCommand };
+
+/** Forwards `message` to the page as the shell does, and resolves with the reply the page gives the shell for it. */
+export function terminalCommand(page: Page, message: ForwardedCommand): Promise<unknown> {
+  return page.evaluate((m) => (window as unknown as { __mock: { terminalCommand: (m: ForwardedCommand) => Promise<unknown> } }).__mock.terminalCommand(m), message);
+}
+
+/** The page's reply to a forwarded command: its result, or why it wasn't done. */
+export type TerminalReply<T = unknown> = { result: T } | { error: { code: string; message: string } };
+
+/** What a forwarded command names a request with, and the options of `send` and `response`. */
+export interface Addressed {
+  /** `--full`. */
+  full?: boolean;
+  /** `--env <env>` (send only). */
+  env?: string;
+  /** The shell's id of the Terminal it ran in (1 unless given). */
+  terminal?: number;
+}
+
+let forwardedIds = 10_000;
+/** `httpdesk <command>` with `args`, run in the Terminal whose shell id is `terminal`, as the shell forwards it (each with an id of its own). */
+export function forwarded(command: string, args: Record<string, unknown> = {}, terminal = 1): ForwardedCommand {
+  return { id: ++forwardedIds, terminal: { id: terminal }, command, args };
+}
+
+/** `httpdesk <command> <file>#<request>` (`file` under the mock's /demo workspace), as the shell forwards it. */
+export function requestCommand(command: string, file: string, request: string, more: Addressed = {}): ForwardedCommand {
+  const args: Record<string, unknown> = { file: `/demo/${file}`, request, full: more.full ?? false };
+  if (more.env !== undefined) args.env = more.env;
+  return forwarded(command, args, more.terminal);
+}
+
+/** `httpdesk send <file>#<request>`, as the shell forwards it. */
+export function sendCommand(file: string, request: string, more: Addressed = {}): ForwardedCommand {
+  return requestCommand("send", file, request, more);
+}
+
+/** Forwards `message` and resolves with the page's reply, a send's result (`send` and `response` answer alike). */
+export function terminalReply(page: Page, message: ForwardedCommand): Promise<TerminalReply<SendResult>> {
+  return terminalCommand(page, message) as Promise<TerminalReply<SendResult>>;
+}
+
+/** The result of `message` (a `send` or `response`), which mustn't be refused. */
+export async function answered(page: Page, message: ForwardedCommand): Promise<SendResult> {
+  const answer = await terminalReply(page, message);
+  if ("error" in answer) throw new Error(`refused: ${answer.error.code}: ${answer.error.message}`);
+  return answer.result;
+}
+
+/** The refusal of `message`, which mustn't be done. */
+export async function refusal(page: Page, message: ForwardedCommand): Promise<{ code: string; message: string }> {
+  const answer = await terminalReply(page, message);
+  if ("result" in answer) throw new Error(`${message.command} was done`);
+  return answer.error;
+}
+
+/** The user presses the active request tab's Send button. */
+export function userSends(page: Page): Promise<void> {
+  return page.getByRole("button", { name: "Send", exact: true }).click();
+}
+
+/** The open request tabs, in order. */
+export function requestTabs(page: Page): Locator {
+  return page.getByRole("tablist", { name: "Open requests" }).getByRole("tab");
+}
+
+/** Whether a request tab's name is in italics: it is the Preview tab. */
+export function italic(tab: Locator): Promise<boolean> {
+  return tab.locator(".name").evaluate((el) => getComputedStyle(el).fontStyle === "italic");
+}
+
+/** Tells the page, as the shell does, that forwarded command `id` is cancelled: its program went away, or its Terminal closed. */
+export function cancelTerminalCommand(page: Page, id: number): Promise<void> {
+  return page.evaluate((i) => (window as unknown as { __mock: { cancelTerminalCommand: (id: number) => void } }).__mock.cancelTerminalCommand(i), id);
 }
 
 /** One value of the mock's test-facing state, read from the page. */

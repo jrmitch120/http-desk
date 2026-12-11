@@ -462,6 +462,19 @@ export interface HistorySummary {
   /** Why no response came back (the send error's message). */
   error: string | null;
   cancelled: boolean;
+  /** The Terminal a Terminal send came from; null for the user's own send (and entries from before sends were marked). */
+  origin: SendOrigin | null;
+}
+
+/**
+ * The Terminal a Terminal send came from (ADR-0016; core `history::Origin`): the
+ * Terminal number its tab showed (`Terminal.number`; null if the window no longer had
+ * the Terminal) and its Terminal name at the time of the send, if it had one. History
+ * marks the send's entry with it.
+ */
+export interface SendOrigin {
+  number: number | null;
+  name: string | null;
 }
 
 /** One History entry, whole (`history::Entry`), as `open_history_entry` gives it. */
@@ -803,6 +816,9 @@ export interface AppSettings {
   showDescriptions: boolean;
   /** The Preview tabs switch (Settings → General): while off, every navigation opens a kept tab. On by default. */
   previewTabs: boolean;
+  /** "Let programs in Terminals use HttpDesk" (Settings → General, ADR-0016): while off, the shell
+   *  has no socket and Terminals get neither `HTTPDESK_SOCKET` nor `HTTPDESK_TOKEN`. On unless `false`. */
+  terminalAccess?: boolean;
   /** The Show all files switch (Settings → General, the Explorer's toolbar): while on, the
    *  Explorer lists every file outside ignored folders, not only Request files. Off unless `true`. */
   showAllFiles?: boolean;

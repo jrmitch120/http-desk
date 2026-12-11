@@ -31,6 +31,7 @@ mod deleting;
 mod history;
 mod json_docs;
 mod layout;
+mod live;
 mod menu;
 mod menu_theme;
 mod opening;
@@ -84,6 +85,11 @@ struct AppSettings {
     /// kept tab. On by default, also for settings saved before it existed.
     #[serde(deserialize_with = "on_unless_false")]
     preview_tabs: bool,
+    /// "Let programs in Terminals use HttpDesk" (Settings → General, ADR-0016): while off,
+    /// the app has no socket and Terminals get neither `HTTPDESK_SOCKET` nor `HTTPDESK_TOKEN`.
+    /// On by default, also for settings saved before it existed.
+    #[serde(deserialize_with = "on_unless_false")]
+    terminal_access: bool,
     /// Sidebar width in px. A float, so no value the frontend writes fails to load.
     sidebar_width: f64,
     /// The sidebar is collapsed to its rail (View → Show Sidebar). Its width is kept meanwhile.
@@ -290,6 +296,7 @@ impl Default for AppSettings {
             check_updates: true,
             show_descriptions: true,
             preview_tabs: true,
+            terminal_access: true,
             sidebar_width: 280.0,
             sidebar_hidden: false,
             show_all_files: false,
@@ -324,6 +331,9 @@ struct AppState {
     /// What opens a Terminal's links in the browser (the OS; tests replace it).
     browser: Browser,
     running: Mutex<HashMap<String, tokio::task::AbortHandle>>,
+    /// The request each finished Terminal send put on the wire, masked, by run id,
+    /// until the page takes it (`masked_sent_request`) or reloads.
+    masked_sent: Mutex<HashMap<String, exec::SentRequest>>,
     /// Runs under way, by run id, to stop them (`cancel_request`).
     runs: Mutex<HashMap<String, run::Cancel>>,
     /// Idle HTTP clients, so a send can reuse a connection an earlier one left open.
@@ -340,6 +350,8 @@ struct AppState {
     settings: Mutex<AppSettings>,
     /// The open workspace's Terminals (see terminals.rs).
     terminals: terminals::Terminals,
+    /// The socket programs in Terminals reach the app by (see live.rs, ADR-0016).
+    live: live::Server,
     /// Whether an open file has unsaved edits (reported by the frontend), so a
     /// logout asks first. See quit.rs.
     unsaved: AtomicBool,
@@ -853,6 +865,11 @@ async fn send_request<R: tauri::Runtime>(
     request_key: Option<String>,
     request_names: Option<Vec<String>>,
     skip_scripts: Option<bool>,
+    // The Terminal a Terminal send was made for (ADR-0016): the page says so when it
+    // sends what a Terminal's `httpdesk send` asked for, with the Terminal number its
+    // tab shows (the page's, not the shell's id for it) and its Terminal name then. History marks the entry
+    // with it; the page is trusted with it, as with everything it sends.
+    origin: Option<history::Origin>,
 ) -> Result<HttpResponse, ExecError> {
     let ctx = send_context(&state, environment, skip_scripts.unwrap_or(false), signing_in(&app, &run_id));
     let out =
@@ -862,11 +879,13 @@ async fn send_request<R: tauri::Runtime>(
         let _ = emitter.emit("send-progress", SendProgress { run_id: progress_id.clone(), received });
     };
     // Recorded only with the History switch on now and when the send finishes.
-    let pending =
-        history::Pending::begin(ctx.root.as_deref(), &out).filter(|_| state.settings.lock().unwrap().history.enabled);
-    let attempt = Arc::new(match pending {
-        Some(_) => send::Attempt::for_history(),
-        None => send::Attempt::default(),
+    let pending = history::Pending::begin(ctx.root.as_deref(), &out)
+        .filter(|_| state.settings.lock().unwrap().history.enabled)
+        .map(|p| p.from_terminal(origin.clone()));
+    // A Terminal send notes what to mask too, recorded or not: its request goes back masked.
+    let attempt = Arc::new(match pending.is_some() || origin.is_some() {
+        true => send::Attempt::for_history(),
+        false => send::Attempt::default(),
     });
     let task = {
         let attempt = attempt.clone();
@@ -882,6 +901,12 @@ async fn send_request<R: tauri::Runtime>(
         Err(e) if e.is_cancelled() => Some(history::Finished::Cancelled),
         Err(_) => None,
     };
+    if origin.is_some() {
+        let sent = result.as_ref().ok().and_then(|sent| sent.as_ref().ok());
+        if let Some(request) = httpdesk_core::history::masked_request(&attempt, sent) {
+            state.masked_sent.lock().unwrap().insert(run_id.clone(), request);
+        }
+    }
     let (recording, retention) = {
         let settings = state.settings.lock().unwrap();
         (settings.history.enabled, settings.history.retention())
@@ -899,6 +924,14 @@ async fn send_request<R: tauri::Runtime>(
         Err(e) if e.is_cancelled() => Err(ExecError::Other("Request cancelled".into())),
         Err(e) => Err(ExecError::Other(e.to_string())),
     }
+}
+
+/// The request Terminal send `run_id` put on the wire, masked as History masks it
+/// (`history::masked_request`), for the page to hand the Terminal's program: handed
+/// over once. Null for a send that wasn't a Terminal's, or put nothing on the wire.
+#[tauri::command]
+fn masked_sent_request(state: State<'_, AppState>, run_id: String) -> Option<exec::SentRequest> {
+    state.masked_sent.lock().unwrap().remove(&run_id)
 }
 
 /// What a Run sends: its requests in order (each as the webview's `RequestArgs`
@@ -1310,6 +1343,9 @@ fn release_response(state: State<'_, AppState>, response_id: String) {
 fn page_loaded(state: &AppState) {
     drop_kept(state, None);
     state.terminals.close_all();
+    state.masked_sent.lock().unwrap().clear();
+    // Nor does anything answer the commands the last page was forwarded.
+    state.live.page_gone();
 }
 
 /// Drops response `response_id`'s kept body, or every kept body (`None`), with
@@ -1482,7 +1518,19 @@ fn save_settings<R: tauri::Runtime>(
     if retention != current.history.retention() {
         state.history.trim(retention);
     }
+    let access = (current.terminal_access != settings.terminal_access).then_some(settings.terminal_access);
     *current = settings;
+    drop(current);
+    match access {
+        // Terminals started from now on can use the app.
+        Some(true) => live::start(&app),
+        // At once: Terminals already open lose the app too, and don't get it back.
+        Some(false) => {
+            state.live.stop();
+            state.terminals.end_access();
+        }
+        None => {}
+    }
     saved
 }
 
@@ -1704,6 +1752,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
         .setup(move |app| {
             load_settings(app.handle());
             start_history(app.handle());
+            live::start(app.handle());
             Ok(after_setup(app)?)
         })
         .invoke_handler(tauri::generate_handler![
@@ -1733,6 +1782,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             load_folder_environments,
             save_environments,
             send_request,
+            masked_sent_request,
             run_requests,
             export_run,
             check_script_file,
@@ -1797,6 +1847,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             terminals::terminal_resize,
             terminals::terminal_close,
             terminals::terminal_foreground,
+            live::terminal_command_accepted,
+            live::terminal_command_reply,
         ])
 }
 
@@ -1818,7 +1870,10 @@ pub mod test_support {
 fn on_run_event<R: tauri::Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
     // No shell the app started outlives it (ADR-0012).
     if let tauri::RunEvent::Exit = event {
-        app.state::<AppState>().terminals.close_all();
+        let state = app.state::<AppState>();
+        state.terminals.close_all();
+        // Nor does its socket: the file goes with the app.
+        state.live.stop();
     }
 }
 

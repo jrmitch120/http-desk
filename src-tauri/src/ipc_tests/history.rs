@@ -584,3 +584,58 @@ fn turning_history_off_with_delete_clears_every_workspaces_history_from_disk() {
     h.ok("send_request", send_args(&root_b, &b));
     assert_eq!(all_history(&h).len(), 1);
 }
+
+/// The History store as HttpDesk 0.6.0 wrote it (`user_version` 1, before Terminal sends were marked).
+const STORE_V1: &str = "
+CREATE TABLE entries (
+    id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, file TEXT, name TEXT, method TEXT NOT NULL, url TEXT NOT NULL,
+    time_ms INTEGER NOT NULL, duration_ms REAL NOT NULL, sent_method TEXT NOT NULL, sent_url TEXT NOT NULL,
+    status INTEGER, status_text TEXT, size INTEGER, error TEXT, cancelled INTEGER NOT NULL DEFAULT 0,
+    request TEXT NOT NULL, source TEXT NOT NULL, response TEXT, body BLOB, stored_size INTEGER NOT NULL
+);
+CREATE INDEX entries_by_name ON entries (workspace, file, name, time_ms);
+CREATE INDEX entries_by_time ON entries (workspace, time_ms);
+CREATE INDEX entries_by_class ON entries (workspace, status / 100, time_ms);
+CREATE INDEX entries_by_age ON entries (time_ms);
+PRAGMA user_version = 1;
+";
+
+#[test]
+fn a_history_store_from_before_terminal_sends_were_marked_opens_with_its_entries_unmarked_and_marks_new_ones() {
+    let cfg = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    std::fs::write(root.join("api.http"), "GET http://127.0.0.1:1/old\n").unwrap();
+    let old = rusqlite::Connection::open(cfg.path().join(crate::history::FILE_NAME)).unwrap();
+    old.execute_batch(STORE_V1).unwrap();
+    old.execute(
+        "INSERT INTO entries (workspace, file, method, url, time_ms, duration_ms, sent_method, sent_url, error,
+            request, source, stored_size)
+         VALUES (?1, 'api.http', 'GET', 'http://127.0.0.1:1/old', ?2, 3.0, 'GET', 'http://127.0.0.1:1/old', ?3, ?4, ?5, 10)",
+        rusqlite::params![
+            root.to_string_lossy(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64,
+            json!({ "kind": "refused", "message": "Connection refused", "details": null }).to_string(),
+            json!({ "method": "GET", "url": "http://127.0.0.1:1/old", "headers": [], "bodyPreview": null, "bodySize": 0 })
+                .to_string(),
+            "GET http://127.0.0.1:1/old\n",
+        ],
+    )
+    .unwrap();
+    drop(old);
+
+    let h = Harness::in_config(super::mock_builder(), super::mock_context(super::noop_assets()), cfg);
+    h.ok("open_workspace", json!({ "path": root }));
+    let entries = all_history(&h);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["origin"], Value::Null);
+    assert_eq!(the_entry(&h)["origin"], Value::Null);
+
+    let server = super::keep_alive_server(1);
+    std::fs::write(root.join("api.http"), format!("GET {server}/new\n")).unwrap();
+    let mut args = send_args(&root, &request(&h, &root, 0));
+    args["origin"] = json!({ "number": 5, "name": null });
+    h.ok("send_request", args);
+    let marks: Vec<Value> = all_history(&h).iter().map(|e| e["origin"].clone()).collect();
+    assert_eq!(marks, [json!({ "number": 5, "name": null }), Value::Null]);
+}

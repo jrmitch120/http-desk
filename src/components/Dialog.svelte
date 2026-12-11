@@ -61,6 +61,7 @@
 <Modal title={d.title} width="420px" onclose={() => app.closeDialog(cancelValue)}>
   <div class="body">
     {#if d.message}<p>{d.message}</p>{/if}
+    {#if d.asker}<p class="asker">{d.asker}</p>{/if}
     {#if d.input}
       <input {...textFieldAttrs} class="input" bind:this={input} bind:value placeholder={d.input.placeholder} onkeydown={enterAnswers} />
     {/if}
@@ -107,6 +108,10 @@
     white-space: pre-line;
     max-height: 50vh;
     overflow: auto;
+  }
+  /* Who asked, when the user didn't: said plainly, apart from what is asked. */
+  .asker {
+    color: var(--text);
   }
   .input {
     width: 100%;
