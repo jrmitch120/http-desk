@@ -48,8 +48,7 @@ impl Request {
     /// The version is looked at first and alone, so a request of a later protocol is
     /// told so even if nothing else in it reads as this one's.
     pub fn parse(line: &str) -> Result<Self, Reply> {
-        let bad = || Reply::error(ErrorCode::BadRequest, "That isn't a request HttpDesk understands.");
-        let value: Value = serde_json::from_str(line).map_err(|_| bad())?;
+        let value: Value = serde_json::from_str(line).map_err(|_| Reply::bad_request())?;
         if value.get("version").and_then(Value::as_u64) != Some(u64::from(PROTOCOL_VERSION)) {
             return Err(Reply::error(
                 ErrorCode::UnknownVersion,
@@ -60,9 +59,9 @@ impl Request {
         if value.get("token").is_none_or(|t| !t.is_string()) {
             return Err(Reply::bad_token());
         }
-        let request: Request = serde_json::from_value(value).map_err(|_| bad())?;
+        let request: Request = serde_json::from_value(value).map_err(|_| Reply::bad_request())?;
         if !request.args.is_object() {
-            return Err(bad());
+            return Err(Reply::bad_request());
         }
         Ok(request)
     }
@@ -94,6 +93,11 @@ impl Reply {
         Reply::Error(ReplyError { code, message: message.to_string() })
     }
 
+    /// The request isn't one of this protocol's (not JSON, a field missing or of the wrong kind).
+    pub fn bad_request() -> Self {
+        Reply::error(ErrorCode::BadRequest, "That isn't a request HttpDesk understands.")
+    }
+
     /// The token is missing, wrong, or its Terminal has ended.
     pub fn bad_token() -> Self {
         Reply::error(
@@ -113,7 +117,7 @@ impl Reply {
 }
 
 /// Why a command wasn't done. The strings are stable: `--json` shows them, and the
-/// page writes them (`TerminalErrorCode` in `src/lib/terminalCommands.svelte.ts`).
+/// page writes them (`TerminalErrorCode` in `src/lib/terminalRefusal.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ErrorCode {
@@ -160,17 +164,34 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    /// What `httpdesk` exits with for this error: 1 the send went out and failed, 2 a bad
-    /// invocation, 3 not connected or not ready, 4 refused.
-    pub fn exit_code(self) -> u8 {
+    /// How an `httpdesk` command the app answered with this error ends.
+    pub fn outcome(self) -> Outcome {
         use ErrorCode::*;
         match self {
-            SendFailed => 1,
-            UnknownCommand | BadArguments | NotFound | Ambiguous | OutsideWorkspace => 2,
-            NotConnected | BadToken | UnknownVersion | BadRequest | NotReady => 3,
-            UnsavedEdits | WrongEnvironment | AlreadySending | Declined | Blocked | Cancelled | NotSentYet | Other => 4,
+            SendFailed => Outcome::Errors,
+            UnknownCommand | BadArguments | NotFound | Ambiguous | OutsideWorkspace => Outcome::Usage,
+            NotConnected | BadToken | UnknownVersion | BadRequest | NotReady => Outcome::NotConnected,
+            UnsavedEdits | WrongEnvironment | AlreadySending | Declined | Blocked | Cancelled | NotSentYet | Other => {
+                Outcome::Refused
+            }
         }
     }
+}
+
+/// How an `httpdesk` run ends, every command's (`check` too): what it exits with
+/// (`outcome as u8`). The live error codes map onto it ([`ErrorCode::outcome`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Nothing wrong (warnings allowed).
+    Clean = 0,
+    /// The files have at least one error; a send went out and failed.
+    Errors = 1,
+    /// The command was wrong, or a path couldn't be read.
+    Usage = 2,
+    /// A live command, and HttpDesk isn't connected or its window isn't ready.
+    NotConnected = 3,
+    /// HttpDesk refused a live command (unsaved edits, the user said no).
+    Refused = 4,
 }
 
 /// A new Terminal's token: 256 random bits, as hex.

@@ -634,8 +634,8 @@ fn a_history_store_from_before_terminal_sends_were_marked_opens_with_its_entries
     let server = super::keep_alive_server(1);
     std::fs::write(root.join("api.http"), format!("GET {server}/new\n")).unwrap();
     let mut args = send_args(&root, &request(&h, &root, 0));
-    args["origin"] = json!({ "id": 5, "name": null });
+    args["origin"] = json!({ "number": 5, "name": null });
     h.ok("send_request", args);
     let marks: Vec<Value> = all_history(&h).iter().map(|e| e["origin"].clone()).collect();
-    assert_eq!(marks, [json!({ "id": 5, "name": null }), Value::Null]);
+    assert_eq!(marks, [json!({ "number": 5, "name": null }), Value::Null]);
 }

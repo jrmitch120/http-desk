@@ -7,7 +7,6 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::address::{self, RequestAddress};
-use crate::report::Format;
 use crate::{live, Outcome};
 
 const HELP: &str = "\
@@ -31,39 +30,20 @@ one request by that name), 3 HttpDesk isn't connected or isn't ready.
 ";
 
 pub fn run(args: &[String]) -> Outcome {
-    let mut format = Format::Lines;
-    let mut what: Option<&str> = None;
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => format = Format::Json,
-            "--help" | "-h" => {
-                print!("{HELP}");
-                return Outcome::Clean;
-            }
-            "--" => {
-                if let Some(arg) = rest.next() {
-                    if what.replace(arg).is_some() {
-                        return crate::usage_error("open: opens one thing at a time");
-                    }
-                }
-            }
-            flag if flag.starts_with('-') => return crate::usage_error(&format!("open: unknown option {flag}")),
-            other => {
-                if what.replace(other).is_some() {
-                    return crate::usage_error("open: opens one thing at a time");
-                }
-            }
-        }
-    }
-    let Some(what) = what else {
-        return crate::usage_error("open: say what to open: <file>#<request>, <file>:<line> or problems");
+    let line = match live::command_line("open", HELP, args, live::no_options) {
+        Ok(line) => line,
+        Err(outcome) => return outcome,
+    };
+    let what = match line.operands[..] {
+        [what] => what,
+        [] => return crate::usage_error("open: say what to open: <file>#<request>, <file>:<line> or problems"),
+        _ => return crate::usage_error("open: opens one thing at a time"),
     };
     let args = match target(what) {
         Ok(args) => args,
         Err(message) => return crate::usage_error(&format!("open: {message}")),
     };
-    live::finish(live::call("open", args), format, print)
+    live::finish(live::call("open", args), line.format, print)
 }
 
 /// The arguments the app is sent for `what`.

@@ -30,16 +30,11 @@ export { Refusal, type TerminalErrorCode };
 export interface ForwardedCommand {
   /** The shell's number for this command: the reply carries it back. */
   id: number;
-  /** The Terminal whose program ran the command (its id on the shell side). */
-  terminal: TerminalOrigin;
+  /** The Terminal whose program ran the command, by the shell's id for it (`Terminal.shellId`, not its Terminal number). */
+  terminal: { id: number };
   /** The command's name (`status`). */
   command: string;
   args: Record<string, unknown>;
-}
-
-/** The Terminal a command came from. */
-export interface TerminalOrigin {
-  id: number;
 }
 
 /** What the page answers a forwarded command with. */
@@ -49,7 +44,7 @@ export type TerminalReply = { result: unknown } | { error: { code: TerminalError
  * Does one command and returns its result (any JSON), or throws a `Refusal`. `stopped`
  * aborts when the program that ran it no longer waits for the answer.
  */
-type TerminalCommand = (args: Record<string, unknown>, from: TerminalOrigin, stopped: AbortSignal) => unknown | Promise<unknown>;
+type TerminalCommand = (args: Record<string, unknown>, from: ForwardedCommand["terminal"], stopped: AbortSignal) => unknown | Promise<unknown>;
 
 /** `httpdesk status`: what the window has open. */
 function status() {

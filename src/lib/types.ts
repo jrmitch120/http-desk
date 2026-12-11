@@ -467,12 +467,13 @@ export interface HistorySummary {
 }
 
 /**
- * The Terminal a Terminal send came from (ADR-0016; core `history::Origin`): its id in
- * the shell (the Terminal's number) and its Terminal name at the time of the send, if
- * it had one. History marks the send's entry with it.
+ * The Terminal a Terminal send came from (ADR-0016; core `history::Origin`): the
+ * Terminal number its tab showed (`Terminal.number`; null if the window no longer had
+ * the Terminal) and its Terminal name at the time of the send, if it had one. History
+ * marks the send's entry with it.
  */
 export interface SendOrigin {
-  id: number;
+  number: number | null;
   name: string | null;
 }
 

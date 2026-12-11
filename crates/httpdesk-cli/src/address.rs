@@ -40,11 +40,17 @@ impl RequestAddress {
     }
 }
 
+/// The working directory as paths the app gives are compared with it: its real path
+/// (symbolic links resolved) when it has one. None when it can't be read.
+pub fn here() -> Option<PathBuf> {
+    let dir = std::env::current_dir().ok()?;
+    Some(dunce::canonicalize(&dir).unwrap_or(dir))
+}
+
 /// `path` (from the working directory, or absolute) as an absolute path: the real one
 /// when it exists, else the working directory joined to it with `.` and `..` worked out.
 pub fn absolute(path: &str) -> PathBuf {
-    let here = std::env::current_dir().map(|dir| dunce::canonicalize(&dir).unwrap_or(dir)).unwrap_or_default();
-    let joined = here.join(path);
+    let joined = here().unwrap_or_default().join(path);
     if let Ok(real) = dunce::canonicalize(&joined) {
         return real;
     }
@@ -64,7 +70,7 @@ pub fn absolute(path: &str) -> PathBuf {
 /// `path` (absolute, as the app gives it) from the working directory when it is in it,
 /// else as it is.
 pub fn from_here(path: &Path) -> String {
-    let here = std::env::current_dir().ok().map(|dir| dunce::canonicalize(&dir).unwrap_or(dir));
+    let here = here();
     let shown = here.as_deref().and_then(|here| path.strip_prefix(here).ok()).unwrap_or(path);
     shown.display().to_string()
 }

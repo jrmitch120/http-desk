@@ -133,11 +133,11 @@ pub fn finish(result: Result<Value, Failure>, format: Format, lines: impl FnOnce
         (Ok(result), Format::Lines) => lines(&result),
         (Err(failure), Format::Json) => {
             print_json(&failure.to_reply());
-            return Outcome::of(failure.code);
+            return failure.code.outcome();
         }
         (Err(failure), Format::Lines) => {
             eprintln!("httpdesk: {}", failure.message);
-            return Outcome::of(failure.code);
+            return failure.code.outcome();
         }
     }
     Outcome::Clean
@@ -145,6 +145,51 @@ pub fn finish(result: Result<Value, Failure>, format: Format, lines: impl FnOnce
 
 fn print_json(value: &Value) {
     println!("{}", serde_json::to_string_pretty(value).expect("JSON prints"));
+}
+
+/// A live command's command line, read as they all read it ([`command_line`]).
+pub struct CommandLine<'a> {
+    pub format: Format,
+    /// The arguments that aren't options, in order.
+    pub operands: Vec<&'a str>,
+}
+
+/// Reads live command `command`'s arguments as every live command does: `--json`,
+/// `--help`/`-h` (prints `help` and exits clean), `--` (the argument after it is an
+/// operand even when it starts with `-`), and any other argument starting with `-` an
+/// unknown option, unless `option` takes it. `option` is given the option and the
+/// arguments after it (to take its value from) and answers whether it took it, or a
+/// usage error's message. `Err` is how the command ends, usage error said.
+pub fn command_line<'a>(
+    command: &str,
+    help: &str,
+    args: &'a [String],
+    mut option: impl FnMut(&'a str, &mut std::slice::Iter<'a, String>) -> Result<bool, String>,
+) -> Result<CommandLine<'a>, Outcome> {
+    let mut line = CommandLine { format: Format::Lines, operands: Vec::new() };
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--json" => line.format = Format::Json,
+            "--help" | "-h" => {
+                print!("{help}");
+                return Err(Outcome::Clean);
+            }
+            "--" => line.operands.extend(rest.next().map(String::as_str)),
+            flag if flag.starts_with('-') => match option(flag, &mut rest) {
+                Ok(true) => {}
+                Ok(false) => return Err(crate::usage_error(&format!("{command}: unknown option {flag}"))),
+                Err(message) => return Err(crate::usage_error(&format!("{command}: {message}"))),
+            },
+            operand => line.operands.push(operand),
+        }
+    }
+    Ok(line)
+}
+
+/// An `option` for [`command_line`] that takes none.
+pub fn no_options<'a>(_: &'a str, _: &mut std::slice::Iter<'a, String>) -> Result<bool, String> {
+    Ok(false)
 }
 
 /// `{}`: the arguments of a command that takes none.

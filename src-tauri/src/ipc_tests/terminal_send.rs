@@ -8,10 +8,10 @@ use serde_json::{json, Value};
 use super::history::{all_history, request, send_args, send_in, workspace};
 use super::{keep_alive_server, Harness};
 
-/// `args` as the page sends them for a Terminal send from Terminal 3, as run `run`.
+/// `args` as the page sends them for a Terminal send from Terminal 3 (its Terminal number), as run `run`.
 fn from_a_terminal(mut args: Value, run: &str) -> Value {
     args["runId"] = json!(run);
-    args["origin"] = json!({ "id": 3 });
+    args["origin"] = json!({ "number": 3 });
     args
 }
 
@@ -94,7 +94,7 @@ fn a_terminal_send_is_recorded_marked_with_its_terminal_and_its_name_then_and_th
     let server = keep_alive_server(3);
     let (_ws, root) = workspace(&h, &format!("GET {server}/\n"));
     let named = |mut args: Value| {
-        args["origin"] = json!({ "id": 3, "name": "agent" });
+        args["origin"] = json!({ "number": 3, "name": "agent" });
         args
     };
 
@@ -102,14 +102,27 @@ fn a_terminal_send_is_recorded_marked_with_its_terminal_and_its_name_then_and_th
     h.ok("send_request", from_a_terminal(send_args(&root, &request(&h, &root, 0)), "unnamed"));
     h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
 
-    let expected = [Value::Null, json!({ "id": 3, "name": null }), json!({ "id": 3, "name": "agent" })];
+    let expected = [Value::Null, json!({ "number": 3, "name": null }), json!({ "number": 3, "name": "agent" })];
     assert_eq!(marks(&h), expected);
     let opened = h.ok("open_history_entry", json!({ "id": all_history(&h)[2]["id"] }));
-    assert_eq!(opened["origin"], json!({ "id": 3, "name": "agent" }), "an opened entry carries it too");
+    assert_eq!(opened["origin"], json!({ "number": 3, "name": "agent" }), "an opened entry carries it too");
 
     let h = h.restart();
     h.ok("open_workspace", json!({ "path": root }));
     assert_eq!(marks(&h), expected, "the mark survives a restart");
+}
+
+#[test]
+fn a_terminal_send_from_a_terminal_the_window_no_longer_had_is_marked_with_no_number() {
+    let h = Harness::new();
+    let server = keep_alive_server(1);
+    let (_ws, root) = workspace(&h, &format!("GET {server}/\n"));
+    let mut args = from_a_terminal(send_args(&root, &request(&h, &root, 0)), "gone");
+    args["origin"] = json!({ "number": null, "name": null });
+
+    h.ok("send_request", args);
+
+    assert_eq!(marks(&h), [json!({ "number": null, "name": null })]);
 }
 
 #[test]

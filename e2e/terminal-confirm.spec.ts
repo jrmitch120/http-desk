@@ -6,6 +6,7 @@
 // the foreground program can't be seen, so nothing is asked.
 import { expect, test, type Page } from "@playwright/test";
 import { dialog, menuClick, mockState, openApp, openRequest, urlBar } from "./helpers";
+import { tabs } from "./terminalTabs";
 
 type FakeTerminal = { id: number; program: string | null };
 type TerminalMock = { terminals: FakeTerminal[]; terminalProgram: (id: number, program: string | null) => void };
@@ -16,7 +17,6 @@ const running = (page: Page) =>
 const program = (page: Page, id: number, name: string | null) =>
   page.evaluate(([i, n]) => (window as unknown as { __mock: TerminalMock }).__mock.terminalProgram(i as number, n as string | null), [id, name]);
 
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Terminals" }).getByRole("tab");
 const workspace = (page: Page) => mockState(page, "settings").then((s) => s.recentWorkspaces[0]);
 const anyDialog = (page: Page) => page.getByRole("dialog");
 

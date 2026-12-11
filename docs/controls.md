@@ -906,6 +906,13 @@ on irreversible confirmations), wherever it sits.
 A dialog can also hold a short form (`DialogState.fields`: label, help text, masked):
 each field has a reveal button, Enter in any field picks the primary button, and the
 values come back in order as `values`. The Prompt variables form uses it.
+A dialog the user didn't cause says who asked: `choose` (and the dialogs built on it)
+takes an optional `DialogAsker` (`src/lib/dialog.ts`): `line`, shown in the dialog under
+its message ("A program in Terminal 2 asked to send this request.", worded by
+`askerLine` in `src/lib/sendOrigin.ts`), and `signal`, whose abort closes the dialog,
+on screen or still queued, answered as its `cancel` button. A Terminal send's Prompt
+variables form, production confirmation and trust question pass one; the user's own
+sends never do, so their dialogs have no such line. Don't use it for anything else.
 A form that needs a choice or checks its input as you type (Extract to variable:
 a name, a [SegmentedControl](#segmentedcontrol) for where it goes, an inline error and a
 warning Banner) is its own small `Modal` with Cancel and a primary button that stays
@@ -947,6 +954,17 @@ and only the colour changes.
   `method`, the text is not cut, and the badge grows past six letters. The OpenAPI
   importer does this, since a spec can hold any method name.
 - Badge takes no tooltip. To explain one, wrap it in a `<span use:tooltip={text}>`.
+
+### OriginMark
+
+`OriginMark.svelte`. The mark of a Terminal send (ADR-0016): a small terminal icon and the
+Terminal it came from, muted, by its Terminal name at the time of the send, else
+"Terminal 2" (the number its tab showed). Prop: `origin` (`SendOrigin`). Its tooltip and
+accessible name say it whole ("Sent by a program in Terminal 2"); `src/lib/sendOrigin.ts`
+words it, and the dialog line of a Terminal send the same way. A long name is cut with
+an ellipsis. It sits in the History lists' rows, an opened entry's header and the
+response view's status bar, after what they show already; the user's own sends have
+none. Use it wherever a send's origin is shown, rather than wording the Terminal again.
 
 ### Banner
 

@@ -2,7 +2,6 @@
 
 use serde_json::{json, Value};
 
-use crate::report::Format;
 use crate::{address, live, Outcome};
 
 const HELP: &str = "\
@@ -20,17 +19,12 @@ Exit status: 0 connected, 2 a bad command line, 3 HttpDesk isn't connected or is
 ";
 
 pub fn run(args: &[String]) -> Outcome {
-    let mut format = Format::Lines;
-    for arg in args {
-        match arg.as_str() {
-            "--json" => format = Format::Json,
-            "--help" | "-h" => {
-                print!("{HELP}");
-                return Outcome::Clean;
-            }
-            flag if flag.starts_with('-') => return crate::usage_error(&format!("status: unknown option {flag}")),
-            other => return crate::usage_error(&format!("status: takes no arguments, got {other}")),
-        }
+    let line = match live::command_line("status", HELP, args, live::no_options) {
+        Ok(line) => line,
+        Err(outcome) => return outcome,
+    };
+    if let Some(other) = line.operands.first() {
+        return crate::usage_error(&format!("status: takes no arguments, got {other}"));
     }
     let status = live::call("status", live::no_args()).map(|status| {
         // The app answered, so it is connected: said first, with what it answered.
@@ -38,7 +32,7 @@ pub fn run(args: &[String]) -> Outcome {
         all.as_object_mut().unwrap().extend(status.as_object().cloned().unwrap_or_default());
         all
     });
-    live::finish(status, format, print)
+    live::finish(status, line.format, print)
 }
 
 fn print(status: &Value) {

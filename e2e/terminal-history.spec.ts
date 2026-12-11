@@ -5,16 +5,11 @@
 // origin the page sends with the entry (`send_request`'s `origin`), and keeps History
 // across a reload, as the shell's store does across a restart.
 import { expect, test, type Page } from "@playwright/test";
-import { mockState, openApp, terminalCommand, treeItem, writeFileText, type ForwardedCommand } from "./helpers";
-import { rename, startTerminals } from "./terminalTabs";
+import { answered, mockState, openApp, sendCommand, treeItem, writeFileText } from "./helpers";
+import { expectTooltip, rename, startTerminals } from "./terminalTabs";
 
-let ids = 300;
-/** `httpdesk send api/pets.http#<request>` run in Terminal `terminal`, as the shell forwards it. */
-const sendFrom = async (page: Page, terminal: number, request: string) => {
-  const message: ForwardedCommand = { id: ++ids, terminal: { id: terminal }, command: "send", args: { file: "/demo/api/pets.http", request, full: false } };
-  const reply = (await terminalCommand(page, message)) as { result?: unknown; error?: { code: string; message: string } };
-  expect(reply.error).toBeUndefined();
-};
+/** `httpdesk send api/pets.http#<request>` run in the Terminal whose shell id is `terminal`; it gets a response. */
+const sendFrom = (page: Page, terminal: number, request: string) => answered(page, sendCommand("api/pets.http", request, { terminal }));
 
 const statusbar = (page: Page) => page.locator(".statusbar").first();
 const historyButton = (page: Page) => page.getByRole("radiogroup", { name: "Response pane" }).getByRole("radio", { name: "History" });
@@ -30,7 +25,7 @@ test("a Terminal send is marked with its Terminal's name in the response view, t
   await sendFrom(page, 2, "List pets");
 
   await expect(mark(statusbar(page))).toHaveText("agent");
-  expect((await mockState(page, "history")).map((e: { origin?: unknown }) => e.origin)).toEqual([{ id: 2, name: "agent" }]);
+  expect((await mockState(page, "history")).map((e: { origin?: unknown }) => e.origin)).toEqual([{ number: 2, name: "agent" }]);
 
   // The user sends it again from the same tab: that response and its entry carry no mark.
   await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -63,6 +58,18 @@ test("a Terminal with no name marks its sends with its number, kept when it's na
   const workspaceEntries = page.getByRole("region", { name: "Workspace History" }).getByRole("list", { name: "History entries" }).getByRole("listitem");
   await expect(workspaceEntries).toHaveCount(1);
   await expect(mark(workspaceEntries.nth(0))).toHaveText("Terminal 1");
+});
+
+test("the number a Terminal's sends are marked with is the one its tab shows, not the shell's id for it", async ({ page }) => {
+  // Another window has started Terminals: the shell's ids for this window's start at 41.
+  await openApp(page, "?otherWindowTerminals=40");
+  await startTerminals(page, 2);
+  await expectTooltip(page, 1, "zsh (Terminal 2)");
+
+  await sendFrom(page, 42, "List pets");
+
+  await expect(mark(statusbar(page))).toHaveText("Terminal 2");
+  expect((await mockState(page, "history")).map((e: { origin?: unknown }) => e.origin)).toEqual([{ number: 2, name: null }]);
 });
 
 test("a Terminal send of a request marked # @no-log isn't recorded", async ({ page }) => {

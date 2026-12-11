@@ -27,7 +27,7 @@ HttpDesk refuses to send, and says why, when the request has unsaved edits in th
 window, when it is already being sent, when `--env` names another environment
 than the selected one, and when the send is blocked before anything goes out (a
 request to send first, a body file that isn't there, a pre-request script that
-fails). Nothing is sent then.
+fails, the request's text in its tab not parsing). Nothing is sent then.
 
 Options:
   --env <name>  Send only if <name> is the environment selected in the window.
@@ -53,41 +53,37 @@ pub fn run(args: &[String]) -> Outcome {
 /// for `send` alone `--env`; its result is printed as `print` prints it, and a
 /// `failed` result exits 1.
 pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
-    let mut format = Format::Lines;
     let mut full = false;
     let mut environment = None;
-    let mut address = None;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--json" => format = Format::Json,
+    let needs_name = || "--env needs the name of an environment".to_string();
+    let line = live::command_line(command, help, args, |flag, rest| {
+        match flag {
             "--full" => full = true,
-            "--help" | "-h" => {
-                print!("{help}");
-                return Outcome::Clean;
-            }
             // `--env` asserts what a send goes out with; `response` sends nothing, so it has none.
-            "--env" if command == "send" => match args.next() {
+            "--env" if command == "send" => match rest.next() {
                 Some(name) if !name.is_empty() => environment = Some(name.clone()),
-                _ => return crate::usage_error("send: --env needs the name of an environment"),
+                _ => return Err(needs_name()),
             },
             flag if command == "send" && flag.starts_with("--env=") => match &flag["--env=".len()..] {
-                "" => return crate::usage_error("send: --env needs the name of an environment"),
+                "" => return Err(needs_name()),
                 name => environment = Some(name.to_string()),
             },
-            // A request's file never starts with `-` here: write `./-odd.http#name`.
-            flag if flag.starts_with('-') => return crate::usage_error(&format!("{command}: unknown option {flag}")),
-            _ if address.is_some() => {
-                return crate::usage_error(&format!("{command}: takes one request, got {arg} too"))
-            }
-            written => match RequestAddress::parse(written) {
-                Ok(parsed) => address = Some(parsed),
-                Err(why) => return crate::usage_error(&format!("{command}: {why}")),
-            },
+            _ => return Ok(false),
         }
-    }
-    let Some(address) = address else {
-        return crate::usage_error(&format!("{command}: name the request: <file>#<request>"));
+        Ok(true)
+    });
+    let line = match line {
+        Ok(line) => line,
+        Err(outcome) => return outcome,
+    };
+    let format = line.format;
+    let address = match line.operands[..] {
+        [written] => match RequestAddress::parse(written) {
+            Ok(parsed) => parsed,
+            Err(why) => return crate::usage_error(&format!("{command}: {why}")),
+        },
+        [] => return crate::usage_error(&format!("{command}: name the request: <file>#<request>")),
+        [_, more, ..] => return crate::usage_error(&format!("{command}: takes one request, got {more} too")),
     };
     let mut args = address.args();
     args["full"] = json!(full);

@@ -866,8 +866,8 @@ async fn send_request<R: tauri::Runtime>(
     request_names: Option<Vec<String>>,
     skip_scripts: Option<bool>,
     // The Terminal a Terminal send was made for (ADR-0016): the page says so when it
-    // sends what a Terminal's `httpdesk send` asked for, with the Terminal's id (the
-    // shell's own, `Terminals`) and its Terminal name then. History marks the entry
+    // sends what a Terminal's `httpdesk send` asked for, with the Terminal number its
+    // tab shows (the page's, not the shell's id for it) and its Terminal name then. History marks the entry
     // with it; the page is trusted with it, as with everything it sends.
     origin: Option<history::Origin>,
 ) -> Result<HttpResponse, ExecError> {

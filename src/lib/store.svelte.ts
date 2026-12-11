@@ -10,6 +10,7 @@ import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
 import { toSendError } from "./sendError";
+import { askerLine } from "./sendOrigin";
 import { anyAuthConfigurationNames, requestAuthReferences } from "./authReference";
 import { dropDocs } from "./responseDocs";
 import { definesVariable, renameInEnvironments, renameInFile, renameScope, type RenamePreviewRow } from "./rename";
@@ -124,7 +125,6 @@ export interface RunState {
 }
 
 /** Who a send is made for when it isn't the user's own: the Terminal whose program asked. */
-export type { SendOrigin } from "./types";
 
 /**
  * How `sendTab` ended, for a caller that reports it (a Terminal send does; the
@@ -2004,7 +2004,7 @@ class AppStore {
       return { kind: "invalidSource" };
     }
     // Only awaited for a request with prompts, so an ordinary send starts loading at once.
-    const asker = origin && { line: this.askerLine(origin), signal };
+    const asker = origin && { line: askerLine(origin), signal };
     if (requestPrompts(req).length && !(await this.confirming(tabId, () => this.askPrompts(tab, req, asker)))) return { kind: "declined", asked: "prompts" };
     const env = this.guardedEnvironment(tab.path, req.method);
     if (env && !(await this.confirming(tabId, () => this.confirmProductionSend(env, req.method, asker)))) return { kind: "declined", asked: "production" };
@@ -2093,15 +2093,6 @@ class AppStore {
     if (!tab || !req) return;
     await this.openRequest(tab.path, { key: req._key });
     if (this.activeTabId) await this.send(this.activeTabId);
-  }
-
-  /**
-   * What a dialog of a Terminal send says about who asked: the Terminal by its
-   * Terminal name when it has one (`origin.name`), else by its number (its id on the shell side).
-   */
-  private askerLine(origin: SendOrigin): string {
-    const { name } = origin;
-    return `A program in ${name ? `the Terminal "${name}"` : `Terminal ${origin.id}`} asked to send this request.`;
   }
 
   /** Whether the dialog on screen is one a Terminal send waits on (it says which Terminal asked). */

@@ -3,16 +3,12 @@
 // (the CLI's `<file>#<request>`), the request by its `###` name or `# @name`. The
 // sample replies the CLI's and the shell's suites also read are in
 // crates/httpdesk-core/tests/fixtures/forwarded-commands.json (run by terminal-commands.spec.ts).
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { activeTab, openApp, openRequest, tab, terminalCommand, type ForwardedCommand } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { activeTab, forwarded, italic, openApp, openRequest, requestTabs as tabs, tab, terminalCommand } from "./helpers";
 
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Open requests" }).getByRole("tab");
-const italic = (t: Locator) => t.locator(".name").evaluate((el) => getComputedStyle(el).fontStyle === "italic");
 const fileView = (page: Page) => page.locator(".file-view .file-code");
 
-let next = 100;
-const open = (page: Page, args: Record<string, unknown>) =>
-  terminalCommand(page, { id: next++, terminal: { id: 1 }, command: "open", args } satisfies ForwardedCommand);
+const open = (page: Page, args: Record<string, unknown>) => terminalCommand(page, forwarded("open", args));
 const pets = "/demo/api/pets.http";
 
 test("a request that isn't open opens as the Preview tab, and one that is open is focused, not opened again", async ({ page }) => {

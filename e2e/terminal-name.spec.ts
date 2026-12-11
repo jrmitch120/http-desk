@@ -29,6 +29,24 @@ test("double-clicking a tab renames its Terminal in the tab; Enter gives it the 
   expect(await mock(page, (m) => m.terminals.map((t) => t.written))).toEqual(["terminal 1", "terminal 2"]);
 });
 
+test("a Terminal with no name shows its number, which a closed Terminal's is never given again; a named one shows its name alone", async ({ page }) => {
+  const numbers = () => tabs(page).evaluateAll((all) => all.map((t) => t.querySelector(".number")?.getAttribute("data-number") ?? null));
+  await openApp(page);
+  await startTerminals(page, 2);
+  expect(await numbers()).toEqual(["1", "2"]);
+
+  await tabs(page).nth(0).getByRole("button", { name: "Close Terminal" }).click();
+  await page.keyboard.press("Control+Shift+Backquote");
+  await expect(tabs(page)).toHaveCount(2);
+  expect(await numbers()).toEqual(["2", "3"]);
+
+  await rename(page, 1, "agent");
+  expect(await numbers()).toEqual(["2", null]);
+  // The number isn't part of the tab's text or name.
+  await expect(tabs(page)).toHaveText(["zsh", "agent"]);
+  await expect(tabs(page).nth(0)).toHaveAccessibleName("zsh");
+});
+
 test("double-clicking a tab that isn't showing shows its Terminal and renames it", async ({ page }) => {
   await openApp(page);
   await startTerminals(page, 2);
@@ -223,7 +241,8 @@ test("the tooltip gives the full tab text, and the running program when the tab 
   await rename(page, 0, "a very long name for a Terminal that runs the whole stack");
   await program(page, 1, "npm");
 
-  await expectTooltip(page, 1, "claude");
+  // A Terminal with no name: its tooltip says its number too.
+  await expectTooltip(page, 1, "claude (Terminal 2)");
   await expectTooltip(page, 0, "a very long name for a Terminal that runs the whole stack — npm");
   // The tab's name is still only what it shows.
   await expect(tabs(page).nth(0)).toHaveAccessibleName("a very long name for a Terminal that runs the whole stack");

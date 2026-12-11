@@ -128,11 +128,14 @@ pub fn masked_request(attempt: &Attempt, sent: Option<&Sent>) -> Option<SentRequ
 }
 
 /// The Terminal a Terminal send came from (ADR-0016), as History marks its entry:
-/// the Terminal's number (the shell's id for it) and its Terminal name at the time of
-/// the send, if it had one. A send the user made has none.
+/// the Terminal number its tab showed (the page numbers a window's Terminals 1, 2, 3…;
+/// not the shell's id for it, which counts every window's) and its Terminal name at
+/// the time of the send, if it had one. No number when the window no longer had the
+/// Terminal. A send the user made has none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
-    pub id: u32,
+    #[serde(default)]
+    pub number: Option<u32>,
     #[serde(default)]
     pub name: Option<String>,
 }
