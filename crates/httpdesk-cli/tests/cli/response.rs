@@ -37,7 +37,7 @@ fn response_asks_the_app_for_the_request_of_the_file_named_from_the_working_fold
     ws.httpdesk_with(&app.env(), &["response", "api/pets.http#List pets"]);
     ws.httpdesk_in_with("api", &app.env(), &["response", "--full", "./pets.http#List pets"]);
 
-    let file = ws.root().join("api/pets.http");
+    let file = ws.app_root().join("api").join("pets.http");
     let asked: Vec<Value> = app.requests().iter().map(|r| json!([r["command"], r["args"]])).collect();
     assert_eq!(
         asked,
