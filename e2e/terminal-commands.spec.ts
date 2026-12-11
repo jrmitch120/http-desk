@@ -9,8 +9,8 @@ import { dialog, menuClick, mockState, openApp, openRequest, terminalCommand, ty
 
 interface Case {
   name: string;
-  /** How the window is when the command arrives: `open` is a request to open (folders, file, request). */
-  window: { open?: string[] };
+  /** How the window is when the command arrives: `query` is the mock's (`?problems=1`), `open` a request to open (folders, file, request). */
+  window: { query?: string; open?: string[] };
   message: ForwardedCommand;
   reply: unknown;
 }
@@ -21,7 +21,7 @@ const errorCode = async (page: Page, message: ForwardedCommand) => ((await termi
 
 for (const c of shared.cases as Case[]) {
   test(`the page answers the sample command: ${c.name}`, async ({ page }) => {
-    await openApp(page);
+    await openApp(page, c.window.query);
     if (c.window.open) await openRequest(page, c.window.open.slice(0, -1), c.window.open.at(-1)!);
 
     expect(await terminalCommand(page, c.message)).toEqual(c.reply);
