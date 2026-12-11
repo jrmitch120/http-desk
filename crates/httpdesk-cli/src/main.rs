@@ -1,6 +1,6 @@
 //! `httpdesk`: HttpDesk's command-line program. `check` and `guide` work on files
 //! alone; the app doesn't need to be running. In a Terminal of the running app the
-//! live commands (`status`, `open`) ask its window (ADR-0016, `live`).
+//! live commands (`status`, `open`, `problems`) ask its window (ADR-0016, `live`).
 
 mod address;
 mod app_settings;
@@ -8,6 +8,7 @@ mod check;
 mod guide;
 mod live;
 mod open;
+mod problems;
 mod references;
 mod report;
 mod status;
@@ -50,6 +51,7 @@ fn main() -> ExitCode {
             "guide" => guide::run(rest),
             "status" => status::run(rest),
             "open" => open::run(rest),
+            "problems" => problems::run(rest),
             "--help" | "-h" | "help" => {
                 print!("{HELP}");
                 Outcome::Clean
@@ -73,6 +75,7 @@ httpdesk: HttpDesk's command-line program. It reads Request files (.http, .rest)
   check [path…]   Report what HttpDesk's Problems panel shows, for these files or folders (the workspace when none)
   status          In a Terminal in HttpDesk: the workspace, environment and tab its window has open
   open <what>     In a Terminal in HttpDesk: show <file>#<request>, <file>:<line> or problems in its window
+  problems        In a Terminal in HttpDesk: what its Problems panel lists, unsaved edits included
 
 Usage:
   httpdesk <command> [options]

@@ -289,7 +289,7 @@ fn request_files(current_root: &Path, cwd: &Path, paths: &[String]) -> Result<Ve
 }
 
 /// `to` as seen from the folder `from` (both absolute), `/`-separated.
-fn relative(from: &Path, to: &Path) -> String {
+pub fn relative(from: &Path, to: &Path) -> String {
     let from: Vec<Component> = from.components().collect();
     let to: Vec<Component> = to.components().collect();
     let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();

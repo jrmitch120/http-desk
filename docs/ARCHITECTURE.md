@@ -61,6 +61,7 @@ crates/httpdesk-cli/    the `httpdesk` command-line program (Cargo binary `httpd
   status.rs             `httpdesk status`
   open.rs               `httpdesk open`
   address.rs            how a live command names a request (`<file>#<request>`) and a path: absolute to the app, from the working directory when printed
+  problems.rs           `httpdesk problems [--json]`: the Problems panel's list, printed as `check` prints findings
   guide.rs              `httpdesk guide`: prints the guide built from `guide.md`
   guide.md              the guide's prose, with a `<!-- generated: … -->` line where each table goes
   build.rs              makes the guide's tables from their single sources and fills them into `guide.md`
@@ -2781,6 +2782,24 @@ tab stays kept); `{ file, line }` does the same with the file view at that line
 it is (most likely in the Terminal). The result is what was shown, the request by the
 name the window shows; the CLI prints `opened <file>#<request>`, `opened <file>:<line>`
 or `opened the Problems panel`.
+
+**`problems`** (#334). The page waits until every edit made so far is read
+(`WorkspaceProblems.current()`: an open document's edits still waiting out
+`PROBLEMS_READ_DELAY_MS` are read at once, readings and a scan under way are waited
+for), then lists `app.problems.list`, the panel's own list, in its order: per entry
+`file` (absolute), `line`, `column` (1 for a Portability note, which has none),
+`severity` (the panel's tone: a note is `warning` when Settings → Portability makes
+notes warnings), `code`, `editor` (a note's) and `message`, `check --json`'s fields.
+Each panel entry carries its code for this (`ProblemEntry.code`, from
+`Underline.code` for the page's own checks): the parser's problem codes,
+`undefined-variable`, `duplicate-name`, `missing-auth-configuration` (only the page
+checks Auth configurations), and a note's construct. It is the panel's list, not
+`check`'s: Undefined variables are those of the selected environment and are
+warnings there, and `environments` is never given. The CLI shows each file from the
+working directory as `check` does (`check::relative`, so `../a.http`), prints lines
+with `report::line_of` (the same as a `Finding`'s), and exits 1 when any entry is an
+error. Tests: `e2e/terminal-problems.spec.ts` (the panel's order, unsaved edits),
+`tests/cli/problems.rs`.
 
 **Tests.** Two seams and one file between them (#321): `forwarded-commands.json` in the
 core's fixtures holds sample forwarded messages, the page's reply to each and what the

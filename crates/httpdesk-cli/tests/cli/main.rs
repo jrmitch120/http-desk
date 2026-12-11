@@ -14,4 +14,6 @@ mod live;
 mod open;
 mod panel;
 mod portability;
+#[cfg(unix)]
+mod problems;
 mod support;
