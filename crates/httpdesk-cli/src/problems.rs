@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::report::{self, Format};
+use crate::report::{self, Severity};
 use crate::{live, Outcome};
 
 const HELP: &str = "\
@@ -37,7 +37,7 @@ struct Listed {
     file: String,
     line: usize,
     column: usize,
-    severity: String,
+    severity: Severity,
     code: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     editor: Option<String>,
@@ -45,21 +45,14 @@ struct Listed {
 }
 
 pub fn run(args: &[String]) -> Outcome {
-    let mut format = Format::Lines;
-    for arg in args {
-        match arg.as_str() {
-            "--json" => format = Format::Json,
-            "--help" | "-h" => {
-                print!("{HELP}");
-                return Outcome::Clean;
-            }
-            flag if flag.starts_with('-') => return crate::usage_error(&format!("problems: unknown option {flag}")),
-            other => {
-                return crate::usage_error(&format!(
-                    "problems: takes no paths, got {other} (it lists the whole Problems panel; `httpdesk check {other}` checks files on disk)"
-                ))
-            }
-        }
+    let line = match live::command_line("problems", HELP, args, live::no_options) {
+        Ok(line) => line,
+        Err(outcome) => return outcome,
+    };
+    if let Some(other) = line.operands.first() {
+        return crate::usage_error(&format!(
+            "problems: takes no paths, got {other} (it lists the whole Problems panel; `httpdesk check {other}` checks files on disk)"
+        ));
     }
     let listed = match live::call("problems", live::no_args()).map(shown_here) {
         Ok(None) => {
@@ -72,9 +65,9 @@ pub fn run(args: &[String]) -> Outcome {
         Ok(Some(list)) => Ok(list),
         Err(failure) => Err(failure),
     };
-    let errors = listed.as_ref().is_ok_and(|list| list.iter().any(|p| p.severity == "error"));
+    let errors = listed.as_ref().is_ok_and(|list| list.iter().any(|p| p.severity == Severity::Error));
     let listed = listed.map(|list| serde_json::to_value(list).expect("problems serialize"));
-    match live::finish(listed, format, print) {
+    match live::finish(listed, line.format, print) {
         Outcome::Clean if errors => Outcome::Errors,
         outcome => outcome,
     }
@@ -83,7 +76,7 @@ pub fn run(args: &[String]) -> Outcome {
 /// The page's list with each file from the working directory, as `check` shows it;
 /// none when it isn't a list of problems.
 fn shown_here(list: Value) -> Option<Vec<Listed>> {
-    let here = std::env::current_dir().ok().map(|dir| dunce::canonicalize(&dir).unwrap_or(dir));
+    let here = crate::address::here();
     let mut list: Vec<Listed> = serde_json::from_value(list).ok()?;
     if let Some(here) = &here {
         for p in &mut list {
@@ -96,6 +89,6 @@ fn shown_here(list: Value) -> Option<Vec<Listed>> {
 fn print(list: &Value) {
     for p in serde_json::from_value::<Vec<Listed>>(list.clone()).expect("printed as listed") {
         let Listed { file, line, column, severity, code, editor, message } = &p;
-        println!("{}", report::line_of(file, *line, *column, severity, editor.as_deref(), code, message));
+        println!("{}", report::line_of(file, *line, *column, *severity, editor.as_deref(), code, message));
     }
 }

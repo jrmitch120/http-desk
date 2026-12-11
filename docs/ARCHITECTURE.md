@@ -52,7 +52,7 @@ crates/httpdesk-core/   pure Rust library — all domain logic + tests
   workspace.rs          tree listing, search, find usages, ignore rule, atomic writes
   references.rs         a Request file's Undefined variables, Circular references and shared `# @name`s for one environment, with no Session (what `httpdesk check` reports); the names a workspace's scripts store as Global variables
 crates/httpdesk-cli/    the `httpdesk` command-line program (Cargo binary `httpdesk-cli`), on the core and text crates only; see "The `httpdesk` CLI"
-  main.rs               commands, `--help`, `--version`, exit codes (`Outcome`)
+  main.rs               commands, `--help`, `--version`, exit codes (`Outcome`, core's `live::Outcome`)
   check.rs              `httpdesk check [--json] [--env <name>] [--portability <editors>] [path…]`: which Request files, their findings by file then line
   references.rs         what `check` resolves references against: each file's workspace (its root), the environment its folder gets (or the environment file that can't be read), the Global variables its scripts store
   report.rs             `Finding` (one problem or Portability note in one file) and its two forms: a line, and JSON
@@ -2754,7 +2754,7 @@ plainly. Then the token: missing, wrong or ended is `bad-token`. Only then is th
 command forwarded; the shell doesn't look at its name or arguments. Paths in arguments
 and results are absolute (the CLI knows the working directory, the page the workspace).
 Error codes are stable kebab-case strings (`ErrorCode`; `--json` shows them) and each
-has its exit code (`ErrorCode::exit_code`): 1 the send went out and failed
+has its exit code (`ErrorCode::outcome`, an `Outcome`: core owns the exit codes, the CLI uses them): 1 the send went out and failed
 (`send-failed`), 2 a bad invocation (`unknown-command`, `bad-arguments`, `not-found`,
 `ambiguous`, `outside-workspace`), 3 not connected or not ready (`not-connected`,
 which only the CLI says, `bad-token`, `unknown-version`, `bad-request`, `not-ready`),
@@ -2835,7 +2835,9 @@ command says "HttpDesk isn't connected" and exits 3; `check` and `guide` work ei
 way, and only look to point at the live commands (below). The live commands are one
 table, `LIVE_COMMANDS` in `main.rs`: `main` runs a command from it, `--help` lists it
 under "Live commands, only in a Terminal in HttpDesk", and a test checks the guide
-against that list, so a new live command is one entry there.
+against that list, so a new live command is one entry there. Each reads its command
+line with `live::command_line` (`--json`, `--help`, `--`, an unknown option; a command's
+own options through a callback), so they all take and refuse options alike.
 `status` prints `connected`, `workspace`, `environment` (with ` (production)`), `tab`
 (as a request is addressed, `<file>#<request>`, the file from the working directory)
 and `trusted`, one per line; its JSON is the page's result with `"connected": true`

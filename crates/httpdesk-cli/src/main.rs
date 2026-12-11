@@ -17,32 +17,8 @@ mod status;
 
 use std::process::ExitCode;
 
-/// How a run ends: what `httpdesk` exits with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    /// Nothing wrong (warnings allowed).
-    Clean = 0,
-    /// The files have at least one error; a send went out and failed.
-    Errors = 1,
-    /// The command was wrong, or a path couldn't be read.
-    Usage = 2,
-    /// A live command, and HttpDesk isn't connected or its window isn't ready.
-    NotConnected = 3,
-    /// HttpDesk refused a live command (unsaved edits, the user said no).
-    Refused = 4,
-}
-
-impl Outcome {
-    /// How a live command the app answered with `code` ends.
-    pub fn of(code: httpdesk_core::live::ErrorCode) -> Self {
-        match code.exit_code() {
-            1 => Outcome::Errors,
-            2 => Outcome::Usage,
-            3 => Outcome::NotConnected,
-            _ => Outcome::Refused,
-        }
-    }
-}
+/// How a run ends: what `httpdesk` exits with (core's, so a live error code maps onto it there).
+pub use httpdesk_core::live::Outcome;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

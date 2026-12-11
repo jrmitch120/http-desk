@@ -255,7 +255,7 @@ fn read(connection: &mut dyn Connection, terminal_of: impl Fn(&str) -> Option<u3
     // One byte over the limit shows a line that is too long.
     let read = BufReader::new(connection.take(MAX_REQUEST_BYTES as u64 + 1)).read_line(&mut line);
     if read.is_err() || line.len() > MAX_REQUEST_BYTES {
-        return Err(Reply::error(ErrorCode::BadRequest, "That isn't a request HttpDesk understands.").to_value());
+        return Err(Reply::bad_request().to_value());
     }
     let request = Request::parse(&line).map_err(|refusal| refusal.to_value())?;
     match terminal_of(&request.token) {
@@ -271,16 +271,36 @@ struct Waiting {
     commands: Mutex<HashMap<u64, Arc<Answered>>>,
 }
 
-/// One forwarded command's progress: whether the page has taken it, and its reply.
+/// One forwarded command's progress, and the condition its waiters are woken by
+/// when it changes.
 #[derive(Default)]
-struct Answered(Mutex<(bool, Option<Value>)>, Condvar);
+struct Answered {
+    progress: Mutex<Progress>,
+    changed: Condvar,
+}
+
+/// How far the page has got with a forwarded command.
+#[derive(Default)]
+struct Progress {
+    /// The page has said it has the command.
+    taken: bool,
+    /// The page's reply, once it comes.
+    reply: Option<Value>,
+}
 
 impl Answered {
     /// The reply, if it comes within `limit`.
     fn wait_for(&self, limit: Duration) -> Option<Value> {
-        let unanswered = |state: &mut (bool, Option<Value>)| state.1.is_none();
-        let (mut state, _) = self.1.wait_timeout_while(self.0.lock().unwrap(), limit, unanswered).unwrap();
-        state.1.take()
+        let unanswered = |progress: &mut Progress| progress.reply.is_none();
+        let (mut progress, _) =
+            self.changed.wait_timeout_while(self.progress.lock().unwrap(), limit, unanswered).unwrap();
+        progress.reply.take()
+    }
+
+    /// Changes the progress with `change`, and wakes whoever waits on it.
+    fn update(&self, change: impl FnOnce(&mut Progress)) {
+        change(&mut self.progress.lock().unwrap());
+        self.changed.notify_all();
     }
 }
 
@@ -305,8 +325,7 @@ impl Waiting {
 
     fn accepted(&self, id: u64) {
         if let Some(command) = self.commands.lock().unwrap().get(&id) {
-            command.0.lock().unwrap().0 = true;
-            command.1.notify_all();
+            command.update(|progress| progress.taken = true);
         }
     }
 
@@ -314,8 +333,7 @@ impl Waiting {
     /// answered (a page that replies after it was given up on).
     fn answer(&self, id: u64, reply: Value) -> bool {
         let Some(command) = self.commands.lock().unwrap().remove(&id) else { return false };
-        command.0.lock().unwrap().1 = Some(reply);
-        command.1.notify_all();
+        command.update(|progress| progress.reply = Some(reply));
         true
     }
 
@@ -325,9 +343,10 @@ impl Waiting {
             // Answered already.
             return true;
         };
-        let untaken = |state: &mut (bool, Option<Value>)| !state.0 && state.1.is_none();
-        let (state, _) = command.1.wait_timeout_while(command.0.lock().unwrap(), limit, untaken).unwrap();
-        state.0 || state.1.is_some()
+        let untaken = |progress: &mut Progress| !progress.taken && progress.reply.is_none();
+        let (progress, _) =
+            command.changed.wait_timeout_while(command.progress.lock().unwrap(), limit, untaken).unwrap();
+        progress.taken || progress.reply.is_some()
     }
 
     /// The commands still waiting for their reply.
