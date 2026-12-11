@@ -161,6 +161,19 @@ fn response_needs_one_request_named_by_its_file_and_name() {
 }
 
 #[test]
+fn response_has_no_env_option_since_it_sends_nothing() {
+    let ws = Workspace::new();
+    let app = replying(held());
+
+    for args in [&["response", "--env", "staging", "a.http#x"][..], &["response", "--env=staging", "a.http#x"]] {
+        let run = ws.httpdesk_with(&app.env(), args);
+        assert_eq!(run.code, 2, "{args:?}");
+        assert!(run.stderr.starts_with("httpdesk: response: unknown option --env"), "{args:?}: {}", run.stderr);
+    }
+    assert!(app.requests().is_empty(), "nothing is asked of the app");
+}
+
+#[test]
 fn response_has_help_and_the_programs_help_names_it() {
     let ws = Workspace::new();
 

@@ -291,6 +291,9 @@ fn each_sample_command_reaches_the_page_with_its_terminal_and_the_reply_reaches_
         let lines: Vec<&str> = case["cli"]["stdout"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
         assert_eq!(run.stdout.lines().collect::<Vec<_>>(), lines, "{name}: {}", run.stderr);
         assert_eq!(run.code.map(i64::from), case["cli"]["exit"].as_i64(), "{name}");
+        if let Some(stderr) = case["cli"]["stderr"].as_array() {
+            assert_eq!(run.stderr.lines().map(Value::from).collect::<Vec<_>>(), *stderr, "{name}");
+        }
 
         let running = a.httpdesk(&vars, &[&args[..], &["--json"]].concat());
         a.reply(&a.forwarded()["id"], &case["reply"]);

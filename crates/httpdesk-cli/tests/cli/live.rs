@@ -21,6 +21,10 @@ fn each_sample_reply_is_printed_as_lines_and_as_json() {
             case.name
         );
 
+        if let Some(stderr) = &case.stderr {
+            assert_eq!(run.stderr.lines().collect::<Vec<_>>(), *stderr, "{}", case.name);
+        }
+
         let run = ws.httpdesk_with(&app.env(), &[&args[..], &["--json"]].concat());
         assert_eq!((run.json(), run.code), (case.json.clone(), case.exit), "{} --json", case.name);
 

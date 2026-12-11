@@ -242,8 +242,68 @@ fn send_has_help_and_the_programs_help_names_it() {
 
     let help = ws.httpdesk(&["send", "--help"]);
     assert_eq!(help.code, 0);
-    assert!(help.stdout.starts_with("Usage: httpdesk send [--full] [--json] <file>#<request>\n"), "{}", help.stdout);
+    assert!(
+        help.stdout.starts_with("Usage: httpdesk send [--env <name>] [--full] [--json] <file>#<request>\n"),
+        "{}",
+        help.stdout
+    );
 
     let help = ws.httpdesk(&["--help"]).stdout;
     assert!(help.lines().any(|l| l.trim_start().starts_with("send")), "{help}");
+}
+
+#[test]
+fn send_with_env_asks_the_app_to_send_only_if_that_environment_is_selected() {
+    let ws = Workspace::new();
+    ws.write("a.http", "### x\nGET http://example.com\n");
+    let app = replying(sent());
+
+    ws.httpdesk_with(&app.env(), &["send", "--env", "staging", "a.http#x"]);
+    ws.httpdesk_with(&app.env(), &["send", "a.http#x", "--env=qa 2", "--full"]);
+
+    let file = ws.app_root().join("a.http");
+    assert_eq!(
+        app.requests().iter().map(|request| request["args"].clone()).collect::<Vec<_>>(),
+        [
+            json!({ "file": file, "request": "x", "full": false, "env": "staging" }),
+            json!({ "file": file, "request": "x", "full": true, "env": "qa 2" }),
+        ]
+    );
+}
+
+#[test]
+fn send_with_env_and_no_name_is_a_bad_command_line_and_asks_the_app_nothing() {
+    let ws = Workspace::new();
+    let app = replying(sent());
+
+    for args in [&["send", "a.http#x", "--env"][..], &["send", "--env=", "a.http#x"]] {
+        let run = ws.httpdesk_with(&app.env(), args);
+        assert_eq!((run.stdout.as_str(), run.code), ("", 2), "{args:?}");
+        assert!(run.stderr.contains("--env needs the name of an environment"), "{}", run.stderr);
+    }
+    assert!(app.requests().is_empty());
+}
+
+#[test]
+fn each_refusal_of_a_send_prints_its_reason_and_exits_4_and_with_json_has_its_code() {
+    let ws = Workspace::new();
+    for (code, message) in [
+        ("unsaved-edits", "x has unsaved edits in HttpDesk, so nothing was sent. Ask the user to save or discard them, then send again."),
+        ("wrong-environment", "The environment selected in HttpDesk is \"local\", not \"staging\", so nothing was sent."),
+        ("already-sending", "x is already being sent. Wait for that send to finish."),
+        ("blocked", "Couldn't read a file: Could not read file /w/body.json: No such file or directory (os error 2)"),
+        ("declined", "The user chose not to send this request to a production environment, so nothing was sent."),
+    ] {
+        let app = FakeApp::replying(refusal(code, message));
+
+        let run = ws.httpdesk_with(&app.env(), &["send", "--env", "staging", "a.http#x"]);
+        assert_eq!(
+            (run.stdout.as_str(), run.stderr.as_str(), run.code),
+            ("", &format!("httpdesk: {message}\n")[..], 4),
+            "{code}"
+        );
+
+        let run = ws.httpdesk_with(&app.env(), &["send", "--env", "staging", "a.http#x", "--json"]);
+        assert_eq!((run.json(), run.stderr.as_str(), run.code), (refusal(code, message), "", 4), "{code}");
+    }
 }

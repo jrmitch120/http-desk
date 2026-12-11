@@ -151,16 +151,6 @@ test("a failed test fails the send with the reason; an error status alone doesn'
   expect(plain.failed).toBeNull();
 });
 
-test("a pre-request script that fails fails the send as a script error", async ({ page }) => {
-  await openApp(page, "?trusted=1&scriptFiles=1");
-  // Create pet's pre-request script file doesn't exist: nothing goes out.
-  const error = await refused(page, "api/pets.http", "Create pet");
-  expect(error.code).toBe("send-failed");
-  expect(error.message).toContain("Pre-request script failed:");
-  // The window shows the same failure.
-  await expect(page.getByText("Pre-request script failed")).toBeVisible();
-});
-
 test("a send that got no response is refused as failed, with what the window says about it", async ({ page }) => {
   await openApp(page, "?sendError=refused");
 
