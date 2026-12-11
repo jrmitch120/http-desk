@@ -121,6 +121,10 @@ export class Terminal {
   private readonly decoder = new TextDecoder("utf-8");
   /** The Terminal's id on the shell side (src-tauri/src/terminals.rs), while its shell runs. */
   private id: number | null = null;
+  /** The Terminal's id on the shell side, while its shell runs: what a command forwarded from it names it by (ADR-0016). */
+  get shellId(): number | null {
+    return this.id;
+  }
   private started = false;
   private disposed = false;
   /** The size the shell was last told. */
@@ -432,6 +436,11 @@ export class Terminals {
   private polls = 0;
 
   constructor(private readonly host: TerminalsHost) {}
+
+  /** The Terminal whose shell has id `id` on the shell side, if it's still open. */
+  withShellId(id: number): Terminal | undefined {
+    return this.list.find((t) => t.shellId === id);
+  }
 
   /**
    * The Terminal panel is showing: starts a Terminal in the workspace folder if

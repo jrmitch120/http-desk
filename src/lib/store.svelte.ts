@@ -62,6 +62,7 @@ import type {
   RunProgress,
   SearchHit,
   SendError,
+  SendOrigin,
   SentRequest,
   StoredCookie,
   TestResult,
@@ -122,10 +123,8 @@ export interface RunState {
   sentRequest?: SentRequest;
 }
 
-/** Who a send is made for when it isn't the user's own: the Terminal whose program asked (its id in the shell). */
-export interface SendOrigin {
-  id: number;
-}
+/** Who a send is made for when it isn't the user's own: the Terminal whose program asked. */
+export type { SendOrigin } from "./types";
 
 /**
  * How `sendTab` ended, for a caller that reports it (a Terminal send does; the

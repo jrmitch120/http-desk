@@ -82,3 +82,47 @@ fn the_users_own_send_keeps_no_masked_request() {
 
     assert_eq!(masked_sent_request(&h, "t1"), Value::Null);
 }
+
+/// What marks each of the open workspace's History entries, newest first: its origin, or null.
+fn marks(h: &Harness) -> Vec<Value> {
+    all_history(h).iter().map(|e| e["origin"].clone()).collect()
+}
+
+#[test]
+fn a_terminal_send_is_recorded_marked_with_its_terminal_and_its_name_then_and_the_users_own_send_is_not() {
+    let h = Harness::new();
+    let server = keep_alive_server(3);
+    let (_ws, root) = workspace(&h, &format!("GET {server}/\n"));
+    let named = |mut args: Value| {
+        args["origin"] = json!({ "id": 3, "name": "agent" });
+        args
+    };
+
+    h.ok("send_request", named(from_a_terminal(send_args(&root, &request(&h, &root, 0)), "named")));
+    h.ok("send_request", from_a_terminal(send_args(&root, &request(&h, &root, 0)), "unnamed"));
+    h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
+
+    let expected = [Value::Null, json!({ "id": 3, "name": null }), json!({ "id": 3, "name": "agent" })];
+    assert_eq!(marks(&h), expected);
+    let opened = h.ok("open_history_entry", json!({ "id": all_history(&h)[2]["id"] }));
+    assert_eq!(opened["origin"], json!({ "id": 3, "name": "agent" }), "an opened entry carries it too");
+
+    let h = h.restart();
+    h.ok("open_workspace", json!({ "path": root }));
+    assert_eq!(marks(&h), expected, "the mark survives a restart");
+}
+
+#[test]
+fn a_terminal_send_is_not_recorded_while_the_history_switch_is_off() {
+    let h = Harness::new();
+    let server = keep_alive_server(1);
+    let (_ws, root) = workspace(&h, &format!("GET {server}/\n"));
+    let mut settings = h.ok("get_settings", json!({}));
+    settings["history"]["enabled"] = json!(false);
+    h.ok("save_settings", json!({ "settings": settings }));
+
+    h.ok("send_request", from_a_terminal(send_args(&root, &request(&h, &root, 0)), "off"));
+
+    assert!(all_history(&h).is_empty());
+    assert_ne!(masked_sent_request(&h, "off"), Value::Null, "the Terminal still gets its request back");
+}

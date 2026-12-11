@@ -18,7 +18,7 @@ import type { BodyFetchView } from "../lib/api";
 import { currentOS, forceOS } from "../lib/platform";
 import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
-import type { AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SentRequest, StoredCookie } from "../lib/types";
+import type { AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
 
 /** What the shell rejects with for a response id whose body has been released. */
 const RESPONSE_GONE = "Response is no longer available";
@@ -744,7 +744,7 @@ const jarKey = (c: Pick<StoredCookie, "domain" | "path" | "name">) => `${c.domai
  *  jar it sends every cookie it holds, whatever the URL. */
 const sentCookies: string[] = [];
 /** Who each send from a tab was made for (`send_request`'s `origin`): a Terminal's id, or null for the user's own. In order. */
-const sentOrigins: ({ id: number } | null)[] = [];
+const sentOrigins: (SendOrigin | null)[] = [];
 /** The request each Terminal send put on the wire, masked, by run id, until taken (`masked_sent_request`). */
 const maskedSent = new Map<string, SentRequest>();
 /** Keeps the cookies a mock response set, as the shell's jar would. */
@@ -1347,6 +1347,7 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
       status: response?.status ?? null, statusText: response?.statusText ?? null,
       durationMs: response?.timeMs ?? performance.now() - started, size: response?.bodySize ?? null,
       error: outcome.sendError?.message ?? null, source: invokeCore<string>("request_text", { request: r }), ...outcome,
+      origin: args.origin ? clone(args.origin) : null,
       request: masked(capRequest(outcome.request), values),
     });
     try {
@@ -1409,6 +1410,8 @@ function listHistory(query: HistoryQuery): HistorySummary[] {
     .map((e) => ({
       id: e.id, time: e.time, link: linkOf(e), method: e.method, url: e.url, status: e.status,
       statusText: e.statusText, durationMs: e.durationMs, size: e.size, error: e.error, cancelled: e.cancelled,
+      // Entries kept before sends were marked have none, like the shell's store before its migration.
+      origin: e.origin ?? null,
     }));
 }
 
@@ -1422,7 +1425,8 @@ function openHistoryEntry(id: number): HistoryEntry {
   const e = historyEntries.find((h) => h.id === id && h.workspace === ROOT);
   if (!e) throw "This History entry no longer exists";
   historyOpened.push(id);
-  const { workspace: _w, file: _f, name: _n, writtenMethod: _m, writtenUrl: _u, body, response, bodyKept = "whole", ...entry } = clone(e);
+  const { workspace: _w, file: _f, name: _n, writtenMethod: _m, writtenUrl: _u, body, response, bodyKept = "whole", origin = null, ...rest } = clone(e);
+  const entry = { ...rest, origin };
   const request = previewedRequest(entry.request);
   const link = linkOf(e);
   if (!response) return { ...entry, link, request, response: null, bodyKept };

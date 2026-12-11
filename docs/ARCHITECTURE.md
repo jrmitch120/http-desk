@@ -42,7 +42,7 @@ crates/httpdesk-core/   pure Rust library — all domain logic + tests
   exchange.rs           named requests' latest exchanges (a Session section) and the Request variable paths read from them
   cookies.rs            Set-Cookie parsing, the Session's cookie jar, and the per-client store plugged into reqwest
   session.rs            the workspace Session: prompt answers, the cookie jar and latest exchanges, in memory only
-  history.rs            History (ADR-0009): the SQLite store of every workspace's entries, a send's entry (Pending → NewEntry from a send::Attempt made for History, masked: credential headers, and the Secret values and prompt answers the send resolved), list (each entry with its link: file, `# @name`, method and URL as written) and get (an opened request's body as the live 64 KB preview, marked when the 10 MB cap cut it off), the 10 MB body cap, retention (trim; one rule for "the same request", `REQUEST_IDENTITY_COLUMNS`, which the page's `historyLinkKey` applies to entries' links), delete and clear
+  history.rs            History (ADR-0009): the SQLite store of every workspace's entries, a send's entry (Pending → NewEntry from a send::Attempt made for History, masked: credential headers, and the Secret values and prompt answers the send resolved), list (each entry with its link: file, `# @name`, method and URL as written) and get (an opened request's body as the live 64 KB preview, marked when the 10 MB cap cut it off), the 10 MB body cap, retention (trim; one rule for "the same request", `REQUEST_IDENTITY_COLUMNS`, which the page's `historyLinkKey` applies to entries' links), delete and clear, a Terminal send's mark (`Origin`), and the store's migrations (`MIGRATIONS`, by `user_version`: append only)
   body_format.rs        lossless JSON Beautify/Minify/Pretty: re-indents tokens, never re-parses numbers; Compare's text (keys sorted)
   body_format/          xml.rs (XML formatter, same approach), hex.rs (Hex view dump)
   live.rs               what the `httpdesk` CLI and the running app say to each other (ADR-0016): the request, the reply, the error codes and their exit codes, a Terminal's token; no socket code
@@ -2848,8 +2848,13 @@ request as a navigation does (`openRequest` with `preview`: the tab it is open i
 the Preview tab) and sends it with `AppStore.sendTab(tabId, origin)`. That is the one
 send flow: `send(tabId)`, the user's own, is `keepTab` and then `sendTab`, so a Terminal
 send differs only in not keeping the Preview tab and in carrying its origin (the
-Terminal's id), which is on the tab's `RunState` and goes to the shell as
-`send_request`'s `origin`. `sendTab` resolves with how the send ended (`SendOutcome`),
+Terminal's id and its Terminal name then, `SendOrigin`; the page looks the name up with
+`Terminals.withShellId`), which is on the tab's `RunState` and goes to the shell as
+`send_request`'s `origin`. The response view shows it (`OriginMark`: the name, else
+"Terminal <id>"), and History stores it with the entry (`history::Origin`, the store's
+nullable `origin` column, added by its first migration: `MIGRATIONS` in core
+`history.rs`, run by `user_version`; older entries have none) and shows it in the
+lists and in an opened entry. `# @no-log` and the History switch apply as to any send. `sendTab` resolves with how the send ended (`SendOutcome`),
 which the command turns into its reply:
 
 ```json

@@ -58,7 +58,7 @@ test("a Terminal send shows in the window like the user's own, in the Preview ta
   await expect(status(page)).toContainText("200");
   expect(await sentRequests(page)).toMatchObject([{ method: "GET", url: "{{baseUrl}}/pets" }]);
   // The shell was told which Terminal it was for.
-  expect(await mockState(page, "sentOrigins")).toEqual([{ id: 3 }]);
+  expect(await mockState(page, "sentOrigins")).toEqual([{ id: 3, name: null }]);
 
   // Unlike the user's own send, it leaves the Preview tab a Preview tab: the next one replaces it.
   expect(await italic(tab(page, "List pets"))).toBe(true);
@@ -219,7 +219,7 @@ test("what a Terminal send stores in the Session is there for the user's next se
   await openRequest(page, ["samples", "jetbrains.http"], "Get request with a header");
   await userSends(page);
   await expect(status(page)).toContainText("200");
-  expect(await mockState(page, "sentOrigins")).toEqual([{ id: 1 }, null]);
+  expect(await mockState(page, "sentOrigins")).toEqual([{ id: 1, name: null }, null]);
   expect((await mockState(page, "sentCookies")).at(-1)).toContain("session=abc123");
   await page.getByRole("radio", { name: "Request" }).click();
   await expect(page.locator(".sent-line")).toContainText("/get/abc123");
