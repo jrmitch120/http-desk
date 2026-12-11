@@ -3,6 +3,7 @@
 mod all_environments;
 mod broken_environments;
 mod check;
+mod connected;
 mod environments;
 mod fake_app;
 mod guide;

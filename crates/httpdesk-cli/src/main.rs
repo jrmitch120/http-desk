@@ -1,6 +1,6 @@
 //! `httpdesk`: HttpDesk's command-line program. `check` and `guide` work on files
 //! alone; the app doesn't need to be running. In a Terminal of the running app the
-//! live commands (`status`, `open`, `problems`, `send`, `response`) ask its window (ADR-0016, `live`).
+//! live commands (`LIVE_COMMANDS`) ask its window (ADR-0016, `live`).
 
 mod address;
 mod app_settings;
@@ -51,44 +51,94 @@ fn main() -> ExitCode {
         Some((command, rest)) => match command.as_str() {
             "check" => check::run(rest),
             "guide" => guide::run(rest),
-            "status" => status::run(rest),
-            "open" => open::run(rest),
-            "problems" => problems::run(rest),
-            "send" => send::run(rest),
-            "response" => response::run(rest),
             "--help" | "-h" | "help" => {
-                print!("{HELP}");
+                print!("{}", help());
                 Outcome::Clean
             }
             "--version" | "-V" => {
                 println!("httpdesk {}", env!("CARGO_PKG_VERSION"));
                 Outcome::Clean
             }
-            other => usage_error(&format!("unknown command {other}")),
+            other => match LIVE_COMMANDS.iter().find(|live| live.name == other) {
+                Some(live) => (live.run)(rest),
+                None => usage_error(&format!("unknown command {other}")),
+            },
         },
     };
     ExitCode::from(outcome as u8)
 }
 
-/// What `httpdesk --help` prints. Its first lines name the commands, so an agent that
-/// only tries `--help` finds them.
-const HELP: &str = "\
+/// A command that asks the HttpDesk window of the Terminal it runs in (ADR-0016).
+pub struct LiveCommand {
+    pub name: &'static str,
+    /// How `--help` shows it: its name and arguments, then what it does.
+    usage: &'static str,
+    about: &'static str,
+    run: fn(&[String]) -> Outcome,
+}
+
+/// Every live command: what `main` runs, what `--help` lists, and what the guide's
+/// "Using the open app" must cover (a test checks it against `--help`).
+pub const LIVE_COMMANDS: &[LiveCommand] = &[
+    LiveCommand {
+        name: "status",
+        usage: "status",
+        about: "the workspace, environment and tab its window has open",
+        run: status::run,
+    },
+    LiveCommand {
+        name: "send",
+        usage: "send <file>#<request>",
+        about: "send a request from its window, and print the response",
+        run: send::run,
+    },
+    LiveCommand {
+        name: "open",
+        usage: "open <what>",
+        about: "show <file>#<request>, <file>:<line> or problems in its window",
+        run: open::run,
+    },
+    LiveCommand {
+        name: "problems",
+        usage: "problems",
+        about: "what its Problems panel lists, unsaved edits included",
+        run: problems::run,
+    },
+    LiveCommand {
+        name: "response",
+        usage: "response <file>#<request>",
+        about: "print the latest response its window holds for a request",
+        run: response::run,
+    },
+];
+
+/// What `httpdesk --help` prints. Its first lines name the file commands, so an agent
+/// that only tries `--help` finds them; the live commands follow.
+fn help() -> String {
+    let mut help = String::from(
+        "\
 httpdesk: HttpDesk's command-line program. It reads Request files (.http, .rest); the app needn't be running.
 
   guide           HttpDesk's syntax, for agents: read this before editing .http files
   check [path…]   Report what HttpDesk's Problems panel shows, for these files or folders (the workspace when none)
-  status          In a Terminal in HttpDesk: the workspace, environment and tab its window has open
-  open <what>     In a Terminal in HttpDesk: show <file>#<request>, <file>:<line> or problems in its window
-  problems        In a Terminal in HttpDesk: what its Problems panel lists, unsaved edits included
-  send <file>#<request>   In a Terminal in HttpDesk: send a request from its window, and print the response
-  response <file>#<request>   In a Terminal in HttpDesk: print the latest response its window holds for a request
 
+Live commands, only in a Terminal in HttpDesk (they ask its window; elsewhere they say it isn't connected):
+",
+    );
+    for live in LIVE_COMMANDS {
+        help.push_str(&format!("  {:<26} {}\n", live.usage, live.about));
+    }
+    help.push_str(
+        "
 Usage:
   httpdesk <command> [options]
   httpdesk --help | --version
 
-Run `httpdesk check --help` for a command's options.
-";
+Run `httpdesk <command> --help` for a command's options.
+",
+    );
+    help
+}
 
 /// Adds each of `items` that `list` doesn't hold yet to its end, in their order.
 pub fn add_new<T: PartialEq>(list: &mut Vec<T>, items: impl IntoIterator<Item = T>) {
