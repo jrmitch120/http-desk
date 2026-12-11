@@ -208,6 +208,11 @@ export class Terminal {
     return this.tab.text;
   }
 
+  /** Whether this is the Terminal the shell side calls `id` (the number a Terminal's commands come with, ADR-0016). */
+  is(id: number): boolean {
+    return this.id === id;
+  }
+
   /** Gives the Terminal the name `name`, trimmed; empty (or only spaces) clears its Terminal name. */
   rename(name: string): void {
     this.name = name.trim() || null;
@@ -432,6 +437,11 @@ export class Terminals {
   private polls = 0;
 
   constructor(private readonly host: TerminalsHost) {}
+
+  /** The Terminal name of the Terminal the shell side calls `id`: null if it has none, or there is no such Terminal now. */
+  nameOf(id: number): string | null {
+    return this.list.find((t) => t.is(id))?.name ?? null;
+  }
 
   /**
    * The Terminal panel is showing: starts a Terminal in the workspace folder if

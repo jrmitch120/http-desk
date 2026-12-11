@@ -21,6 +21,13 @@
 //! isn't there or isn't listening, and the command fails as not ready. So does every
 //! command still waiting when the page reloads or the socket closes.
 //!
+//! A command is cancelled when the program that waits for it goes away (it was
+//! interrupted: its end of the connection closes) or its Terminal closes (its token
+//! stops naming one). The page is told with a `terminal-command-cancelled` event
+//! carrying the command's `id`, after the command itself, so that it closes the dialog
+//! the command waits on and cancels its send; what it replies afterwards goes nowhere.
+//! A command cancelled before its turn never reaches the page.
+//!
 //! The socket itself is the OS's part (`unix`; the Windows pipe is to come).
 
 use std::collections::HashMap;
@@ -66,12 +73,32 @@ mod os {
 /// The event a forwarded command reaches the page as.
 pub const COMMAND_EVENT: &str = "terminal-command";
 
+/// The event that tells the page a forwarded command is cancelled: `{ "id": 7 }`.
+pub const CANCELLED_EVENT: &str = "terminal-command-cancelled";
+
 /// How long the page has to say a forwarded command is its own.
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 
+/// How often a command waiting for the page's reply looks whether its program and
+/// its Terminal are still there.
+const LOOK_EVERY: Duration = Duration::from_millis(200);
+
 /// One end of a connection from the CLI.
-pub trait Connection: Read + Write + Send {}
-impl<T: Read + Write + Send> Connection for T {}
+pub trait Connection: Read + Write + Send {
+    /// Whether the other end has closed the connection: asked while a command waits for
+    /// the page, without waiting itself. A connection that can't tell says it hasn't.
+    fn hung_up(&mut self) -> bool {
+        false
+    }
+}
+
+/// What goes to the page, in the order it was asked for.
+enum ToPage {
+    /// Forwarded command `id`, as the message the page gets.
+    Command(u64, Value),
+    /// Command `id` is cancelled.
+    Cancelled(u64),
+}
 
 /// What takes each connection the socket accepts, on a thread of its own.
 type Serve = Arc<dyn Fn(Box<dyn Connection>) + Send + Sync>;
@@ -102,16 +129,25 @@ impl Server {
         if listening.is_some() {
             return;
         }
-        let (forward, forwarded) = mpsc::channel::<(u64, Value)>();
+        let (forward, forwarded) = mpsc::channel::<ToPage>();
         let waiting = self.waiting.clone();
         let page = app.clone();
         let answer_within = self.answer_within();
         std::thread::spawn(move || {
             // Ends when the socket closes: every sender goes with it and its connections.
-            for (id, message) in forwarded {
-                let delivered = page.emit(COMMAND_EVENT, message).is_ok();
-                if !(delivered && waiting.taken(id, answer_within)) {
-                    waiting.answer(id, Reply::not_ready().to_value());
+            for message in forwarded {
+                match message {
+                    // Cancelled before its turn: no one waits for it.
+                    ToPage::Command(id, _) if !waiting.has(id) => {}
+                    ToPage::Command(id, message) => {
+                        let delivered = page.emit(COMMAND_EVENT, message).is_ok();
+                        if !(delivered && waiting.taken(id, answer_within)) {
+                            waiting.answer(id, Reply::not_ready().to_value());
+                        }
+                    }
+                    ToPage::Cancelled(id) => {
+                        let _ = page.emit(CANCELLED_EVENT, json!({ "id": id }));
+                    }
                 }
             }
         });
@@ -119,19 +155,39 @@ impl Server {
         let app = app.clone();
         let serve: Serve = Arc::new(move |mut connection| {
             let terminal_of = |token: &str| app.state::<AppState>().terminals.holding(token);
-            let reply = answer(&mut connection, terminal_of, |terminal, request| {
-                let (id, answered) = waiting.add();
-                let message = json!({
-                    "id": id,
-                    "terminal": { "id": terminal },
-                    "command": request.command,
-                    "args": request.args,
-                });
-                if forward.send((id, message)).is_err() {
-                    waiting.answer(id, Reply::not_ready().to_value());
+            let (terminal, request) = match read(&mut *connection, terminal_of) {
+                Ok(asked) => asked,
+                Err(refusal) => {
+                    let _ = writeln!(connection, "{refusal}");
+                    return;
                 }
-                answered.wait()
+            };
+            let (id, answered) = waiting.add();
+            let message = json!({
+                "id": id,
+                "terminal": { "id": terminal },
+                "command": request.command,
+                "args": request.args,
             });
+            if forward.send(ToPage::Command(id, message)).is_err() {
+                waiting.answer(id, Reply::not_ready().to_value());
+            }
+            let reply = loop {
+                if let Some(reply) = answered.wait_for(LOOK_EVERY) {
+                    break reply;
+                }
+                let closed = terminal_of(&request.token) != Some(terminal);
+                if !(closed || connection.hung_up()) {
+                    continue;
+                }
+                // Forgotten first: the page's reply, if it still comes, goes nowhere.
+                if waiting.forget(id) {
+                    let _ = forward.send(ToPage::Cancelled(id));
+                }
+                // For a program that outlived its Terminal; one that went away reads nothing.
+                let why = "The Terminal this was run in has closed, so it was cancelled.";
+                break Reply::error(ErrorCode::Cancelled, why).to_value();
+            };
             let _ = writeln!(connection, "{reply}");
         });
         match os::Socket::open(self.folder(), serve) {
@@ -195,27 +251,19 @@ impl Server {
     }
 }
 
-/// Reads the request on `connection` and returns the reply to write: a refusal, or what
-/// `forward` returns for a request whose version and token are good (the Terminal
-/// `terminal_of` finds for the token).
-fn answer(
-    connection: &mut dyn Connection,
-    terminal_of: impl Fn(&str) -> Option<u32>,
-    forward: impl FnOnce(u32, Request) -> Value,
-) -> Value {
+/// Reads the request on `connection`: the request and the Terminal `terminal_of` finds
+/// for its token when its version and token are good, else the refusal to reply with.
+fn read(connection: &mut dyn Connection, terminal_of: impl Fn(&str) -> Option<u32>) -> Result<(u32, Request), Value> {
     let mut line = String::new();
     // One byte over the limit shows a line that is too long.
     let read = BufReader::new(connection.take(MAX_REQUEST_BYTES as u64 + 1)).read_line(&mut line);
     if read.is_err() || line.len() > MAX_REQUEST_BYTES {
-        return Reply::error(ErrorCode::BadRequest, "That isn't a request HttpDesk understands.").to_value();
+        return Err(Reply::error(ErrorCode::BadRequest, "That isn't a request HttpDesk understands.").to_value());
     }
-    let request = match Request::parse(&line) {
-        Ok(request) => request,
-        Err(refusal) => return refusal.to_value(),
-    };
+    let request = Request::parse(&line).map_err(|refusal| refusal.to_value())?;
     match terminal_of(&request.token) {
-        Some(terminal) => forward(terminal, request),
-        None => Reply::bad_token().to_value(),
+        Some(terminal) => Ok((terminal, request)),
+        None => Err(Reply::bad_token().to_value()),
     }
 }
 
@@ -231,10 +279,11 @@ struct Waiting {
 struct Answered(Mutex<(bool, Option<Value>)>, Condvar);
 
 impl Answered {
-    /// The reply, however long it takes.
-    fn wait(&self) -> Value {
-        let mut state = self.1.wait_while(self.0.lock().unwrap(), |(_, reply)| reply.is_none()).unwrap();
-        state.1.take().expect("waited for the reply")
+    /// The reply, if it comes within `limit`.
+    fn wait_for(&self, limit: Duration) -> Option<Value> {
+        let unanswered = |state: &mut (bool, Option<Value>)| state.1.is_none();
+        let (mut state, _) = self.1.wait_timeout_while(self.0.lock().unwrap(), limit, unanswered).unwrap();
+        state.1.take()
     }
 }
 
@@ -245,6 +294,16 @@ impl Waiting {
         let answered = Arc::new(Answered::default());
         self.commands.lock().unwrap().insert(id, answered.clone());
         (id, answered)
+    }
+
+    /// Whether command `id` still waits for its reply.
+    fn has(&self, id: u64) -> bool {
+        self.commands.lock().unwrap().contains_key(&id)
+    }
+
+    /// Stops waiting for command `id`'s reply. False if it has been answered meanwhile.
+    fn forget(&self, id: u64) -> bool {
+        self.commands.lock().unwrap().remove(&id).is_some()
     }
 
     fn accepted(&self, id: u64) {

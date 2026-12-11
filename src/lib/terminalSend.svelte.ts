@@ -113,15 +113,17 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
  * `httpdesk send`: sends the request `args` name (`file`, `request`) for the program
  * in Terminal `from`, and answers with its `SendResult` (the whole body with
  * `args.full`) once the response is in. Refuses with the reason when no response came.
+ * While it waits on the user its dialog says which Terminal asked; `stopped` aborting
+ * (the program went away) closes that dialog and cancels the send.
  */
-export async function send(args: Record<string, unknown>, from: TerminalOrigin): Promise<SendResult> {
+export async function send(args: Record<string, unknown>, from: TerminalOrigin, stopped?: AbortSignal): Promise<SendResult> {
   const { path, key, name } = await addressedRequest(args);
   // Shown to the user: the tab it is open in, else the Preview tab.
   await app.openRequest(path, { key }, { preview: true });
   const tab = app.activeTab;
   if (!isRequestTab(tab) || tab.path !== path || tab.key !== key) throw new Refusal("blocked", `HttpDesk couldn't open ${name} in a tab.`);
 
-  const outcome = await app.sendTab(tab.id, { id: from.id });
+  const outcome = await app.sendTab(tab.id, { id: from.id }, stopped);
   // The shell keeps the request as sent, masked, until it is taken: taken however the send ended.
   const sent = "runId" in outcome && outcome.runId ? await api.maskedSentRequest(outcome.runId).catch(() => null) : null;
   switch (outcome.kind) {

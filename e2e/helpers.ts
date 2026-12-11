@@ -257,6 +257,11 @@ export function terminalCommand(page: Page, message: ForwardedCommand): Promise<
   return page.evaluate((m) => (window as unknown as { __mock: { terminalCommand: (m: ForwardedCommand) => Promise<unknown> } }).__mock.terminalCommand(m), message);
 }
 
+/** Tells the page, as the shell does, that forwarded command `id` is cancelled: its program went away, or its Terminal closed. */
+export function cancelTerminalCommand(page: Page, id: number): Promise<void> {
+  return page.evaluate((i) => (window as unknown as { __mock: { cancelTerminalCommand: (id: number) => void } }).__mock.cancelTerminalCommand(i), id);
+}
+
 /** One value of the mock's test-facing state, read from the page. */
 export function mockState<K extends keyof MockState>(page: Page, key: K): Promise<MockState[K]> {
   return page.evaluate((k) => (window as unknown as { __mock: MockState }).__mock[k], key) as Promise<MockState[K]>;

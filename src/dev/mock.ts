@@ -939,10 +939,15 @@ function terminalCommand(message: { id: number }): Promise<unknown> {
     void emit("terminal-command", message);
   });
 }
+/** The shell's word that forwarded command `id` is cancelled (its program went away, or its Terminal closed). */
+function cancelTerminalCommand(id: number): void {
+  void emit("terminal-command-cancelled", { id });
+}
 
 (window as unknown as { __mock: unknown }).__mock = {
   /** Forwards `message` to the page as the shell does a Terminal's command; resolves with the page's reply. */
   terminalCommand,
+  cancelTerminalCommand,
   /** The id of each forwarded command the page said it took (`terminal_command_accepted`), in order. */
   get terminalCommandsAccepted() {
     return [...terminalCommandsAccepted];
