@@ -81,6 +81,12 @@ impl Workspace {
         self.app_settings(serde_json::json!({ "recentWorkspaces": [self.root.join(rel)] }))
     }
 
+    /// The workspace root as the app names it: on Windows without the `\\?\` a
+    /// canonical path starts with there, which the app never sends or shows.
+    pub fn app_root(&self) -> PathBuf {
+        dunce::simplified(&self.root).to_path_buf()
+    }
+
     /// Runs `httpdesk args…` in the workspace root.
     pub fn httpdesk(&self, args: &[&str]) -> Run {
         self.httpdesk_in("", args)
@@ -93,13 +99,11 @@ impl Workspace {
 
     /// Runs `httpdesk args…` in the workspace root with the variables `env` besides,
     /// as a Terminal of the app sets them.
-    #[cfg(unix)]
     pub fn httpdesk_with(&self, env: &[(&str, String)], args: &[&str]) -> Run {
         self.httpdesk_in_with("", env, args)
     }
 
     /// [`Workspace::httpdesk_with`], in the folder `rel` of the workspace.
-    #[cfg(unix)]
     pub fn httpdesk_in_with(&self, rel: &str, env: &[(&str, String)], args: &[&str]) -> Run {
         let mut command = command(&self.root.join(rel), self.config.path(), args);
         command.envs(env.iter().map(|(name, value)| (name, value)));
