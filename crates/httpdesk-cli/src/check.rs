@@ -37,7 +37,9 @@ column; the requests that use it can't be sent, so their variables aren't checke
 Each problem is one line, `file:line:col: severity code: message`, paths relative
 to the working directory, ordered by file then line. A Portability note (a line that
 behaves differently in Rider or VS Code) has the severity `note` and names its
-editor: `file:line:col: note[rider] code: message`.
+editor: `file:line:col: note[rider] code: message`. In a Terminal in HttpDesk, the
+last line names `httpdesk send`, which tries a request from its window (not with
+--json).
 
 Options:
   --json                    The same problems as a JSON array of objects
@@ -112,6 +114,11 @@ fn editors(list: &str) -> Result<Vec<Editor>, String> {
         .collect()
 }
 
+/// The line `check` ends with in a Terminal whose HttpDesk answers, so an agent finds
+/// the next step without knowing the app can be driven.
+const SEND_HINT: &str = "HttpDesk is connected: try a request from its window with \
+`httpdesk send <file>#<request>` (see \"Using the open app\" in `httpdesk guide`).";
+
 pub fn run(args: &[String]) -> Outcome {
     let options = match Options::parse(args) {
         Ok(options) => options,
@@ -126,6 +133,9 @@ pub fn run(args: &[String]) -> Outcome {
     match check(&options.paths, &editors, options.environment.as_deref(), settings) {
         Ok(findings) => {
             report::print(&findings, options.format);
+            if options.format == Format::Lines && crate::live::Connection::open().is_ok() {
+                println!("{SEND_HINT}");
+            }
             if findings.iter().any(|f| f.severity == Severity::Error) {
                 Outcome::Errors
             } else {

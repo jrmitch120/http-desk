@@ -3,6 +3,8 @@
 mod all_environments;
 mod broken_environments;
 mod check;
+#[cfg(unix)]
+mod connected;
 mod environments;
 #[cfg(unix)]
 mod fake_app;

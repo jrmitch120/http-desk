@@ -16,10 +16,16 @@ good edit is one that:
 This guide comes from the `httpdesk` program installed with HttpDesk, so it describes
 that version. Run `httpdesk check` before you finish (see the last section).
 
+<!-- not connected -->
 You can't send requests from here: `httpdesk` reads files, and only the user can press
 Send in HttpDesk. Say what the user should send to try your change. If they asked you
 to check that an endpoint works, you can call it with `curl`, but don't claim HttpDesk
 ran it.
+<!-- connected -->
+You're in a Terminal of the running HttpDesk, so you can also work with its window:
+send a request as if the user pressed Send, show them what you changed, and read what
+they have open. See "Using the open app" near the end.
+<!-- end -->
 
 ## File anatomy
 
@@ -368,6 +374,74 @@ all the user sees in the Runner.
 - Put `# @no-log` on requests that carry credentials, so HttpDesk's History doesn't
   record them.
 
+<!-- connected -->
+## Using the open app
+
+This Terminal is in HttpDesk, and its window answers `httpdesk`'s live commands. They
+act on the window the user is looking at, through its own rules: everything you do
+there shows in the window, and the user stays in charge of it. Outside a Terminal in
+HttpDesk (or with Settings → General → "Let programs in Terminals use HttpDesk" off)
+they fail with "HttpDesk isn't connected" and exit 3; `check` and `guide` always work.
+
+Name a request as `<file>#<request>`: the file from the working directory, the request
+by its `###` name or its `# @name` (`api/pets.http#Create pet`; quote it in the shell).
+A name that more than one request in the file has is an error listing them: rename one.
+Every live command takes `--json` and `--help`.
+
+- `httpdesk status`: whether the window is connected, its workspace, the selected
+  environment (and whether it is a Production environment), the active tab's file and
+  request, and whether the workspace is trusted. Run it first.
+- `httpdesk send <file>#<request>`: sends the request from the window, as if the user
+  had pressed Send. This is a **Terminal send**: it uses the environment the user
+  selected and the window's Session (the login, cookies and Global variables they
+  already have, and earlier responses for Request variables), runs the request's
+  scripts, shows in the window and goes into History marked with this Terminal. A
+  request that isn't open opens in the Preview tab. It prints the request as sent
+  (`>` lines, Secrets and prompt answers masked), the status and headers (`<` lines),
+  the first 4 KB of the body, the test results and what the scripts logged; `--full`
+  prints the whole body. An error status (404, 500) is still a response: exit 0.
+- `httpdesk response <file>#<request>`: the latest response the window holds for the
+  request, printed as `send` prints it, without sending again or opening anything.
+  A request not sent since the window opened says "not sent yet".
+- `httpdesk open <file>#<request>`, `httpdesk open <file>:<line>`, `httpdesk open problems`:
+  show the user a request's tab, a file at a line, or the Problems panel. It never
+  closes anything. Use it to point at what you changed or what you're asking about.
+- `httpdesk problems`: what the window's Problems panel lists, in `check`'s format, with
+  the user's unsaved edits; `check` reads the files on disk.
+
+What isn't yours to change: the selected environment, trust and settings are the
+user's, and no command changes them. `send --env <name>` doesn't select `<name>`: it
+sends only if `<name>` is already selected, and is refused otherwise, naming the one
+that is. Ask the user to switch, then send again.
+
+Dialogs go to the user. When a send needs them (the workspace isn't trusted and the
+request has scripts, a Production environment is selected, or the request has a
+`@prompt` variable), the window shows its usual dialog with a line naming this
+Terminal, and `send` waits, with no timeout, until they answer. Tell the user what you
+sent and why, since they're the one being asked. A prompt answer never comes back to
+you unmasked. Interrupting `send` (Ctrl+C) closes the dialog and cancels the send.
+
+A refused send sends nothing and exits 4, with a reason and a stable code in `--json`
+(`error.code`):
+
+- `unsaved-edits`: the request's tab has edits the user hasn't saved. Ask them to save
+  or discard them; don't overwrite their file.
+- `wrong-environment`: `--env` names an environment that isn't selected.
+- `already-sending`: the request is still sending. Wait for that send.
+- `blocked`: the window wouldn't send it, and says why: a Request variable whose request
+  hasn't been sent yet (send that one first), a missing body file, a pre-request
+  script that fails.
+- `declined`: the user said no in a dialog. Don't send it again unless they ask.
+- `cancelled`: the send was cancelled in the window.
+- `not-sent-yet`: `response` of a request with no response.
+
+Exit 1 means the request went out and failed: a network error, an error in the
+response handler, or a failed test; the reason is on the last line. Exit 2 is a bad command line, or no such
+file or request; a file you created a moment ago may not be in the window yet: try
+again. Exit 3 is not connected, or the window isn't ready (loading, or showing a
+dialog of its own): wait and try again, or ask the user.
+
+<!-- end -->
 ## Before you finish
 
 Run `httpdesk check` on the files and folders you changed (`httpdesk check` with no path
@@ -390,4 +464,9 @@ the files with that editor, tell them. Then re-read every file you changed and c
 - Switched-off items use `#~` forms, not deleted lines or plain `#`.
 - Env files are valid JSON (no comments, no trailing commas).
 - If you used Request variables or scripts, you told the user which editor that breaks in.
+<!-- not connected -->
 - You told the user what to send to try your change: you can't send requests from here.
+<!-- connected -->
+- You tried your change with `httpdesk send` where a send is safe to repeat, and told
+  the user what you sent; or you told them what to send when it isn't.
+<!-- end -->

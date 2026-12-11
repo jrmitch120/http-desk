@@ -43,7 +43,9 @@ impl FakeApp {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { break };
                 let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                // A connection that sends nothing is the CLI asking whether the app
+                // answers (`guide`, `check`): not a request.
+                if BufReader::new(&stream).read_line(&mut line).is_err() || line.is_empty() {
                     continue;
                 }
                 let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
