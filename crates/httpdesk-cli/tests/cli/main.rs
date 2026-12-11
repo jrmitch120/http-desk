@@ -16,4 +16,6 @@ mod panel;
 mod portability;
 #[cfg(unix)]
 mod problems;
+#[cfg(unix)]
+mod send;
 mod support;

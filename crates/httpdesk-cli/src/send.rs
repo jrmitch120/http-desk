@@ -1,0 +1,150 @@
+//! `httpdesk send`: a Terminal send (ADR-0016). The HttpDesk window this Terminal is
+//! in sends the request as if the user had pressed Send, and answers with what
+//! happened: the request as sent (masked as History masks it), the response, the
+//! test results and the log.
+
+use serde_json::{json, Value};
+
+use crate::address::RequestAddress;
+use crate::report::Format;
+use crate::{live, Outcome};
+
+const HELP: &str = "\
+Usage: httpdesk send [--full] [--json] <file>#<request>
+
+Sends a request from the HttpDesk window this Terminal is in, as if Send had been
+pressed there: with the selected environment and the window's Session (its Global
+variables, cookies and earlier responses), shown in the window like any send.
+
+Name the request by its file, from this folder, and its `###` name or `# @name`:
+  httpdesk send api/pets.http#Create pet
+
+Prints the request as sent (`>` lines; Secrets, prompt answers and credential
+headers masked), the status and response headers (`<` lines), the first 4 KB of
+the body, the test results and what the scripts logged.
+
+Options:
+  --full   Print the whole body
+  --json   Print one JSON object: request, response (status, statusText, headers,
+           body: text, size, more), tests, logs, warnings, failed
+
+Exit status: 0 sent (an error status alone is still 0), 1 the send failed (a network
+error, a script error, a failed test), 2 a bad command line, 3 HttpDesk isn't
+connected or isn't ready, 4 HttpDesk refused it or it was cancelled.
+";
+
+pub fn run(args: &[String]) -> Outcome {
+    let mut format = Format::Lines;
+    let mut full = false;
+    let mut address = None;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => format = Format::Json,
+            "--full" => full = true,
+            "--help" | "-h" => {
+                print!("{HELP}");
+                return Outcome::Clean;
+            }
+            // A request's file never starts with `-` here: write `./-odd.http#name`.
+            flag if flag.starts_with('-') => return crate::usage_error(&format!("send: unknown option {flag}")),
+            _ if address.is_some() => return crate::usage_error(&format!("send: takes one request, got {arg} too")),
+            written => match RequestAddress::parse(written) {
+                Ok(parsed) => address = Some(parsed),
+                Err(why) => return crate::usage_error(&format!("send: {why}")),
+            },
+        }
+    }
+    let Some(address) = address else {
+        return crate::usage_error("send: name the request to send: <file>#<request>");
+    };
+    let mut args = address.args();
+    args["full"] = json!(full);
+    let sent = live::call("send", args);
+    // The send went out and failed (a failed test, a script error): what came back is
+    // still printed, then the reason.
+    let failed = sent.as_ref().ok().and_then(|sent| sent["failed"].as_str().map(str::to_string));
+    match (live::finish(sent, format, print), failed) {
+        (Outcome::Clean, Some(reason)) => {
+            if format == Format::Lines {
+                eprintln!("httpdesk: {reason}");
+            }
+            Outcome::Errors
+        }
+        (outcome, _) => outcome,
+    }
+}
+
+/// A send's result as lines: the request as sent (`>`), the response's status and
+/// headers (`<`), its body, then the tests, the log and the warnings.
+pub fn print(sent: &Value) {
+    let request = &sent["request"];
+    if request.is_object() {
+        println!("> {} {}", text(&request["method"]), text(&request["url"]));
+        headers(">", &request["headers"]);
+        if let Some(body) = request["body"].as_str().filter(|body| !body.is_empty()) {
+            println!(">");
+            for line in body.lines() {
+                println!("> {line}");
+            }
+        }
+    }
+    let response = &sent["response"];
+    println!("< {} {}", response["status"], text(&response["statusText"]));
+    headers("<", &response["headers"]);
+    body(&response["body"]);
+
+    let tests = sent["tests"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !tests.is_empty() {
+        let passed = tests.iter().filter(|test| test["passed"] == true).count();
+        println!("tests: {passed} passed, {} failed", tests.len() - passed);
+        for test in tests {
+            match (test["passed"] == true, test["message"].as_str()) {
+                (true, _) => println!("  passed: {}", text(&test["name"])),
+                (false, Some(why)) => println!("  FAILED: {}: {why}", text(&test["name"])),
+                (false, None) => println!("  FAILED: {}", text(&test["name"])),
+            }
+        }
+    }
+    let logs = sent["logs"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !logs.is_empty() {
+        println!("log:");
+        for line in logs.iter().flat_map(|entry| text(entry).lines()) {
+            println!("  {line}");
+        }
+    }
+    for warning in sent["warnings"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        println!("warning: {}", text(warning));
+    }
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+/// Each header (a `[name, value]` pair) on a line after `mark`.
+fn headers(mark: &str, headers: &Value) {
+    for header in headers.as_array().map(Vec::as_slice).unwrap_or_default() {
+        println!("{mark} {}: {}", text(&header[0]), text(&header[1]));
+    }
+}
+
+/// The response body after a blank line, with a note of what isn't printed: the rest
+/// of a body cut short, or all of one that isn't text. Nothing for an empty body.
+fn body(body: &Value) {
+    let (size, more) = (body["size"].as_u64().unwrap_or(0), body["more"].as_u64().unwrap_or(0));
+    let Some(text) = body["text"].as_str() else {
+        if size > 0 {
+            println!();
+            println!("[a body of {size} bytes that isn't text]");
+        }
+        return;
+    };
+    if text.is_empty() && more == 0 {
+        return;
+    }
+    println!();
+    println!("{}", text.strip_suffix('\n').unwrap_or(text));
+    if more > 0 {
+        println!("[{more} more bytes of {size}: `httpdesk send --full` prints the whole body]");
+    }
+}

@@ -1,0 +1,249 @@
+//! `httpdesk send` (#335, ADR-0016) against a fake app: what it asks the app's
+//! socket for a Terminal send, and what it prints and exits with for each answer.
+
+use serde_json::{json, Value};
+
+use crate::fake_app::{refusal, FakeApp};
+use crate::support::Workspace;
+
+/// What the page answers a send that got a response with: the request as sent
+/// (masked), the response, the tests and the log.
+fn sent() -> Value {
+    json!({
+        "request": {
+            "method": "POST",
+            "url": "https://api.example.com/pets?key=••••••••",
+            "headers": [["Authorization", "••••••••"], ["Content-Type", "application/json"]],
+            "body": "{\"name\":\"Rex\"}",
+        },
+        "response": {
+            "status": 201,
+            "statusText": "Created",
+            "headers": [["content-type", "application/json"], ["x-request-id", "r-7"]],
+            "body": { "text": "{\"id\":7}", "size": 8, "more": 0 },
+        },
+        "tests": [{ "name": "is created", "passed": true, "message": null }],
+        "logs": ["made pet 7"],
+        "warnings": [],
+        "failed": null,
+    })
+}
+
+fn replying(result: Value) -> FakeApp {
+    FakeApp::replying(json!({ "result": result }))
+}
+
+#[test]
+fn send_asks_the_app_to_send_the_request_of_the_file_named_from_the_working_folder() {
+    let ws = Workspace::new();
+    ws.write("api/pets.http", "### Create pet\nPOST https://api.example.com/pets\n");
+    let app = replying(sent());
+
+    ws.httpdesk_with(&app.env(), &["send", "api/pets.http#Create pet"]);
+    ws.httpdesk_in_with("api", &app.env(), &["send", "--full", "./pets.http#Create pet"]);
+    ws.httpdesk_in_with("api", &app.env(), &["send", "../api/pets.http#login"]);
+
+    let file = ws.root().join("api/pets.http");
+    let asked: Vec<Value> = app.requests().iter().map(|r| json!([r["command"], r["args"]])).collect();
+    assert_eq!(
+        asked,
+        [
+            json!(["send", { "file": file, "request": "Create pet", "full": false }]),
+            json!(["send", { "file": file, "request": "Create pet", "full": true }]),
+            json!(["send", { "file": file, "request": "login", "full": false }]),
+        ]
+    );
+}
+
+#[test]
+fn a_send_prints_the_request_as_sent_the_response_its_tests_and_its_log() {
+    let ws = Workspace::new();
+
+    let run = ws.httpdesk_with(&replying(sent()).env(), &["send", "api/pets.http#Create pet"]);
+
+    assert_eq!(
+        run.lines(),
+        [
+            "> POST https://api.example.com/pets?key=••••••••",
+            "> Authorization: ••••••••",
+            "> Content-Type: application/json",
+            ">",
+            "> {\"name\":\"Rex\"}",
+            "< 201 Created",
+            "< content-type: application/json",
+            "< x-request-id: r-7",
+            "",
+            "{\"id\":7}",
+            "tests: 1 passed, 0 failed",
+            "  passed: is created",
+            "log:",
+            "  made pet 7",
+        ]
+    );
+    assert_eq!((run.stderr.as_str(), run.code), ("", 0));
+}
+
+#[test]
+fn with_json_a_send_prints_what_the_app_answered() {
+    let ws = Workspace::new();
+
+    let run = ws.httpdesk_with(&replying(sent()).env(), &["send", "api/pets.http#Create pet", "--json"]);
+
+    assert_eq!((run.json(), run.code), (sent(), 0));
+}
+
+#[test]
+fn an_error_status_alone_is_a_send_that_worked() {
+    let ws = Workspace::new();
+    let mut result = sent();
+    result["response"]["status"] = json!(500);
+    result["response"]["statusText"] = json!("Internal Server Error");
+
+    let run = ws.httpdesk_with(&replying(result).env(), &["send", "a.http#x"]);
+
+    assert!(run.lines().contains(&"< 500 Internal Server Error"), "{}", run.stdout);
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn a_body_cut_short_says_how_much_more_there_is_and_how_to_get_it() {
+    let ws = Workspace::new();
+    let mut result = sent();
+    result["response"]["body"] = json!({ "text": "the first part", "size": 10_000, "more": 5_904 });
+    result["tests"] = json!([]);
+    result["logs"] = json!([]);
+
+    let run = ws.httpdesk_with(&replying(result).env(), &["send", "a.http#x"]);
+
+    let lines = run.lines();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        ["the first part", "[5904 more bytes of 10000: `httpdesk send --full` prints the whole body]"]
+    );
+}
+
+#[test]
+fn a_body_that_isnt_text_and_one_that_is_empty_are_said_not_printed() {
+    let ws = Workspace::new();
+    let last_line = |body: Value| {
+        let mut result = sent();
+        result["response"]["body"] = body;
+        result["tests"] = json!([]);
+        result["logs"] = json!([]);
+        let run = ws.httpdesk_with(&replying(result).env(), &["send", "a.http#x"]);
+        run.lines().last().unwrap().to_string()
+    };
+
+    assert_eq!(
+        last_line(json!({ "text": null, "size": 2749, "more": 2749 })),
+        "[a body of 2749 bytes that isn't text]"
+    );
+    assert_eq!(last_line(json!({ "text": "", "size": 0, "more": 0 })), "< x-request-id: r-7");
+}
+
+#[test]
+fn a_request_sent_without_a_body_and_warnings_from_the_send() {
+    let ws = Workspace::new();
+    let mut result = sent();
+    result["request"] = json!({ "method": "GET", "url": "https://api.example.com/pets", "headers": [], "body": null });
+    result["warnings"] = json!(["Sent without scripts: the response handler didn't run."]);
+    result["tests"] = json!([]);
+    result["logs"] = json!([]);
+
+    let run = ws.httpdesk_with(&replying(result).env(), &["send", "a.http#x"]);
+
+    let lines = run.lines();
+    assert_eq!(lines[..2], ["> GET https://api.example.com/pets", "< 201 Created"]);
+    assert_eq!(*lines.last().unwrap(), "warning: Sent without scripts: the response handler didn't run.");
+}
+
+#[test]
+fn a_failed_test_prints_the_response_says_why_and_exits_1() {
+    let ws = Workspace::new();
+    let mut result = sent();
+    result["tests"] = json!([
+        { "name": "is created", "passed": true, "message": null },
+        { "name": "has an owner", "passed": false, "message": "owner is null" },
+    ]);
+    result["failed"] = json!("1 of 2 tests failed.");
+    let app = replying(result.clone());
+
+    let run = ws.httpdesk_with(&app.env(), &["send", "a.http#x"]);
+
+    let lines = run.lines();
+    assert!(lines.contains(&"< 201 Created"), "{}", run.stdout);
+    assert!(
+        lines.windows(3).any(
+            |w| w == ["tests: 1 passed, 1 failed", "  passed: is created", "  FAILED: has an owner: owner is null"]
+        ),
+        "{}",
+        run.stdout
+    );
+    assert_eq!((run.stderr.as_str(), run.code), ("httpdesk: 1 of 2 tests failed.\n", 1));
+
+    // With --json the reason is in what is printed.
+    let run = ws.httpdesk_with(&app.env(), &["send", "a.http#x", "--json"]);
+    assert_eq!((run.json(), run.stderr.as_str(), run.code), (result, "", 1));
+}
+
+#[test]
+fn a_send_that_got_no_response_exits_1_with_the_reason_and_a_cancelled_one_4() {
+    let ws = Workspace::new();
+    for (code, message, exit) in [
+        ("send-failed", "Couldn't connect to api.example.com: connection refused.", 1),
+        ("cancelled", "The send was cancelled in HttpDesk.", 4),
+    ] {
+        let app = FakeApp::replying(refusal(code, message));
+
+        let run = ws.httpdesk_with(&app.env(), &["send", "a.http#x"]);
+        assert_eq!(
+            (run.stdout.as_str(), run.stderr.as_str(), run.code),
+            ("", &format!("httpdesk: {message}\n")[..], exit)
+        );
+
+        let run = ws.httpdesk_with(&app.env(), &["send", "a.http#x", "--json"]);
+        assert_eq!((run.json(), run.code), (refusal(code, message), exit));
+    }
+}
+
+#[test]
+fn outside_a_terminal_send_says_httpdesk_isnt_connected_and_exits_3() {
+    let ws = Workspace::new();
+
+    let run = ws.httpdesk(&["send", "a.http#x"]);
+
+    assert_eq!((run.stdout.as_str(), run.code), ("", 3));
+    assert!(run.stderr.starts_with("httpdesk: HttpDesk isn't connected"), "{}", run.stderr);
+}
+
+#[test]
+fn send_needs_one_request_named_by_its_file_and_name() {
+    let ws = Workspace::new();
+    let app = replying(sent());
+
+    for args in [
+        &["send"][..],
+        &["send", "a.http"],
+        &["send", "a.http#"],
+        &["send", "#x"],
+        &["send", "a.http#x", "b.http#y"],
+        &["send", "--loud", "a.http#x"],
+    ] {
+        let run = ws.httpdesk_with(&app.env(), args);
+        assert_eq!(run.code, 2, "{args:?}");
+        assert!(run.stderr.starts_with("httpdesk: send: "), "{args:?}: {}", run.stderr);
+    }
+    assert!(app.requests().is_empty(), "nothing is asked of the app");
+}
+
+#[test]
+fn send_has_help_and_the_programs_help_names_it() {
+    let ws = Workspace::new();
+
+    let help = ws.httpdesk(&["send", "--help"]);
+    assert_eq!(help.code, 0);
+    assert!(help.stdout.starts_with("Usage: httpdesk send [--full] [--json] <file>#<request>\n"), "{}", help.stdout);
+
+    let help = ws.httpdesk(&["--help"]).stdout;
+    assert!(help.lines().any(|l| l.trim_start().starts_with("send")), "{help}");
+}

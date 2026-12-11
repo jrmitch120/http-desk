@@ -296,6 +296,12 @@ impl Attempt {
         self.history.as_ref().map(|h| std::mem::take(&mut *h.lock().unwrap()))
     }
 
+    /// The values History masks in what it sent, as known so far; `None` if it wasn't
+    /// made for History.
+    pub(crate) fn masked_values(&self) -> Option<MaskedValues> {
+        self.history.as_ref().map(|h| h.lock().unwrap().masked.clone())
+    }
+
     /// Notes the values to mask, from the scope the send resolved its variables in.
     fn resolved(&self, scope: &RequestScope) {
         if let Some(history) = &self.history {

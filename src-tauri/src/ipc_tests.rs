@@ -31,6 +31,7 @@ mod source;
 #[cfg(unix)]
 mod terminal_access;
 mod terminal_links;
+mod terminal_send;
 mod terminals;
 mod usages;
 mod watcher;

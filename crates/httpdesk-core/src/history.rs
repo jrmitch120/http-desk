@@ -114,6 +114,19 @@ impl Masking {
     }
 }
 
+/// The request a send put on the wire, masked as its History entry's is, whether or
+/// not History records it: what a Terminal send hands back to the Terminal's program
+/// (ADR-0016). The request `sent`'s response carries (the last one, after redirects,
+/// with the cookies the jar added), else, for a send that got no response, the one
+/// `attempt` saw go out. `None` if nothing went out, or the attempt wasn't made
+/// [`Attempt::for_history`]. Call it before [`Pending::finish`], which takes what the
+/// attempt kept.
+pub fn masked_request(attempt: &Attempt, sent: Option<&Sent>) -> Option<SentRequest> {
+    let masking = Masking { values: attempt.masked_values()? };
+    let request = sent.map(|sent| sent.response.request.clone()).or_else(|| attempt.request())?;
+    Some(masking.request(request))
+}
+
 /// How a recorded send ended.
 pub enum Finished<'a> {
     Sent(&'a Sent),
