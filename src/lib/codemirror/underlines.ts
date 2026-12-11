@@ -15,6 +15,8 @@ export interface Underline {
   to: number;
   severity: "error" | "warning";
   message: string;
+  /** What it is, as `httpdesk check` names it (`missing-file`, `undefined-variable`): the Problems panel's entries carry it to `httpdesk problems`. */
+  code: string;
   /** The hover card of what's underlined says this already (an undefined variable's): a hover leaves it to the card. */
   onCard?: true;
 }
@@ -24,6 +26,9 @@ export const setUnderlines = StateEffect.define<Underline[]>();
 
 /** The UTF-16 offset in `line` of 1-based character column `column`. */
 const offsetOf = (line: string, column: number) => Array.from(line).slice(0, column - 1).join("").length;
+
+/** The code of a `{{$auth.…}}` reference to an Auth configuration the environment doesn't have (only the page checks those). */
+const MISSING_AUTH_CONFIGURATION = "missing-auth-configuration";
 
 /** A comment or a `#~` disabled line, which isn't sent. */
 const isComment = (line: string) => /^\s*(#|\/\/)/.test(line);
@@ -58,12 +63,12 @@ export function checkUnderlines(text: string, checks: Check[]): Underline[] {
       const { line, column, severity, message } = check.problem;
       if (line > lines.length) continue;
       const from = starts[line - 1] + offsetOf(lines[line - 1], column);
-      out.push({ from, to: Math.max(from, lineEnd(line - 1)), severity, message });
+      out.push({ from, to: Math.max(from, lineEnd(line - 1)), severity, message, code: check.problem.code });
     } else if (check.kind === "duplicateName") {
       const message = `# @name ${check.name} is also the name of ${check.others === 1 ? "another request" : `${check.others} other requests`} in this file`;
       lines.forEach((l, i) => {
         const m = /^\s*(?:#|\/\/)\s*(@name)(?:\s+(.*))?$/.exec(l);
-        if (m && m[2]?.trim() === check.name) out.push({ from: starts[i] + m.index + m[0].indexOf("@name"), to: lineEnd(i), severity: "warning", message });
+        if (m && m[2]?.trim() === check.name) out.push({ from: starts[i] + m.index + m[0].indexOf("@name"), to: lineEnd(i), severity: "warning", message, code: "duplicate-name" });
       });
     }
   }
@@ -73,12 +78,12 @@ export function checkUnderlines(text: string, checks: Check[]): Underline[] {
       for (const s of segments(l)) {
         if (s.ref === undefined) continue;
         const [from, to] = [starts[i] + s.from, starts[i] + s.from + s.text.length];
-        if (undefinedNames.has(s.ref)) out.push({ from, to, severity: "warning", message: `{{${s.ref}}} is undefined`, onCard: true });
+        if (undefinedNames.has(s.ref)) out.push({ from, to, severity: "warning", message: `{{${s.ref}}} is undefined`, code: "undefined-variable", onCard: true });
         // It blocks the send, so it is an error; where the request writes the reference itself.
         const message = noConfiguration.size ? noConfiguration.get(authReference(s.ref)?.name ?? "") : undefined;
-        if (message) out.push({ from, to, severity: "error", message });
+        if (message) out.push({ from, to, severity: "error", message, code: MISSING_AUTH_CONFIGURATION });
         // And where it uses a variable whose value is (or leads to) that reference.
-        for (const message of heldBy.get(s.ref) ?? []) out.push({ from, to, severity: "error", message });
+        for (const message of heldBy.get(s.ref) ?? []) out.push({ from, to, severity: "error", message, code: MISSING_AUTH_CONFIGURATION });
       }
     });
   }
