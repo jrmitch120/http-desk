@@ -5,16 +5,11 @@
 // origin the page sends with the entry (`send_request`'s `origin`), and keeps History
 // across a reload, as the shell's store does across a restart.
 import { expect, test, type Page } from "@playwright/test";
-import { mockState, openApp, terminalCommand, treeItem, writeFileText, type ForwardedCommand } from "./helpers";
+import { answered, mockState, openApp, sendCommand, treeItem, writeFileText } from "./helpers";
 import { expectTooltip, rename, startTerminals } from "./terminalTabs";
 
-let ids = 300;
-/** `httpdesk send api/pets.http#<request>` run in Terminal `terminal`, as the shell forwards it. */
-const sendFrom = async (page: Page, terminal: number, request: string) => {
-  const message: ForwardedCommand = { id: ++ids, terminal: { id: terminal }, command: "send", args: { file: "/demo/api/pets.http", request, full: false } };
-  const reply = (await terminalCommand(page, message)) as { result?: unknown; error?: { code: string; message: string } };
-  expect(reply.error).toBeUndefined();
-};
+/** `httpdesk send api/pets.http#<request>` run in the Terminal whose shell id is `terminal`; it gets a response. */
+const sendFrom = (page: Page, terminal: number, request: string) => answered(page, sendCommand("api/pets.http", request, { terminal }));
 
 const statusbar = (page: Page) => page.locator(".statusbar").first();
 const historyButton = (page: Page) => page.getByRole("radiogroup", { name: "Response pane" }).getByRole("radio", { name: "History" });

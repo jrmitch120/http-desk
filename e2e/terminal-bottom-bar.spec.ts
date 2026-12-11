@@ -8,6 +8,7 @@
 // is where the foreground program can't be seen.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { hasRing, openApp, tabTo } from "./helpers";
+import { tabs } from "./terminalTabs";
 
 type TerminalMock = {
   terminals: { id: number }[];
@@ -29,7 +30,6 @@ const boxes = (page: Page) => Promise.all(others(page).map(box));
 
 const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
 const input = (page: Page) => panel(page).getByRole("textbox", { name: "Terminal input" });
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Terminals" }).getByRole("tab");
 
 /** Shows the Terminal panel and starts `count` Terminals; the last is the active one. */
 async function startTerminals(page: Page, count: number) {

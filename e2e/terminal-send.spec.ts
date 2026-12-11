@@ -3,47 +3,35 @@
 // request as if the user had pressed Send, in the window, and replies with what
 // happened. The mock stands in for the shell: it masks the request as sent like
 // History does, and `__mock.sentOrigins` is who it was told each send was for.
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { activeTab, dialog, mockState, openApp, openRequest, sentRequests, tab, terminalCommand, treeItem, writeFileText, type ForwardedCommand } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  activeTab,
+  answered,
+  dialog,
+  italic,
+  mockState,
+  openApp,
+  openRequest,
+  refusal,
+  requestTabs as tabs,
+  sendCommand,
+  sentRequests,
+  tab,
+  terminalReply as reply,
+  treeItem,
+  userSends,
+  writeFileText,
+  type Addressed,
+} from "./helpers";
 
-interface Sent {
-  request: { method: string; url: string; headers: [string, string][]; body: string | null } | null;
-  response: { status: number; statusText: string; headers: [string, string][]; body: { text: string | null; size: number; more: number } };
-  tests: { name: string; passed: boolean; message: string | null }[];
-  logs: string[];
-  warnings: string[];
-  failed: string | null;
-}
-type Reply = { result: Sent } | { error: { code: string; message: string } };
-
-let ids = 100;
-/** `httpdesk send <file>#<request>` run in Terminal `terminal`, as the shell forwards it. */
-const sendCommand = (file: string, request: string, more: { full?: boolean; terminal?: number } = {}): ForwardedCommand => ({
-  id: ++ids,
-  terminal: { id: more.terminal ?? 1 },
-  command: "send",
-  args: { file: `/demo/${file}`, request, full: more.full ?? false },
-});
-const reply = (page: Page, message: ForwardedCommand) => terminalCommand(page, message) as Promise<Reply>;
 /** The result of a Terminal send that got a response. */
-async function sent(page: Page, file: string, request: string, more: { full?: boolean; terminal?: number } = {}): Promise<Sent> {
-  const answer = await reply(page, sendCommand(file, request, more));
-  if ("error" in answer) throw new Error(`refused: ${answer.error.code}: ${answer.error.message}`);
-  return answer.result;
-}
+const sent = (page: Page, file: string, request: string, more: Addressed = {}) => answered(page, sendCommand(file, request, more));
 /** The refusal of a Terminal send that got none. */
-async function refused(page: Page, file: string, request: string): Promise<{ code: string; message: string }> {
-  const answer = await reply(page, sendCommand(file, request));
-  if ("result" in answer) throw new Error("sent");
-  return answer.error;
-}
+const refused = (page: Page, file: string, request: string) => refusal(page, sendCommand(file, request));
 
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Open requests" }).getByRole("tab");
-const italic = (t: Locator) => t.locator(".name").evaluate((el) => getComputedStyle(el).fontStyle === "italic");
 const status = (page: Page) => page.locator(".statusbar").first();
 /** The Send button while a send is going out: it cancels it. */
 const cancelButton = (page: Page) => page.locator("button.send.cancel");
-const userSends = (page: Page) => page.getByRole("button", { name: "Send", exact: true }).click();
 
 test("a Terminal send shows in the window like the user's own, in the Preview tab, which stays one", async ({ page }) => {
   await openApp(page);

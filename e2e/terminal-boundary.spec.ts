@@ -4,13 +4,9 @@
 // arguments that ask for more, and what the shell would have saved is compared before
 // and after. (The page gets each as the forwarded command, see terminal-commands.spec.ts.)
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, mockState, openApp, sentRequests, terminalCommand, type ForwardedCommand } from "./helpers";
+import { dialog, forwarded, mockState, openApp, sentRequests, terminalCommand, type TerminalReply } from "./helpers";
 
-type Reply = { result: unknown } | { error: { code: string; message: string } };
-
-let ids = 800;
-const run = (page: Page, command: string, args: Record<string, unknown> = {}) =>
-  terminalCommand(page, { id: ++ids, terminal: { id: 1 }, command, args } satisfies ForwardedCommand) as Promise<Reply>;
+const run = (page: Page, command: string, args: Record<string, unknown> = {}) => terminalCommand(page, forwarded(command, args)) as Promise<TerminalReply>;
 const code = async (page: Page, command: string, args: Record<string, unknown> = {}) => {
   const reply = await run(page, command, args);
   return "error" in reply ? reply.error.code : "done";

@@ -4,46 +4,29 @@
 // sending anything or touching a tab. A request with no response from this run of the
 // window is refused as "not sent yet".
 import { expect, test, type Page } from "@playwright/test";
-import { activeTab, mockState, openApp, openRequest, sentRequests, terminalCommand, treeItem, urlBar, type ForwardedCommand } from "./helpers";
+import {
+  activeTab,
+  answered,
+  mockState,
+  openApp,
+  openRequest,
+  refusal,
+  requestCommand,
+  requestTabs as tabs,
+  sendCommand,
+  sentRequests,
+  terminalReply as reply,
+  treeItem,
+  urlBar,
+} from "./helpers";
 
-interface Held {
-  request: { method: string; url: string; headers: [string, string][]; body: string | null } | null;
-  response: { status: number; statusText: string; headers: [string, string][]; body: { text: string | null; size: number; more: number } };
-  tests: { name: string; passed: boolean; message: string | null }[];
-  logs: string[];
-  warnings: string[];
-  failed: string | null;
-}
-type Reply = { result: Held } | { error: { code: string; message: string } };
-
-let ids = 200;
-const command = (name: "response" | "send", file: string, request: string, full = false): ForwardedCommand => ({
-  id: ++ids,
-  terminal: { id: 1 },
-  command: name,
-  args: { file: `/demo/${file}`, request, full },
-});
-const reply = (page: Page, message: ForwardedCommand) => terminalCommand(page, message) as Promise<Reply>;
 /** What `httpdesk response` gets for a request with a response. */
-async function held(page: Page, file: string, request: string, full = false): Promise<Held> {
-  const answer = await reply(page, command("response", file, request, full));
-  if ("error" in answer) throw new Error(`refused: ${answer.error.code}: ${answer.error.message}`);
-  return answer.result;
-}
+const held = (page: Page, file: string, request: string, full = false) => answered(page, requestCommand("response", file, request, { full }));
 /** What `httpdesk response` gets for a request without one. */
-async function refused(page: Page, file: string, request: string): Promise<{ code: string; message: string }> {
-  const answer = await reply(page, command("response", file, request));
-  if ("result" in answer) throw new Error("answered with a response");
-  return answer.error;
-}
+const refused = (page: Page, file: string, request: string) => refusal(page, requestCommand("response", file, request));
 /** A Terminal send, as `httpdesk send` makes it. */
-async function terminalSend(page: Page, file: string, request: string): Promise<Held> {
-  const answer = await reply(page, command("send", file, request));
-  if ("error" in answer) throw new Error(`refused: ${answer.error.code}: ${answer.error.message}`);
-  return answer.result;
-}
+const terminalSend = (page: Page, file: string, request: string) => answered(page, sendCommand(file, request));
 
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Open requests" }).getByRole("tab");
 const status = (page: Page) => page.locator(".statusbar .badge").first();
 const userSends = async (page: Page) => {
   await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -190,9 +173,9 @@ test("a request is addressed as for open and send, with the same refusals", asyn
   expect(ambiguous.message).toContain("2 requests named createPet");
   expect((await refused(page, "api/pets.http", "Delete pet")).code).toBe("not-found");
   expect((await refused(page, "api/nothing.http", "List pets")).code).toBe("not-found");
-  const outside = (await reply(page, { ...command("response", "x", "List pets"), args: { file: "/elsewhere/pets.http", request: "List pets", full: false } })) as { error: { code: string } };
+  const outside = (await reply(page, { ...requestCommand("response", "x", "List pets"), args: { file: "/elsewhere/pets.http", request: "List pets", full: false } })) as { error: { code: string } };
   expect(outside.error.code).toBe("outside-workspace");
-  expect(((await reply(page, { ...command("response", "x", "y"), args: {} })) as { error: { code: string } }).error.code).toBe("bad-arguments");
+  expect(((await reply(page, { ...requestCommand("response", "x", "y"), args: {} })) as { error: { code: string } }).error.code).toBe("bad-arguments");
   await expect(tabs(page)).toHaveCount(1);
 });
 

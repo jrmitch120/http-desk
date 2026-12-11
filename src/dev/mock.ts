@@ -19,6 +19,7 @@ import { currentOS, forceOS } from "../lib/platform";
 import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
 import type { AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
+import type { ForwardedCommand } from "../lib/terminalCommands.svelte";
 
 /** What the shell rejects with for a response id whose body has been released. */
 const RESPONSE_GONE = "Response is no longer available";
@@ -936,7 +937,7 @@ function terminalOutput(id: number, bytes: number[] | Uint8Array) {
 const terminalCommandsWaiting = new Map<number, (reply: unknown) => void>();
 /** The id of each forwarded command the page said it took, in order. */
 const terminalCommandsAccepted: number[] = [];
-function terminalCommand(message: { id: number }): Promise<unknown> {
+function terminalCommand(message: ForwardedCommand): Promise<unknown> {
   return new Promise((resolve) => {
     terminalCommandsWaiting.set(message.id, resolve);
     void emit("terminal-command", message);

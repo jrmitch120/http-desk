@@ -4,31 +4,12 @@
 // sending, or the app blocks the send. The page gets `httpdesk send` as the forwarded
 // `send` command (see terminal-send.spec.ts) and answers each with a stable error code.
 import { expect, test, type Page } from "@playwright/test";
-import { activeTab, menuClick, openApp, openRequest, sentRequests, terminalCommand, urlBar, type ForwardedCommand } from "./helpers";
+import { activeTab, answered, menuClick, openApp, openRequest, refusal, sendCommand, sentRequests, urlBar } from "./helpers";
 
-type Reply = { result: { response: { status: number } } } | { error: { code: string; message: string } };
-
-let ids = 300;
-/** `httpdesk send [--env <env>] <file>#<request>`, as the shell forwards it. */
-const sendCommand = (file: string, request: string, env?: string): ForwardedCommand => ({
-  id: ++ids,
-  terminal: { id: 1 },
-  command: "send",
-  args: { file: `/demo/${file}`, request, full: false, ...(env === undefined ? {} : { env }) },
-});
-const reply = (page: Page, file: string, request: string, env?: string) => terminalCommand(page, sendCommand(file, request, env)) as Promise<Reply>;
-/** The status of a Terminal send that got a response. */
-async function sent(page: Page, file: string, request: string, env?: string): Promise<number> {
-  const answer = await reply(page, file, request, env);
-  if ("error" in answer) throw new Error(`refused: ${answer.error.code}: ${answer.error.message}`);
-  return answer.result.response.status;
-}
+/** The status of a Terminal send (`--env <env>` if given) that got a response. */
+const sent = async (page: Page, file: string, request: string, env?: string) => (await answered(page, sendCommand(file, request, { env }))).response.status;
 /** The refusal of a Terminal send that got none. */
-async function refused(page: Page, file: string, request: string, env?: string): Promise<{ code: string; message: string }> {
-  const answer = await reply(page, file, request, env);
-  if ("result" in answer) throw new Error("sent");
-  return answer.error;
-}
+const refused = (page: Page, file: string, request: string, env?: string) => refusal(page, sendCommand(file, request, { env }));
 
 const environment = (page: Page) => page.getByRole("combobox", { name: "Active environment" });
 async function selectEnvironment(page: Page, env: string): Promise<void> {
