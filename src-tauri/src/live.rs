@@ -19,14 +19,15 @@
 //! next is forwarded, and this one waits for its reply however long that takes (a
 //! send can wait on the user). A page that says nothing within [`ANSWER_WITHIN`]
 //! isn't there or isn't listening, and the command fails as not ready. So does every
-//! command still waiting when the page reloads or the socket closes.
+//! command still waiting when the page reloads.
 //!
 //! A command is cancelled when the program that waits for it goes away (it was
 //! interrupted: its end of the connection closes) or its Terminal closes (its token
 //! stops naming one). The page is told with a `terminal-command-cancelled` event
 //! carrying the command's `id`, after the command itself, so that it closes the dialog
 //! the command waits on and cancels its send; what it replies afterwards goes nowhere.
-//! A command cancelled before its turn never reaches the page.
+//! A command cancelled before its turn never reaches the page. Closing the socket (access
+//! is turned off, or the app quits) cancels every command still waiting, the same way.
 //!
 //! The socket itself is the OS's part: a Unix domain socket (`unix`), and on Windows a
 //! named pipe (`windows`).
@@ -104,6 +105,8 @@ pub struct Server {
 /// The open socket. Dropping it closes the socket and ends the forwarding thread.
 struct Listening {
     socket: os::Socket,
+    /// To the forwarding thread: what tells the page a command is cancelled.
+    to_page: mpsc::Sender<ToPage>,
 }
 
 impl Server {
@@ -138,6 +141,7 @@ impl Server {
         });
         let waiting = self.waiting.clone();
         let app = app.clone();
+        let to_page = forward.clone();
         let serve: Serve = Arc::new(move |mut connection| {
             let terminal_of = |token: &str| app.state::<AppState>().terminals.holding(token);
             let (terminal, request) = match read(&mut *connection, terminal_of) {
@@ -176,15 +180,23 @@ impl Server {
             let _ = writeln!(connection, "{reply}");
         });
         match os::Socket::open(self.folder(), serve) {
-            Ok(socket) => *listening = Some(Listening { socket }),
+            Ok(socket) => *listening = Some(Listening { socket, to_page }),
             Err(e) => eprintln!("Terminals can't reach HttpDesk: its socket couldn't be opened: {e}"),
         }
     }
 
-    /// Closes the socket and removes it. Commands still waiting on the page fail as not ready.
+    /// Closes the socket and removes it. Every command still waiting on the page is
+    /// cancelled, and the page told so: the send a program was turned away from doesn't
+    /// carry on in the window with no one to answer.
     pub fn stop(&self) {
-        self.listening.lock().unwrap().take();
-        self.waiting.fail_all();
+        let listening = self.listening.lock().unwrap().take();
+        let why = "HttpDesk stopped taking commands from Terminals, so this was cancelled.";
+        for id in self.waiting.all() {
+            let cancelled = self.waiting.answer(id, Reply::error(ErrorCode::Cancelled, why).to_value());
+            if let Some(listening) = listening.as_ref().filter(|_| cancelled) {
+                let _ = listening.to_page.send(ToPage::Cancelled(id));
+            }
+        }
     }
 
     /// What a Terminal's shell gets as `HTTPDESK_SOCKET`; none while there's no socket.
@@ -298,13 +310,13 @@ impl Waiting {
         }
     }
 
-    /// Gives command `id` its reply. Nothing to do for a command already answered
-    /// (a page that replies after it was given up on).
-    fn answer(&self, id: u64, reply: Value) {
-        if let Some(command) = self.commands.lock().unwrap().remove(&id) {
-            command.0.lock().unwrap().1 = Some(reply);
-            command.1.notify_all();
-        }
+    /// Gives command `id` its reply. Nothing to do, and false, for a command already
+    /// answered (a page that replies after it was given up on).
+    fn answer(&self, id: u64, reply: Value) -> bool {
+        let Some(command) = self.commands.lock().unwrap().remove(&id) else { return false };
+        command.0.lock().unwrap().1 = Some(reply);
+        command.1.notify_all();
+        true
     }
 
     /// Whether the page takes command `id` (says it has, or replies) within `limit`.
@@ -318,9 +330,13 @@ impl Waiting {
         state.0 || state.1.is_some()
     }
 
+    /// The commands still waiting for their reply.
+    fn all(&self) -> Vec<u64> {
+        self.commands.lock().unwrap().keys().copied().collect()
+    }
+
     fn fail_all(&self) {
-        let all: Vec<u64> = self.commands.lock().unwrap().keys().copied().collect();
-        for id in all {
+        for id in self.all() {
             self.answer(id, Reply::not_ready().to_value());
         }
     }

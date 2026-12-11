@@ -976,3 +976,96 @@ fn turning_access_back_on_gives_it_to_terminals_started_afterwards() {
     assert_eq!(while_off, Vars { socket: String::new(), token: String::new() });
     assert!(a.nothing_forwarded());
 }
+
+// ------------------------------------------------- the review before release (#341)
+
+#[test]
+fn turning_access_off_cancels_the_command_the_page_is_working_on() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+    // A send under way: the page took it and hasn't replied.
+    let waiting = send(&vars, &request(&vars.token));
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+
+    switch_access(&h, false);
+
+    // The page is told, so the send doesn't carry on for a program that was turned away.
+    assert_eq!(a.cancelled(), json!({ "id": taken["id"] }));
+    let reply = reply_on(waiting);
+    assert_eq!(error_code(&reply), "cancelled", "{reply}");
+    // What the page says about it afterwards goes nowhere.
+    a.reply(&taken["id"], &json!({ "result": "late" }));
+    assert!(a.nothing_cancelled(), "a command was cancelled twice");
+}
+
+#[test]
+fn a_client_that_doesnt_finish_its_request_is_refused_after_five_seconds_and_others_are_served_meanwhile() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+    let started = std::time::Instant::now();
+    // One says nothing at all; the other starts a request and never ends its line.
+    let silent = connect(&vars.socket).expect("the socket takes connections");
+    let mut unfinished = connect(&vars.socket).expect("the socket takes connections");
+    write!(unfinished, r#"{{"version":1,"token":"{}""#, vars.token).unwrap();
+
+    // Neither holds up a program that does ask.
+    let asking = send(&vars, &request(&vars.token));
+    a.reply(&a.forwarded()["id"], &json!({ "result": "served" }));
+    assert_eq!(reply_on(asking), json!({ "result": "served" }));
+    assert!(started.elapsed() < Duration::from_secs(4), "the quiet clients held up the one that asked");
+
+    for quiet in [silent, unfinished] {
+        assert_eq!(error_code(&reply_on(quiet)), "bad-request");
+    }
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(4500), "refused after only {waited:?}");
+    assert!(waited < Duration::from_secs(10), "refused only after {waited:?}");
+    assert!(a.nothing_forwarded(), "half a request reached the page");
+}
+
+#[test]
+fn every_token_is_refused_once_the_page_reloads() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    // A reload ends the Terminals the last page started, and their tokens with them.
+    crate::page_loaded(&h.app.state::<crate::AppState>());
+
+    assert_eq!(error_code(&ask(&vars, &request(&vars.token))), "bad-token");
+    assert!(a.nothing_forwarded());
+}
+
+#[test]
+fn a_token_never_reaches_the_page_and_no_two_terminals_share_one() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, first) = a.terminal();
+    let (_, second) = a.terminal();
+    assert_ne!(first.token, second.token);
+    // 256 random bits, as hex.
+    assert!(first.token.len() == 64 && first.token.chars().all(|c| c.is_ascii_hexdigit()), "{}", first.token);
+
+    let waiting = send(&first, &request(&first.token));
+    let forwarded = a.forwarded();
+    a.reply(&forwarded["id"], &json!({ "result": {} }));
+    reply_on(waiting);
+
+    // The page is told which Terminal asked, never what proves it.
+    assert!(!forwarded.to_string().contains(&first.token), "the token was forwarded: {forwarded}");
+}
+
+#[test]
+fn a_request_line_over_the_limit_is_refused_and_never_reaches_the_page() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+    let long = "x".repeat(httpdesk_core::live::MAX_REQUEST_BYTES);
+    let line = json!({ "version": 1, "token": vars.token, "command": "status", "args": { "file": long } }).to_string();
+
+    assert_eq!(error_code(&ask(&vars, &line)), "bad-request");
+    assert!(a.nothing_forwarded());
+}
