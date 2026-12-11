@@ -84,6 +84,54 @@
         ],
         "exit": 1
       }
+    },
+    {
+      "name": "open a request by its name",
+      "window": {},
+      "message": { "id": 4, "terminal": { "id": 1 }, "command": "open", "args": { "file": "/demo/api/pets.http", "request": "Create pet" } },
+      "reply": { "result": { "file": "/demo/api/pets.http", "request": "Create pet" } },
+      "cli": {
+        "args": ["open", "api/pets.http#Create pet"],
+        "stdout": ["opened api/pets.http#Create pet"],
+        "json": { "file": "/demo/api/pets.http", "request": "Create pet" },
+        "exit": 0
+      }
+    },
+    {
+      "name": "open a file at a line",
+      "window": {},
+      "message": { "id": 5, "terminal": { "id": 1 }, "command": "open", "args": { "file": "/demo/api/pets.http", "line": 15 } },
+      "reply": { "result": { "file": "/demo/api/pets.http", "line": 15 } },
+      "cli": {
+        "args": ["open", "api/pets.http:15"],
+        "stdout": ["opened api/pets.http:15"],
+        "json": { "file": "/demo/api/pets.http", "line": 15 },
+        "exit": 0
+      }
+    },
+    {
+      "name": "open the Problems panel",
+      "window": {},
+      "message": { "id": 6, "terminal": { "id": 1 }, "command": "open", "args": { "panel": "problems" } },
+      "reply": { "result": { "panel": "problems" } },
+      "cli": {
+        "args": ["open", "problems"],
+        "stdout": ["opened the Problems panel"],
+        "json": { "panel": "problems" },
+        "exit": 0
+      }
+    },
+    {
+      "name": "open a request the file doesn't have",
+      "window": {},
+      "message": { "id": 7, "terminal": { "id": 1 }, "command": "open", "args": { "file": "/demo/api/pets.http", "request": "Delete pet" } },
+      "reply": { "error": { "code": "not-found", "message": "api/pets.http has no request named Delete pet." } },
+      "cli": {
+        "args": ["open", "api/pets.http#Delete pet"],
+        "stdout": [],
+        "json": { "error": { "code": "not-found", "message": "api/pets.http has no request named Delete pet." } },
+        "exit": 2
+      }
     }
   ]
 }
