@@ -59,6 +59,7 @@ crates/httpdesk-cli/    the `httpdesk` command-line program (Cargo binary `httpd
   app_settings.rs       what the CLI reads of the app's settings.json (read-only): the workspaces the app opened, the Portability editors turned on
   live.rs               the live commands' way to the running app: the Terminal's socket and token, one request and one reply; "not connected" and the exit codes
   status.rs             `httpdesk status`
+  problems.rs           `httpdesk problems [--json]`: the Problems panel's list, printed as `check` prints findings
   send.rs               `httpdesk send [--full] [--json] <file>#<request>`: asks for a Terminal send, prints its result
   request_address.rs    `<file>#<request>` as a live command names a request: the two parts, the file made absolute
   guide.rs              `httpdesk guide`: prints the guide built from `guide.md`
@@ -2758,6 +2759,24 @@ command says "HttpDesk isn't connected" and exits 3; `check` and `guide` never l
 (as a request is addressed, `<file>#<request>`, the file from the working directory)
 and `trusted`, one per line; its JSON is the page's result with `"connected": true`
 first.
+
+**`problems`** (#334). The page waits until every edit made so far is read
+(`WorkspaceProblems.current()`: an open document's edits still waiting out
+`PROBLEMS_READ_DELAY_MS` are read at once, readings and a scan under way are waited
+for), then lists `app.problems.list`, the panel's own list, in its order: per entry
+`file` (absolute), `line`, `column` (1 for a Portability note, which has none),
+`severity` (the panel's tone: a note is `warning` when Settings → Portability makes
+notes warnings), `code`, `editor` (a note's) and `message`, `check --json`'s fields.
+Each panel entry carries its code for this (`ProblemEntry.code`, from
+`Underline.code` for the page's own checks): the parser's problem codes,
+`undefined-variable`, `duplicate-name`, `missing-auth-configuration` (only the page
+checks Auth configurations), and a note's construct. It is the panel's list, not
+`check`'s: Undefined variables are those of the selected environment and are
+warnings there, and `environments` is never given. The CLI shows each file from the
+working directory as `check` does (`check::relative`, so `../a.http`), prints lines
+with `report::line_of` (the same as a `Finding`'s), and exits 1 when any entry is an
+error. Tests: `e2e/terminal-problems.spec.ts` (the panel's order, unsaved edits),
+`tests/cli/problems.rs`.
 
 **`send`** (#335; `src/lib/terminalSend.svelte.ts`, `crates/httpdesk-cli/src/send.rs`).
 `httpdesk send [--full] [--json] <file>#<request>` makes a **Terminal send**. The CLI

@@ -239,11 +239,8 @@ test("a request is named by its ### name or its # @name, and a name two requests
 
   expect((await sent(page, "api/pets.http", "List pets")).response.status).toBe(200);
   const error = await refused(page, "api/pets.http", "createPet");
-  expect(error).toEqual({
-    code: "ambiguous",
-    message:
-      "api/pets.http has 2 requests named createPet: Create pet (POST {{baseUrl}}/pets), Get pet image (GET {{baseUrl}}/png/{{createPet.response.body.$.id}}). Give one a name of its own.",
-  });
+  expect(error.code).toBe("ambiguous");
+  expect(error.message).toContain("2 requests named createPet");
   expect(await sentRequests(page)).toHaveLength(1);
 });
 
@@ -259,14 +256,11 @@ test("a request addressed by its # @name alone is sent", async ({ page }) => {
 test("a request or file that isn't there, and a file outside the workspace, are refused and nothing opens", async ({ page }) => {
   await openApp(page);
 
-  expect(await refused(page, "api/pets.http", "Delete pet")).toEqual({
-    code: "not-found",
-    message: "api/pets.http has no request named Delete pet. It has: List pets, Create pet, Get pet image.",
-  });
-  expect(await refused(page, "README.md", "List pets")).toEqual({ code: "not-found", message: "README.md isn't a Request file (.http or .rest)." });
+  // (How a request is addressed, and each refusal's wording, is terminal-open's to test.)
+  expect((await refused(page, "api/pets.http", "Delete pet")).code).toBe("not-found");
   expect((await refused(page, "api/nothing.http", "List pets")).code).toBe("not-found");
-  const outside = (await reply(page, { ...sendCommand("x", "List pets"), args: { file: "/elsewhere/pets.http", request: "List pets", full: false } })) as { error: { code: string; message: string } };
-  expect(outside.error).toEqual({ code: "outside-workspace", message: "/elsewhere/pets.http isn't in the workspace HttpDesk has open (/demo)." });
+  const outside = (await reply(page, { ...sendCommand("x", "List pets"), args: { file: "/elsewhere/pets.http", request: "List pets", full: false } })) as { error: { code: string } };
+  expect(outside.error.code).toBe("outside-workspace");
   expect(((await reply(page, { ...sendCommand("x", "y"), args: {} })) as { error: { code: string } }).error.code).toBe("bad-arguments");
 
   await expect(tabs(page)).toHaveCount(0);

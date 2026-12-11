@@ -5,8 +5,8 @@
     "- the shell's (src-tauri/src/ipc_tests/terminal_access.rs) runs the real `httpdesk` with `cli.args` in Terminal",
     "  `message.terminal.id`, checks the app forwards `message` (but for `id`, which the app numbers), answers `reply` as",
     "  the page and checks what the CLI prints and exits with;",
-    "- the page's (e2e/terminal-commands.spec.ts) sets the window up by `window` (the mock workspace /demo; `open` is a",
-    "  request to open, as the folders, file and request to click in the Explorer), delivers `message` and checks the",
+    "- the page's (e2e/terminal-commands.spec.ts) sets the window up by `window` (the mock workspace /demo; `query` is the mock's",
+    "  URL query, `?problems=1`; `open` is a request to open, as the folders, file and request to click in the Explorer), delivers `message` and checks the",
     "  page answers `reply`;",
     "- the CLI's (crates/httpdesk-cli/tests/cli/live.rs) serves `reply` from a fake app and checks `cli`.",
     "Paths are absolute, as the CLI sends and the page answers them, and `/demo` is the workspace root: the mock's own,",
@@ -63,10 +63,33 @@
       }
     },
     {
+      "name": "problems in a workspace with a broken request line and a missing body file",
+      "window": { "query": "?problems=1" },
+      "message": { "id": 3, "terminal": { "id": 1 }, "command": "problems", "args": {} },
+      "reply": {
+        "result": [
+          { "file": "/demo/problems/broken.http", "line": 2, "column": 1, "severity": "error", "code": "unparseable-request-line", "message": "Can't read this request line: it should be a method, a URL and an optional HTTP version, and a URL can't contain spaces" },
+          { "file": "/demo/problems/upload.http", "line": 5, "column": 1, "severity": "error", "code": "missing-file", "message": "./missing.json doesn't exist (relative to this file's folder), so the body can't be read from it" }
+        ]
+      },
+      "cli": {
+        "args": ["problems"],
+        "stdout": [
+          "problems/broken.http:2:1: error unparseable-request-line: Can't read this request line: it should be a method, a URL and an optional HTTP version, and a URL can't contain spaces",
+          "problems/upload.http:5:1: error missing-file: ./missing.json doesn't exist (relative to this file's folder), so the body can't be read from it"
+        ],
+        "json": [
+          { "file": "problems/broken.http", "line": 2, "column": 1, "severity": "error", "code": "unparseable-request-line", "message": "Can't read this request line: it should be a method, a URL and an optional HTTP version, and a URL can't contain spaces" },
+          { "file": "problems/upload.http", "line": 5, "column": 1, "severity": "error", "code": "missing-file", "message": "./missing.json doesn't exist (relative to this file's folder), so the body can't be read from it" }
+        ],
+        "exit": 1
+      }
+    },
+    {
       "name": "send a request that isn't open",
       "window": {},
       "message": {
-        "id": 3,
+        "id": 4,
         "terminal": { "id": 1 },
         "command": "send",
         "args": { "file": "/demo/api/pets.http", "request": "List pets", "full": false }

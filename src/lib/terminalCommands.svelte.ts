@@ -81,9 +81,34 @@ function status() {
   };
 }
 
+/** One entry of `httpdesk problems`: `httpdesk check`'s shape, its file absolute (the CLI shows it from where it runs). */
+export interface ListedProblem {
+  file: string;
+  line: number;
+  column: number;
+  severity: "error" | "warning" | "note";
+  code: string;
+  editor?: string;
+  message: string;
+}
+
+/**
+ * `httpdesk problems`: what the Problems panel lists, in its order, once the edits made
+ * so far are read (open documents as the app has them, unsaved edits included). A
+ * Portability note has the severity the panel gives it (Settings → Portability) and, as
+ * it has no column, column 1, as `check` gives it.
+ */
+async function problems(): Promise<ListedProblem[]> {
+  const files = await app.problems.current();
+  return files.flatMap((f) =>
+    f.entries.map(({ line, column, tone, code, editor, message }) => ({ file: f.path, line, column: column ?? 1, severity: tone, code, ...(editor ? { editor } : {}), message })),
+  );
+}
+
 /** Every command a Terminal can run, by the name the CLI sends. */
 const COMMANDS = new Map<string, TerminalCommand>([
   ["status", status],
+  ["problems", problems],
   ["send", send],
 ]);
 
