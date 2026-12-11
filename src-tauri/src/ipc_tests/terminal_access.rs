@@ -745,6 +745,26 @@ fn an_app_started_with_access_off_has_no_socket_and_its_terminals_have_neither_v
 }
 
 #[test]
+fn guide_and_check_only_ask_whether_the_app_answers_and_then_point_to_the_live_commands() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let guide = finish(a.httpdesk(&vars, &["guide"]));
+    assert!(guide.stdout.contains("\n## Using the open app\n"), "{}", guide.stdout);
+    let check = finish(a.httpdesk(&vars, &["check"]));
+    assert_eq!(check.code, Some(0), "{}", check.stderr);
+    assert!(check.stdout.lines().last().is_some_and(|l| l.contains("`httpdesk send")), "{}", check.stdout);
+    assert!(a.nothing_forwarded(), "guide and check forwarded a command");
+
+    // Their connections, which send nothing, leave the socket answering commands.
+    let reply = json!({ "result": { "ok": true } });
+    let waiting = send(&vars, &request(&vars.token));
+    a.reply(&a.forwarded()["id"], &reply);
+    assert_eq!(reply_on(waiting), reply);
+}
+
+#[test]
 fn turning_access_off_closes_the_socket_at_once_so_open_terminals_are_not_connected() {
     let h = Harness::new();
     let mut a = Access::new(&h);

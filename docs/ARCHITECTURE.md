@@ -65,7 +65,7 @@ crates/httpdesk-cli/    the `httpdesk` command-line program (Cargo binary `httpd
   send.rs               `httpdesk send [--full] [--json] <file>#<request>`: asks for a Terminal send, prints its result
   guide.rs              `httpdesk guide`: prints the guide built from `guide.md`
   guide.md              the guide's prose, with a `<!-- generated: … -->` line where each table goes
-  build.rs              makes the guide's tables from their single sources and fills them into `guide.md`
+  build.rs              makes the guide's tables from their single sources and fills them into `guide.md`; writes the guide with and without the live commands' section
   tests/cli/            the built program run as a process against fixture workspaces (`support.rs`: `Workspace`, `Run`) and, for the live commands, a fake app (`fake_app.rs`)
   tests/fixtures/       the CLI's fixture workspaces, one folder each
   tests/app-settings-defaults.json  the app's defaults for the settings the CLI reads, which both sides are tested against
@@ -2584,7 +2584,8 @@ the panel's own, from one function (`workspace::file_problems`), and
 switching things off with `#~` lines, descriptions of params and headers, auth,
 directives, variables and environments, File lines, chaining in both editors' syntaxes,
 the script API, how to edit an existing file, and what to check before finishing (run
-`httpdesk check`; requests can't be sent from here). `--help` names it in its first
+`httpdesk check`; requests can't be sent from here, or, in a Terminal whose HttpDesk
+answers, how to send them: see "Terminals driving the app"). `--help` names it in its first
 lines as the thing to read before editing `.http` files. The prose is one file,
 `crates/httpdesk-cli/src/guide.md`; `build.rs` replaces each `<!-- generated: … -->`
 line in it with a table made from that table's single source, and the result is
@@ -2788,7 +2789,11 @@ args)` sends the request and waits for the reply with no timeout; `live::finish`
 the result (the command's own lines, or the result as JSON with `--json`) and exits 0,
 or prints the error's message to standard error (with `--json`, the reply itself to
 standard output, unchanged) and exits with its code. Without a connection every live
-command says "HttpDesk isn't connected" and exits 3; `check` and `guide` never look.
+command says "HttpDesk isn't connected" and exits 3; `check` and `guide` work either
+way, and only look to point at the live commands (below). The live commands are one
+table, `LIVE_COMMANDS` in `main.rs`: `main` runs a command from it, `--help` lists it
+under "Live commands, only in a Terminal in HttpDesk", and a test checks the guide
+against that list, so a new live command is one entry there.
 `status` prints `connected`, `workspace`, `environment` (with ` (production)`), `tab`
 (as a request is addressed, `<file>#<request>`, the file from the working directory)
 and `trusted`, one per line; its JSON is the page's result with `"connected": true`
@@ -2899,6 +2904,18 @@ window), or its send is still going out; and, when the tab's last send got no re
 the error `send` gave for it (`send-failed`, exit 1). A failed test is `failed` as in
 `send` (exit 1). Tests: `e2e/terminal-response.spec.ts`, `tests/cli/response.rs`, and
 the fixture's "the response of a request not sent yet".
+
+**The guide and the hint** (#340). Connected (`Connection::open` succeeds; nothing is
+sent), `httpdesk guide` prints a second build of the guide: `guide.md`'s lines between
+`<!-- connected -->` and `<!-- end -->` kept and those between `<!-- not connected -->`
+and `<!-- end -->` dropped, which puts in "Using the open app" (each live command, a
+Terminal send, the refusals by code, dialogs going to the user, the selected
+environment being the user's) in place of "you can't send requests from here". Not
+connected it prints the other build, the phase 1 guide byte for byte. `build.rs` writes
+both (`guide.md`, `guide-connected.md`). Connected, `check` ends its lines (not its
+`--json`) with one line naming `httpdesk send`. `tests/cli/connected.rs` covers both
+against the fake app, and fails when a command `--help` lists as live isn't in the
+section.
 
 **Tests.** Two seams and one file between them (#321): `forwarded-commands.json` in the
 core's fixtures holds sample forwarded messages, the page's reply to each and what the
