@@ -557,12 +557,18 @@ fn the_pipe_admits_only_the_user_the_app_runs_as() {
     let pipe = connect(&vars.socket).unwrap();
 
     // Owned by this user; a protected access list (nothing inherited) whose one entry allows this user.
+    // Windows writes a well-known account by its alias (the built-in Administrator as `LA`), so
+    // the accounts are compared as security identifiers, not as text.
     let user = windows::user();
     let security = windows::security_of(&pipe);
     let (owner, list) = security.split_once("D:").unwrap_or_else(|| panic!("no access list: {security}"));
-    assert_eq!(owner, format!("O:{user}"), "{security}");
-    assert!(list.starts_with("P(A;;") && list.ends_with(&format!(";;;{user})")), "{security}");
+    let owner = owner.strip_prefix("O:").unwrap_or_else(|| panic!("no owner: {security}"));
+    assert!(windows::is_user(owner), "owner {owner} is not {user}: {security}");
+    let entry = list.strip_prefix("P(A;;").and_then(|e| e.strip_suffix(')'));
+    let entry = entry.unwrap_or_else(|| panic!("not one protected allow entry: {security}"));
     assert_eq!(list.matches('(').count(), 1, "{security}");
+    let trustee = entry.rsplit(';').next().unwrap();
+    assert!(windows::is_user(trustee), "entry for {trustee} is not for {user}: {security}");
 }
 
 /// What Windows says of who may open a pipe, for the test above.
@@ -572,12 +578,12 @@ mod windows {
 
     use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HANDLE};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW, GetSecurityInfo, SDDL_REVISION_1,
-        SE_KERNEL_OBJECT,
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW, ConvertStringSidToSidW,
+        GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
     };
     use windows_sys::Win32::Security::{
-        GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-        TOKEN_QUERY, TOKEN_USER,
+        EqualSid, GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -589,10 +595,10 @@ mod windows {
         read
     }
 
-    /// The user the tests run as: its security identifier, written out.
-    pub fn user() -> String {
+    /// Calls `with` on the security identifier of the user the tests run as.
+    fn with_user<T>(with: impl FnOnce(PSID) -> T) -> T {
         // SAFETY: each call is given places of the size it is told, and its result is
-        // checked before what it filled in is read.
+        // checked before what it filled in is read; the identifier lives in `buffer`.
         unsafe {
             let mut token: HANDLE = std::ptr::null_mut();
             assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token), 0);
@@ -602,9 +608,35 @@ mod windows {
             let asked =
                 GetTokenInformation(token.as_raw_handle(), TokenUser, buffer.as_mut_ptr().cast(), room, &mut size);
             assert_ne!(asked, 0, "{}", std::io::Error::last_os_error());
+            with((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid)
+        }
+    }
+
+    /// The user the tests run as: its security identifier, written out.
+    pub fn user() -> String {
+        with_user(|sid| {
             let mut text = std::ptr::null_mut();
-            assert_ne!(ConvertSidToStringSidW((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut text), 0);
-            take(text)
+            // SAFETY: `sid` is valid for the call; the text it allocates is read and freed by `take`.
+            unsafe {
+                assert_ne!(ConvertSidToStringSidW(sid, &mut text), 0);
+                take(text)
+            }
+        })
+    }
+
+    /// Whether `written`, an account as SDDL writes it (`S-1-…` or an alias such as `LA`), is the
+    /// user the tests run as.
+    pub fn is_user(written: &str) -> bool {
+        let wide: Vec<u16> = written.encode_utf16().chain([0]).collect();
+        let mut sid: PSID = std::ptr::null_mut();
+        // SAFETY: `wide` is 0-terminated; the identifier it allocates is compared, then freed.
+        unsafe {
+            if ConvertStringSidToSidW(wide.as_ptr(), &mut sid) == 0 {
+                return false;
+            }
+            let same = with_user(|user| EqualSid(sid, user) != 0);
+            LocalFree(sid);
+            same
         }
     }
 
