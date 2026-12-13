@@ -363,6 +363,7 @@ fn masked(mut request: SentRequest, secrets: &MaskedValues) -> SentRequest {
         *value = if name.eq_ignore_ascii_case("authorization") { MASK.to_string() } else { secrets.mask(value) };
     }
     request.body_preview = request.body_preview.map(|body| secrets.mask(&body));
+    request.body_echo = request.body_echo.map(|echo| secrets.mask(&echo));
     request
 }
 

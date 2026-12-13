@@ -314,6 +314,9 @@ pub(crate) struct BodyAndMaskedValues {
     /// The start of the body it sent, up to [`crate::history::BODY_CAP`] bytes: more
     /// of it than the request as sent shows ([`SentRequest::body_preview`]).
     pub body: Option<Vec<u8>>,
+    /// Its echo ([`exec::PreparedRequest::body_echo`]), up to the same cap: whole, so
+    /// that it is masked before it is cut ([`SentRequest::body_echo`] is cut already).
+    pub echo: Option<String>,
     /// The values to mask in it: its Secret values and prompt answers
     /// ([`MaskedValues::for_history`]), and the Session's Acquired tokens.
     pub masked: MaskedValues,
@@ -335,10 +338,10 @@ impl Attempt {
         self.history.as_ref().map(|h| std::mem::take(&mut *h.lock().unwrap()))
     }
 
-    /// The values History masks in what it sent, as known so far; `None` if it wasn't
-    /// made for History.
-    pub(crate) fn masked_values(&self) -> Option<MaskedValues> {
-        self.history.as_ref().map(|h| h.lock().unwrap().masked.clone())
+    /// `f` of what it keeps for History so far, left in it; `None` if it wasn't made for
+    /// History.
+    pub(crate) fn with_kept<R>(&self, f: impl FnOnce(&BodyAndMaskedValues) -> R) -> Option<R> {
+        self.history.as_ref().map(|h| f(&h.lock().unwrap()))
     }
 
     /// Notes the values to mask, from the scope the send resolved its variables in.
@@ -360,7 +363,9 @@ impl Attempt {
     fn went_out(&self, p: &exec::PreparedRequest) {
         *self.request.lock().unwrap() = Some(SentRequest::of(p));
         if let Some(history) = &self.history {
-            history.lock().unwrap().body = p.body.as_ref().map(|b| b[..b.len().min(crate::history::BODY_CAP)].to_vec());
+            let mut history = history.lock().unwrap();
+            history.body = p.body.as_ref().map(|b| crate::history::capped(b).to_vec());
+            history.echo = p.body_echo.as_deref().map(|e| crate::history::capped_text(e).to_string());
         }
     }
 }

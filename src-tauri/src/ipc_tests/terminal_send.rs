@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 
-use super::history::{all_history, request, send_args, send_in, workspace};
+use super::history::{all_history, request, send_args, send_in, the_entry, workspace};
 use super::{keep_alive_server, Harness};
 
 /// `args` as the page sends them for a Terminal send from Terminal 3 (its Terminal number), as run `run`.
@@ -49,6 +49,7 @@ fn a_terminal_sends_request_comes_back_with_its_secret_prompt_answer_and_credent
         );
     }
     assert_eq!(masked["bodyPreview"], r#"{"token":"••••••••"}"#);
+    assert_eq!(masked["bodyEcho"], r#"{"token":"••••••••"}"#, "the echo the Terminal is shown is masked too");
     // Handed over once: nothing of the send stays behind.
     assert_eq!(masked_sent_request(&h, "terminal-run"), Value::Null);
 }
@@ -176,4 +177,62 @@ fn a_terminal_send_stops_before_a_server_its_prompt_answer_hasnt_gone_to_until_t
     // Clear Session forgets where the answers went, with them.
     h.ok("clear_session", json!({}));
     assert_eq!(h.ok("new_server", send_args(&root, &rewritten)), Value::Null);
+}
+
+#[test]
+fn a_multipart_text_field_is_masked_in_the_echo_beside_a_file_part_that_is_one_line() {
+    let h = Harness::new();
+    let server = keep_alive_server(1);
+    let text = format!(
+        "# @prompt otp\nPOST {server}/upload\nContent-Type: multipart/form-data; boundary=B\n\n--B\n\
+         Content-Disposition: form-data; name=\"token\"\n\n{{{{token}}}} {{{{otp}}}}\n--B\n\
+         Content-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"\nContent-Type: application/pdf\n\n\
+         < ./a.pdf\n--B--\n"
+    );
+    let (_ws, root) = workspace(&h, &text);
+    std::fs::write(root.join("a.pdf"), b"%PDF-1.7\n\xe2\xe3\xcf\xd3\x00\xff").unwrap();
+    std::fs::write(root.join("http-client.env.json"), json!({ "local": { "token": "" } }).to_string()).unwrap();
+    std::fs::write(root.join("http-client.private.env.json"), json!({ "local": { "token": "tok-7Qz9" } }).to_string())
+        .unwrap();
+    h.ok("answer_prompts", json!({ "requestKey": "k1", "answers": { "otp": "842913" } }));
+
+    h.ok("send_request", from_a_terminal(send_in(&root, &request(&h, &root, 0), "local"), "upload"));
+
+    let masked = masked_sent_request(&h, "upload");
+    assert_eq!(
+        masked["bodyEcho"],
+        "--B\r\nContent-Disposition: form-data; name=\"token\"\r\n\r\n•••••••• ••••••••\r\n--B\r\n\
+         Content-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"\r\nContent-Type: application/pdf\r\n\r\n\
+         < ./a.pdf (15 bytes)\r\n--B--\r\n"
+    );
+    // History's entry masks it the same way.
+    let entry = the_entry(&h);
+    assert_eq!(entry["request"]["bodyEcho"], masked["bodyEcho"], "{entry}");
+}
+
+#[test]
+fn a_secret_straddling_the_cut_shows_none_of_its_characters_in_the_body_or_its_echo() {
+    let h = Harness::new();
+    let server = keep_alive_server(1);
+    let cap = httpdesk_core::exec::BODY_PREVIEW;
+    // The Secret starts 3 bytes before the cut: masking after the cut would leave "tok" behind.
+    let text = format!("POST {server}/big\nContent-Type: text/plain\n\n{}{{{{token}}}}tail\n", "a".repeat(cap - 3));
+    let (_ws, root) = workspace(&h, &text);
+    std::fs::write(root.join("http-client.env.json"), json!({ "local": { "token": "" } }).to_string()).unwrap();
+    std::fs::write(root.join("http-client.private.env.json"), json!({ "local": { "token": "tok-7Qz9" } }).to_string())
+        .unwrap();
+
+    h.ok("send_request", from_a_terminal(send_in(&root, &request(&h, &root, 0), "local"), "big"));
+
+    let masked = masked_sent_request(&h, "big");
+    let sent = cap - 3 + "tok-7Qz9tail".len();
+    for field in ["bodyPreview", "bodyEcho"] {
+        let body = masked[field].as_str().unwrap();
+        let (kept, note) = body.rsplit_once('\n').unwrap();
+        assert_eq!(note, format!("… ({sent} bytes total)"), "{field}");
+        assert!(kept.starts_with(&"a".repeat(cap - 3)), "{field}");
+        let after = &kept[cap - 3..];
+        assert!(after.chars().all(|c| c == '•'), "{field} leaves none of the Secret: {after:?}");
+        assert!(!after.is_empty(), "{field} masks it rather than drop it");
+    }
 }
