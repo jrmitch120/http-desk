@@ -10,6 +10,7 @@ import jetbrainsText from "./jetbrains.http?raw";
 import { displayName, hasScripts, promptMasked, requestPrompts, segments } from "../lib/http";
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
+import { toSendError } from "../lib/sendError";
 import { authReference } from "../lib/authReference";
 import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, discardToken, heldTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, signInForTest, testConfiguration, tokenRequests, tokenStatus } from "./mockAuth";
 import { environmentMissing, unreadSharedAuth, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
@@ -769,6 +770,8 @@ const sentCookies: string[] = [];
 const sentOrigins: (SendOrigin | null)[] = [];
 /** The request each Terminal send put on the wire, masked, by run id, until taken (`masked_sent_request`). */
 const maskedSent = new Map<string, SentRequest>();
+/** Why each failed send from a tab failed, masked, by run id, until taken (`masked_send_error`). */
+const maskedErrors = new Map<string, SendError>();
 /** Keeps the cookies a mock response set, as the shell's jar would. */
 function keepCookies(cookies: ResponseCookie[]) {
   for (const c of cookies) {
@@ -1360,6 +1363,12 @@ function maskedValues(args: any): string[] {
 /** `text` with each of `values` in it, as written or percent-encoded, masked. */
 const maskValues = (text: string, values: string[]) =>
   values.reduce((t, v) => t.replaceAll(v, MASK).replaceAll(encodeURIComponent(v), MASK), text);
+/** `value` (JSON) with each of `values` masked in every string in it, as the shell masks a send error. */
+const maskDeep = (value: unknown, values: string[]): unknown =>
+  typeof value === "string" ? maskValues(value, values)
+  : Array.isArray(value) ? value.map((v) => maskDeep(v, values))
+  : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskDeep(v, values)]))
+  : value;
 /** `request` as History records it: its credential headers and `values` masked. */
 const masked = (request: SentRequest, values: string[]): SentRequest => ({
   ...request,
@@ -1414,6 +1423,8 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
     // Some canned replies leave out tests and logs, which the viewer reads as none.
     response = (await mockSend(args)) as HttpResponse;
   } catch (e: any) {
+    // Like the shell: why it failed is kept, masked, for the page to take.
+    if (e !== "cancelled") maskedErrors.set(args.runId, maskDeep(toSendError(e), values) as SendError);
     if (e === "cancelled" || RECORDED_ERRORS.has(e?.kind)) keepMasked(attempted());
     if (e === "cancelled") record({ request: attempted(), response: null, sendError: null, body: null, cancelled: true });
     else if (RECORDED_ERRORS.has(e?.kind)) record({ request: attempted(), response: null, sendError: clone(e), body: null, cancelled: false });
@@ -1584,6 +1595,10 @@ const sendErrors: SendErrorFixtures = {
   },
   other: { message: "Something unexpected went wrong", details: null },
 };
+/** A copy of `error` that quotes `url` (as resolved) where its fixture quotes a URL of its own, as the core's errors quote the URL sent (`?asSent=1`). */
+function quotingUrl(error: SendError, url: string): SendError {
+  return JSON.parse(JSON.stringify(error).replaceAll("http://api.exmaple.com/pets", url).replaceAll("http://[x", url.replaceAll('"', '\\"')));
+}
 const sendError: SendError | null =
   sendErrorKind && Object.hasOwn(sendErrors, sendErrorKind) ? ({ kind: sendErrorKind, ...sendErrors[sendErrorKind as SendErrorKind] } as SendError) : null;
 // `?manyHeaders=1`: the JSON response also carries caching, CORS and rate-limit headers.
@@ -1995,7 +2010,7 @@ async function mockSend(args: any) {
   // anything goes to the API. With `?sendError=auth` the identity provider refuses, and that is the send's error.
   acquireForSend(r, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, sendError?.kind === "auth" ? sendError : null);
   // An environment defines the missing variable, so picking one fixes it.
-  if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw clone(sendError);
+  if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw asSent ? quotingUrl(sendError, sentRequest(args).url) : clone(sendError);
   if (runScripts) setGlobals(r.responseHandler);
   const named = r.directives.find((d: { name: string }) => d.name === "name")?.value.trim();
   // Like the core: a named request's exchange becomes its latest (its response side once known).
@@ -2435,6 +2450,11 @@ mockIPC(
         if (server) promptServers.set(args.requestKey, new Set([...(promptServers.get(args.requestKey) ?? []), server.origin]));
         // Only a tab's sends are recorded: a Run's go through `mockSend` alone.
         return sendFromTab(args);
+      }
+      case "masked_send_error": {
+        const error = maskedErrors.get(args.runId) ?? null;
+        maskedErrors.delete(args.runId);
+        return error;
       }
       case "masked_sent_request": {
         const request = maskedSent.get(args.runId) ?? null;

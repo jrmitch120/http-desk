@@ -3,7 +3,8 @@
 // Preview tab when it wasn't open, and it stays one), goes through the one send flow
 // (`app.sendTab`) with the selected environment and the Session, and shows in the
 // tab like any send. What the program gets back is `SendResult`: the request as
-// sent, masked by the shell as History masks it, and the response as received.
+// sent, masked by the shell as History masks it, and the response as received; or,
+// when no response came, why, masked the same way (the window shows it as it is).
 // `httpdesk response` reads the latest response the window holds for a request in
 // the same shape, without sending or touching a tab.
 import { api } from "./api";
@@ -114,11 +115,16 @@ function failureCode(error: SendError): TerminalErrorCode {
   return BLOCKED.has(error.kind) ? "blocked" : "send-failed";
 }
 
-/** A failed send's reason on one line: what the tab's error panel says. */
-function failureMessage(error: SendError): string {
-  const { heading, hint } = describeSendError(error);
+/**
+ * A failed send's reason on one line: what the tab's error panel says, from `masked`,
+ * the error masked as History masks it (`api.maskedSendError`), never `error`, which
+ * can quote a Secret or prompt answer in the URL. Without it, only `error`'s heading.
+ */
+function failureMessage(error: SendError, masked: SendError | null | undefined): string {
+  if (!masked) return `${describeSendError(error).heading}. HttpDesk shows why in the window.`;
+  const { heading, hint } = describeSendError(masked);
   // (The hint of an unsent request offers the panel's button, and its message already names the request to send first.)
-  return [`${heading}:`, error.message, error.kind === "unsentRequest" ? null : hint].filter(Boolean).join(" ");
+  return [`${heading}:`, masked.message, masked.kind === "unsentRequest" ? null : hint].filter(Boolean).join(" ");
 }
 
 /**
@@ -183,7 +189,7 @@ export async function send(args: Record<string, unknown>, from: ForwardedCommand
       if (sent) app.keepSentRequest(outcome.runId, sent);
       return sendResult(outcome.response, sent, args.full === true);
     case "failed":
-      throw new Refusal(failureCode(outcome.error), failureMessage(outcome.error));
+      throw new Refusal(failureCode(outcome.error), failureMessage(outcome.error, outcome.maskedError));
     case "cancelled":
       throw new Refusal("cancelled", "The send was cancelled in HttpDesk.");
     case "declined":
@@ -212,7 +218,7 @@ export async function response(args: Record<string, unknown>): Promise<SendResul
   const notSent = (why = "") => new Refusal("not-sent-yet", `${name} hasn't been sent since HttpDesk opened this workspace${why}: \`httpdesk send\` sends it.`);
   if (!run) throw notSent();
   if (run.loading) throw new Refusal("not-sent-yet", `${name} is being sent now, and its response isn't in yet. Ask again once it is.`);
-  if (run.error) throw new Refusal(failureCode(run.error), failureMessage(run.error));
+  if (run.error) throw new Refusal(failureCode(run.error), failureMessage(run.error, run.maskedError));
   if (!run.response) throw notSent();
   if (run.fromHistory) throw notSent(" (its tab shows an earlier response from History)");
   return sendResult(run.response, run.sentRequest ?? null, args.full === true);

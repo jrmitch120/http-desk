@@ -17,7 +17,8 @@ Name the request by its file, from this folder, and its `###` name or `# @name`:
 
 Prints the status and response headers (`<` lines), the first 4 KB of the body, the
 test results and what the scripts logged; after `httpdesk send`, the request as
-sent first (`>` lines; Secrets, prompt answers and credential headers masked).
+sent first (`>` lines; Secrets, prompt answers and credential headers masked). When
+its last send got no response, it says why, masked the same way.
 
 Options:
   --full   Print the whole body

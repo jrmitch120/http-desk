@@ -299,12 +299,15 @@ impl Drop for StopOnDrop {
 ///
 /// Made [`Attempt::for_history`] for a send History will record, it also keeps what
 /// the entry needs and the request as sent doesn't hold: the start of the body sent,
-/// up to History's body cap, and the values to mask, as the send resolved them. Any
-/// other send (a Run's, a `# @no-log` one, one while History is off) copies nothing.
+/// up to History's body cap, and the values to mask, as the send resolved them. Made
+/// [`Attempt::masking`], it keeps only the values to mask, so that what is said about
+/// a send History doesn't record can be masked as History would mask it. Any other
+/// send (a Run's) copies nothing.
 #[derive(Debug, Default)]
 pub struct Attempt {
     request: Mutex<Option<SentRequest>>,
     history: Option<Mutex<BodyAndMaskedValues>>,
+    keeps_body: bool,
 }
 
 /// What a recorded send keeps for its History entry that the request as sent doesn't
@@ -322,6 +325,11 @@ pub(crate) struct BodyAndMaskedValues {
 impl Attempt {
     /// An attempt for a send History records (see [`Attempt`]).
     pub fn for_history() -> Attempt {
+        Attempt { history: Some(Mutex::default()), keeps_body: true, ..Attempt::default() }
+    }
+
+    /// An attempt that notes only the values History would mask (see [`Attempt`]).
+    pub fn masking() -> Attempt {
         Attempt { history: Some(Mutex::default()), ..Attempt::default() }
     }
 
@@ -359,7 +367,7 @@ impl Attempt {
 
     fn went_out(&self, p: &exec::PreparedRequest) {
         *self.request.lock().unwrap() = Some(SentRequest::of(p));
-        if let Some(history) = &self.history {
+        if let Some(history) = self.history.as_ref().filter(|_| self.keeps_body) {
             history.lock().unwrap().body = p.body.as_ref().map(|b| b[..b.len().min(crate::history::BODY_CAP)].to_vec());
         }
     }

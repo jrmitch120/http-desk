@@ -106,6 +106,8 @@ export interface RunState {
   response?: HttpResponse;
   /** Why the last send failed (Retry is `send` again). */
   error?: SendError;
+  /** `error` masked as History masks it, for `httpdesk response` (the window shows `error`). */
+  maskedError?: SendError;
   /** The last send was cancelled; `response` is still the one before it. */
   cancelled?: boolean;
   /** Body bytes received on the wire so far, while loading (`send-progress` events). */
@@ -131,7 +133,8 @@ export interface RunState {
  * How `sendTab` ended, for a caller that reports it (a Terminal send does; the
  * user's own send shows it in the tab):
  * - `sent`: a response came back (whatever its status and tests);
- * - `failed`: the shell refused or couldn't send it, or no response came (`error`);
+ * - `failed`: the shell refused or couldn't send it, or no response came (`error`;
+ *   `maskedError` is it masked as History masks it, null if the shell no longer held it);
  * - `cancelled`: cancelled while it was going out, from the window or by the Terminal's
  *   program going away (which may be before it went out: no `runId` then);
  * - `declined`: the user said no to the dialog `asked` (the Prompt variables form,
@@ -143,7 +146,7 @@ export interface RunState {
  */
 export type SendOutcome =
   | { kind: "sent"; runId: string; response: HttpResponse }
-  | { kind: "failed"; runId: string; error: SendError }
+  | { kind: "failed"; runId: string; error: SendError; maskedError: SendError | null }
   | { kind: "cancelled"; runId?: string }
   | { kind: "declined"; asked: "prompts" | "server" | "production" | "trust" }
   | { kind: "alreadySending" }
@@ -2122,6 +2125,8 @@ class AppStore {
       this.markTests(tab.key, response.tests);
       return { kind: "sent", runId, response };
     } catch (e) {
+      // Why it failed, masked, for a Terminal's program: taken however the send ended.
+      const masked = api.maskedSendError(runId).catch(() => null);
       // A pre-request script that failed may have set Global variables first, and a send
       // that uses an Auth configuration leaves a token request behind when the identity
       // provider refuses it, or a token when only the API then couldn't be reached.
@@ -2146,7 +2151,10 @@ class AppStore {
       this.clearTestMark(tab.key);
       // The shell knows best: trust revoked elsewhere asks again on the next send.
       if (error.kind === "untrustedWorkspace") this.trust.refusedByShell();
-      return { kind: "failed", runId, error };
+      const maskedError = await masked;
+      const run = this.runs[tabId];
+      if (maskedError && run?.runId === runId) run.maskedError = maskedError;
+      return { kind: "failed", runId, error, maskedError };
     } finally {
       signal?.removeEventListener("abort", stop);
       this.cancelled.delete(runId);

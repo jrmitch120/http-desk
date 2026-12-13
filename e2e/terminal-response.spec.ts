@@ -15,6 +15,8 @@ import {
   requestTabs as tabs,
   sendCommand,
   sentRequests,
+  dialog,
+  writeFileText,
   terminalReply as reply,
   treeItem,
   urlBar,
@@ -160,6 +162,35 @@ test("a last send that got no response is answered with why, as send answered it
 
   expect(error.code).toBe("send-failed");
   expect(error.message).toMatch(/^Connection refused: .*Is the server running\?$/);
+});
+
+test("a last send that got no response is answered with why, its Secret and prompt answer masked, whether the user or a Terminal sent it", async ({ page }) => {
+  // The mock's error quotes the URL as resolved, as the core's does.
+  await openApp(page, "?asSent=1&sendError=refused");
+  await writeFileText(page, "/demo/api/pets.http", "### Sign in\n# @prompt otp\nPOST {{baseUrl}}/login?key={{token}}&code={{otp}}\n");
+  const answer = async () => {
+    const form = dialog(page, 'Value for "otp"');
+    await form.getByLabel("otp", { exact: true }).fill("842913");
+    await form.getByLabel("otp", { exact: true }).press("Enter");
+  };
+  const expectMasked = (error: { code: string; message: string }) => {
+    expect(error.code).toBe("send-failed");
+    expect(error.message).toContain("/login?key=••••••••&code=••••••••");
+    expect(error.message).not.toContain("dev-token-123");
+    expect(error.message).not.toContain("842913");
+  };
+
+  // The user's own send.
+  await openRequest(page, ["api", "pets.http"], "Sign in");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await answer();
+  await expect(page.locator(".err-msg")).toContainText("key=dev-token-123&code=842913");
+  expectMasked(await refused(page, "api/pets.http", "Sign in"));
+
+  // A Terminal's, which the remembered answer goes with.
+  await refusal(page, sendCommand("api/pets.http", "Sign in"));
+  expectMasked(await refused(page, "api/pets.http", "Sign in"));
+  await expect(page.locator(".err-msg")).toContainText("key=dev-token-123&code=842913");
 });
 
 test("a request is addressed as for open and send, with the same refusals", async ({ page }) => {
