@@ -592,7 +592,7 @@ function sentRequest(args: PreviewArgs): SentRequest {
   const body = sent.body ? clear(sent.body) : null;
   return {
     method: sent.method, url: clear(sent.url), headers: sent.headers.map(([n, v]) => [clear(n), clear(v)]),
-    bodyPreview: body, bodySize: body?.length ?? 0,
+    bodyPreview: body, bodyEcho: body, bodySize: body?.length ?? 0,
   };
 }
 /**
@@ -1357,6 +1357,7 @@ const masked = (request: SentRequest, values: string[]): SentRequest => ({
   url: maskValues(request.url, values),
   headers: request.headers.map(([n, v]) => [n, CREDENTIAL_HEADERS.includes(n.toLowerCase()) ? MASK : maskValues(v, values)]),
   bodyPreview: request.bodyPreview === null ? null : maskValues(request.bodyPreview, values),
+  bodyEcho: request.bodyEcho == null ? null : maskValues(request.bodyEcho, values),
 });
 
 /** Where the mock says History is kept (`history_location`). */
@@ -1392,7 +1393,8 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
     }
   };
   const attempted = (): SentRequest => ({
-    method: r.method, url: r.url, bodyPreview: r.body.enabled ? r.body.text : null, bodySize: r.body.enabled ? r.body.text.length : 0,
+    method: r.method, url: r.url, bodyPreview: r.body.enabled ? r.body.text : null, bodyEcho: r.body.enabled ? r.body.text : null,
+    bodySize: r.body.enabled ? r.body.text.length : 0,
     headers: r.headers.items.filter((h: { enabled: boolean }) => h.enabled).map((h: { name: string; value: string }) => [h.name, h.value]),
   });
   sentOrigins.push(args.origin ? clone(args.origin) : null);

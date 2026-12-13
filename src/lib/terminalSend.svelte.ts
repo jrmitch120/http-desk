@@ -26,7 +26,7 @@ export interface SendResult {
    * headers, Secret values and prompt answers masked as History masks them. Null when
    * the shell no longer holds it.
    */
-  request: { method: string; url: string; headers: [string, string][]; body: string | null } | null;
+  request: ResultRequest | null;
   /** The response as received. */
   response: { status: number; statusText: string; headers: [string, string][]; body: ResultBody };
   /** The scripts' test results, and a response handler's own failure. */
@@ -37,6 +37,46 @@ export interface SendResult {
   warnings: string[];
   /** Why the send counts as failed though a response came (a failed test, a script error); null when it doesn't. */
   failed: string | null;
+}
+
+/**
+ * The request as sent in a result. `body` is its echo (`SentRequest.bodyEcho`), never
+ * its bytes: text as sent, but a file or body that isn't text as one line naming it and
+ * its size. Unless the whole of it is asked for (`--full`) it is cut like the response
+ * body (`BODY_PREVIEW_BYTES`, between characters); `bodyMore` is how many bytes of the
+ * echo that leaves out, `bodySize` how many bytes of body were sent. Null without a body.
+ */
+export interface ResultRequest {
+  method: string;
+  url: string;
+  headers: [string, string][];
+  body: string | null;
+  bodySize: number;
+  bodyMore: number;
+}
+
+/** `text` cut at `BODY_PREVIEW_BYTES` of UTF-8 (between characters) unless `full`, and how many bytes that leaves out. */
+function cutText(text: string, full: boolean): { text: string; more: number } {
+  const bytes = new TextEncoder().encode(text);
+  if (full || bytes.length <= BODY_PREVIEW_BYTES) return { text, more: 0 };
+  let end = BODY_PREVIEW_BYTES;
+  // Not through the middle of a character (UTF-8 continuation bytes are 10xxxxxx).
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  return { text: new TextDecoder().decode(bytes.subarray(0, end)), more: bytes.length - end };
+}
+
+/** The request as sent, `request` (masked by the shell), for a result: its body's echo all with `full`, else its start. */
+function resultRequest(request: SentRequest, full: boolean): ResultRequest {
+  const echo = request.bodyEcho ?? null;
+  const body = echo === null ? null : cutText(echo, full);
+  return {
+    method: request.method,
+    url: request.url,
+    headers: request.headers,
+    body: body && body.text,
+    bodySize: request.bodySize,
+    bodyMore: body?.more ?? 0,
+  };
 }
 
 /**
@@ -82,7 +122,7 @@ function failedTests(tests: TestResult[]): string | null {
  */
 export async function sendResult(response: HttpResponse, request: SentRequest | null, full: boolean): Promise<SendResult> {
   return {
-    request: request && { method: request.method, url: request.url, headers: request.headers, body: request.bodyPreview },
+    request: request && resultRequest(request, full),
     response: { status: response.status, statusText: response.statusText, headers: response.headers, body: await resultBody(response, full) },
     tests: response.tests ?? [],
     logs: response.logs ?? [],
