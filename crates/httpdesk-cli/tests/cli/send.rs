@@ -201,7 +201,22 @@ fn an_echoed_body_cut_short_says_how_much_more_there_is_and_how_to_get_it() {
 
     assert_eq!(
         lines[1..],
-        [">", "> the first part", "> [9986 more bytes of 10000: `httpdesk send --full` prints the whole body]"]
+        [
+            ">",
+            "> the first part",
+            "> [9986 more bytes not printed (10000 bytes sent): `httpdesk send --full` prints them]"
+        ]
+    );
+    // The bytes left out are of what is printed: with a file that isn't text echoed in
+    // one line, far fewer than were sent.
+    assert_eq!(
+        request_lines("--B\r\n< ./a.pdf (227589 bytes)", 300_000, 70_000, false)[1..],
+        [
+            ">",
+            "> --B",
+            "> < ./a.pdf (227589 bytes)",
+            "> [70000 more bytes not printed (300000 bytes sent): `httpdesk send --full` prints them]"
+        ]
     );
     // With `--full` the app answers with all of it, and there's nothing more to say.
     let whole = "the whole body".repeat(400);

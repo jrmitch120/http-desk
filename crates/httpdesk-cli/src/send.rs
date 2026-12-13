@@ -161,7 +161,8 @@ fn headers(mark: &str, headers: &Value) {
 }
 
 /// The request's body as echoed (a file that isn't text is one line naming it), each
-/// line after `>`, with a note of how much of the echo isn't printed when it was cut.
+/// line after `>`, with a note of how much of the echo isn't printed when it was cut,
+/// and how many bytes the body sent was.
 /// Nothing for a request without a body.
 fn request_body(command: &str, request: &Value) {
     let Some(body) = request["body"].as_str().filter(|body| !body.is_empty()) else {
@@ -176,7 +177,9 @@ fn request_body(command: &str, request: &Value) {
     }
     let (size, more) = (request["bodySize"].as_u64().unwrap_or(0), request["bodyMore"].as_u64().unwrap_or(0));
     if more > 0 {
-        println!("> [{more} more bytes of {size}: `httpdesk {command} --full` prints the whole body]");
+        // `more` counts what is printed (the echo), `size` what was sent: a file that isn't
+        // text is echoed in one short line, so the two needn't add up.
+        println!("> [{more} more bytes not printed ({size} bytes sent): `httpdesk {command} --full` prints them]");
     }
 }
 

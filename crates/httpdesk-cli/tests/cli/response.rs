@@ -128,7 +128,11 @@ fn a_terminal_sends_binary_body_is_echoed_as_one_line_and_a_cut_one_names_respon
     );
     assert_eq!(
         echoed("the first part", 10_000, 9_986),
-        [">", "> the first part", "> [9986 more bytes of 10000: `httpdesk response --full` prints the whole body]"]
+        [
+            ">",
+            "> the first part",
+            "> [9986 more bytes not printed (10000 bytes sent): `httpdesk response --full` prints them]"
+        ]
     );
 }
 
