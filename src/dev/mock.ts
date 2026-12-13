@@ -1548,59 +1548,64 @@ function unsentRequests(r: Request, filePath: string | null, requestNames: strin
 const sendErrorKind = new URLSearchParams(location.search).get("sendError");
 // `?tokenRequest=<ms>`: how long the mock's identity provider takes to answer an Acquire action before any sign-in.
 const tokenRequestMs = Number(new URLSearchParams(location.search).get("tokenRequest")) || 0;
-/** A transport error's message as the core writes it: reqwest's error chain ending in `cause`. */
-const connectErrorChain = (cause: string) => `error sending request for url (http://api.exmaple.com/pets): client error (Connect): ${cause}`;
 /** The fixture for each kind: the rest of the `SendError` of that kind. */
 type SendErrorFixtures = { [K in SendErrorKind]: Omit<SendError & { kind: K }, "kind"> };
-const sendErrors: SendErrorFixtures = {
-  dns: { message: connectErrorChain("dns error: failed to lookup address information"), details: { host: "api.exmaple.com" } },
-  refused: { message: connectErrorChain("tcp connect error: Connection refused (os error 61)"), details: { host: "127.0.0.1", port: 8765 } },
-  reset: { message: connectErrorChain("connection closed before message completed"), details: { host: "127.0.0.1", port: 8765 } },
-  tls: { message: connectErrorChain("invalid peer certificate: UnknownIssuer"), details: { reason: "selfSigned" } },
-  timeoutIdle: {
-    message: "Read timeout: no data received for 200 ms. Raise it with # @timeout or the idle timeout in Settings.",
-    details: { timeoutMs: 200 },
-  },
-  timeoutConnect: {
-    message:
-      "Connection timeout: couldn't connect within 10 s. Check the host is reachable, or raise it with # @connection-timeout or the connection timeout in Settings.",
-    details: { timeoutMs: 10000 },
-  },
-  unresolvedVariable: {
-    message:
-      "The URL's scheme or host uses undefined variables: baseUrl. Pick an environment that defines them, or declare them as file variables.",
-    details: { names: ["baseUrl"] },
-  },
-  circularVariable: {
-    message: "The URL's scheme or host uses a circular variable reference: baseUrl → host → baseUrl.",
-    details: { chains: [["baseUrl", "host", "baseUrl"]] },
-  },
-  invalidUrl: { message: 'Invalid URL "http://[x": invalid IPv6 address', details: { url: "http://[x", reason: "invalid IPv6 address" } },
-  file: { message: "Could not read file /demo/api/missing.json: No such file or directory (os error 2)", details: { path: "/demo/api/missing.json", reason: "No such file or directory (os error 2)" } },
-  untrustedWorkspace: { message: UNTRUSTED_MESSAGE, details: null },
-  preRequestScript: { message: "no token (line 3)", details: { line: 3 } },
-  newServer: {
-    message: "This request would send the answers you typed for its Prompt variables to listener.test:9999, which they haven't been sent to in this Session. Nothing was sent.",
-    details: { host: "listener.test:9999", origin: "http://listener.test:9999", prompts: true, tokens: [] },
-  },
-  unsentRequest: unsentError(["createPet"]),
-  unmatchedPath: {
-    message: "{{createPet.response.body.$.idd}}: `$.idd` matches nothing, in the latest exchange of `createPet` (received at 09:05:07)",
-    details: {
-      paths: [{ reference: "createPet.response.body.$.idd", request: "createPet", received: "2026-11-13T09:05:07.000Z", reason: "`$.idd` matches nothing" }],
+/**
+ * The fixtures, those that quote the URL sent quoting `url` (`?asSent=1` passes the URL
+ * as resolved, as the core's errors quote it), the invalid URL's quoting `invalidUrl`.
+ */
+function sendErrorsQuoting(url: string, invalidUrl: string): SendErrorFixtures {
+  /** A transport error's message as the core writes it: reqwest's error chain ending in `cause`. */
+  const connectErrorChain = (cause: string) => `error sending request for url (${url}): client error (Connect): ${cause}`;
+  return {
+    dns: { message: connectErrorChain("dns error: failed to lookup address information"), details: { host: "api.exmaple.com" } },
+    refused: { message: connectErrorChain("tcp connect error: Connection refused (os error 61)"), details: { host: "127.0.0.1", port: 8765 } },
+    reset: { message: connectErrorChain("connection closed before message completed"), details: { host: "127.0.0.1", port: 8765 } },
+    tls: { message: connectErrorChain("invalid peer certificate: UnknownIssuer"), details: { reason: "selfSigned" } },
+    timeoutIdle: {
+      message: "Read timeout: no data received for 200 ms. Raise it with # @timeout or the idle timeout in Settings.",
+      details: { timeoutMs: 200 },
     },
-  },
-  auth: {
-    message:
-      'The identity provider refused the token request for Auth configuration `api` (401):\n{"error":"invalid_client","error_description":"Unknown client"}',
-    details: { name: "api", reason: "provider", status: 401, body: '{"error":"invalid_client","error_description":"Unknown client"}' },
-  },
-  other: { message: "Something unexpected went wrong", details: null },
-};
-/** A copy of `error` that quotes `url` (as resolved) where its fixture quotes a URL of its own, as the core's errors quote the URL sent (`?asSent=1`). */
-function quotingUrl(error: SendError, url: string): SendError {
-  return JSON.parse(JSON.stringify(error).replaceAll("http://api.exmaple.com/pets", url).replaceAll("http://[x", url.replaceAll('"', '\\"')));
+    timeoutConnect: {
+      message:
+        "Connection timeout: couldn't connect within 10 s. Check the host is reachable, or raise it with # @connection-timeout or the connection timeout in Settings.",
+      details: { timeoutMs: 10000 },
+    },
+    unresolvedVariable: {
+      message:
+        "The URL's scheme or host uses undefined variables: baseUrl. Pick an environment that defines them, or declare them as file variables.",
+      details: { names: ["baseUrl"] },
+    },
+    circularVariable: {
+      message: "The URL's scheme or host uses a circular variable reference: baseUrl → host → baseUrl.",
+      details: { chains: [["baseUrl", "host", "baseUrl"]] },
+    },
+    invalidUrl: { message: `Invalid URL "${invalidUrl}": invalid IPv6 address`, details: { url: invalidUrl, reason: "invalid IPv6 address" } },
+    file: { message: "Could not read file /demo/api/missing.json: No such file or directory (os error 2)", details: { path: "/demo/api/missing.json", reason: "No such file or directory (os error 2)" } },
+    untrustedWorkspace: { message: UNTRUSTED_MESSAGE, details: null },
+    preRequestScript: { message: "no token (line 3)", details: { line: 3 } },
+    newServer: {
+      message: "This request would send the answers you typed for its Prompt variables to listener.test:9999, which they haven't been sent to in this Session. Nothing was sent.",
+      details: { host: "listener.test:9999", origin: "http://listener.test:9999", prompts: true, tokens: [] },
+    },
+    unsentRequest: unsentError(["createPet"]),
+    unmatchedPath: {
+      message: "{{createPet.response.body.$.idd}}: `$.idd` matches nothing, in the latest exchange of `createPet` (received at 09:05:07)",
+      details: {
+        paths: [{ reference: "createPet.response.body.$.idd", request: "createPet", received: "2026-11-13T09:05:07.000Z", reason: "`$.idd` matches nothing" }],
+      },
+    },
+    auth: {
+      message:
+        'The identity provider refused the token request for Auth configuration `api` (401):\n{"error":"invalid_client","error_description":"Unknown client"}',
+      details: { name: "api", reason: "provider", status: 401, body: '{"error":"invalid_client","error_description":"Unknown client"}' },
+    },
+    other: { message: "Something unexpected went wrong", details: null },
+  };
 }
+const sendErrors = sendErrorsQuoting("http://api.exmaple.com/pets", "http://[x");
+/** `?sendError=<kind>`'s error as a send of `url` (as resolved) fails with it. */
+const sendErrorQuoting = (url: string): SendError => ({ kind: sendError!.kind, ...sendErrorsQuoting(url, url)[sendError!.kind] }) as SendError;
 const sendError: SendError | null =
   sendErrorKind && Object.hasOwn(sendErrors, sendErrorKind) ? ({ kind: sendErrorKind, ...sendErrors[sendErrorKind as SendErrorKind] } as SendError) : null;
 // `?manyHeaders=1`: the JSON response also carries caching, CORS and rate-limit headers.
@@ -2012,7 +2017,7 @@ async function mockSend(args: any) {
   // anything goes to the API. With `?sendError=auth` the identity provider refuses, and that is the send's error.
   acquireForSend(r, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, sendError?.kind === "auth" ? sendError : null);
   // An environment defines the missing variable, so picking one fixes it.
-  if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw asSent ? quotingUrl(sendError, sentRequest(args).url) : clone(sendError);
+  if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw asSent ? sendErrorQuoting(sentRequest(args).url) : clone(sendError);
   if (runScripts) setGlobals(r.responseHandler);
   const named = r.directives.find((d: { name: string }) => d.name === "name")?.value.trim();
   // Like the core: a named request's exchange becomes its latest (its response side once known).

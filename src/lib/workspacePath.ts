@@ -3,15 +3,20 @@
 // case is the same file; macOS and Linux compare them as written.
 import type { OS } from "./platform";
 
-const parts = (path: string, os: OS) => {
-  const split = path.split(/[\\/]+/).filter(Boolean);
-  return os === "windows" ? split.map((part) => part.toLowerCase()) : split;
+/** `path` as `os` compares it: its parts, and whether it starts at the root. */
+const split = (path: string, os: OS) => {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  return { rooted: /^[\\/]/.test(path), parts: os === "windows" ? parts.map((part) => part.toLowerCase()) : parts };
 };
+type Split = ReturnType<typeof split>;
+
+/** Whether `path` starts with all of `start`'s parts, both from the root or neither. */
+const startsWith = (path: Split, start: Split) => path.rooted === start.rooted && start.parts.every((part, i) => part === path.parts[i]);
 
 /** Whether `a` and `b` (absolute) name the same path, as `os` compares them. */
 export function samePath(a: string, b: string, os: OS): boolean {
-  const [x, y] = [parts(a, os), parts(b, os)];
-  return x.length === y.length && x.every((part, i) => part === y[i]) && /^[\\/]/.test(a) === /^[\\/]/.test(b);
+  const [x, y] = [split(a, os), split(b, os)];
+  return x.parts.length === y.parts.length && startsWith(x, y);
 }
 
 /**
@@ -19,11 +24,6 @@ export function samePath(a: string, b: string, os: OS): boolean {
  * doesn't climb out of it with `..`.
  */
 export function inWorkspace(root: string, path: string, os: OS): boolean {
-  const [base, full] = [parts(root, os), parts(path, os)];
-  return (
-    full.length > base.length &&
-    base.every((part, i) => part === full[i]) &&
-    !full.some((part) => part === "." || part === "..") &&
-    /^[\\/]/.test(path) === /^[\\/]/.test(root)
-  );
+  const [base, full] = [split(root, os), split(path, os)];
+  return full.parts.length > base.parts.length && startsWith(full, base) && !full.parts.some((part) => part === "." || part === "..");
 }

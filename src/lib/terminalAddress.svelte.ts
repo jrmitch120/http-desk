@@ -7,10 +7,10 @@
 import { api } from "./api";
 import { displayName, getDirective, joinAnd, verbOf, workspaceLabel } from "./http";
 import { app } from "./store.svelte";
-import { currentOS, type OS } from "./platform";
-import { isRequestFile } from "./tree";
+import { currentOS } from "./platform";
+import { findNode, isRequestFile } from "./tree";
 import { Refusal } from "./terminalRefusal";
-import type { Request, TreeNode } from "./types";
+import type { Request } from "./types";
 import { inWorkspace, samePath } from "./workspacePath";
 
 /** A request a command named, as found in its file (with the edits the window holds). */
@@ -49,7 +49,7 @@ export async function workspaceFile(args: Record<string, unknown>): Promise<stri
   const root = app.root;
   const os = currentOS();
   if (!root || !inWorkspace(root, named, os)) throw new Refusal("outside-workspace", `${named} isn't in the workspace.`);
-  const node = app.tree && findPath(app.tree, named, os);
+  const node = app.tree && findNode(app.tree, named, (a, b) => samePath(a, b, os));
   const path = node?.path ?? Object.keys(app.docs).find((open) => samePath(open, named, os)) ?? inRoot(root, named);
   const label = workspaceLabel(root, path);
   if (!isRequestFile(path)) throw new Refusal("bad-arguments", `${label} isn't a Request file (.http or .rest).`);
@@ -88,13 +88,4 @@ function inRoot(root: string, path: string): string {
   const depth = root.split(/[\\/]+/).filter(Boolean).length;
   const rest = path.split(/[\\/]+/).filter(Boolean).slice(depth);
   return [root.replace(/[\\/]+$/, ""), ...rest].join(sep);
-}
-
-/** The node in `node` at `path`, as `os` compares paths. */
-function findPath(node: TreeNode, path: string, os: OS): TreeNode | undefined {
-  if (samePath(node.path, path, os)) return node;
-  for (const child of node.children ?? []) {
-    const found = findPath(child, path, os);
-    if (found) return found;
-  }
 }

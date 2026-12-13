@@ -20,11 +20,11 @@ export function requestFiles(node: TreeNode): string[] {
   return (node.children ?? []).flatMap(requestFiles);
 }
 
-/** The node at `path` under `node` (itself included). */
-export function findNode(node: TreeNode, path: string): TreeNode | undefined {
-  if (node.path === path) return node;
+/** The node at `path` under `node` (itself included), paths compared by `same` (as written by default). */
+export function findNode(node: TreeNode, path: string, same = (a: string, b: string) => a === b): TreeNode | undefined {
+  if (same(node.path, path)) return node;
   for (const child of node.children ?? []) {
-    const found = findNode(child, path);
+    const found = findNode(child, path, same);
     if (found) return found;
   }
 }

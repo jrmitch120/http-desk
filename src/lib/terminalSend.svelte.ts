@@ -56,14 +56,17 @@ export interface ResultRequest {
   bodyMore: number;
 }
 
-/** `text` cut at `BODY_PREVIEW_BYTES` of UTF-8 (between characters) unless `full`, and how many bytes that leaves out. */
-function cutText(text: string, full: boolean): { text: string; more: number } {
-  const bytes = new TextEncoder().encode(text);
-  if (full || bytes.length <= BODY_PREVIEW_BYTES) return { text, more: 0 };
-  let end = BODY_PREVIEW_BYTES;
+/** UTF-8 `bytes` as text: all of them with `full`, else their first `BODY_PREVIEW_BYTES` (cut between characters); and how many bytes that leaves out. */
+function cutBytes(bytes: Uint8Array, full: boolean): { text: string; more: number } {
+  let end = full ? bytes.length : Math.min(bytes.length, BODY_PREVIEW_BYTES);
   // Not through the middle of a character (UTF-8 continuation bytes are 10xxxxxx).
-  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  while (end < bytes.length && end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
   return { text: new TextDecoder().decode(bytes.subarray(0, end)), more: bytes.length - end };
+}
+
+/** `text` cut as `cutBytes` cuts its UTF-8. */
+function cutText(text: string, full: boolean): { text: string; more: number } {
+  return cutBytes(new TextEncoder().encode(text), full);
 }
 
 /** The request as sent, `request` (masked by the shell), for a result: its body's echo all with `full`, else its start. */
@@ -101,10 +104,7 @@ async function resultBody(response: HttpResponse, full: boolean): Promise<Result
     // Not text (an image, a download), which the shell hands out only as bytes.
     return { text: null, size: response.bodySize, more: response.bodySize };
   }
-  let end = full ? bytes.length : Math.min(bytes.length, BODY_PREVIEW_BYTES);
-  // Not through the middle of a character (UTF-8 continuation bytes are 10xxxxxx).
-  while (end < bytes.length && end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
-  return { text: new TextDecoder().decode(bytes.subarray(0, end)), size: bytes.length, more: bytes.length - end };
+  return { ...cutBytes(bytes, full), size: bytes.length };
 }
 
 /** Why a send whose response has `tests` failed, or null if none of them did. */
