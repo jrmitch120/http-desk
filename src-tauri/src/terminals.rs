@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -81,6 +81,9 @@ pub struct Terminals(Arc<Live>);
 struct Live {
     last_id: AtomicU32,
     terminals: Mutex<HashMap<u32, Arc<Terminal>>>,
+    /// How many times access has been turned off ([`Terminals::end_access`]). Changed only
+    /// with `terminals` locked, so a Terminal listed after it changed sees that it did.
+    access_ended: AtomicU64,
     /// The shell tests run instead of the user's, with its arguments.
     #[cfg(test)]
     shell: Mutex<Option<(String, Vec<String>)>>,
@@ -93,6 +96,10 @@ struct Live {
     /// Sees every Terminal's output, with its id: the mock runtime delivers no channel message.
     #[cfg(test)]
     tap: Mutex<Option<Tap>>,
+    /// What tests do while the next Terminal starts, between reading the socket's address
+    /// and listing the Terminal.
+    #[cfg(test)]
+    while_starting: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[cfg(test)]
@@ -175,9 +182,11 @@ impl Terminals {
     /// `sink`, and returns the new Terminal's id and its shell's name. The shell is the user's login
     /// shell (`$SHELL -l`); on Windows `pwsh.exe` if it's on PATH, else `powershell.exe`.
     /// `cli` finds the `httpdesk` CLI (`cli::locate`), which the shell then finds on its PATH.
-    /// `socket` is where programs in the Terminal reach the app (`live::Server::address`),
-    /// if anywhere: the shell gets it with a token of its own. Without one, `unavailable`
-    /// says why, when access is on (`live::Server::problem`).
+    /// `socket` finds where programs in the Terminal reach the app (`live::Server::address`),
+    /// if anywhere: the shell gets it with a token of its own. If access is turned off
+    /// while the Terminal starts, its token is dead once it is listed, as every other
+    /// Terminal's is, also when access is turned back on meanwhile. Without a socket,
+    /// `unavailable` says why, when access is on (`live::Server::problem`).
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         &self,
@@ -185,7 +194,7 @@ impl Terminals {
         cols: u16,
         rows: u16,
         cli: impl FnOnce() -> Option<PathBuf>,
-        socket: Option<OsString>,
+        socket: impl FnOnce() -> Option<OsString>,
         unavailable: Option<String>,
         sink: Sink,
     ) -> Result<Started, String> {
@@ -194,11 +203,18 @@ impl Terminals {
         }
         let (program, args) = self.shell();
         let cli = self.cli(cli);
+        // Read before the socket's address: a switch-off after it changes it.
+        let access_from = self.0.access_ended.load(Ordering::SeqCst);
+        let socket = socket();
         let failed = |e: &dyn std::fmt::Display| format!("Could not start {program}: {e}");
         let pair = native_pty_system().openpty(size(cols, rows)).map_err(|e| failed(&e))?;
         // Both ends of our side first: once the shell runs, nothing here fails and leaves it behind.
         let mut reader = pair.master.try_clone_reader().map_err(|e| failed(&e))?;
         let writer = pair.master.take_writer().map_err(|e| failed(&e))?;
+        #[cfg(test)]
+        if let Some(meanwhile) = self.0.while_starting.lock().unwrap().take() {
+            meanwhile();
+        }
         let token = socket.is_some().then(httpdesk_core::live::new_token);
         let access = socket.as_deref().zip(token.as_deref());
         let unavailable = unavailable.filter(|_| access.is_none());
@@ -221,7 +237,13 @@ impl Terminals {
             exited: exited.clone(),
             undrawn: undrawn.clone(),
         });
-        self.0.terminals.lock().unwrap().insert(id, terminal);
+        let mut terminals = self.0.terminals.lock().unwrap();
+        if self.0.access_ended.load(Ordering::SeqCst) != access_from {
+            // Access was turned off since the shell was given its token: it ends as the others' did.
+            terminal.token.lock().unwrap().take();
+        }
+        terminals.insert(id, terminal);
+        drop(terminals);
 
         #[cfg(test)]
         let tap = self.0.tap.lock().unwrap().clone();
@@ -344,8 +366,11 @@ impl Terminals {
 
     /// Ends every open Terminal's access to the app: their tokens stop working for good,
     /// also once access is turned back on (that is for Terminals started afterwards).
+    /// A Terminal that is starting meanwhile loses its access once it is listed.
     pub fn end_access(&self) {
-        for terminal in self.0.terminals.lock().unwrap().values() {
+        let terminals = self.0.terminals.lock().unwrap();
+        self.0.access_ended.fetch_add(1, Ordering::SeqCst);
+        for terminal in terminals.values() {
             terminal.token.lock().unwrap().take();
         }
     }
@@ -429,6 +454,13 @@ impl Terminals {
     #[cfg(test)]
     pub fn tap(&self, tap: impl Fn(u32, Output) + Send + Sync + 'static) {
         *self.0.tap.lock().unwrap() = Some(Arc::new(tap));
+    }
+
+    /// Runs `meanwhile` while the next Terminal starts: once it has the socket's address,
+    /// before it is in the list of Terminals.
+    #[cfg(test)]
+    pub fn while_next_starts(&self, meanwhile: impl FnOnce() + Send + 'static) {
+        *self.0.while_starting.lock().unwrap() = Some(Box::new(meanwhile));
     }
 
     /// The process id of Terminal `id`'s shell.
@@ -604,7 +636,7 @@ pub async fn terminal_start<R: tauri::Runtime>(
             cols,
             rows,
             || crate::cli::locate(&locating),
-            state.live.address(),
+            || state.live.address(),
             state.live.problem(),
             sink,
         )
