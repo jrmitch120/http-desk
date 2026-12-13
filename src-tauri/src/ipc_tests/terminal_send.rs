@@ -188,8 +188,10 @@ fn masked_send_error(h: &Harness, run: &str) -> Value {
 /// `local` environment holding the Secret, its Prompt answered.
 fn refused_with_secrets(h: &Harness) -> (tempfile::TempDir, std::path::PathBuf) {
     let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let (ws, root) =
-        workspace(h, &format!("# @prompt otp\nGET http://127.0.0.1:{refused}/items?key={{{{token}}}}&otp={{{{otp}}}}\n"));
+    let (ws, root) = workspace(
+        h,
+        &format!("# @prompt otp\nGET http://127.0.0.1:{refused}/items?key={{{{token}}}}&otp={{{{otp}}}}\n"),
+    );
     std::fs::write(root.join("http-client.env.json"), json!({ "local": { "token": "" } }).to_string()).unwrap();
     std::fs::write(root.join("http-client.private.env.json"), json!({ "local": { "token": "tok-7Qz9" } }).to_string())
         .unwrap();
@@ -202,9 +204,8 @@ fn a_failed_terminal_sends_reason_comes_back_with_its_secret_and_prompt_answer_m
     let h = Harness::new();
     let (_ws, root) = refused_with_secrets(&h);
 
-    let error = h
-        .call("send_request", from_a_terminal(send_in(&root, &request(&h, &root, 0), "local"), "failed"))
-        .unwrap_err();
+    let error =
+        h.call("send_request", from_a_terminal(send_in(&root, &request(&h, &root, 0), "local"), "failed")).unwrap_err();
 
     // The window shows the reason as it is.
     let shown = error["message"].as_str().unwrap();

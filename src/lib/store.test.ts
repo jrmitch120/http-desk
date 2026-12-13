@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   searchRequests: vi.fn(),
   findUsages: vi.fn(),
   sendRequest: vi.fn(),
+  maskedSendError: vi.fn(async () => null),
   previewRequest: vi.fn(),
   promptAnswers: vi.fn(),
   answerPrompts: vi.fn(),

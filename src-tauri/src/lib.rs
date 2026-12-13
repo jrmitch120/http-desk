@@ -959,9 +959,7 @@ async fn send_request<R: tauri::Runtime>(
     }
     let masked_error = match &result {
         Ok(Err(e)) => httpdesk_core::history::masked_error(&attempt, e),
-        Err(e) if !e.is_cancelled() => {
-            httpdesk_core::history::masked_error(&attempt, &ExecError::Other(e.to_string()))
-        }
+        Err(e) if !e.is_cancelled() => httpdesk_core::history::masked_error(&attempt, &ExecError::Other(e.to_string())),
         _ => None,
     };
     if let Some(error) = masked_error {

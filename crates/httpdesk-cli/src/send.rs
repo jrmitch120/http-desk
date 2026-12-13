@@ -27,7 +27,8 @@ HttpDesk refuses to send, and says why, when the request has unsaved edits in th
 window, when it is already being sent, when `--env` names another environment
 than the selected one, and when the send is blocked before anything goes out (a
 request to send first, a body file that isn't there, a pre-request script that
-fails, the request's text in its tab not parsing). Nothing is sent then.
+fails, the request's text in its tab not parsing). Nothing is sent then. The
+reason a send failed or was blocked has Secrets and prompt answers masked too.
 
 Options:
   --env <name>  Send only if <name> is the environment selected in the window.

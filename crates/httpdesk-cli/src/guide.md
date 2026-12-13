@@ -401,7 +401,8 @@ Every live command takes `--json` and `--help`.
   request that isn't open opens in the Preview tab. It prints the request as sent
   (`>` lines, Secrets and prompt answers masked), the status and headers (`<` lines),
   the first 4 KB of the body, the test results and what the scripts logged; `--full`
-  prints the whole body. An error status (404, 500) is still a response: exit 0.
+  prints the whole body. An error status (404, 500) is still a response: exit 0. A
+  send that fails or is blocked says why, with Secrets and prompt answers masked too.
 - `httpdesk response <file>#<request>`: the latest response the window holds for the
   request, printed as `send` prints it (`--full` too), without sending again or opening
   or changing a tab. Responses live on the request's tab, so a request with no tab, or
