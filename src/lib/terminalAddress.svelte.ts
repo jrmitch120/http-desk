@@ -7,9 +7,11 @@
 import { api } from "./api";
 import { displayName, getDirective, joinAnd, verbOf, workspaceLabel } from "./http";
 import { app } from "./store.svelte";
-import { findNode, isRequestFile } from "./tree";
+import { currentOS, type OS } from "./platform";
+import { isRequestFile } from "./tree";
 import { Refusal } from "./terminalRefusal";
-import type { Request } from "./types";
+import type { Request, TreeNode } from "./types";
+import { inWorkspace, samePath } from "./workspacePath";
 
 /** A request a command named, as found in its file (with the edits the window holds). */
 export interface AddressedRequest {
@@ -35,18 +37,22 @@ export function matchingRequests(requests: readonly Request[], name: string): nu
 }
 
 /**
- * The Request file `args.file` names (absolute): one in the workspace that exists.
- * Refuses (`Refusal`) with `bad-arguments` when there is no file argument or it isn't
- * a Request file, `outside-workspace`, or `not-found`.
+ * The Request file `args.file` names (absolute): one in the workspace that exists,
+ * spelled as the workspace spells it. Paths compare as the OS compares them: on
+ * Windows, a file named in another letter case is the same file (#349). Refuses
+ * (`Refusal`) with `bad-arguments` when there is no file argument or it isn't a
+ * Request file, `outside-workspace`, or `not-found`.
  */
 export async function workspaceFile(args: Record<string, unknown>): Promise<string> {
-  const path = args.file;
-  if (typeof path !== "string" || !path) throw new Refusal("bad-arguments", "The command names no file.");
+  const named = args.file;
+  if (typeof named !== "string" || !named) throw new Refusal("bad-arguments", "The command names no file.");
   const root = app.root;
-  if (!root || !inside(root, path)) throw new Refusal("outside-workspace", `${path} isn't in the workspace.`);
+  const os = currentOS();
+  if (!root || !inWorkspace(root, named, os)) throw new Refusal("outside-workspace", `${named} isn't in the workspace.`);
+  const node = app.tree && findPath(app.tree, named, os);
+  const path = node?.path ?? Object.keys(app.docs).find((open) => samePath(open, named, os)) ?? inRoot(root, named);
   const label = workspaceLabel(root, path);
   if (!isRequestFile(path)) throw new Refusal("bad-arguments", `${label} isn't a Request file (.http or .rest).`);
-  const node = app.tree && findNode(app.tree, path);
   // A tree cut short at its cap may not list a file that is there.
   const exists = node ? node.kind === "file" : !!app.docs[path] || (!!app.tree?.truncated && (await api.pathExists(path)));
   if (!exists) throw new Refusal("not-found", `There's no file ${label} in the workspace.`);
@@ -76,14 +82,19 @@ export async function addressedRequest(args: Record<string, unknown>): Promise<A
   return { path, request, key: request._key!, name: displayName(request) };
 }
 
-/** Whether absolute `path` is in folder `root` (and doesn't climb out of it with `..`). */
-function inside(root: string, path: string): boolean {
-  const parts = (p: string) => p.split(/[\\/]+/).filter(Boolean);
-  const [base, full] = [parts(root), parts(path)];
-  return (
-    full.length > base.length &&
-    base.every((part, i) => part === full[i]) &&
-    !full.some((part) => part === "." || part === "..") &&
-    /^[\\/]/.test(path) === /^[\\/]/.test(root)
-  );
+/** `path` (in workspace folder `root`) with `root`'s own spelling in front of what follows it. */
+function inRoot(root: string, path: string): string {
+  const sep = root.includes("\\") ? "\\" : "/";
+  const depth = root.split(/[\\/]+/).filter(Boolean).length;
+  const rest = path.split(/[\\/]+/).filter(Boolean).slice(depth);
+  return [root.replace(/[\\/]+$/, ""), ...rest].join(sep);
+}
+
+/** The node in `node` at `path`, as `os` compares paths. */
+function findPath(node: TreeNode, path: string, os: OS): TreeNode | undefined {
+  if (samePath(node.path, path, os)) return node;
+  for (const child of node.children ?? []) {
+    const found = findPath(child, path, os);
+    if (found) return found;
+  }
 }
