@@ -88,6 +88,17 @@ enum ToPage {
 /// What takes each connection the socket accepts, on a thread of its own.
 type Serve = Arc<dyn Fn(Box<dyn Connection>) + Send + Sync>;
 
+/// What a Terminal's shell is given to reach the app ([`Server::access`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Access {
+    /// The socket's address, `HTTPDESK_SOCKET`: the shell gets it with a token of its own.
+    Socket(OsString),
+    /// Access is on, but the socket couldn't be opened: why, `HTTPDESK_UNAVAILABLE`.
+    Unavailable(String),
+    /// Access is off: nothing.
+    Off,
+}
+
 /// The app's socket for its Terminals, and the commands waiting on the page.
 #[derive(Default)]
 pub struct Server {
@@ -210,9 +221,15 @@ impl Server {
         }
     }
 
-    /// What a Terminal's shell gets as `HTTPDESK_SOCKET`; none while there's no socket.
-    pub fn address(&self) -> Option<OsString> {
-        self.listening.lock().unwrap().as_ref().map(|l| l.socket.address())
+    /// What a Terminal starting now is given to reach the app.
+    pub fn access(&self) -> Access {
+        if let Some(listening) = self.listening.lock().unwrap().as_ref() {
+            return Access::Socket(listening.socket.address());
+        }
+        match self.problem() {
+            Some(why) => Access::Unavailable(why),
+            None => Access::Off,
+        }
     }
 
     /// Why Terminals can't use the app though access is on: the socket couldn't be opened.

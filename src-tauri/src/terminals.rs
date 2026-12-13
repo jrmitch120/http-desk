@@ -16,7 +16,6 @@
 //! Terminal's own lock, so a write a full PTY blocks never stalls another Terminal.
 
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -28,7 +27,7 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::AppHandle;
 
-use crate::{off_main, CmdResult};
+use crate::{live, off_main, CmdResult};
 
 #[cfg(unix)]
 mod naming;
@@ -182,20 +181,18 @@ impl Terminals {
     /// `sink`, and returns the new Terminal's id and its shell's name. The shell is the user's login
     /// shell (`$SHELL -l`); on Windows `pwsh.exe` if it's on PATH, else `powershell.exe`.
     /// `cli` finds the `httpdesk` CLI (`cli::locate`), which the shell then finds on its PATH.
-    /// `socket` finds where programs in the Terminal reach the app (`live::Server::address`),
-    /// if anywhere: the shell gets it with a token of its own. If access is turned off
-    /// while the Terminal starts, its token is dead once it is listed, as every other
-    /// Terminal's is, also when access is turned back on meanwhile. Without a socket,
-    /// `unavailable` says why, when access is on (`live::Server::problem`).
-    #[allow(clippy::too_many_arguments)]
+    /// `access` finds how programs in the Terminal reach the app (`live::Server::access`):
+    /// with a socket, the shell gets its address with a token of its own; without one,
+    /// while access is on, why not. If access is turned off while the Terminal starts,
+    /// its token is dead once it is listed, as every other Terminal's is, also when
+    /// access is turned back on meanwhile.
     pub fn start(
         &self,
         cwd: &Path,
         cols: u16,
         rows: u16,
         cli: impl FnOnce() -> Option<PathBuf>,
-        socket: impl FnOnce() -> Option<OsString>,
-        unavailable: Option<String>,
+        access: impl FnOnce() -> live::Access,
         sink: Sink,
     ) -> Result<Started, String> {
         if !cwd.is_dir() {
@@ -203,9 +200,11 @@ impl Terminals {
         }
         let (program, args) = self.shell();
         let cli = self.cli(cli);
-        // Read before the socket's address: a switch-off after it changes it.
+        // Read before the socket's address: a switch-off after it changes it. A count of
+        // switch-offs rather than a comparison of the address before and after: switched
+        // off and on again meanwhile, the socket can come back at the same path.
         let access_from = self.0.access_ended.load(Ordering::SeqCst);
-        let socket = socket();
+        let access = access();
         let failed = |e: &dyn std::fmt::Display| format!("Could not start {program}: {e}");
         let pair = native_pty_system().openpty(size(cols, rows)).map_err(|e| failed(&e))?;
         // Both ends of our side first: once the shell runs, nothing here fails and leaves it behind.
@@ -215,10 +214,8 @@ impl Terminals {
         if let Some(meanwhile) = self.0.while_starting.lock().unwrap().take() {
             meanwhile();
         }
-        let token = socket.is_some().then(httpdesk_core::live::new_token);
-        let access = socket.as_deref().zip(token.as_deref());
-        let unavailable = unavailable.filter(|_| access.is_none());
-        let cmd = command(&program, &args, cwd, self.lang(), cli.as_deref(), access, unavailable.as_deref());
+        let token = matches!(access, live::Access::Socket(_)).then(httpdesk_core::live::new_token);
+        let cmd = command(&program, &args, cwd, self.lang(), cli.as_deref(), &access, token.as_deref());
         let child = pair.slave.spawn_command(cmd).map_err(|e| failed(&e))?;
         // The shell has the PTY's other end now; ours would keep it open after the shell exits.
         drop(pair.slave);
@@ -570,28 +567,31 @@ fn login_shell() -> (String, Vec<String>) {
 
 /// `program args` in `cwd`, with the app's environment and what tells programs which terminal this is.
 /// `lang` is the app's own `LANG`; `cli` the `httpdesk` CLI the app carries, if any;
-/// `access` the app's socket and this Terminal's token, if programs in it can use the app;
-/// `unavailable` why they can't though access is on.
+/// `access` how programs in it reach the app, with `token` this Terminal's token when that is
+/// through the socket.
 fn command(
     program: &str,
     args: &[String],
     cwd: &Path,
     lang: Option<String>,
     cli: Option<&Path>,
-    access: Option<(&OsStr, &str)>,
-    unavailable: Option<&str>,
+    access: &live::Access,
+    token: Option<&str>,
 ) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(program);
     // Never the ones the app itself was started with (from a Terminal of another HttpDesk).
     cmd.env_remove(httpdesk_core::live::SOCKET_VARIABLE);
     cmd.env_remove(httpdesk_core::live::TOKEN_VARIABLE);
     cmd.env_remove(httpdesk_core::live::UNAVAILABLE_VARIABLE);
-    if let Some((socket, token)) = access {
-        cmd.env(httpdesk_core::live::SOCKET_VARIABLE, socket);
-        cmd.env(httpdesk_core::live::TOKEN_VARIABLE, token);
-    }
-    if let Some(why) = unavailable {
-        cmd.env(httpdesk_core::live::UNAVAILABLE_VARIABLE, why);
+    match (access, token) {
+        (live::Access::Socket(socket), Some(token)) => {
+            cmd.env(httpdesk_core::live::SOCKET_VARIABLE, socket);
+            cmd.env(httpdesk_core::live::TOKEN_VARIABLE, token);
+        }
+        (live::Access::Unavailable(why), _) => {
+            cmd.env(httpdesk_core::live::UNAVAILABLE_VARIABLE, why);
+        }
+        _ => {}
     }
     // The builder starts from the app's environment; on Windows it finds `Path` by any case.
     if let Some(cli) = cli {
@@ -631,15 +631,7 @@ pub async fn terminal_start<R: tauri::Runtime>(
     });
     let locating = app.clone();
     off_main(app, move |state| {
-        state.terminals.start(
-            &cwd,
-            cols,
-            rows,
-            || crate::cli::locate(&locating),
-            || state.live.address(),
-            state.live.problem(),
-            sink,
-        )
+        state.terminals.start(&cwd, cols, rows, || crate::cli::locate(&locating), || state.live.access(), sink)
     })
     .await
 }

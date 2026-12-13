@@ -1708,8 +1708,7 @@ fn a_text_file_is_echoed_as_sent_whether_whole_or_a_part_and_filled_in_with_its_
     );
     // A file that isn't text is named with the mark it was written with, among text lines too.
     assert_eq!(
-        echo_of("POST https://x.test\nContent-Type: text/plain\n\nbefore\n<@ ./pic.bin\nafter\n", &vars, dir.path())
-            .as_deref(),
+        echo_of("POST https://x.test\n\nbefore\n<@ ./pic.bin\nafter\n", &vars, dir.path()).as_deref(),
         // (Filled in, its bytes that aren't UTF-8 go out as three U+FFFD: 1 + 9 bytes.)
         Some("before\n<@ ./pic.bin (10 bytes)\nafter")
     );
@@ -1725,4 +1724,39 @@ fn a_long_echo_is_cut_between_characters_at_the_previews_cap_saying_how_many_byt
     let echo = echo_of("POST https://x.test\n\n< ./long.txt\n", &[], dir.path()).unwrap();
 
     assert_eq!(echo, format!("{}\n… ({} bytes total)", "a".repeat(exec::BODY_PREVIEW - 1), body.len()));
+}
+
+#[test]
+fn whether_a_file_is_text_goes_by_the_content_type_it_is_sent_as_as_the_viewer_decides() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("menu.txt"), b"caf\xe9").unwrap();
+    std::fs::write(dir.path().join("logo.png"), "looks like text").unwrap();
+
+    // Text in its charset is echoed decoded, whole or as a part.
+    let whole = "POST https://x.test\nContent-Type: text/plain; charset=iso-8859-1\n\n< ./menu.txt\n";
+    assert_eq!(echo_of(whole, &[], dir.path()).as_deref(), Some("café"));
+    let parts = "POST https://x.test\nContent-Type: multipart/form-data; boundary=B\n\n--B\n\
+        Content-Disposition: form-data; name=\"menu\"\n\
+        Content-Type: text/plain; charset=iso-8859-1\n\n< ./menu.txt\n\
+        --B\n\
+        Content-Disposition: form-data; name=\"logo\"\n\
+        Content-Type: image/png\n\n< ./logo.png\n--B--\n";
+    let echo = echo_of(parts, &[], dir.path()).unwrap();
+    assert!(echo.contains("\r\n\r\ncafé\r\n--B"), "{echo}");
+    // A part sent as an image is no text, whatever its bytes; each part goes by its own type.
+    assert!(echo.contains("\r\n\r\n< ./logo.png (15 bytes)\r\n--B--"), "{echo}");
+}
+
+#[test]
+fn a_body_with_no_echo_of_its_own_is_text_as_its_content_type_says() {
+    let req = parse("POST https://x.test\nContent-Type: text/plain; charset=iso-8859-1\n\nx\n").requests.remove(0);
+    let mut prepared = prepare(&req, &Resolver::new(env(&[])), Path::new("."), &ExecSettings::default()).unwrap();
+    (prepared.body, prepared.body_echo) = (Some(b"caf\xe9".to_vec()), None);
+
+    assert_eq!(exec::SentRequest::of(&prepared).body_echo.as_deref(), Some("café"));
+
+    prepared.headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+    prepared.headers.push(("Content-Type".into(), "image/png".into()));
+    prepared.body = Some(b"PNG but UTF-8".to_vec());
+    assert_eq!(exec::SentRequest::of(&prepared).body_echo.as_deref(), Some("[13 bytes of image/png]"));
 }

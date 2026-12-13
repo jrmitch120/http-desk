@@ -306,8 +306,19 @@ impl Drop for StopOnDrop {
 #[derive(Debug, Default)]
 pub struct Attempt {
     request: Mutex<Option<SentRequest>>,
-    history: Option<Mutex<BodyAndMaskedValues>>,
-    keeps_body: bool,
+    keeping: Keeping,
+}
+
+/// What an [`Attempt`] keeps besides the request as sent.
+#[derive(Debug, Default)]
+enum Keeping {
+    /// Nothing ([`Attempt::default`]).
+    #[default]
+    Nothing,
+    /// The values History would mask ([`Attempt::masking`]).
+    Masking(Mutex<MaskedValues>),
+    /// What a History entry needs ([`Attempt::for_history`]).
+    History(Mutex<BodyAndMaskedValues>),
 }
 
 /// What a recorded send keeps for its History entry that the request as sent doesn't
@@ -328,12 +339,12 @@ pub(crate) struct BodyAndMaskedValues {
 impl Attempt {
     /// An attempt for a send History records (see [`Attempt`]).
     pub fn for_history() -> Attempt {
-        Attempt { history: Some(Mutex::default()), keeps_body: true, ..Attempt::default() }
+        Attempt { keeping: Keeping::History(Mutex::default()), ..Attempt::default() }
     }
 
     /// An attempt that notes only the values History would mask (see [`Attempt`]).
     pub fn masking() -> Attempt {
-        Attempt { history: Some(Mutex::default()), ..Attempt::default() }
+        Attempt { keeping: Keeping::Masking(Mutex::default()), ..Attempt::default() }
     }
 
     /// The request as it went out, before any redirect; `None` if nothing went out.
@@ -343,43 +354,58 @@ impl Attempt {
 
     /// What it kept for History, taken out of it; `None` if it wasn't made for History.
     pub(crate) fn take_for_history(&self) -> Option<BodyAndMaskedValues> {
-        self.history.as_ref().map(|h| std::mem::take(&mut *h.lock().unwrap()))
+        match &self.keeping {
+            Keeping::History(kept) => Some(std::mem::take(&mut *kept.lock().unwrap())),
+            _ => None,
+        }
     }
 
     /// The values History masks in what it sent, as known so far; `None` if it wasn't
     /// made for History or for masking.
     pub(crate) fn masked_values(&self) -> Option<MaskedValues> {
-        self.history.as_ref().map(|h| h.lock().unwrap().masked.clone())
+        match &self.keeping {
+            Keeping::Nothing => None,
+            Keeping::Masking(masked) => Some(masked.lock().unwrap().clone()),
+            Keeping::History(kept) => Some(kept.lock().unwrap().masked.clone()),
+        }
     }
 
     /// `f` of what it keeps for History so far, left in it; `None` if it wasn't made for
     /// History.
     pub(crate) fn with_kept<R>(&self, f: impl FnOnce(&BodyAndMaskedValues) -> R) -> Option<R> {
-        self.history.as_ref().map(|h| f(&h.lock().unwrap()))
+        match &self.keeping {
+            Keeping::History(kept) => Some(f(&kept.lock().unwrap())),
+            _ => None,
+        }
+    }
+
+    /// Changes the values to mask, if it notes them.
+    fn masking_with(&self, change: impl FnOnce(MaskedValues) -> MaskedValues) {
+        let apply = |values: &mut MaskedValues| *values = change(std::mem::take(values));
+        match &self.keeping {
+            Keeping::Nothing => {}
+            Keeping::Masking(values) => apply(&mut values.lock().unwrap()),
+            Keeping::History(kept) => apply(&mut kept.lock().unwrap().masked),
+        }
     }
 
     /// Notes the values to mask, from the scope the send resolved its variables in.
     fn resolved(&self, scope: &RequestScope) {
-        if let Some(history) = &self.history {
-            history.lock().unwrap().masked = MaskedValues::for_history(scope);
-        }
+        self.masking_with(|_| MaskedValues::for_history(scope));
     }
 
     /// Notes the Session's Acquired tokens as values to mask too: one is masked
     /// wherever it appears in the request, like a Secret.
     fn acquired(&self, session: &Session) {
-        if let Some(history) = &self.history {
-            let mut history = history.lock().unwrap();
-            history.masked = std::mem::take(&mut history.masked).with(session.acquired_tokens().values());
-        }
+        self.masking_with(|masked| masked.with(session.acquired_tokens().values()));
     }
 
     fn went_out(&self, p: &exec::PreparedRequest) {
         *self.request.lock().unwrap() = Some(SentRequest::of(p));
-        if let Some(history) = self.history.as_ref().filter(|_| self.keeps_body) {
-            let mut history = history.lock().unwrap();
-            history.body = p.body.as_ref().map(|b| crate::history::capped(b).to_vec());
-            history.echo = p.body_echo.as_deref().map(|e| crate::history::capped_text(e).to_string());
+        if let Keeping::History(kept) = &self.keeping {
+            let mut kept = kept.lock().unwrap();
+            kept.body = p.body.as_deref().map(|b| crate::history::capped(b).to_vec());
+            kept.echo = p.body_echo.as_deref().map(|e| crate::history::capped_text(e).to_string());
         }
     }
 }

@@ -337,7 +337,7 @@ struct AppState {
     masked_sent: Mutex<HashMap<String, exec::SentRequest>>,
     /// Why each failed send from a tab failed (a `SendError`), masked as History masks
     /// it, by run id, until the page takes it (`masked_send_error`) or reloads.
-    masked_errors: Mutex<HashMap<String, serde_json::Value>>,
+    masked_errors: Mutex<HashMap<String, httpdesk_core::history::MaskedSendError>>,
     /// Runs under way, by run id, to stop them (`cancel_request`).
     runs: Mutex<HashMap<String, run::Cancel>>,
     /// Idle HTTP clients, so a send can reuse a connection an earlier one left open.
@@ -999,7 +999,7 @@ fn masked_sent_request(state: State<'_, AppState>, run_id: String) -> Option<exe
 /// (`httpdesk send`, `httpdesk response`), the window showing the error as it is.
 /// Handed over once. Null for a send that didn't fail, or was cancelled.
 #[tauri::command]
-fn masked_send_error(state: State<'_, AppState>, run_id: String) -> Option<serde_json::Value> {
+fn masked_send_error(state: State<'_, AppState>, run_id: String) -> Option<httpdesk_core::history::MaskedSendError> {
     state.masked_errors.lock().unwrap().remove(&run_id)
 }
 

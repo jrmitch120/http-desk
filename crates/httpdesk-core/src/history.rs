@@ -57,23 +57,12 @@ pub enum BodyKept {
 /// The first [`BODY_CAP`] bytes of `body`, cut back to the start of a UTF-8
 /// character so a text body doesn't end in half of one.
 pub(crate) fn capped(body: &[u8]) -> &[u8] {
-    if body.len() <= BODY_CAP {
-        return body;
-    }
-    let mut end = BODY_CAP;
-    while end > BODY_CAP - 3 && body[end] & 0xC0 == 0x80 {
-        end -= 1;
-    }
-    &body[..end]
+    exec::cut_bytes(body, BODY_CAP)
 }
 
 /// [`capped`] for text.
 pub(crate) fn capped_text(text: &str) -> &str {
-    let mut end = text.len().min(BODY_CAP);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    exec::cut_text(text, BODY_CAP)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -116,7 +105,7 @@ impl Masking {
     /// them, and only then cut: a masked value across a cut leaves none of itself
     /// behind. The body is left as long as History keeps it (up to [`BODY_CAP`]; a read
     /// cuts it, [`previewed`]) unless `cut_body`; the echo is cut as the request as
-    /// sent cuts it ([`exec::echo_preview`]). A body or echo the request no longer
+    /// sent cuts it ([`exec::text_preview`]). A body or echo the request no longer
     /// has (a redirect dropped it) stays out.
     fn whole_then_cut(
         &self,
@@ -135,9 +124,9 @@ impl Masking {
         }
         let mut request = self.request(request);
         if cut_body {
-            request.body_preview = request.body_preview.map(|body| exec::echo_preview(&body, total));
+            request.body_preview = request.body_preview.map(|body| exec::text_preview(&body, total));
         }
-        request.body_echo = request.body_echo.map(|echo| exec::echo_preview(&echo, total));
+        request.body_echo = request.body_echo.map(|echo| exec::text_preview(&echo, total));
         request
     }
 
@@ -170,13 +159,26 @@ pub fn masked_request(attempt: &Attempt, sent: Option<&Sent>) -> Option<SentRequ
         .flatten()
 }
 
-/// Send error `error`, as JSON (`{ kind, message, details }`), masked as a History
-/// entry's is: it can quote the resolved URL. What is said about a failed send outside
-/// the window (to a Terminal's program, ADR-0016). `None` if the attempt wasn't made
-/// [`Attempt::for_history`] or [`Attempt::masking`].
-pub fn masked_error(attempt: &Attempt, error: &ExecError) -> Option<Value> {
+/// A send error ([`ExecError`]) as the page reads it (`SendError`: `{ kind, message,
+/// details }`), masked as a History entry's is ([`masked_error`]).
+#[derive(Debug, Clone, Serialize)]
+pub struct MaskedSendError {
+    kind: exec::ErrorKind,
+    message: String,
+    details: Value,
+}
+
+/// Send error `error` masked as a History entry's is: it can quote the resolved URL.
+/// What is said about a failed send outside the window (to a Terminal's program,
+/// ADR-0016). `None` if the attempt wasn't made [`Attempt::for_history`] or
+/// [`Attempt::masking`].
+pub fn masked_error(attempt: &Attempt, error: &ExecError) -> Option<MaskedSendError> {
     let masking = Masking { values: attempt.masked_values()? };
-    Some(masking.error(serde_json::to_value(error).ok()?))
+    Some(MaskedSendError {
+        kind: error.kind(),
+        message: masking.values.mask(&error.to_string()),
+        details: masking.error(error.details()),
+    })
 }
 
 /// The Terminal a Terminal send came from (ADR-0016), as History marks its entry:
