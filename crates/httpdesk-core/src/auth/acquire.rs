@@ -256,6 +256,7 @@ impl<'a> Acquirer<'a> {
             url: url.to_string(),
             headers,
             body: Some(form.into_bytes()),
+            body_echo: None,
             follow_redirects: false,
             timeout_ms: self.settings.timeout_ms,
             connect_timeout_ms: self.settings.connect_timeout_ms,

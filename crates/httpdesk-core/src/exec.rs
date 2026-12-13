@@ -21,7 +21,7 @@ use crate::cookies::{self, CookieJar, ResponseCookie};
 use crate::env::SslConfig;
 use crate::exchange::UnmatchedPath;
 use crate::model::*;
-use crate::parser::{self, BodyLine, FileReference, DISABLED_MARKER};
+use crate::parser::{self, BodyLine, DISABLED_MARKER};
 use crate::query::{self, Part};
 use crate::vars::{AuthReference, Resolver};
 
@@ -274,6 +274,12 @@ pub struct PreparedRequest {
     pub headers: Vec<(String, String)>,
     #[serde(skip)]
     pub body: Option<Vec<u8>>,
+    /// The body as the request as sent echoes it ([`SentRequest::body_echo`]), whole:
+    /// its text as sent, with each File line whose file isn't text as one line naming
+    /// it and its size. `None` when it has no body, or wasn't built from a request's
+    /// lines (the echo then goes by the bytes alone).
+    #[serde(skip)]
+    pub body_echo: Option<String>,
     pub follow_redirects: bool,
     pub timeout_ms: u64,
     pub connect_timeout_ms: u64,
@@ -323,21 +329,47 @@ fn read_file(base_dir: &Path, path: &str) -> Result<Vec<u8>, ExecError> {
 /// Reads a body file by its path as written (variables resolved).
 type ReadFile<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, ExecError>;
 
-/// A File line's file: raw for `< path`, its variables filled in for `<@ path`.
-fn read_file_line(file: FileReference, resolver: &Resolver, read: ReadFile) -> Result<Vec<u8>, ExecError> {
-    let bytes = read(&resolver.resolve(file.path))?;
-    Ok(if file.substitute { resolver.resolve(&String::from_utf8_lossy(&bytes)).into_bytes() } else { bytes })
+/// A body as built from its lines: the bytes sent, and its echo
+/// ([`PreparedRequest::body_echo`]).
+struct BuiltBody {
+    bytes: Vec<u8>,
+    echo: String,
 }
 
-/// A body line as sent: its file if it's a File line the body reads, else the line filled in.
-fn body_line(line: BodyLine, resolver: &Resolver, read: ReadFile) -> Result<Vec<u8>, ExecError> {
-    match line.file {
-        Some(file) => read_file_line(file, resolver, read),
-        None => Ok(resolver.resolve(line.text).into_bytes()),
+impl BuiltBody {
+    /// Adds `text` to both.
+    fn push(&mut self, text: &str) {
+        self.bytes.extend(text.as_bytes());
+        self.echo.push_str(text);
     }
 }
 
-fn build_body(body: &Body, resolver: &Resolver, read: ReadFile) -> Result<Option<Vec<u8>>, ExecError> {
+/// A body line as sent: its file if it's a File line the body reads, else the line
+/// filled in. Its echo is the same text, except for a file whose contents aren't text
+/// ([`decode_text`] finds none), which is one line naming the file as written and the
+/// size of what was sent for it.
+fn body_line(line: BodyLine, resolver: &Resolver, read: ReadFile) -> Result<BuiltBody, ExecError> {
+    let Some(file) = line.file else {
+        let text = resolver.resolve(line.text);
+        return Ok(BuiltBody { bytes: text.clone().into_bytes(), echo: text });
+    };
+    let read_bytes = read(&resolver.resolve(file.path))?;
+    let is_text = decode_text(&read_bytes, None).is_some();
+    let bytes = match file.substitute {
+        true => resolver.resolve(&String::from_utf8_lossy(&read_bytes)).into_bytes(),
+        false => read_bytes,
+    };
+    let echo = match is_text {
+        true => String::from_utf8_lossy(&bytes).into_owned(),
+        false => {
+            let mark = if file.substitute { "<@" } else { "<" };
+            format!("{mark} {} ({} bytes)", file.path.trim(), bytes.len())
+        }
+    };
+    Ok(BuiltBody { bytes, echo })
+}
+
+fn build_body(body: &Body, resolver: &Resolver, read: ReadFile) -> Result<Option<BuiltBody>, ExecError> {
     if !body.enabled || !body.is_present() {
         return Ok(None);
     }
@@ -351,24 +383,26 @@ fn build_body(body: &Body, resolver: &Resolver, read: ReadFile) -> Result<Option
     };
     let lines = parser::body_lines_with_files(body, &lines);
     if !multipart && lines.iter().all(|l| l.file.is_none()) {
-        let bytes = match body.mode {
-            BodyMode::FormUrlEncoded => resolver.resolve(&join_form_lines(text)).into_bytes(),
-            _ => resolver.resolve(text).into_bytes(),
+        let text = match body.mode {
+            BodyMode::FormUrlEncoded => resolver.resolve(&join_form_lines(text)),
+            _ => resolver.resolve(text),
         };
-        return Ok(Some(bytes));
+        return Ok(Some(BuiltBody { bytes: text.clone().into_bytes(), echo: text }));
     }
     // A multipart body: each line then CRLF. Any other: each File line replaced by its
     // file, the `\n`s around it kept (ADR 0010); a form's comment and `#~` lines are
     // skipped, as `join_form_lines` skips them and VS Code drops them.
     let form = body.mode == BodyMode::FormUrlEncoded;
-    let mut out = Vec::new();
+    let mut out = BuiltBody { bytes: Vec::new(), echo: String::new() };
     for (i, line) in lines.into_iter().filter(|l| !(form && is_comment(l.text))).enumerate() {
         if i > 0 && !multipart {
-            out.push(b'\n');
+            out.push("\n");
         }
-        out.extend(body_line(line, resolver, read)?);
+        let built = body_line(line, resolver, read)?;
+        out.bytes.extend(built.bytes);
+        out.echo.push_str(&built.echo);
         if multipart {
-            out.extend(b"\r\n");
+            out.push("\r\n");
         }
     }
     Ok(Some(out))
@@ -718,7 +752,10 @@ pub fn prepare(
         return Err(e);
     }
 
-    let body = build_body(&req.body, resolver, &|path| read_file(base_dir, path))?;
+    let (body, body_echo) = match build_body(&req.body, resolver, &|path| read_file(base_dir, path))? {
+        Some(BuiltBody { bytes, echo }) => (Some(bytes), Some(echo)),
+        None => (None, None),
+    };
     dynamic_errors(resolver)?;
     request_variable_errors(resolver)?;
     auth_errors(resolver)?;
@@ -736,6 +773,7 @@ pub fn prepare(
         url,
         headers,
         body,
+        body_echo,
         follow_redirects,
         timeout_ms,
         connect_timeout_ms,
@@ -819,6 +857,13 @@ pub struct SentRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body_preview: Option<String>,
+    /// The body as a Terminal's program is shown it (`httpdesk send`): its text as
+    /// sent, but a file (or a body) that isn't text as one line naming it and its size,
+    /// never its bytes. Cut at [`BODY_PREVIEW`] like `body_preview`, with how many bytes
+    /// were sent. `None` without a body, as `body_preview`, and in a History entry
+    /// recorded before it was kept.
+    #[serde(default)]
+    pub body_echo: Option<String>,
     pub body_size: usize,
     /// Whether History cut the body off at its body cap (`history::BODY_CAP`): set
     /// only on a History entry's request, whose body is kept up to the cap and shown,
@@ -1250,6 +1295,31 @@ pub fn body_preview(body: &[u8], total: usize) -> String {
     }
 }
 
+/// What the request as sent echoes of a body `echo` ([`PreparedRequest::body_echo`]):
+/// its first [`BODY_PREVIEW`] bytes, cut between characters, and, when it has more,
+/// how many bytes were sent in all (`total`), as [`body_preview`] says it.
+pub fn echo_preview(echo: &str, total: usize) -> String {
+    if echo.len() <= BODY_PREVIEW {
+        return echo.to_string();
+    }
+    let mut end = BODY_PREVIEW;
+    while !echo.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n… ({total} bytes total)", &echo[..end])
+}
+
+/// The echo of body `body` sent without one built from its lines (see
+/// [`PreparedRequest::body_echo`]): the body as text when it is, else one line saying
+/// how many bytes of what content type it is.
+fn bytes_echo(body: &[u8], content_type: Option<&str>) -> String {
+    match (std::str::from_utf8(body), content_type) {
+        (Ok(text), _) => echo_preview(text, body.len()),
+        (Err(_), Some(ct)) => format!("[{} bytes of {}]", body.len(), ct.trim()),
+        (Err(_), None) => format!("[{} bytes]", body.len()),
+    }
+}
+
 /// What the Request tab shows: the request as it reached the server that sent
 /// the final response. Without redirects that is `p`. After them it is rebuilt
 /// with the rules reqwest (and tower-http's follow-redirect under it) applies
@@ -1269,6 +1339,7 @@ pub fn body_preview(body: &[u8], total: usize) -> String {
 fn final_request(p: &PreparedRequest, hops: &[timing::Hop], final_url: &str) -> SentRequest {
     let mut method = p.method.clone();
     let mut body = p.body.as_deref();
+    let content_type = p.header("content-type").map(str::to_string);
     let mut headers = p.headers.clone();
     let without = |headers: &mut Vec<(String, String)>, names: &[&str]| {
         headers.retain(|(n, _)| !names.iter().any(|g| n.eq_ignore_ascii_case(g)));
@@ -1311,6 +1382,10 @@ fn final_request(p: &PreparedRequest, hops: &[timing::Hop], final_url: &str) -> 
         headers,
         body_size: body.map_or(0, <[u8]>::len),
         body_preview: body.map(|b| body_preview(b, b.len())),
+        body_echo: body.map(|b| match &p.body_echo {
+            Some(echo) => echo_preview(echo, b.len()),
+            None => bytes_echo(b, content_type.as_deref()),
+        }),
         body_truncated: false,
     }
 }

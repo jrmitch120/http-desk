@@ -1500,6 +1500,7 @@ async fn after_a_cross_origin_303_the_request_tab_shows_the_get_that_reached_the
     assert_eq!(sent.method, "GET");
     assert_eq!(sent.url, format!("{}/end", target.uri()));
     assert_eq!((sent.body_size, sent.body_preview.as_deref()), (0, None), "303 drops the body");
+    assert_eq!(sent.body_echo, None, "and its echo");
     for gone in ["authorization", "cookie", "proxy-authorization", "content-type"] {
         assert_eq!(shown(sent, gone), None, "{gone} isn't sent across origins / without a body");
     }
@@ -1534,6 +1535,7 @@ async fn a_same_origin_307_keeps_the_method_body_and_credentials() {
     let sent = &resp.request;
     assert_eq!((sent.method.as_str(), sent.url.clone()), ("PUT", format!("{}/new", server.uri())));
     assert_eq!((sent.body_size, sent.body_preview.as_deref()), (5, Some("hello")));
+    assert_eq!(sent.body_echo.as_deref(), Some("hello"));
     assert_eq!(shown(sent, "authorization"), Some("Bearer secret"));
     assert_eq!(shown(sent, "content-type"), Some("text/plain"));
     let received = last_request(&server).await;
@@ -1553,11 +1555,13 @@ async fn a_302_turns_a_post_into_a_get_but_keeps_other_methods() {
     let post = parse("POST {{base}}/old\nContent-Type: text/plain\n\nhello\n").requests.remove(0);
     let sent = send(&post, vars.clone(), Path::new(".")).await.unwrap().request;
     assert_eq!((sent.method.as_str(), sent.body_size), ("GET", 0));
+    assert_eq!((&sent.body_preview, &sent.body_echo), (&None, &None), "302 from a POST drops the body and its echo");
     assert_eq!(shown(&sent, "content-type"), None);
 
     let put = parse("PUT {{base}}/old\nContent-Type: text/plain\n\nhello\n").requests.remove(0);
     let sent = send(&put, vars, Path::new(".")).await.unwrap().request;
     assert_eq!((sent.method.as_str(), sent.body_size), ("PUT", 5));
+    assert_eq!(sent.body_echo.as_deref(), Some("hello"));
     assert_eq!(shown(&sent, "content-type"), Some("text/plain"));
     assert_eq!(last_request(&server).await.method.as_str(), "PUT");
 }
@@ -1633,4 +1637,92 @@ async fn sends_with_different_client_settings_get_different_clients() {
     let lax = ExecSettings { verify_tls: false, ..ExecSettings::default() };
     assert!(!send("GET {{base}}/echo\n", lax).await, "TLS verification off");
     assert!(send("GET {{base}}/echo\n", ExecSettings::default()).await, "the first client, still warm");
+}
+
+// ---------------------------------------------------------------- the echo of the body sent (#351)
+
+/// The echo of the body `text` sends, as the request as sent carries it, with body files in `dir`.
+fn echo_of(text: &str, vars: &[(&str, &str)], dir: &Path) -> Option<String> {
+    let req = parse(text).requests.remove(0);
+    let prepared = prepare(&req, &Resolver::new(env(vars)), dir, &ExecSettings::default()).unwrap();
+    exec::SentRequest::of(&prepared).body_echo
+}
+
+/// The start of a PDF: not text.
+fn pdf_bytes(size: usize) -> Vec<u8> {
+    let mut bytes = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    bytes.extend((0..size - bytes.len()).map(|i| (i % 251) as u8 | 0x80));
+    bytes
+}
+
+#[test]
+fn a_binary_body_file_is_echoed_as_one_line_naming_it_and_its_size() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("agreement.pdf"), pdf_bytes(227_589)).unwrap();
+
+    let echo =
+        echo_of("POST https://x.test/upload\nContent-Type: application/pdf\n\n< ./agreement.pdf\n", &[], dir.path());
+
+    assert_eq!(echo.as_deref(), Some("< ./agreement.pdf (227589 bytes)"));
+}
+
+#[test]
+fn a_binary_file_part_is_one_line_after_its_headers_and_the_other_parts_are_text() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("agreement.pdf"), pdf_bytes(2_000)).unwrap();
+    let text = "POST https://x.test/upload\n\
+        Content-Type: multipart/form-data; boundary=B\n\n\
+        --B\n\
+        Content-Disposition: form-data; name=\"title\"\n\n\
+        {{title}}\n\
+        --B\n\
+        Content-Disposition: form-data; name=\"file\"; filename=\"agreement.pdf\"\n\
+        Content-Type: application/pdf\n\n\
+        < ./agreement.pdf\n\
+        --B--\n";
+
+    let echo = echo_of(text, &[("title", "Card agreement")], dir.path()).unwrap();
+
+    assert_eq!(
+        echo,
+        "--B\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nCard agreement\r\n\
+         --B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"agreement.pdf\"\r\n\
+         Content-Type: application/pdf\r\n\r\n< ./agreement.pdf (2000 bytes)\r\n--B--\r\n"
+    );
+}
+
+#[test]
+fn a_text_file_is_echoed_as_sent_whether_whole_or_a_part_and_filled_in_with_its_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("note.txt"), "Hello {{who}}").unwrap();
+    std::fs::write(dir.path().join("pic.bin"), [0u8, 159, 146, 150]).unwrap();
+    let vars = [("who", "Rex")];
+
+    assert_eq!(echo_of("POST https://x.test\n\n< ./note.txt\n", &vars, dir.path()).as_deref(), Some("Hello {{who}}"));
+    assert_eq!(echo_of("POST https://x.test\n\n<@ ./note.txt\n", &vars, dir.path()).as_deref(), Some("Hello Rex"));
+    let part = "POST https://x.test\nContent-Type: multipart/form-data; boundary=B\n\n--B\n\
+        Content-Disposition: form-data; name=\"note\"; filename=\"note.txt\"\n\n< ./note.txt\n--B--\n";
+    assert_eq!(
+        echo_of(part, &vars, dir.path()).as_deref(),
+        Some("--B\r\nContent-Disposition: form-data; name=\"note\"; filename=\"note.txt\"\r\n\r\nHello {{who}}\r\n--B--\r\n")
+    );
+    // A file that isn't text is named with the mark it was written with, among text lines too.
+    assert_eq!(
+        echo_of("POST https://x.test\nContent-Type: text/plain\n\nbefore\n<@ ./pic.bin\nafter\n", &vars, dir.path())
+            .as_deref(),
+        // (Filled in, its bytes that aren't UTF-8 go out as three U+FFFD: 1 + 9 bytes.)
+        Some("before\n<@ ./pic.bin (10 bytes)\nafter")
+    );
+}
+
+#[test]
+fn a_long_echo_is_cut_between_characters_at_the_previews_cap_saying_how_many_bytes_were_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    // A three-byte character straddles the cap.
+    let body = format!("{}€€€tail", "a".repeat(exec::BODY_PREVIEW - 1));
+    std::fs::write(dir.path().join("long.txt"), &body).unwrap();
+
+    let echo = echo_of("POST https://x.test\n\n< ./long.txt\n", &[], dir.path()).unwrap();
+
+    assert_eq!(echo, format!("{}\n… ({} bytes total)", "a".repeat(exec::BODY_PREVIEW - 1), body.len()));
 }
