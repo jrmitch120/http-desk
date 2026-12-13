@@ -105,6 +105,34 @@ fn a_body_cut_short_names_response_full_to_get_all_of_it() {
 }
 
 #[test]
+fn a_terminal_sends_binary_body_is_echoed_as_one_line_and_a_cut_one_names_response_full() {
+    let ws = Workspace::new();
+    let echoed = |body: &str, size: u64, more: u64| {
+        let mut result = held();
+        result["request"] = json!({ "method": "POST", "url": "https://api.example.com/upload", "headers": [],
+                                    "body": body, "bodySize": size, "bodyMore": more });
+        let run = ws.httpdesk_with(&replying(result).env(), &["response", "a.http#x"]);
+        run.lines()
+            .into_iter()
+            .take_while(|line| !line.starts_with("< "))
+            .skip(1)
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(echoed("< ./a.pdf (227589 bytes)", 227_589, 0), [">", "> < ./a.pdf (227589 bytes)"]);
+    let multipart = "--B\r\nContent-Type: application/pdf\r\n\r\n< ./a.pdf (227589 bytes)\r\n--B--\r\n";
+    assert_eq!(
+        echoed(multipart, 227_650, 0),
+        [">", "> --B", "> Content-Type: application/pdf", ">", "> < ./a.pdf (227589 bytes)", "> --B--"]
+    );
+    assert_eq!(
+        echoed("the first part", 10_000, 9_986),
+        [">", "> the first part", "> [9986 more bytes of 10000: `httpdesk response --full` prints the whole body]"]
+    );
+}
+
+#[test]
 fn a_response_whose_tests_failed_is_printed_and_exits_1_as_its_send_did() {
     let ws = Workspace::new();
     let mut result = held();

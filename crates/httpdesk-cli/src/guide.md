@@ -399,9 +399,10 @@ Every live command takes `--json` and `--help`.
   already have, and earlier responses for Request variables), runs the request's
   scripts, shows in the window and goes into History marked with this Terminal. A
   request that isn't open opens in the Preview tab. It prints the request as sent
-  (`>` lines, Secrets and prompt answers masked), the status and headers (`<` lines),
-  the first 4 KB of the body, the test results and what the scripts logged; `--full`
-  prints the whole body. An error status (404, 500) is still a response: exit 0.
+  (`>` lines, Secrets and prompt answers masked, a body file that isn't text as one
+  line naming it and its size, the first 4 KB of the body), the status and headers
+  (`<` lines), the first 4 KB of the body, the test results and what the scripts
+  logged; `--full` prints both bodies whole. An error status (404, 500) is still a response: exit 0.
 - `httpdesk response <file>#<request>`: the latest response the window holds for the
   request, printed as `send` prints it (`--full` too), without sending again or opening
   or changing a tab. Responses live on the request's tab, so a request with no tab, or

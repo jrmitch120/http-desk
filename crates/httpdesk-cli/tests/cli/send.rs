@@ -15,6 +15,8 @@ fn sent() -> Value {
             "url": "https://api.example.com/pets?key=••••••••",
             "headers": [["Authorization", "••••••••"], ["Content-Type", "application/json"]],
             "body": "{\"name\":\"Rex\"}",
+            "bodySize": 14,
+            "bodyMore": 0,
         },
         "response": {
             "status": 201,
@@ -139,6 +141,71 @@ fn a_body_that_isnt_text_and_one_that_is_empty_are_said_not_printed() {
         "[a body of 2749 bytes that isn't text]"
     );
     assert_eq!(last_line(json!({ "text": "", "size": 0, "more": 0 })), "< x-request-id: r-7");
+}
+
+/// The lines `send` prints for a request whose echoed body is `body` (`bodySize` bytes
+/// sent, `bodyMore` of the echo left out), up to the response's status line.
+fn request_lines(body: &str, size: u64, more: u64, full: bool) -> Vec<String> {
+    let ws = Workspace::new();
+    let mut result = sent();
+    result["request"]["headers"] = json!([]);
+    result["request"]["body"] = json!(body);
+    result["request"]["bodySize"] = json!(size);
+    result["request"]["bodyMore"] = json!(more);
+    let mut args = vec!["send", "a.http#x"];
+    if full {
+        args.push("--full");
+    }
+    let run = ws.httpdesk_with(&replying(result).env(), &args);
+    run.lines().into_iter().take_while(|line| !line.starts_with("< ")).map(str::to_string).collect()
+}
+
+#[test]
+fn a_binary_body_is_echoed_as_one_line_naming_its_file_and_size() {
+    let lines = request_lines("< ./credit-card-agreement.pdf (227589 bytes)", 227_589, 0, false);
+
+    assert_eq!(
+        lines,
+        ["> POST https://api.example.com/pets?key=••••••••", ">", "> < ./credit-card-agreement.pdf (227589 bytes)"]
+    );
+}
+
+#[test]
+fn a_multipart_upload_echoes_its_parts_headers_then_the_file_as_one_line() {
+    let body = "--B\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nCard agreement\r\n\
+                --B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"\r\n\
+                Content-Type: application/pdf\r\n\r\n< ./a.pdf (227589 bytes)\r\n--B--\r\n";
+
+    let lines = request_lines(body, 227_800, 0, false);
+
+    assert_eq!(
+        lines[2..],
+        [
+            "> --B",
+            "> Content-Disposition: form-data; name=\"title\"",
+            ">",
+            "> Card agreement",
+            "> --B",
+            "> Content-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"",
+            "> Content-Type: application/pdf",
+            ">",
+            "> < ./a.pdf (227589 bytes)",
+            "> --B--",
+        ]
+    );
+}
+
+#[test]
+fn an_echoed_body_cut_short_says_how_much_more_there_is_and_how_to_get_it() {
+    let lines = request_lines("the first part", 10_000, 9_986, false);
+
+    assert_eq!(
+        lines[1..],
+        [">", "> the first part", "> [9986 more bytes of 10000: `httpdesk send --full` prints the whole body]"]
+    );
+    // With `--full` the app answers with all of it, and there's nothing more to say.
+    let whole = "the whole body".repeat(400);
+    assert_eq!(request_lines(&whole, 5_600, 0, true)[1..], [">".to_string(), format!("> {whole}")]);
 }
 
 #[test]
