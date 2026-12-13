@@ -41,6 +41,65 @@ fn a_request_is_named_by_its_file_from_the_working_directory_and_its_name_after_
     );
 }
 
+/// A file that isn't there is sent as one that is would be: from the real path of the
+/// nearest folder on its way that exists, so the app can tell it's in the workspace.
+#[cfg(unix)]
+#[test]
+fn a_file_that_isnt_there_is_sent_from_the_real_path_of_its_folder() {
+    let ws = Workspace::new();
+    ws.write("api/pets.http", "### List pets\nGET https://example.com\n");
+    std::os::unix::fs::symlink(ws.root().join("api"), ws.root().join("linked")).unwrap();
+    let app = obliging();
+
+    let through_link = ws.root().join("linked");
+    for file in ["pets.http", "new.http", "more/new.http"] {
+        let arg = format!("{}#List pets", through_link.join(file).display());
+        let run = ws.httpdesk_with(&app.env(), &["open", &arg]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+    }
+
+    let api = ws.app_root().join("api");
+    let files: Vec<Value> = asked(&app).iter().map(|args| args["file"].clone()).collect();
+    assert_eq!(files, [json!(api.join("pets.http")), json!(api.join("new.http")), json!(api.join("more").join("new.http"))]);
+}
+
+/// On Windows, a file named in another letter case than the workspace on disk, or from
+/// a working directory written in another case, is sent with the case on disk; one
+/// that isn't there keeps the case typed for what isn't there yet (#349).
+#[cfg(windows)]
+#[test]
+fn on_windows_a_file_named_in_another_letter_case_is_sent_with_the_case_on_disk() {
+    let ws = Workspace::new();
+    ws.write("api/pets.http", "### List pets\nGET https://example.com\n");
+    let app = obliging();
+    let shouted = std::path::PathBuf::from(ws.app_root().display().to_string().to_uppercase());
+    assert_ne!(shouted, ws.app_root(), "the workspace's path has letters to change");
+
+    for (cwd, file) in [
+        (ws.root().to_path_buf(), "API\\PETS.HTTP".to_string()),
+        (shouted.clone(), "api\\pets.http".to_string()),
+        (shouted.clone(), "Api\\New.http".to_string()),
+        (ws.root().to_path_buf(), shouted.join("API").join("New.http").display().to_string()),
+        (shouted.clone(), "Brand\\New.http".to_string()),
+    ] {
+        let run = ws.httpdesk_at_with(&cwd, &app.env(), &["open", &format!("{file}#List pets")]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+    }
+
+    let root = ws.app_root();
+    let files: Vec<Value> = asked(&app).iter().map(|args| args["file"].clone()).collect();
+    assert_eq!(
+        files,
+        [
+            json!(root.join("api").join("pets.http")),
+            json!(root.join("api").join("pets.http")),
+            json!(root.join("api").join("New.http")),
+            json!(root.join("api").join("New.http")),
+            json!(root.join("Brand").join("New.http")),
+        ]
+    );
+}
+
 #[test]
 fn a_line_is_named_after_the_last_colon_and_the_problems_panel_by_its_name() {
     let ws = Workspace::new();

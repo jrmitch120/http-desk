@@ -105,7 +105,13 @@ impl Workspace {
 
     /// [`Workspace::httpdesk_with`], in the folder `rel` of the workspace.
     pub fn httpdesk_in_with(&self, rel: &str, env: &[(&str, String)], args: &[&str]) -> Run {
-        let mut command = command(&self.root.join(rel), self.config.path(), args);
+        self.httpdesk_at_with(&self.root.join(rel), env, args)
+    }
+
+    /// [`Workspace::httpdesk_with`], in the folder `cwd` as it is written there (on
+    /// Windows, perhaps in another letter case than on disk).
+    pub fn httpdesk_at_with(&self, cwd: &Path, env: &[(&str, String)], args: &[&str]) -> Run {
+        let mut command = command(cwd, self.config.path(), args);
         command.envs(env.iter().map(|(name, value)| (name, value)));
         output(command)
     }
