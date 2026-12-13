@@ -72,7 +72,10 @@ impl Socket {
             Ok(()) => (folder, false),
             Err(refused) => {
                 let beside = new_folder(&folder).map_err(|e| {
-                    io::Error::new(refused.kind(), format!("{refused}, and a new folder couldn't be made beside it: {e}"))
+                    io::Error::new(
+                        refused.kind(),
+                        format!("{refused}, and a new folder couldn't be made beside it: {e}"),
+                    )
                 })?;
                 (beside, true)
             }

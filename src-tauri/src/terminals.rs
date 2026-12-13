@@ -599,7 +599,15 @@ pub async fn terminal_start<R: tauri::Runtime>(
     });
     let locating = app.clone();
     off_main(app, move |state| {
-        state.terminals.start(&cwd, cols, rows, || crate::cli::locate(&locating), state.live.address(), state.live.problem(), sink)
+        state.terminals.start(
+            &cwd,
+            cols,
+            rows,
+            || crate::cli::locate(&locating),
+            state.live.address(),
+            state.live.problem(),
+            sink,
+        )
     })
     .await
 }
