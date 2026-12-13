@@ -127,6 +127,15 @@ pub fn masked_request(attempt: &Attempt, sent: Option<&Sent>) -> Option<SentRequ
     Some(masking.request(request))
 }
 
+/// Send error `error`, as JSON (`{ kind, message, details }`), masked as a History
+/// entry's is: it can quote the resolved URL. What is said about a failed send outside
+/// the window (to a Terminal's program, ADR-0016). `None` if the attempt wasn't made
+/// [`Attempt::for_history`] or [`Attempt::masking`].
+pub fn masked_error(attempt: &Attempt, error: &ExecError) -> Option<Value> {
+    let masking = Masking { values: attempt.masked_values()? };
+    Some(masking.error(serde_json::to_value(error).ok()?))
+}
+
 /// The Terminal a Terminal send came from (ADR-0016), as History marks its entry:
 /// the Terminal number its tab showed (the page numbers a window's Terminals 1, 2, 3…;
 /// not the shell's id for it, which counts every window's) and its Terminal name at
