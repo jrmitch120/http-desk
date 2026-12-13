@@ -60,7 +60,10 @@ fn a_file_that_isnt_there_is_sent_from_the_real_path_of_its_folder() {
 
     let api = ws.app_root().join("api");
     let files: Vec<Value> = asked(&app).iter().map(|args| args["file"].clone()).collect();
-    assert_eq!(files, [json!(api.join("pets.http")), json!(api.join("new.http")), json!(api.join("more").join("new.http"))]);
+    assert_eq!(
+        files,
+        [json!(api.join("pets.http")), json!(api.join("new.http")), json!(api.join("more").join("new.http"))]
+    );
 }
 
 /// On Windows, a file named in another letter case than the workspace on disk, or from
