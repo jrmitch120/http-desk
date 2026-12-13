@@ -176,7 +176,9 @@ impl Terminals {
     /// shell (`$SHELL -l`); on Windows `pwsh.exe` if it's on PATH, else `powershell.exe`.
     /// `cli` finds the `httpdesk` CLI (`cli::locate`), which the shell then finds on its PATH.
     /// `socket` is where programs in the Terminal reach the app (`live::Server::address`),
-    /// if anywhere: the shell gets it with a token of its own.
+    /// if anywhere: the shell gets it with a token of its own. Without one, `unavailable`
+    /// says why, when access is on (`live::Server::problem`).
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         &self,
         cwd: &Path,
@@ -184,6 +186,7 @@ impl Terminals {
         rows: u16,
         cli: impl FnOnce() -> Option<PathBuf>,
         socket: Option<OsString>,
+        unavailable: Option<String>,
         sink: Sink,
     ) -> Result<Started, String> {
         if !cwd.is_dir() {
@@ -198,7 +201,8 @@ impl Terminals {
         let writer = pair.master.take_writer().map_err(|e| failed(&e))?;
         let token = socket.is_some().then(httpdesk_core::live::new_token);
         let access = socket.as_deref().zip(token.as_deref());
-        let cmd = command(&program, &args, cwd, self.lang(), cli.as_deref(), access);
+        let unavailable = unavailable.filter(|_| access.is_none());
+        let cmd = command(&program, &args, cwd, self.lang(), cli.as_deref(), access, unavailable.as_deref());
         let child = pair.slave.spawn_command(cmd).map_err(|e| failed(&e))?;
         // The shell has the PTY's other end now; ours would keep it open after the shell exits.
         drop(pair.slave);
@@ -534,7 +538,8 @@ fn login_shell() -> (String, Vec<String>) {
 
 /// `program args` in `cwd`, with the app's environment and what tells programs which terminal this is.
 /// `lang` is the app's own `LANG`; `cli` the `httpdesk` CLI the app carries, if any;
-/// `access` the app's socket and this Terminal's token, if programs in it can use the app.
+/// `access` the app's socket and this Terminal's token, if programs in it can use the app;
+/// `unavailable` why they can't though access is on.
 fn command(
     program: &str,
     args: &[String],
@@ -542,14 +547,19 @@ fn command(
     lang: Option<String>,
     cli: Option<&Path>,
     access: Option<(&OsStr, &str)>,
+    unavailable: Option<&str>,
 ) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(program);
     // Never the ones the app itself was started with (from a Terminal of another HttpDesk).
     cmd.env_remove(httpdesk_core::live::SOCKET_VARIABLE);
     cmd.env_remove(httpdesk_core::live::TOKEN_VARIABLE);
+    cmd.env_remove(httpdesk_core::live::UNAVAILABLE_VARIABLE);
     if let Some((socket, token)) = access {
         cmd.env(httpdesk_core::live::SOCKET_VARIABLE, socket);
         cmd.env(httpdesk_core::live::TOKEN_VARIABLE, token);
+    }
+    if let Some(why) = unavailable {
+        cmd.env(httpdesk_core::live::UNAVAILABLE_VARIABLE, why);
     }
     // The builder starts from the app's environment; on Windows it finds `Path` by any case.
     if let Some(cli) = cli {
@@ -589,7 +599,7 @@ pub async fn terminal_start<R: tauri::Runtime>(
     });
     let locating = app.clone();
     off_main(app, move |state| {
-        state.terminals.start(&cwd, cols, rows, || crate::cli::locate(&locating), state.live.address(), sink)
+        state.terminals.start(&cwd, cols, rows, || crate::cli::locate(&locating), state.live.address(), state.live.problem(), sink)
     })
     .await
 }

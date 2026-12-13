@@ -54,6 +54,8 @@ impl super::Connection for UnixStream {
 pub struct Socket {
     path: PathBuf,
     closed: Arc<AtomicBool>,
+    /// The folder [`new_folder`] made for the socket, which goes with it.
+    made: Option<PathBuf>,
 }
 
 impl Socket {
@@ -61,11 +63,33 @@ impl Socket {
     /// thread of its own. Makes `folder` if it isn't there, for the user alone, and
     /// refuses one that is someone else's (`/tmp` is everyone's to write in). A socket a
     /// crashed run left under this name, or any whose process has gone, is removed first.
+    ///
+    /// When `folder` is refused (another user made it first), the socket goes in a new
+    /// folder beside it with a random name instead, made here for the user alone and
+    /// removed with the socket (ADR-0016, #350).
     pub fn open(folder: PathBuf, serve: Serve) -> io::Result<Self> {
-        private_folder(&folder)?;
-        remove_stale(&folder);
+        let (folder, made) = match private_folder(&folder) {
+            Ok(()) => (folder, false),
+            Err(refused) => {
+                let beside = new_folder(&folder).map_err(|e| {
+                    io::Error::new(refused.kind(), format!("{refused}, and a new folder couldn't be made beside it: {e}"))
+                })?;
+                (beside, true)
+            }
+        };
+        let opened = Self::listen(&folder, serve);
+        if made && opened.is_err() {
+            let _ = std::fs::remove_dir(&folder);
+        }
+        let mut socket = opened?;
+        socket.made = made.then_some(folder);
+        Ok(socket)
+    }
+
+    fn listen(folder: &Path, serve: Serve) -> io::Result<Self> {
+        remove_stale(folder);
         let path = folder.join(format!("{}.sock", std::process::id()));
-        let listener = UnixListener::bind(&path)?;
+        let listener = UnixListener::bind(&path).map_err(|e| unbound(&path, e))?;
         let closed = Arc::new(AtomicBool::new(false));
         let stop = closed.clone();
         std::thread::spawn(move || {
@@ -79,7 +103,7 @@ impl Socket {
                 std::thread::spawn(move || serve(Box::new(connection)));
             }
         });
-        Ok(Socket { path, closed })
+        Ok(Socket { path, closed, made: None })
     }
 
     /// The socket's path: what `HTTPDESK_SOCKET` holds.
@@ -94,7 +118,39 @@ impl Drop for Socket {
         // The listening thread is waiting for a connection: this one lets it see it's over.
         let _ = UnixStream::connect(&self.path);
         let _ = std::fs::remove_file(&self.path);
+        if let Some(folder) = &self.made {
+            let _ = std::fs::remove_dir(folder);
+        }
     }
+}
+
+/// Makes a new folder beside `refused`, named after it with a random end, for this user
+/// alone. Only a folder this call creates is used: one that is there already is someone
+/// else's, whatever it looks like, so another name is tried. No one can guess the name
+/// before it is made, and in a sticky folder such as `/tmp` no one else can move it away.
+fn new_folder(refused: &Path) -> io::Result<PathBuf> {
+    let name = refused.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut tries = 0;
+    loop {
+        // 16 hex digits: unguessable, and short, since the socket's path has a limit.
+        let random = &httpdesk_core::live::new_token()[..16];
+        let folder = refused.with_file_name(format!("{name}-{random}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < 8 => tries += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Why the socket couldn't be made at `path`, said with the path.
+fn unbound(path: &Path, e: io::Error) -> io::Error {
+    let message = match e.kind() {
+        // What a path longer than a socket's may be is refused with (104 bytes on macOS, 108 on Linux).
+        io::ErrorKind::InvalidInput => format!("the socket's path is too long: {}", path.display()),
+        _ => format!("a socket couldn't be made at {}: {e}", path.display()),
+    };
+    io::Error::new(e.kind(), message)
 }
 
 /// Makes sure `folder` is a real folder of this user's that no one else can open.
