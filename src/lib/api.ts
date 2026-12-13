@@ -36,6 +36,7 @@ import type {
   RequestVariableReading,
   RunRequestReport,
   SearchHit,
+  SendError,
   SendOrigin,
   SentRequest,
   SpecSummary,
@@ -160,6 +161,12 @@ export const api = {
    * Handed over once; null if nothing went out.
    */
   maskedSentRequest: (runId: string) => invoke<SentRequest | null>("masked_sent_request", { runId }),
+  /**
+   * Why send `runId` from a tab failed, masked as History masks it (Secret values and
+   * prompt answers, wherever the error quotes them): what a Terminal's program is told.
+   * Handed over once; null if it didn't fail, or was cancelled.
+   */
+  maskedSendError: (runId: string) => invoke<SendError | null>("masked_send_error", { runId }),
   /**
    * Acquires a token for an Auth configuration: "Acquire or refresh" leaves a valid
    * Acquired token alone (the Get token of a send that "Acquire Automatically": false

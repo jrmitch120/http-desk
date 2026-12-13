@@ -19,7 +19,7 @@ Prints the status and response headers (`<` lines), the first 4 KB of the body, 
 test results and what the scripts logged; after `httpdesk send`, the request as
 sent first (`>` lines; Secrets, prompt answers and credential headers masked, a
 file that isn't text as one line naming it and its size, the first 4 KB of its
-body).
+body). When its last send got no response, it says why, masked the same way.
 
 Options:
   --full   Print the whole body, and the whole body of the request as sent

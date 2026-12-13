@@ -1,7 +1,8 @@
 //! A Terminal send (#335, ADR-0016): the page sends it like any send, saying which
 //! Terminal asked, and the shell keeps the request as sent, masked as History masks
 //! it (credential headers, Secret values, prompt answers), for the page to hand
-//! the Terminal's program. The response the page gets is as received.
+//! the Terminal's program, and why a send from a tab failed, masked the same way.
+//! The response and the error the page gets are as received.
 
 use serde_json::{json, Value};
 
@@ -179,6 +180,89 @@ fn a_terminal_send_stops_before_a_server_its_prompt_answer_hasnt_gone_to_until_t
     assert_eq!(h.ok("new_server", send_args(&root, &rewritten)), Value::Null);
 }
 
+fn masked_send_error(h: &Harness, run: &str) -> Value {
+    h.ok("masked_send_error", json!({ "runId": run }))
+}
+
+/// `api.http` whose request goes nowhere (a refused connection, whose message quotes the
+/// URL), with Secret `token` and Prompt variable `otp` in its URL, and the workspace's
+/// `local` environment holding the Secret, its Prompt answered.
+fn refused_with_secrets(h: &Harness) -> (tempfile::TempDir, std::path::PathBuf) {
+    let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (ws, root) = workspace(
+        h,
+        &format!("# @prompt otp\nGET http://127.0.0.1:{refused}/items?key={{{{token}}}}&otp={{{{otp}}}}\n"),
+    );
+    std::fs::write(root.join("http-client.env.json"), json!({ "local": { "token": "" } }).to_string()).unwrap();
+    std::fs::write(root.join("http-client.private.env.json"), json!({ "local": { "token": "tok-7Qz9" } }).to_string())
+        .unwrap();
+    h.ok("answer_prompts", json!({ "requestKey": "k1", "answers": { "otp": "842913" } }));
+    (ws, root)
+}
+
+#[test]
+fn a_failed_terminal_sends_reason_comes_back_with_its_secret_and_prompt_answer_masked() {
+    let h = Harness::new();
+    let (_ws, root) = refused_with_secrets(&h);
+
+    let error =
+        h.call("send_request", from_a_terminal(send_in(&root, &request(&h, &root, 0), "local"), "failed")).unwrap_err();
+
+    // The window shows the reason as it is.
+    let shown = error["message"].as_str().unwrap();
+    assert!(shown.contains("key=tok-7Qz9&otp=842913"), "{error}");
+    let masked = masked_send_error(&h, "failed");
+    assert_eq!(masked["kind"], "refused");
+    assert_eq!(masked["details"], error["details"]);
+    let message = masked["message"].as_str().unwrap();
+    assert!(message.contains("key=••••••••&otp=••••••••"), "{masked}");
+    assert!(!message.contains("tok-7Qz9") && !message.contains("842913"), "{masked}");
+    // Handed over once.
+    assert_eq!(masked_send_error(&h, "failed"), Value::Null);
+}
+
+#[test]
+fn the_users_own_failed_send_keeps_its_reason_masked_too_but_no_masked_request() {
+    let h = Harness::new();
+    let (_ws, root) = refused_with_secrets(&h);
+
+    h.call("send_request", send_in(&root, &request(&h, &root, 0), "local")).unwrap_err();
+
+    let masked = masked_send_error(&h, "t1");
+    assert!(masked["message"].as_str().unwrap().contains("key=••••••••&otp=••••••••"), "{masked}");
+    assert_eq!(masked_sent_request(&h, "t1"), Value::Null);
+}
+
+#[test]
+fn a_send_that_got_a_response_keeps_no_reason() {
+    let h = Harness::new();
+    let server = keep_alive_server(1);
+    let (_ws, root) = workspace(&h, &format!("GET {server}/\n"));
+
+    h.ok("send_request", from_a_terminal(send_args(&root, &request(&h, &root, 0)), "ok"));
+
+    assert_eq!(masked_send_error(&h, "ok"), Value::Null);
+}
+
+#[test]
+fn a_blocked_terminal_sends_reason_comes_back_with_its_prompt_answer_masked() {
+    let h = Harness::new();
+    // An invalid port: the app blocks the send, quoting the URL.
+    let (_ws, root) = workspace(&h, "# @prompt otp\nGET http://127.0.0.1:99999/items?otp={{otp}}\n");
+    h.ok("answer_prompts", json!({ "requestKey": "k1", "answers": { "otp": "842913" } }));
+
+    let error =
+        h.call("send_request", from_a_terminal(send_args(&root, &request(&h, &root, 0)), "blocked")).unwrap_err();
+
+    assert_eq!(error["kind"], "invalidUrl");
+    // The window shows it as it is.
+    assert!(error["message"].as_str().unwrap().contains("otp=842913"), "{error}");
+    let masked = masked_send_error(&h, "blocked");
+    assert_eq!(masked["kind"], "invalidUrl");
+    assert!(!masked.to_string().contains("842913"), "{masked}");
+    assert!(masked["message"].as_str().unwrap().contains("otp=••••••••"), "{masked}");
+}
+
 #[test]
 fn a_multipart_text_field_is_masked_in_the_echo_beside_a_file_part_that_is_one_line() {
     let h = Harness::new();
@@ -212,7 +296,17 @@ fn a_multipart_text_field_is_masked_in_the_echo_beside_a_file_part_that_is_one_l
 
 #[test]
 fn a_secret_straddling_the_cut_shows_none_of_its_characters_in_the_body_or_its_echo() {
+    // Recorded in History or not.
+    for recorded in [true, false] {
+        a_secret_straddling_the_cut_is_masked_whole(recorded);
+    }
+}
+
+fn a_secret_straddling_the_cut_is_masked_whole(recorded: bool) {
     let h = Harness::new();
+    let mut settings = h.ok("get_settings", json!({}));
+    settings["history"]["enabled"] = json!(recorded);
+    h.ok("save_settings", json!({ "settings": settings }));
     let server = keep_alive_server(1);
     let cap = httpdesk_core::exec::BODY_PREVIEW;
     // The Secret starts 3 bytes before the cut: masking after the cut would leave "tok" behind.
@@ -229,10 +323,10 @@ fn a_secret_straddling_the_cut_shows_none_of_its_characters_in_the_body_or_its_e
     for field in ["bodyPreview", "bodyEcho"] {
         let body = masked[field].as_str().unwrap();
         let (kept, note) = body.rsplit_once('\n').unwrap();
-        assert_eq!(note, format!("… ({sent} bytes total)"), "{field}");
+        assert_eq!(note, format!("… ({sent} bytes total)"), "{field}, recorded: {recorded}");
         assert!(kept.starts_with(&"a".repeat(cap - 3)), "{field}");
         let after = &kept[cap - 3..];
-        assert!(after.chars().all(|c| c == '•'), "{field} leaves none of the Secret: {after:?}");
+        assert!(after.chars().all(|c| c == '•'), "{field} leaves none of the Secret: {after:?}, recorded: {recorded}");
         assert!(!after.is_empty(), "{field} masks it rather than drop it");
     }
 }

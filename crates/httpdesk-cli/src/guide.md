@@ -402,7 +402,9 @@ Every live command takes `--json` and `--help`.
   (`>` lines, Secrets and prompt answers masked, a body file that isn't text as one
   line naming it and its size, the first 4 KB of the body), the status and headers
   (`<` lines), the first 4 KB of the body, the test results and what the scripts
-  logged; `--full` prints both bodies whole. An error status (404, 500) is still a response: exit 0.
+  logged; `--full` prints both bodies whole. An error status (404, 500) is still a
+  response: exit 0. A send that fails or is blocked says why, with Secrets and prompt
+  answers masked too.
 - `httpdesk response <file>#<request>`: the latest response the window holds for the
   request, printed as `send` prints it (`--full` too), without sending again or opening
   or changing a tab. Responses live on the request's tab, so a request with no tab, or
