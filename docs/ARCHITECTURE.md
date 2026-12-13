@@ -3017,7 +3017,21 @@ already sending, and each blocked send, with nothing sent),
 name, the reply for accept, decline and "Send without scripts", a cancelled command
 closing its dialog or cancelling its send, and which commands are answered meanwhile),
 `tests/cli/send.rs` (what the CLI asks, prints and exits with) and
-`ipc_tests/terminal_send.rs` (the shell masking the request of a send with an origin).
+`ipc_tests/terminal_send.rs` (the shell masking the request of a send with an origin, and
+stopping one before a new server).
+
+**Servers a Session-only value may go to** (#346, ADR-0016 as amended). `servers.rs` in
+the core: every send notes the origins its remembered Prompt answers (`PromptAnswers`)
+and its tokens (`AcquiredTokens`, by configuration) went to; a send whose
+`SendContext::sender` is `Sender::Terminal` fails with `ExecError::NewServer` before
+anything goes out when one would go to an origin it hasn't, unless that origin is the
+one the user allowed for this send (`allowedServer` on `send_request`). The page asks
+first (`new_server`, from the URL as it resolves before any script): the Prompt form
+again, fields empty, or a token confirmation, each naming the Terminal and the host.
+Covered by `crates/httpdesk-core/tests/oauth_servers.rs` (a rewritten request, a
+changed `baseUrl`, a token to a new host, the user's own sends),
+`ipc_tests/terminal_send.rs` and `e2e/terminal-servers.spec.ts` (the mock keeps the
+rule for Prompt answers).
 What a Terminal can't do (ADR-0016) is checked whole in `e2e/terminal-boundary.spec.ts`:
 every command, its refusals and arguments that ask for more leave the saved settings
 (trust among them), the env files and the selected environment as they were.

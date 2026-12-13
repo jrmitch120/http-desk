@@ -87,6 +87,10 @@ pub enum ExecError {
     /// (ADR-0014). Nothing was sent.
     #[error(transparent)]
     Auth(#[from] AuthError),
+    /// A Terminal send would take a value only the Session holds to a server it hasn't
+    /// gone to (ADR-0016, [`crate::servers`]). Nothing was sent.
+    #[error(transparent)]
+    NewServer(#[from] crate::servers::NewServer),
 }
 
 /// "… `login` hasn't been sent …", naming each request.
@@ -137,6 +141,8 @@ pub enum ErrorKind {
     File,
     UntrustedWorkspace,
     PreRequestScript,
+    /// A Terminal send stopped before a server its Session-only values haven't gone to.
+    NewServer,
     Other,
 }
 
@@ -158,6 +164,7 @@ impl ExecError {
             ExecError::File { .. } => ErrorKind::File,
             ExecError::UntrustedWorkspace => ErrorKind::UntrustedWorkspace,
             ExecError::PreRequestScript { .. } => ErrorKind::PreRequestScript,
+            ExecError::NewServer(_) => ErrorKind::NewServer,
             ExecError::Tls(_) | ExecError::TlsHandshake { .. } => ErrorKind::Tls,
             ExecError::InvalidMethod(_)
             | ExecError::InvalidHeader(_)
@@ -192,6 +199,7 @@ impl ExecError {
             ExecError::Auth(e) => e.details(),
             ExecError::File { path, reason } => json!({ "path": path, "reason": reason }),
             ExecError::PreRequestScript { line, .. } => json!({ "line": line }),
+            ExecError::NewServer(new) => json!(new),
             _ => serde_json::Value::Null,
         }
     }
@@ -591,6 +599,17 @@ fn head(req: &Request, resolver: &Resolver) -> Head {
         }
     }
     Head { method, url, headers, error }
+}
+
+/// The server `req` is sent to with `resolver`'s values, as far as its URL resolves
+/// to one before anything runs: what a Terminal send is checked against before it
+/// asks anything else ([`crate::send::new_server`]).
+pub fn server_of(req: &Request, resolver: &Resolver) -> Option<crate::servers::Server> {
+    let Head { url, error, .. } = head(req, resolver);
+    if error.is_some() {
+        return None;
+    }
+    crate::servers::Server::of(&url)
 }
 
 /// The header that enabled Basic, Bearer or header API-key auth adds.

@@ -139,3 +139,41 @@ fn a_terminal_send_is_not_recorded_while_the_history_switch_is_off() {
     assert!(all_history(&h).is_empty());
     assert_ne!(masked_sent_request(&h, "off"), Value::Null, "the Terminal still gets its request back");
 }
+
+/// `api.http` with Prompt variable `otp` in a header, sent to `base`.
+fn with_prompt(base: &str) -> String {
+    format!("# @prompt otp\nGET {base}/pets\nX-Otp: {{{{otp}}}}\n")
+}
+
+#[test]
+fn a_terminal_send_stops_before_a_server_its_prompt_answer_hasnt_gone_to_until_the_user_allows_it() {
+    let h = Harness::new();
+    let (api, listener) = (keep_alive_server(2), keep_alive_server(2));
+    let (_ws, root) = workspace(&h, &with_prompt(&api));
+    h.ok("answer_prompts", json!({ "requestKey": "k1", "answers": { "otp": "842913" } }));
+    // The user's own send takes the answer to the API.
+    h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
+
+    // The program points the request at its own listener.
+    std::fs::write(root.join("api.http"), with_prompt(&listener)).unwrap();
+    let rewritten = request(&h, &root, 0);
+    let host = listener.trim_start_matches("http://");
+    let expected = json!({ "host": host, "origin": listener, "prompts": true, "tokens": [] });
+    // What the page asks about first.
+    assert_eq!(h.ok("new_server", send_args(&root, &rewritten)), expected);
+    // Sent anyway, it stops before anything goes out, and nothing is recorded.
+    let refused = h.call("send_request", from_a_terminal(send_args(&root, &rewritten), "t2")).unwrap_err();
+    assert_eq!(refused["kind"], "newServer");
+    assert_eq!(refused["details"], expected);
+    assert_eq!(all_history(&h).len(), 1);
+
+    // Allowed by the user, it goes; from then on the server is one the answer has gone to.
+    let mut allowed = from_a_terminal(send_args(&root, &rewritten), "t3");
+    allowed["allowedServer"] = json!(listener);
+    h.ok("send_request", allowed);
+    assert_eq!(h.ok("new_server", send_args(&root, &rewritten)), Value::Null);
+    h.ok("send_request", from_a_terminal(send_args(&root, &rewritten), "t4"));
+    // Clear Session forgets where the answers went, with them.
+    h.ok("clear_session", json!({}));
+    assert_eq!(h.ok("new_server", send_args(&root, &rewritten)), Value::Null);
+}

@@ -26,6 +26,7 @@ const HEADINGS: Record<SendErrorKind, string> = {
   file: "Couldn't read a file",
   untrustedWorkspace: "Scripts aren't trusted here",
   preRequestScript: "Pre-request script failed",
+  newServer: "Not sent to a new server",
   other: "Could not send request",
 };
 
@@ -94,6 +95,8 @@ function hint(err: SendError): string | null {
         .join(" ");
     case "auth":
       return authErrorHint(err.details);
+    case "newServer":
+      return "Send it again from the Terminal to have the user asked.";
     case "invalidUrl":
     case "file":
     case "untrustedWorkspace":

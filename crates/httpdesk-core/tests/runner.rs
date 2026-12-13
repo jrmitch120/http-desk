@@ -24,6 +24,7 @@ fn context(session: &Arc<Session>) -> SendContext {
         session: session.clone(),
         clients: ClientPool::default(),
         auth: Default::default(),
+        sender: Default::default(),
     }
 }
 

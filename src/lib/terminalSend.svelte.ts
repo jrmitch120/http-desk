@@ -101,6 +101,7 @@ const BLOCKED: ReadonlySet<SendError["kind"]> = new Set([
   "unmatchedPath",
   "file",
   "preRequestScript",
+  "newServer",
   "untrustedWorkspace",
   "unresolvedVariable",
   "circularVariable",
@@ -144,6 +145,7 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
   prompts: "The user cancelled the form asking for the request's Prompt variables, so nothing was sent.",
   production: "The user chose not to send this request to a production environment, so nothing was sent.",
   trust: "The user cancelled the question about running this workspace's scripts, so nothing was sent.",
+  server: "The user chose not to send the Session's values for this request to a server they haven't been sent to, so nothing was sent.",
 };
 
 /**

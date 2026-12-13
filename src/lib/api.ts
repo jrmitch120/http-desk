@@ -32,6 +32,7 @@ import type {
   Request,
   RequestProblems,
   RequestPreview,
+  NewServer,
   RequestVariableReading,
   RunRequestReport,
   SearchHit,
@@ -152,7 +153,7 @@ export const api = {
 
   /** Sends the request, then runs its response handler unless `skipScripts`. A request
    *  with a script in a workspace that isn't trusted fails `untrustedWorkspace`, unsent. */
-  sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean; origin?: SendOrigin }) => invoke<HttpResponse>("send_request", args),
+  sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean; origin?: SendOrigin; allowedServer?: string }) => invoke<HttpResponse>("send_request", args),
   /**
    * The request Terminal send `runId` (a `sendRequest` with an `origin`) put on the wire,
    * masked as History masks it: credential headers, Secret values and prompt answers.
@@ -187,6 +188,13 @@ export const api = {
   lastTokenRequest: (configuration: AuthConfigurationRef) => invoke<TokenRequestRecord | null>("last_token_request", { ...configuration }),
   /** What `sendRequest` with the same arguments would send, without sending it. */
   previewRequest: (args: RequestArgs) => invoke<RequestPreview>("preview_request", args),
+  /**
+   * Whether a Terminal send of the request would take a value only the Session holds
+   * (its remembered Prompt answers, an Acquired token) to a server that value hasn't
+   * gone to (ADR-0016): the server and what would go there, else null. Asked before the
+   * send; the send checks again, on the URL as sent.
+   */
+  newServer: (args: RequestArgs) => invoke<NewServer | null>("new_server", args),
   /** Cancels a send, or stops a run (its request in flight included), by its run id. */
   cancelRequest: (runId: string) => invoke<void>("cancel_request", { runId }),
   /** Rejects with why a script file reference (`path`, written in the file at `filePath`) can't run: missing, or outside the workspace. */

@@ -54,6 +54,7 @@ import type {
   HttpFile,
   HttpResponse,
   NamedExchange,
+  NewServer,
   ParsedFile,
   ParsedRequest,
   PortabilityMark,
@@ -144,7 +145,7 @@ export type SendOutcome =
   | { kind: "sent"; runId: string; response: HttpResponse }
   | { kind: "failed"; runId: string; error: SendError }
   | { kind: "cancelled"; runId?: string }
-  | { kind: "declined"; asked: "prompts" | "production" | "trust" }
+  | { kind: "declined"; asked: "prompts" | "server" | "production" | "trust" }
   | { kind: "alreadySending" }
   | { kind: "invalidSource" }
   | { kind: "gone"; runId?: string };
@@ -161,6 +162,12 @@ export interface Toast {
   /** Hovered or has selected text: not auto-dismissed (see `holdToast`). */
   held?: boolean;
 }
+
+/**
+ * How long the Prompt form says an answer is remembered: for the request, and for the
+ * servers it has gone to (ADR-0016), until the Session ends.
+ */
+const PROMPTS_REMEMBERED = "Asked once, then remembered for this request and server until you clear the Session, open another workspace or quit. Never saved.";
 
 export { CANCEL, type DialogButton, type DialogField, type DialogState } from "./dialog";
 
@@ -1951,7 +1958,7 @@ class AppStore {
     if (!asked.length) return true;
     const r = await this.openDialog({
       title: asked.length === 1 ? `Value for "${asked[0].name}"` : "Values for this request",
-      message: "Asked once, then remembered for this request until you open another workspace or quit. Never saved.",
+      message: PROMPTS_REMEMBERED,
       fields: asked.map((p) => ({ label: p.name, help: p.description, masked: promptMasked(p.name), value: "" })),
       buttons: [
         CANCEL,
@@ -1962,6 +1969,57 @@ class AppStore {
     await api.answerPrompts(tab.key, Object.fromEntries(asked.map((p, i) => [p.name, r.values[i] ?? ""])));
     this.sessionVersion++;
     return true;
+  }
+
+  /**
+   * Before a Terminal send (ADR-0016, #346): if it would take a value only the Session
+   * holds to a server that value hasn't gone to, asks the user, naming the Terminal and
+   * the host. The remembered Prompt answers are asked for again, typed anew; a token
+   * is confirmed. Resolves with the server's origin the user allowed, null when there
+   * was nothing to ask, or false if they cancelled.
+   */
+  private async askNewServer(tab: RequestTab, req: Request, doc: Doc, asker?: DialogAsker): Promise<string | null | false> {
+    const server = await api.newServer(this.requestArgs(tab, req, doc)).catch(() => null);
+    if (!server) return null;
+    if (server.prompts && !(await this.askPromptsAgain(tab, req, server.host, asker))) return false;
+    if (server.tokens.length && !(await this.confirmTokenServer(server, asker))) return false;
+    return server.origin;
+  }
+
+  /** The Prompt form again, for the request's remembered answers, as they would go to new server `host`. False if the user cancelled. */
+  private async askPromptsAgain(tab: RequestTab, req: Request, host: string, asker?: DialogAsker): Promise<boolean> {
+    const remembered = await this.promptAnswers(tab);
+    const asked = requestPrompts(req).filter((p) => Object.hasOwn(remembered, p.name));
+    if (!asked.length) return true;
+    const r = await this.openDialog({
+      title: asked.length === 1 ? `Value for "${asked[0].name}"` : "Values for this request",
+      message: `This request now goes to ${host}, which ${asked.length === 1 ? "this answer hasn't" : "these answers haven't"} been sent to, so ${asked.length === 1 ? "it's" : "they're"} asked again. ${PROMPTS_REMEMBERED}`,
+      fields: asked.map((p) => ({ label: p.name, help: p.description, masked: promptMasked(p.name), value: "" })),
+      buttons: [
+        CANCEL,
+        { label: "Send", value: "send", role: "primary" },
+      ],
+    }, asker);
+    if (r.button !== "send") return false;
+    await api.answerPrompts(tab.key, Object.fromEntries(asked.map((p, i) => [p.name, r.values[i] ?? ""])));
+    this.sessionVersion++;
+    return true;
+  }
+
+  /** Asks before an Acquired token goes to new server `server.host`. True to go ahead. */
+  private async confirmTokenServer(server: NewServer, asker?: DialogAsker): Promise<boolean> {
+    const names = server.tokens.map((n) => `"${n}"`);
+    const which = names.length === 1 ? `the token of Auth configuration ${names[0]}` : `the tokens of Auth configurations ${joinAnd(names)}`;
+    const r = await this.choose(
+      names.length === 1 ? "Send token to a new server?" : "Send tokens to a new server?",
+      `This request would send ${which} to ${server.host}, which ${names.length === 1 ? "it hasn't" : "they haven't"} been sent to in this Session.`,
+      [
+        { ...CANCEL, focus: true },
+        { label: "Send", value: "send", role: "primary", danger: true },
+      ],
+      asker,
+    );
+    return r.button === "send";
   }
 
   /** What sending the tab's request would send, without sending it (see `api.previewRequest`). */
@@ -2006,6 +2064,13 @@ class AppStore {
     // Only awaited for a request with prompts, so an ordinary send starts loading at once.
     const asker = origin && { line: askerLine(origin), signal };
     if (requestPrompts(req).length && !(await this.confirming(tabId, () => this.askPrompts(tab, req, asker)))) return { kind: "declined", asked: "prompts" };
+    // A Terminal send takes the Session's values only to servers they have gone to (ADR-0016).
+    let allowedServer: string | undefined;
+    if (origin) {
+      const allowed = await this.confirming(tabId, () => this.askNewServer(tab, req, doc, asker));
+      if (allowed === false) return { kind: "declined", asked: "server" };
+      allowedServer = allowed ?? undefined;
+    }
     const env = this.guardedEnvironment(tab.path, req.method);
     if (env && !(await this.confirming(tabId, () => this.confirmProductionSend(env, req.method, asker)))) return { kind: "declined", asked: "production" };
     // A send blocked as unsent runs no script, so it needs no trust: the shell reports the
@@ -2028,7 +2093,7 @@ class AppStore {
     const stop = () => void (this.runs[tabId]?.runId === runId && this.cancel(tabId));
     signal?.addEventListener("abort", stop);
     try {
-      const response = await api.sendRequest({ runId, ...this.requestArgs(tab, req, doc), skipScripts: scripts === "skip", origin });
+      const response = await api.sendRequest({ runId, ...this.requestArgs(tab, req, doc), skipScripts: scripts === "skip", origin, allowedServer });
       // The Session changed if the jar kept cookies the response set, if the request is
       // named (its exchange is now the latest, which Request variables read), if its
       // scripts ran (they may have set Global variables), or if it uses an Auth

@@ -16,6 +16,7 @@ pub mod references;
 pub mod run;
 pub mod script;
 pub mod send;
+pub mod servers;
 pub mod session;
 mod tls_probe;
 pub mod vars;

@@ -751,8 +751,24 @@ export type SendError = { message: string } & (
   | { kind: "unmatchedPath"; details: { paths: UnmatchedPath[] } }
   /** A `{{$auth.…}}` reference can't be satisfied, or its token couldn't be acquired: `details.reason` says which. */
   | { kind: "auth"; details: AuthErrorDetails }
+  /** A Terminal send would take a value only the Session holds to a server it hasn't gone to (ADR-0016). Nothing was sent. */
+  | { kind: "newServer"; details: NewServer }
   | { kind: "other"; details: null }
 );
+
+/**
+ * A server a Terminal send would take Session-only values to that they haven't gone to
+ * (core `servers::NewServer`, ADR-0016): its host as shown, its origin (what the user
+ * allows), and what would go there.
+ */
+export interface NewServer {
+  host: string;
+  origin: string;
+  /** The request's remembered Prompt variable answers would. */
+  prompts: boolean;
+  /** The Auth configurations whose token would, by name. */
+  tokens: string[];
+}
 
 /** A Request variable whose path read nothing (the core's `exchange::UnmatchedPath`). */
 export interface UnmatchedPath {

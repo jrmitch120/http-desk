@@ -16,6 +16,7 @@ use httpdesk_core::openapi::{GenerateOptions, OpenApiDoc, SpecSummary};
 use httpdesk_core::run::{self, RequestReport, RunEvent};
 use httpdesk_core::script::ScriptFiles;
 use httpdesk_core::send::{self, Outgoing, Scripts, SendContext, Sent};
+use httpdesk_core::servers::{NewServer, Sender};
 use httpdesk_core::session::Session;
 use httpdesk_core::workspace::{self, SearchHit, TreeNode, Usage};
 use httpdesk_core::{HttpFile, Request, Variable};
@@ -805,7 +806,16 @@ fn send_context(state: &AppState, environment: Option<String>, skip_scripts: boo
         (false, true) => Scripts::Run,
         (false, false) => Scripts::Untrusted,
     };
-    SendContext { root, environment, settings, scripts, session: state.session(), clients: state.clients.clone(), auth }
+    SendContext {
+        root,
+        environment,
+        settings,
+        scripts,
+        session: state.session(),
+        clients: state.clients.clone(),
+        auth,
+        sender: Sender::User,
+    }
 }
 
 /// Keeps a send's body for the viewer, by response id, until it's released (ADR-0006).
@@ -845,6 +855,36 @@ async fn preview_request<R: tauri::Runtime>(
     .await
 }
 
+/// Whether a Terminal send of this request would stop at a server the Session's values
+/// it uses (Prompt answers, Acquired tokens) haven't gone to (`send::new_server`,
+/// ADR-0016): the server and what would go there, or null. The page asks the user before
+/// the send, and sends with `allowedServer` once they allow it. Off the main thread,
+/// since it reads the environment files.
+#[tauri::command]
+async fn new_server<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    request: Request,
+    file_path: Option<PathBuf>,
+    file_variables: Vec<Variable>,
+    environment: Option<String>,
+    request_key: Option<String>,
+    request_names: Option<Vec<String>>,
+) -> CmdResult<Option<NewServer>> {
+    off_main(app, move |state| {
+        let root = state.root.lock().unwrap().clone();
+        let out = Outgoing {
+            request,
+            file_path,
+            file_variables,
+            request_names: request_names.unwrap_or_default(),
+            request_key,
+        };
+        let terminal = Sender::Terminal { allowed_server: None };
+        Ok(send::new_server(root.as_deref(), environment.as_deref(), &state.session(), &out, &terminal))
+    })
+    .await
+}
+
 /// Sends one request from a tab the way every send goes (`send::send`, shared with
 /// runs), keeps its body for the viewer, and records it in History once it has
 /// finished, however it ended, if anything went out (the only send recorded: a
@@ -870,8 +910,14 @@ async fn send_request<R: tauri::Runtime>(
     // tab shows (the page's, not the shell's id for it) and its Terminal name then. History marks the entry
     // with it; the page is trusted with it, as with everything it sends.
     origin: Option<history::Origin>,
+    // For a Terminal send: the server (origin) the user just allowed it to take the
+    // Session's values to, after `new_server` named it (ADR-0016, `servers`).
+    allowed_server: Option<String>,
 ) -> Result<HttpResponse, ExecError> {
-    let ctx = send_context(&state, environment, skip_scripts.unwrap_or(false), signing_in(&app, &run_id));
+    let mut ctx = send_context(&state, environment, skip_scripts.unwrap_or(false), signing_in(&app, &run_id));
+    if origin.is_some() {
+        ctx.sender = Sender::Terminal { allowed_server };
+    }
     let out =
         Outgoing { request, file_path, file_variables, request_names: request_names.unwrap_or_default(), request_key };
     let (progress_id, emitter) = (run_id.clone(), app.clone());
@@ -1790,6 +1836,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             open_in_default_app,
             open_terminal_link,
             preview_request,
+            new_server,
             cancel_request,
             prompt_answers,
             answer_prompts,

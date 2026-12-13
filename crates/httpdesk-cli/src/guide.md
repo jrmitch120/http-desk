@@ -424,6 +424,11 @@ Terminal, and `send` waits, with no timeout, until they answer. Tell the user wh
 sent and why, since they're the one being asked. A prompt answer never comes back to
 you unmasked. Interrupting `send` (Ctrl+C) closes the dialog and cancels the send.
 
+A prompt answer or an acquired token goes only to servers it has already been sent to.
+If the request now goes to another host (its URL or `{{baseUrl}}` changed), the user is
+asked again before anything is sent: the Prompt form, typed anew, or a confirmation
+for the token. Re-sending to the same server asks nothing new.
+
 A refused send sends nothing and exits 4, with a reason and a stable code in `--json`
 (`error.code`):
 

@@ -723,6 +723,27 @@ const sent: unknown[] = [];
 /** Like the shell's Session: Prompt variable answers by request key. Opening a workspace forgets them. */
 let sessionPrompts = new Map<string, Record<string, string>>();
 const promptAnswers = (requestKey?: string) => ({ ...(requestKey ? sessionPrompts.get(requestKey) : undefined) });
+// Like the core's `servers` (ADR-0016): the servers (origins) each request's answers
+// have gone to, and a Terminal send stopped before a new one. Prompt answers only: the
+// mock's sends never take a token anywhere a test could tell.
+let promptServers = new Map<string, Set<string>>();
+/** The server a send of `args` goes to, as the core's `servers::Server` (from the preview's URL). */
+function serverOf(args: any): { origin: string; host: string } | null {
+  try {
+    const url = new URL(previewRequest(args as PreviewArgs).url);
+    return { origin: url.origin, host: url.host };
+  } catch {
+    return null;
+  }
+}
+/** The core's `send::new_server` for a Terminal send of `args`, `allowed` the server the user allowed for it. */
+function newServer(args: any, allowed?: string) {
+  const answered = args.requestKey && Object.keys(promptAnswers(args.requestKey)).length > 0;
+  const server = answered ? serverOf(args) : null;
+  const servers = promptServers.get(args.requestKey);
+  if (!server || server.origin === allowed || !servers?.size || servers.has(server.origin)) return null;
+  return { host: server.host, origin: server.origin, prompts: true, tokens: [] };
+}
 /** The prompt answers the Session held for each `send_request`'s request, in order. */
 const sentPrompts: Record<string, string>[] = [];
 /** Each send's `skipScripts` ("Send without scripts"). */
@@ -1131,6 +1152,11 @@ function cancelTerminalCommand(id: number): void {
     writeDiskFile(path, file);
     await emit("workspace-changed", { paths: [path] });
   },
+  /** `changeFile` with the file's text, read as the shell reads it from disk. */
+  async changeText(path: string, text: string) {
+    writeDiskFile(path, invokeCore<HttpFile>("parse_file", { text }));
+    await emit("workspace-changed", { paths: [path] });
+  },
   /** Each workspace's Layout as last saved, by root. */
   get layouts() {
     return clone(layouts);
@@ -1531,6 +1557,10 @@ const sendErrors: SendErrorFixtures = {
   file: { message: "Could not read file /demo/api/missing.json: No such file or directory (os error 2)", details: { path: "/demo/api/missing.json", reason: "No such file or directory (os error 2)" } },
   untrustedWorkspace: { message: UNTRUSTED_MESSAGE, details: null },
   preRequestScript: { message: "no token (line 3)", details: { line: 3 } },
+  newServer: {
+    message: "This request would send the answers you typed for its Prompt variables to listener.test:9999, which they haven't been sent to in this Session. Nothing was sent.",
+    details: { host: "listener.test:9999", origin: "http://listener.test:9999", prompts: true, tokens: [] },
+  },
   unsentRequest: unsentError(["createPet"]),
   unmatchedPath: {
     message: "{{createPet.response.body.$.idd}}: `$.idd` matches nothing, in the latest exchange of `createPet` (received at 09:05:07)",
@@ -2149,6 +2179,7 @@ mockIPC(
         // (the mock always opens the demo workspace, though).
         settings.recentWorkspaces = [args.path, ...settings.recentWorkspaces.filter((p: string) => p !== args.path)];
         sessionPrompts = new Map();
+        promptServers = new Map();
         sessionJar = new Map();
         sessionGlobals = new Map();
         clearAcquiredTokens();
@@ -2291,6 +2322,7 @@ mockIPC(
         return null;
       case "forget_prompt_answers":
         sessionPrompts.delete(args.requestKey);
+        promptServers.delete(args.requestKey);
         return null;
       case "exchange_shape":
         return clone(exchanges.get(`${args.filePath}\0${args.name}`) ?? null);
@@ -2342,6 +2374,7 @@ mockIPC(
         return null;
       case "clear_session":
         sessionPrompts = new Map();
+        promptServers = new Map();
         sessionJar = new Map();
         sessionGlobals = new Map();
         clearAcquiredTokens();
@@ -2378,9 +2411,19 @@ mockIPC(
         if (runsAsProgram(args.path)) throw `${nameOf(args.path)} would run as a program, so HttpDesk doesn't open it`;
         openedInDefaultApp.push(args.path);
         return null;
-      case "send_request":
+      case "new_server":
+        return newServer(args);
+      case "send_request": {
+        // Like the core: a Terminal send stops before a server its answers haven't gone to; any send notes where they went.
+        const stopped = args.origin ? newServer(args, args.allowedServer) : null;
+        if (stopped) {
+          throw { kind: "newServer", message: `This request would send the answers you typed for its Prompt variables to ${stopped.host}, which they haven't been sent to in this Session. Nothing was sent.`, details: stopped };
+        }
+        const server = Object.keys(promptAnswers(args.requestKey)).length ? serverOf(args) : null;
+        if (server) promptServers.set(args.requestKey, new Set([...(promptServers.get(args.requestKey) ?? []), server.origin]));
         // Only a tab's sends are recorded: a Run's go through `mockSend` alone.
         return sendFromTab(args);
+      }
       case "masked_sent_request": {
         const request = maskedSent.get(args.runId) ?? null;
         maskedSent.delete(args.runId);
