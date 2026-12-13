@@ -106,6 +106,9 @@ export const api = {
   terminalCommandAccepted: (id: number) => invoke<void>("terminal_command_accepted", { id }),
   /** The page's reply to the forwarded Terminal command `id`: `{ result }` or `{ error: { code, message } }`. */
   terminalCommandReply: (id: number, reply: unknown) => invoke<void>("terminal_command_reply", { id, reply }),
+  /** Why Terminals can't use the app though "Let programs in Terminals use HttpDesk" is on
+   *  (its socket couldn't be opened); null while they can, or while it is off. */
+  terminalAccessProblem: () => invoke<string | null>("terminal_access_problem"),
   /** Opens a link from a Terminal's output in the browser. The shell opens only http and https URLs. */
   openTerminalLink: (url: string) => invoke<void>("open_terminal_link", { url }),
   getTree: () => invoke<TreeNode>("get_tree"),
