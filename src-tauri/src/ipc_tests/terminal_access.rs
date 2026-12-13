@@ -1143,6 +1143,7 @@ fn shell_vars(a: &mut Access, id: u32) -> [String; 3] {
 }
 
 /// What Settings → General asks the shell: why Terminal access isn't available, if it isn't.
+#[cfg(unix)]
 fn access_problem(h: &Harness) -> Value {
     h.ok("terminal_access_problem", json!({}))
 }
