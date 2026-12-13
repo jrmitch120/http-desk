@@ -977,6 +977,56 @@ fn turning_access_back_on_gives_it_to_terminals_started_afterwards() {
     assert!(a.nothing_forwarded());
 }
 
+/// Has `switches` turned access off or on, in turn, while the next Terminal starts: after
+/// it has been given the socket's address and before it is in the list of Terminals.
+fn switch_access_while_the_next_terminal_starts(h: &Harness, switches: &'static [bool]) {
+    let webview = h.webview.clone();
+    h.app.state::<crate::AppState>().terminals.while_next_starts(move || {
+        for &on in switches {
+            let mut settings = super::call_on(&webview, "get_settings", json!({})).unwrap();
+            settings["terminalAccess"] = json!(on);
+            super::call_on(&webview, "save_settings", json!({ "settings": settings })).unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_terminal_started_while_access_is_turned_off_has_no_working_token_once_it_is_back_on() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    switch_access_while_the_next_terminal_starts(&h, &[false]);
+    let (_, starting) = a.terminal();
+    assert!(!starting.token.is_empty(), "the Terminal wasn't given its token before the switch");
+
+    switch_access(&h, true);
+    let (after, vars) = a.terminal();
+
+    assert_eq!(error_code(&ask(&vars, &request(&starting.token))), "bad-token");
+    // Only the Terminal started afterwards has access.
+    let waiting = send(&vars, &request(&vars.token));
+    let forwarded = a.forwarded();
+    assert_eq!(forwarded["terminal"], json!({ "id": after }));
+    a.reply(&forwarded["id"], &json!({ "result": { "ok": true } }));
+    assert_eq!(reply_on(waiting), json!({ "result": { "ok": true } }));
+}
+
+#[test]
+fn a_terminal_started_while_access_is_turned_off_and_on_again_has_no_working_token() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    switch_access_while_the_next_terminal_starts(&h, &[false, true]);
+    let (_, starting) = a.terminal();
+    assert!(!starting.token.is_empty(), "the Terminal wasn't given its token before the switch");
+
+    let (_, vars) = a.terminal();
+
+    // (On Unix the socket is back where the starting Terminal was told it is.)
+    #[cfg(unix)]
+    assert_eq!(vars.socket, starting.socket);
+    assert_eq!(error_code(&ask(&vars, &request(&starting.token))), "bad-token");
+    assert!(a.nothing_forwarded());
+}
+
 // ------------------------------------------------- the review before release (#341)
 
 #[test]

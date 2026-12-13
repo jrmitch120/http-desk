@@ -48,7 +48,11 @@ pub fn here() -> Option<PathBuf> {
 }
 
 /// `path` (from the working directory, or absolute) as an absolute path: the real one
-/// when it exists, else the working directory joined to it with `.` and `..` worked out.
+/// when it exists, else the working directory joined to it with `.` and `..` worked
+/// out and the real path of the nearest folder on its way that exists in front. So a
+/// file that isn't there yet is written as one that is would be, through symbolic
+/// links and, on Windows, in the letter case on disk (#349), and the app can tell
+/// whether it is in the workspace.
 pub fn absolute(path: &str) -> PathBuf {
     let joined = here().unwrap_or_default().join(path);
     if let Ok(real) = dunce::canonicalize(&joined) {
@@ -62,6 +66,15 @@ pub fn absolute(path: &str) -> PathBuf {
                 out.pop();
             }
             other => out.push(other),
+        }
+    }
+    let mut missing = Vec::new();
+    let mut folder = out.as_path();
+    while let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) {
+        missing.push(name);
+        folder = parent;
+        if let Ok(real) = dunce::canonicalize(folder) {
+            return missing.iter().rev().fold(real, |path, name| path.join(name));
         }
     }
     out

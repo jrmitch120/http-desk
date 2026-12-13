@@ -1592,7 +1592,8 @@ fn save_settings<R: tauri::Runtime>(
     match access {
         // Terminals started from now on can use the app.
         Some(true) => live::start(&app),
-        // At once: Terminals already open lose the app too, and don't get it back.
+        // At once: Terminals already open lose the app too, and don't get it back. The socket
+        // closes first, so a Terminal starting meanwhile either has no address or loses its token.
         Some(false) => {
             state.live.stop();
             state.terminals.end_access();
