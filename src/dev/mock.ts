@@ -945,6 +945,8 @@ let fakeTerminals: FakeTerminal[] = [];
 let terminalsStarted = 0;
 const otherWindowTerminals = Number(new URLSearchParams(location.search).get("otherWindowTerminals") ?? 0);
 let terminalFails = new URLSearchParams(location.search).get("terminal") === "fail";
+/** Why the shell couldn't open its socket for Terminals, while access is on (`__mock.terminalAccessProblem`). */
+let terminalAccessProblem: string | null = null;
 /** The id each `terminal_foreground` asked about, in order. */
 const terminalForegroundAsked: number[] = [];
 const fakeTerminal = (id: number) => fakeTerminals.find((t) => t.id === id);
@@ -990,6 +992,13 @@ function cancelTerminalCommand(id: number): void {
   },
   set terminalFails(fails: boolean) {
     terminalFails = fails;
+  },
+  /** Why the shell's socket for Terminals couldn't be opened (null: it opened). Said only while access is on. */
+  get terminalAccessProblem() {
+    return terminalAccessProblem;
+  },
+  set terminalAccessProblem(why: string | null) {
+    terminalAccessProblem = why;
   },
   /** Terminal `id` has `program` running in its foreground; null: only its shell again. */
   terminalProgram(id: number, program: string | null) {
@@ -2212,6 +2221,9 @@ mockIPC(
       case "terminal_command_accepted":
         terminalCommandsAccepted.push(args.id);
         return null;
+      case "terminal_access_problem":
+        // Like the shell: off, there's no socket to have failed.
+        return settings.terminalAccess === false ? null : terminalAccessProblem;
       case "terminal_command_reply":
         terminalCommandsWaiting.get(args.id)?.(clone(args.reply));
         terminalCommandsWaiting.delete(args.id);

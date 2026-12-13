@@ -128,6 +128,7 @@ impl Workspace {
             .env_remove("HTTPDESK_CONFIG_DIR")
             .env_remove("HTTPDESK_SOCKET")
             .env_remove("HTTPDESK_TOKEN")
+            .env_remove("HTTPDESK_UNAVAILABLE")
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"));
         output(command)
@@ -185,7 +186,8 @@ fn command(cwd: &Path, config: &Path, args: &[&str]) -> Command {
         .current_dir(cwd)
         .env("HTTPDESK_CONFIG_DIR", config)
         .env_remove("HTTPDESK_SOCKET")
-        .env_remove("HTTPDESK_TOKEN");
+        .env_remove("HTTPDESK_TOKEN")
+        .env_remove("HTTPDESK_UNAVAILABLE");
     command
 }
 

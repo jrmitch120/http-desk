@@ -379,8 +379,18 @@ class AppStore {
   terminalAccess = $derived(this.settings?.terminalAccess !== false);
   /** Turns Terminal access on or off. The shell closes its socket at once when it is saved off,
    *  and Terminals started after it is saved on can use the app. */
-  setTerminalAccess(on: boolean): Promise<boolean> {
-    return this.updateSettings({ terminalAccess: on });
+  async setTerminalAccess(on: boolean): Promise<boolean> {
+    const saved = await this.updateSettings({ terminalAccess: on });
+    // The shell opens or closes its socket as it saves, so it knows by now.
+    await this.refreshTerminalAccessProblem();
+    return saved;
+  }
+  /** Why Terminals can't use the app though the switch is on (the shell couldn't open its
+   *  socket), shown beside the switch; null while they can, or while it is off. */
+  terminalAccessProblem = $state<string | null>(null);
+  /** Asks the shell again why Terminal access isn't available, if it isn't. */
+  async refreshTerminalAccessProblem(): Promise<void> {
+    this.terminalAccessProblem = await api.terminalAccessProblem().catch(() => null);
   }
   /** The switch "New requests take the file's shared authorization and headers": on unless a
    *  saved `newRequestsTakeShared: false` turns it off (as lib.rs reads it). */

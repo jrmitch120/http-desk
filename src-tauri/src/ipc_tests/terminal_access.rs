@@ -518,13 +518,16 @@ fn no_socket_opens_in_a_folder_that_is_a_link_to_somewhere_else() {
     let h = Harness::new();
     let base = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(elsewhere.path(), base.path().join("httpdesk")).unwrap();
+    let link = base.path().join("httpdesk");
+    std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
 
     let mut a = Access::in_folder(&h, base);
     let (_, vars) = a.terminal();
 
-    assert_eq!(vars, Vars { socket: String::new(), token: String::new() });
     assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    // It opens in a new folder of its own beside the link instead (#350).
+    assert_ne!(Path::new(&vars.socket).parent(), Some(link.as_path()));
+    assert!(listening(&vars));
 }
 
 /// The pipe's name is all that leads to it: it is new each time the app opens one, and
@@ -1118,4 +1121,135 @@ fn a_request_line_over_the_limit_is_refused_and_never_reaches_the_page() {
 
     assert_eq!(error_code(&ask(&vars, &line)), "bad-request");
     assert!(a.nothing_forwarded());
+}
+
+// ------------------------------------------------- when the socket can't be opened (#350)
+
+/// What Terminal `id`'s shell has in `HTTPDESK_SOCKET`, `HTTPDESK_TOKEN` and
+/// `HTTPDESK_UNAVAILABLE` (empty: unset), written to a file: a reason with a long path
+/// in it would wrap on the Terminal's screen.
+#[cfg(unix)]
+fn shell_vars(a: &mut Access, id: u32) -> [String; 3] {
+    let file = a.folder.path().join(format!("vars-{id}"));
+    let line = format!(
+        r#"printf '%s\n%s\n%s' "$HTTPDESK_SOCKET" "$HTTPDESK_TOKEN" "$HTTPDESK_UNAVAILABLE" > "{0}.tmp" && mv "{0}.tmp" "{0}""#,
+        file.display()
+    );
+    a.t.enter(id, &line);
+    a.t.until(id, "the shell writing its variables", |_| file.exists());
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut lines = text.split('\n').map(str::to_string);
+    [(); 3].map(|_| lines.next().unwrap_or_default())
+}
+
+/// What Settings → General asks the shell: why Terminal access isn't available, if it isn't.
+fn access_problem(h: &Harness) -> Value {
+    h.ok("terminal_access_problem", json!({}))
+}
+
+/// Runs `httpdesk status` as a program in a Terminal whose shell has `vars`
+/// (`HTTPDESK_SOCKET`, `HTTPDESK_TOKEN`, `HTTPDESK_UNAVAILABLE`).
+#[cfg(unix)]
+fn status_with(a: &Access, vars: &[String; 3]) -> Run {
+    let child = Command::new(cli())
+        .arg("status")
+        .current_dir(&a.root)
+        .env("HTTPDESK_SOCKET", &vars[0])
+        .env("HTTPDESK_TOKEN", &vars[1])
+        .env("HTTPDESK_UNAVAILABLE", &vars[2])
+        .env("HTTPDESK_CONFIG_DIR", a.h.config_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the httpdesk CLI runs");
+    finish(child)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_socket_path_too_long_is_said_in_settings_and_by_httpdesk_status() {
+    let h = Harness::new();
+    let base = tempfile::tempdir().unwrap();
+    // Over every system's limit for a socket's path (104 bytes on macOS, 108 on Linux).
+    let long = base.path().join("x".repeat(120));
+    let live = &h.app.state::<crate::AppState>().live;
+    live.use_folder(&long);
+    crate::live::start(h.app.handle());
+    let (_ws, root) = workspace();
+    h.ok("open_workspace", json!({ "path": root }));
+    let mut a = Access {
+        h: &h,
+        t: Tapped::new(&h),
+        forwarded: mpsc::channel().1,
+        cancelled: mpsc::channel().1,
+        folder: base,
+        root,
+        _ws,
+    };
+
+    let problem = access_problem(&h);
+    let why = problem.as_str().unwrap_or_else(|| panic!("no reason given: {problem}"));
+    assert!(why.contains("too long") && why.contains(&*long.to_string_lossy()), "{why}");
+
+    let id = a.t.start(&a.root.clone());
+    let vars = shell_vars(&mut a, id);
+    assert_eq!([vars[0].as_str(), vars[1].as_str()], ["", ""]);
+    assert_eq!(vars[2], why, "the Terminal's shell is told why");
+
+    let run = status_with(&a, &vars);
+    assert_eq!((run.stdout.as_str(), run.code), ("", Some(3)));
+    assert!(run.stderr.starts_with("httpdesk: Terminal access isn't available in this HttpDesk: "), "{}", run.stderr);
+    assert!(run.stderr.contains(why), "{}", run.stderr);
+    assert!(!run.stderr.contains("isn't a Terminal in HttpDesk"), "{}", run.stderr);
+
+    // Turned off, there is nothing to explain: the switch says why.
+    switch_access(&h, false);
+    assert_eq!(access_problem(&h), Value::Null);
+    let id = a.t.start(&a.root.clone());
+    assert_eq!(shell_vars(&mut a, id), [String::new(), String::new(), String::new()]);
+}
+
+/// Puts at `path` what another local user who got there first would: their own folder.
+/// Only root can make a folder someone else's; anyone else makes a link to a folder of
+/// their own there, which the app refuses for the same reason (it isn't this user's folder).
+#[cfg(unix)]
+fn someone_elses_folder(path: &Path) {
+    // SAFETY: geteuid takes nothing and can't fail.
+    if unsafe { libc::geteuid() } == 0 {
+        std::fs::create_dir(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::chown(path, Some(65534), Some(65534)).unwrap();
+    } else {
+        let theirs = tempfile::tempdir().unwrap().keep();
+        std::os::unix::fs::symlink(theirs, path).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_another_user_made_first_doesnt_stop_access_the_socket_goes_in_a_new_folder_of_its_own() {
+    let h = Harness::new();
+    let base = tempfile::tempdir().unwrap();
+    let squatted = base.path().join("httpdesk");
+    someone_elses_folder(&squatted);
+
+    let mut a = Access::in_folder(&h, base);
+    let (_, vars) = a.terminal();
+
+    let folder = Path::new(&vars.socket).parent().unwrap().to_path_buf();
+    assert_eq!(folder.parent(), Some(a.folder.path()), "{}", vars.socket);
+    assert_ne!(folder, squatted);
+    let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("httpdesk-") && name.len() > "httpdesk-".len() + 8, "{name}");
+    let meta = std::fs::symlink_metadata(&folder).unwrap();
+    assert!(meta.is_dir());
+    assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+    assert_eq!(error_code(&ask(&vars, &request("not a token"))), "bad-token");
+    assert_eq!(access_problem(&h), Value::Null);
+    assert!(no_socket_in(&squatted), "the socket went in the other user's folder");
+
+    // Closed, the new folder goes with the socket: nothing else would ever use it.
+    switch_access(&h, false);
+    assert!(!folder.exists(), "the new folder outlived the socket");
 }

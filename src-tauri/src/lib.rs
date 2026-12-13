@@ -1922,6 +1922,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             terminals::terminal_foreground,
             live::terminal_command_accepted,
             live::terminal_command_reply,
+            live::terminal_access_problem,
         ])
 }
 

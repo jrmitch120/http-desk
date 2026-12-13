@@ -18,6 +18,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const SOCKET_VARIABLE: &str = "HTTPDESK_SOCKET";
 /// The variable a Terminal's shell has its token in.
 pub const TOKEN_VARIABLE: &str = "HTTPDESK_TOKEN";
+/// The variable a Terminal's shell has, in place of the other two, when the app lets
+/// Terminals use it but couldn't open its socket: why, in a sentence.
+pub const UNAVAILABLE_VARIABLE: &str = "HTTPDESK_UNAVAILABLE";
 
 /// The most a request line may be. Arguments are paths and names, never file contents.
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024;

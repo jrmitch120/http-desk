@@ -93,6 +93,8 @@ type Serve = Arc<dyn Fn(Box<dyn Connection>) + Send + Sync>;
 pub struct Server {
     waiting: Arc<Waiting>,
     listening: Mutex<Option<Listening>>,
+    /// Why the socket couldn't be opened, while access is on and it isn't open.
+    problem: Mutex<Option<String>>,
     /// How long tests give the page instead of [`ANSWER_WITHIN`].
     #[cfg(test)]
     answer_within: Mutex<Option<Duration>>,
@@ -179,10 +181,17 @@ impl Server {
             };
             let _ = writeln!(connection, "{reply}");
         });
-        match os::Socket::open(self.folder(), serve) {
-            Ok(socket) => *listening = Some(Listening { socket, to_page }),
-            Err(e) => eprintln!("Terminals can't reach HttpDesk: its socket couldn't be opened: {e}"),
-        }
+        let opened = os::Socket::open(self.folder(), serve);
+        *self.problem.lock().unwrap() = match opened {
+            Ok(socket) => {
+                *listening = Some(Listening { socket, to_page });
+                None
+            }
+            Err(e) => {
+                eprintln!("Terminals can't reach HttpDesk: its socket couldn't be opened: {e}");
+                Some(e.to_string())
+            }
+        };
     }
 
     /// Closes the socket and removes it. Every command still waiting on the page is
@@ -190,6 +199,8 @@ impl Server {
     /// carry on in the window with no one to answer.
     pub fn stop(&self) {
         let listening = self.listening.lock().unwrap().take();
+        // Off, nothing is wrong: the switch says why there's no access.
+        *self.problem.lock().unwrap() = None;
         let why = "HttpDesk stopped taking commands from Terminals, so this was cancelled.";
         for id in self.waiting.all() {
             let cancelled = self.waiting.answer(id, Reply::error(ErrorCode::Cancelled, why).to_value());
@@ -202,6 +213,12 @@ impl Server {
     /// What a Terminal's shell gets as `HTTPDESK_SOCKET`; none while there's no socket.
     pub fn address(&self) -> Option<OsString> {
         self.listening.lock().unwrap().as_ref().map(|l| l.socket.address())
+    }
+
+    /// Why Terminals can't use the app though access is on: the socket couldn't be opened.
+    /// None while it is open, and while access is off.
+    pub fn problem(&self) -> Option<String> {
+        self.problem.lock().unwrap().clone()
     }
 
     /// The page that was to answer has gone (a reload): what it hadn't answered fails as not ready.
@@ -371,6 +388,13 @@ pub fn start<R: tauri::Runtime>(app: &AppHandle<R>) {
     if on {
         state.live.start(app);
     }
+}
+
+/// Why Terminal access isn't available though it is on (the socket couldn't be opened),
+/// for Settings → General; null while it is, or is off.
+#[tauri::command]
+pub fn terminal_access_problem(state: tauri::State<'_, AppState>) -> Option<String> {
+    state.live.problem()
 }
 
 /// The page has taken forwarded command `id` and will reply to it.
