@@ -462,6 +462,19 @@ export interface HistorySummary {
   /** Why no response came back (the send error's message). */
   error: string | null;
   cancelled: boolean;
+  /** The Terminal a Terminal send came from; null for the user's own send (and entries from before sends were marked). */
+  origin: SendOrigin | null;
+}
+
+/**
+ * The Terminal a Terminal send came from (ADR-0016; core `history::Origin`): the
+ * Terminal number its tab showed (`Terminal.number`; null if the window no longer had
+ * the Terminal) and its Terminal name at the time of the send, if it had one. History
+ * marks the send's entry with it.
+ */
+export interface SendOrigin {
+  number: number | null;
+  name: string | null;
 }
 
 /** One History entry, whole (`history::Entry`), as `open_history_entry` gives it. */
@@ -738,8 +751,24 @@ export type SendError = { message: string } & (
   | { kind: "unmatchedPath"; details: { paths: UnmatchedPath[] } }
   /** A `{{$auth.…}}` reference can't be satisfied, or its token couldn't be acquired: `details.reason` says which. */
   | { kind: "auth"; details: AuthErrorDetails }
+  /** A Terminal send would take a value only the Session holds to a server it hasn't gone to (ADR-0016). Nothing was sent. */
+  | { kind: "newServer"; details: NewServer }
   | { kind: "other"; details: null }
 );
+
+/**
+ * A server a Terminal send would take Session-only values to that they haven't gone to
+ * (core `servers::NewServer`, ADR-0016): its host as shown, its origin (what the user
+ * allows), and what would go there.
+ */
+export interface NewServer {
+  host: string;
+  origin: string;
+  /** The request's remembered Prompt variable answers would. */
+  prompts: boolean;
+  /** The Auth configurations whose token would, by name. */
+  tokens: string[];
+}
 
 /** A Request variable whose path read nothing (the core's `exchange::UnmatchedPath`). */
 export interface UnmatchedPath {
@@ -803,6 +832,9 @@ export interface AppSettings {
   showDescriptions: boolean;
   /** The Preview tabs switch (Settings → General): while off, every navigation opens a kept tab. On by default. */
   previewTabs: boolean;
+  /** "Let programs in Terminals use HttpDesk" (Settings → General, ADR-0016): while off, the shell
+   *  has no socket and Terminals get neither `HTTPDESK_SOCKET` nor `HTTPDESK_TOKEN`. On unless `false`. */
+  terminalAccess?: boolean;
   /** The Show all files switch (Settings → General, the Explorer's toolbar): while on, the
    *  Explorer lists every file outside ignored folders, not only Request files. Off unless `true`. */
   showAllFiles?: boolean;

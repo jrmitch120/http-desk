@@ -5,7 +5,7 @@
 // shell's. The mock's fake Terminal records what is written to it
 // (`__mock.terminals[].written`) and echoes it.
 import { expect, test, type Page } from "@playwright/test";
-import { activeTab, clipboard, menuClick, menuItem, mockState, openApp, openRequest, searchBox, setClipboard, urlBar } from "./helpers";
+import { activeTab, clipboard, menuClick, menuItem, mockState, openApp, openRequest, requestTabs as tabs, searchBox, setClipboard, urlBar } from "./helpers";
 
 type FakeTerminal = { id: number; cwd: string; cols: number; rows: number; written: string };
 type TerminalMock = { terminals: FakeTerminal[]; terminalOutput: (id: number, bytes: number[]) => void };
@@ -21,7 +21,6 @@ const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
 const input = (page: Page) => panel(page).getByRole("textbox", { name: "Terminal input" });
 /** What the Terminal shows. */
 const screen = (page: Page) => panel(page).locator(".xterm-rows");
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Open requests" }).getByRole("tab");
 const menuItems = (page: Page) => page.getByRole("menu").getByRole("menuitem");
 const item = (page: Page, name: string) => page.getByRole("menu").getByRole("menuitem", { name, exact: true });
 

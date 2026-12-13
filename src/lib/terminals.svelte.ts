@@ -16,6 +16,7 @@ import { terminalEditKey, terminalKeyRoute } from "./terminalKeys";
 import { textFieldAttrs } from "./textField";
 import { terminalLinks } from "./terminalLinks";
 import { cleanTitle, terminalTab, type TerminalTab } from "./terminalTab";
+import type { SendOrigin } from "./types";
 
 /** What the Terminals need from the app (the store). */
 export interface TerminalsHost {
@@ -121,6 +122,10 @@ export class Terminal {
   private readonly decoder = new TextDecoder("utf-8");
   /** The Terminal's id on the shell side (src-tauri/src/terminals.rs), while its shell runs. */
   private id: number | null = null;
+  /** The Terminal's id on the shell side, while its shell runs: what a command forwarded from it names it by (ADR-0016). */
+  get shellId(): number | null {
+    return this.id;
+  }
   private started = false;
   private disposed = false;
   /** The size the shell was last told. */
@@ -136,6 +141,13 @@ export class Terminal {
 
   constructor(
     readonly cwd: string,
+    /**
+     * Its Terminal number: 1, 2, 3… in the order the window's Terminals started,
+     * never given again while the workspace is open (`Terminals.add`). Its tab shows it
+     * while it has no Terminal name, and a Terminal send names it by it then. Not the
+     * shell's id for it, which counts every window's Terminals.
+     */
+    readonly number: number,
     private readonly ended: (terminal: Terminal) => void,
     /** Told when something asked of the Terminal failed. */
     failed: (message: string) => void,
@@ -200,7 +212,7 @@ export class Terminal {
 
   /** What the Terminal's tab says, and its tooltip (`terminalTab`). */
   get tab(): TerminalTab {
-    return terminalTab({ name: this.name, title: this.terminalTitle, program: this.program, shell: this.shell, foregroundSeen: foregroundSeen() });
+    return terminalTab({ number: this.number, name: this.name, title: this.terminalTitle, program: this.program, shell: this.shell, foregroundSeen: foregroundSeen() });
   }
 
   /** What the Terminal's tab says: its Terminal name, else its Terminal title, else the program running in it, else its shell's name. */
@@ -430,8 +442,25 @@ export class Terminals {
   /** Asks the Terminals which programs they run, while there is a Terminal (`watch`). */
   private poll: ReturnType<typeof setInterval> | null = null;
   private polls = 0;
+  /** How many Terminals the workspace has started: the last Terminal number given. */
+  private numbered = 0;
 
   constructor(private readonly host: TerminalsHost) {}
+
+  /** The Terminal whose shell has id `id` on the shell side, if it's still open. */
+  withShellId(id: number): Terminal | undefined {
+    return this.list.find((t) => t.shellId === id);
+  }
+
+  /**
+   * What a Terminal send from the Terminal whose shell has id `shellId` is marked
+   * with (ADR-0016): its Terminal number and its Terminal name now. Neither when the
+   * window no longer has it (it closed while the command was on its way).
+   */
+  origin(shellId: number): SendOrigin {
+    const terminal = this.withShellId(shellId);
+    return { number: terminal?.number ?? null, name: terminal?.name ?? null };
+  }
 
   /**
    * The Terminal panel is showing: starts a Terminal in the workspace folder if
@@ -449,7 +478,7 @@ export class Terminals {
   add(cwd: string | null = this.host.root()): Terminal | null {
     if (!cwd) return null;
     // A shell that exits by itself closes its Terminal, whatever its exit code.
-    const terminal = new Terminal(cwd, (ended) => this.close(ended), (message) => this.host.failed(message));
+    const terminal = new Terminal(cwd, ++this.numbered, (ended) => this.close(ended), (message) => this.host.failed(message));
     terminal.element.addEventListener("focusin", (e) => {
       const from = e.relatedTarget;
       if (from instanceof HTMLElement && !from.closest("[data-panel-area]")) this.focusBefore = from;
@@ -548,6 +577,7 @@ export class Terminals {
     this.list = [];
     this.active = null;
     this.focusBefore = null;
+    this.numbered = 0;
     this.watch();
   }
 }

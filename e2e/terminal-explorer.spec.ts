@@ -3,6 +3,7 @@
 // started in (`__mock.terminals[].cwd`). `?platform=` forces the OS.
 import { expect, test, type Page } from "@playwright/test";
 import { openApp, treeItem, treeMenu } from "./helpers";
+import { tabs } from "./terminalTabs";
 
 type FakeTerminal = { id: number; cwd: string };
 
@@ -12,7 +13,6 @@ const terminals = (page: Page) =>
 
 const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
 const input = (page: Page) => panel(page).getByRole("textbox", { name: "Terminal input" });
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Terminals" }).getByRole("tab");
 
 test("Open in Terminal on a folder starts a Terminal in that folder, and shows the Terminal panel with focus in it", async ({ page }) => {
   await openApp(page);

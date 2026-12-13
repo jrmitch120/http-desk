@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 
 use httpdesk_core::history::{self, NewEntry, Store};
-pub use httpdesk_core::history::{Finished, Pending, Query, Retention, FILE_NAME};
+pub use httpdesk_core::history::{Finished, Origin, Pending, Query, Retention, FILE_NAME};
 
 type Job = Box<dyn FnOnce(Result<&Store, &str>) + Send>;
 

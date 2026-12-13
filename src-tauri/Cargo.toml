@@ -42,10 +42,20 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
 
-# Windows menu dropdowns in the Theme setting (menu_theme.rs, ADR-0011). The same
-# version muda uses, so there's one copy.
+# Windows menu dropdowns in the Theme setting (menu_theme.rs, ADR-0011), and the named
+# pipe Terminals reach the app by (live/windows.rs, ADR-0016). The same version muda
+# uses, so there's one copy.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
 # The Windows build, read as tao reads it (the version tao uses).
 windows-version = "0.1.7"
 

@@ -27,6 +27,7 @@ use crate::exchange;
 use crate::exec::{self, ClientPool, ExecError, ExecSettings, HttpResponse, SentRequest};
 use crate::model::{HttpFile, Request, Variable};
 use crate::script::{self, RequestScripts, ScriptContext};
+use crate::servers::{self, NewServer, Sender, Uses};
 use crate::session::Session;
 use crate::vars::{MaskedValues, Resolver};
 
@@ -97,6 +98,9 @@ pub struct SendContext {
     pub clients: ClientPool,
     /// What acquiring an Auth configuration's token needs from whoever sends.
     pub auth: AuthHost,
+    /// Whose send it is: a Terminal's takes Session-only values only to servers they
+    /// have gone to ([`crate::servers`]).
+    pub sender: Sender,
 }
 
 /// A send's response, with its complete body.
@@ -163,6 +167,41 @@ pub fn scope(
         })
         .with_auth_tokens(auth::held_tokens(root, &base_dir, environment, &env_vars, session));
     Ok(RequestScope { resolver, base_dir, env_warning, environment: env_vars, secrets, prompt_answers })
+}
+
+/// The Session-only values a send of `out` in `scope` uses: its remembered Prompt
+/// answers, and the token of each Auth configuration in `references`. Takes the scope's
+/// parts, not the scope, as the send has moved its Resolver on by then.
+fn uses<'a>(
+    out: &'a Outgoing,
+    (prompt_answers, base_dir, variables): (&[String], &Path, &HashMap<String, String>),
+    root: Option<&Path>,
+    environment: Option<&str>,
+    references: &[crate::vars::AuthReference],
+) -> Uses<'a> {
+    Uses {
+        prompts: out.request_key.as_deref().filter(|_| !prompt_answers.is_empty()),
+        tokens: auth::configuration_keys(root, base_dir, environment, variables, references),
+    }
+}
+
+/// Whether a send of `out` by `sender` would stop at a server its Session-only values
+/// haven't gone to ([`crate::servers`]), as far as can be told before anything runs: its
+/// URL as resolved now, and the tokens it refers to. What the page asks about before a
+/// Terminal send's other questions; the send checks again, on the URL as sent.
+pub fn new_server(
+    root: Option<&Path>,
+    environment: Option<&str>,
+    session: &Session,
+    out: &Outgoing,
+    sender: &Sender,
+) -> Option<NewServer> {
+    let scope = scope(root, environment, session, out).ok()?;
+    let server = exec::server_of(&out.request, &scope.resolver)?;
+    let references = exec::auth_references(&out.request, &scope.resolver, &scope.base_dir);
+    let parts = (scope.prompt_answers.as_slice(), scope.base_dir.as_path(), &scope.environment);
+    let uses = uses(out, parts, root, environment, &references);
+    servers::check(session, sender, &uses, &server).err()
 }
 
 /// The folder `out`'s relative paths start from: its file's, else the root.
@@ -296,6 +335,12 @@ impl Attempt {
         self.history.as_ref().map(|h| std::mem::take(&mut *h.lock().unwrap()))
     }
 
+    /// The values History masks in what it sent, as known so far; `None` if it wasn't
+    /// made for History.
+    pub(crate) fn masked_values(&self) -> Option<MaskedValues> {
+        self.history.as_ref().map(|h| h.lock().unwrap().masked.clone())
+    }
+
     /// Notes the values to mask, from the scope the send resolved its variables in.
     fn resolved(&self, scope: &RequestScope) {
         if let Some(history) = &self.history {
@@ -369,6 +414,15 @@ pub async fn send_attempt(
         attempt.acquired(&ctx.session);
         let resolver = resolver.with_auth_tokens(tokens);
         let mut prepared = exec::prepare(&out.request, &resolver, &scope.base_dir, &ctx.settings)?;
+        // Before anything goes out: a Terminal send takes Session-only values only to
+        // servers they have gone to (ADR-0016), checked on the URL as resolved now, after
+        // the script and the environment file had their say.
+        let parts = (scope.prompt_answers.as_slice(), scope.base_dir.as_path(), &scope.environment);
+        let uses = uses(&out, parts, ctx.root.as_deref(), ctx.environment.as_deref(), &references);
+        if let Some(server) = servers::Server::of(&prepared.url) {
+            servers::check(&ctx.session, &ctx.sender, &uses, &server)?;
+            servers::record(&ctx.session, &uses, &server);
+        }
         prepared.warnings.splice(0..0, scope.env_warning);
         if scripts.any() && !run_scripts {
             prepared.warnings.push(scripts_skipped(scripts));

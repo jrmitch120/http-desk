@@ -30,6 +30,8 @@ export function cleanTitle(raw: string): string | null {
 
 /** What decides a Terminal's tab. */
 export interface TerminalTabFacts {
+  /** Its Terminal number: the window numbers its Terminals 1, 2, 3… in the order they started (`Terminals.add`). */
+  number: number;
   /** The Terminal name the user gave it (GLOSSARY "Terminal name"); null: none. */
   name: string | null;
   /** The last Terminal title a program in it set (GLOSSARY "Terminal title"), cleaned (`cleanTitle`); null: none. */
@@ -48,16 +50,26 @@ export interface TerminalTab {
   text: string;
   /** Its tooltip: the text in full, and the running program when the text isn't it ("api server — npm"). */
   tooltip: string;
+  /**
+   * The Terminal number the tab shows beside its text, while the Terminal has no
+   * Terminal name: what a Terminal send's dialog line and History mark call it by
+   * ("Terminal 2"). Null when it has a name, which they call it by instead.
+   */
+  number: number | null;
 }
 
 /**
  * A Terminal's tab, from what is known of the Terminal: the first of its Terminal
  * name, its Terminal title, the program running in it and its shell, else
  * "Terminal". Where the foreground can be seen, a title counts only while a
- * program other than the shell runs: a shell's own title is ignored.
+ * program other than the shell runs: a shell's own title is ignored. A Terminal
+ * with no Terminal name shows its number too, and its tooltip says it ("zsh
+ * (Terminal 2)"), so the user can tell which Terminal a send names.
  */
-export function terminalTab({ name, title, program, shell, foregroundSeen }: TerminalTabFacts): TerminalTab {
+export function terminalTab({ number, name, title, program, shell, foregroundSeen }: TerminalTabFacts): TerminalTab {
   const shownTitle = foregroundSeen && program === null ? null : title;
   const text = name ?? shownTitle ?? program ?? shell ?? UNNAMED;
-  return { text, tooltip: program !== null && program !== text ? `${text} — ${program}` : text };
+  const said = program !== null && program !== text ? `${text} — ${program}` : text;
+  if (name !== null) return { text, tooltip: said, number: null };
+  return { text, tooltip: text === UNNAMED ? `${UNNAMED} ${number}` : `${said} (Terminal ${number})`, number };
 }

@@ -16,6 +16,7 @@
 //! Terminal's own lock, so a write a full PTY blocks never stalls another Terminal.
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -104,6 +105,10 @@ struct Terminal {
     /// The shell's process id.
     #[cfg_attr(not(unix), allow(dead_code))]
     pid: Option<u32>,
+    /// What lets programs in this Terminal use the app (ADR-0016), given to its shell as
+    /// `HTTPDESK_TOKEN`. Kept nowhere else, so it ends with the Terminal. None when the
+    /// app has no socket for them to reach, and once access is turned off ([`Terminals::end_access`]).
+    token: Mutex<Option<String>>,
     /// Set when the Terminal is closed: nothing more goes to its sink.
     closed: Arc<AtomicBool>,
     exited: Arc<Exited>,
@@ -170,12 +175,15 @@ impl Terminals {
     /// `sink`, and returns the new Terminal's id and its shell's name. The shell is the user's login
     /// shell (`$SHELL -l`); on Windows `pwsh.exe` if it's on PATH, else `powershell.exe`.
     /// `cli` finds the `httpdesk` CLI (`cli::locate`), which the shell then finds on its PATH.
+    /// `socket` is where programs in the Terminal reach the app (`live::Server::address`),
+    /// if anywhere: the shell gets it with a token of its own.
     pub fn start(
         &self,
         cwd: &Path,
         cols: u16,
         rows: u16,
         cli: impl FnOnce() -> Option<PathBuf>,
+        socket: Option<OsString>,
         sink: Sink,
     ) -> Result<Started, String> {
         if !cwd.is_dir() {
@@ -188,7 +196,9 @@ impl Terminals {
         // Both ends of our side first: once the shell runs, nothing here fails and leaves it behind.
         let mut reader = pair.master.try_clone_reader().map_err(|e| failed(&e))?;
         let writer = pair.master.take_writer().map_err(|e| failed(&e))?;
-        let cmd = command(&program, &args, cwd, self.lang(), cli.as_deref());
+        let token = socket.is_some().then(httpdesk_core::live::new_token);
+        let access = socket.as_deref().zip(token.as_deref());
+        let cmd = command(&program, &args, cwd, self.lang(), cli.as_deref(), access);
         let child = pair.slave.spawn_command(cmd).map_err(|e| failed(&e))?;
         // The shell has the PTY's other end now; ours would keep it open after the shell exits.
         drop(pair.slave);
@@ -202,6 +212,7 @@ impl Terminals {
             master: Mutex::new(pair.master),
             killer: Mutex::new(child.clone_killer()),
             pid: child.process_id(),
+            token: Mutex::new(token),
             closed: closed.clone(),
             exited: exited.clone(),
             undrawn: undrawn.clone(),
@@ -325,6 +336,34 @@ impl Terminals {
         // All told to end before any is waited for.
         all.iter().for_each(|t| t.hang_up());
         all.iter().for_each(|t| t.reap());
+    }
+
+    /// Ends every open Terminal's access to the app: their tokens stop working for good,
+    /// also once access is turned back on (that is for Terminals started afterwards).
+    pub fn end_access(&self) {
+        for terminal in self.0.terminals.lock().unwrap().values() {
+            terminal.token.lock().unwrap().take();
+        }
+    }
+
+    /// The Terminal `token` was given to, while it is running: none once it has closed,
+    /// or another workspace has opened.
+    pub fn holding(&self, token: &str) -> Option<u32> {
+        let terminals = self.0.terminals.lock().unwrap();
+        // Every token is compared, so the time taken says nothing about any of them.
+        terminals.iter().fold(None, |found, (id, terminal)| {
+            let held = terminal
+                .token
+                .lock()
+                .unwrap()
+                .as_deref()
+                .is_some_and(|held| httpdesk_core::live::same_token(token, held));
+            if held {
+                Some(*id)
+            } else {
+                found
+            }
+        })
     }
 
     fn get(&self, id: u32) -> Result<Arc<Terminal>, String> {
@@ -494,9 +533,24 @@ fn login_shell() -> (String, Vec<String>) {
 }
 
 /// `program args` in `cwd`, with the app's environment and what tells programs which terminal this is.
-/// `lang` is the app's own `LANG`; `cli` the `httpdesk` CLI the app carries, if any.
-fn command(program: &str, args: &[String], cwd: &Path, lang: Option<String>, cli: Option<&Path>) -> CommandBuilder {
+/// `lang` is the app's own `LANG`; `cli` the `httpdesk` CLI the app carries, if any;
+/// `access` the app's socket and this Terminal's token, if programs in it can use the app.
+fn command(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    lang: Option<String>,
+    cli: Option<&Path>,
+    access: Option<(&OsStr, &str)>,
+) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(program);
+    // Never the ones the app itself was started with (from a Terminal of another HttpDesk).
+    cmd.env_remove(httpdesk_core::live::SOCKET_VARIABLE);
+    cmd.env_remove(httpdesk_core::live::TOKEN_VARIABLE);
+    if let Some((socket, token)) = access {
+        cmd.env(httpdesk_core::live::SOCKET_VARIABLE, socket);
+        cmd.env(httpdesk_core::live::TOKEN_VARIABLE, token);
+    }
     // The builder starts from the app's environment; on Windows it finds `Path` by any case.
     if let Some(cli) = cli {
         for (name, value) in crate::cli::terminal_env(cli, cmd.get_env("PATH")) {
@@ -534,7 +588,10 @@ pub async fn terminal_start<R: tauri::Runtime>(
         });
     });
     let locating = app.clone();
-    off_main(app, move |state| state.terminals.start(&cwd, cols, rows, || crate::cli::locate(&locating), sink)).await
+    off_main(app, move |state| {
+        state.terminals.start(&cwd, cols, rows, || crate::cli::locate(&locating), state.live.address(), sink)
+    })
+    .await
 }
 
 /// Sends `data` to Terminal `id` as typed. Off the main thread: a full PTY blocks the write.

@@ -12,7 +12,7 @@
 //! A new section is a private field with an accessor, and a line in [`Session::clear`]
 //! (which won't compile until it has one), so Clear session empties it too.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::auth::AcquiredTokens;
@@ -74,26 +74,46 @@ impl Session {
 
 /// The values typed for Prompt variables, per request, by prompt name. A request's
 /// answers are reused on its next send until they are forgotten or the Session ends.
+/// With them, the servers (origins) the request has sent them to (see
+/// [`crate::servers`]), forgotten with them.
 ///
 /// Requests are identified by a key the caller chooses: the webview's key for the
 /// request, which follows it through edits and moves within its file. Core never
 /// interprets it.
 #[derive(Debug, Default)]
-pub struct PromptAnswers(Mutex<HashMap<String, HashMap<String, String>>>);
+pub struct PromptAnswers(Mutex<HashMap<String, Answered>>);
+
+/// One request's answers, and the servers it has sent them to.
+#[derive(Debug, Default)]
+struct Answered {
+    values: HashMap<String, String>,
+    servers: HashSet<String>,
+}
 
 impl PromptAnswers {
     /// The answers remembered for `request` (empty when it has none).
     pub fn get(&self, request: &str) -> HashMap<String, String> {
-        self.lock().get(request).cloned().unwrap_or_default()
+        self.lock().get(request).map(|a| a.values.clone()).unwrap_or_default()
     }
 
     /// Remembers `answers` for `request`, keeping its earlier answers to other
     /// prompts. An answer to a prompt already answered replaces it.
     pub fn answer(&self, request: &str, answers: HashMap<String, String>) {
-        self.lock().entry(request.to_string()).or_default().extend(answers);
+        self.lock().entry(request.to_string()).or_default().values.extend(answers);
     }
 
-    /// Forgets every answer for `request`, so its next send asks again.
+    /// The servers (origins) `request` has sent its answers to in this Session.
+    pub fn servers(&self, request: &str) -> HashSet<String> {
+        self.lock().get(request).map(|a| a.servers.clone()).unwrap_or_default()
+    }
+
+    /// Notes that `request` sent its answers to server `origin`.
+    pub fn allow_server(&self, request: &str, origin: &str) {
+        self.lock().entry(request.to_string()).or_default().servers.insert(origin.to_string());
+    }
+
+    /// Forgets every answer for `request`, and the servers it sent them to, so its next
+    /// send asks again.
     pub fn forget(&self, request: &str) {
         self.lock().remove(request);
     }
@@ -103,7 +123,7 @@ impl PromptAnswers {
         self.lock().clear();
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, HashMap<String, String>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Answered>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

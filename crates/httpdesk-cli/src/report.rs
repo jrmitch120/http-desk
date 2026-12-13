@@ -6,7 +6,7 @@ use std::fmt;
 use httpdesk_core::portability::{Construct, PortabilityMark, Support};
 use httpdesk_core::references::ReferenceProblem;
 use httpdesk_core::{Problem, ProblemCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::references::BrokenFile;
 
@@ -92,13 +92,29 @@ impl Finding {
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Finding { file, line, column, message, .. } = self;
-        let editor = self.editor.map(|e| format!("[{}]", name(&e))).unwrap_or_default();
-        write!(f, "{file}:{line}:{column}: {}{editor} {}: {message}", name(&self.severity), name(&self.code))
+        let editor = self.editor.map(|e| name(&e));
+        let line = line_of(file, *line, *column, self.severity, editor.as_deref(), &name(&self.code), message);
+        f.write_str(&line)
     }
 }
 
-/// How much a finding matters. Only errors change the exit code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// A finding's line, `file:line:col: severity[editor] code: message`, from its parts as
+/// JSON names them: `check`'s and `problems`' lines are made here.
+pub fn line_of(
+    file: &str,
+    line: usize,
+    column: usize,
+    severity: Severity,
+    editor: Option<&str>,
+    code: &str,
+    message: &str,
+) -> String {
+    let editor = editor.map(|e| format!("[{e}]")).unwrap_or_default();
+    format!("{file}:{line}:{column}: {}{editor} {code}: {message}", name(&severity))
+}
+
+/// How much a finding matters (or a Problems panel entry, `problems`). Only errors change the exit code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Error,

@@ -19,6 +19,7 @@
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import Badge from "./Badge.svelte";
   import Checkbox from "./Checkbox.svelte";
+  import OriginMark from "./OriginMark.svelte";
   import { deletesRow, rovingList } from "../lib/rovingList";
 
   interface Props {
@@ -124,6 +125,7 @@
             </span>
             <span class="line sub">
               {#if file}<span class="file ellipsis">{e.link.file ?? "No file"}</span>{/if}
+              {#if e.origin}<OriginMark origin={e.origin} />{/if}
               <span class="spacer"></span>
               {@render metrics(e)}
             </span>
@@ -131,6 +133,7 @@
             <Badge method={e.method} />
             <span class="url mono">{e.url}</span>
             {#if file}<span class="file muted ellipsis">{e.link.file ?? "No file"}</span>{/if}
+            {#if e.origin}<OriginMark origin={e.origin} />{/if}
             <span class="spacer"></span>
             {@render outcome(e)}
             {@render metrics(e)}

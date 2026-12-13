@@ -10,6 +10,16 @@ Agents running in a Terminal (ADR-0012) could only write files: they couldn't se
 
 A program in a Terminal already has the user's shell: it can call any URL with `curl` and read the private environment file. The socket and its token therefore don't sandbox that program. They keep out other processes and web pages, and they say which Terminal asked. The app's rules on a Terminal send keep the user in the loop; masking Secrets in what goes back and refusing a second send of a request already sending are courtesy and visibility, not security controls. There is no rate limit.
 
+**Amended (#346): values only the Session holds.** "Already has the user's shell" covers what is on disk. It doesn't cover the answers the user typed for Prompt variables, which are never saved, or Acquired tokens, which for an interactive grant stand for the user's own sign-in. Before this amendment a program could get either by pointing a request at a server of its own (in the `.http` file, or through the environment file) and sending it again: the remembered answer and the held token were used without asking. The rule now: **in a Terminal send, a value only the Session holds goes without asking only to a server it has already gone to in this Session; a new server asks.** A server is an origin, the scheme, host and port of the URL the request resolves to.
+
+- Every send notes the servers its remembered Prompt answers and its tokens went to. The user's own sends are never stopped, so every server they go to counts.
+- A Terminal send whose answers would go to a new server shows the Prompt form again, naming the Terminal and the host, with the fields empty. One whose token would go to a new server asks in a confirmation naming the Terminal, the Auth configuration and the host. Allowing adds the server; Cancel sends nothing and is refused as declined.
+- The page asks before the send, from the URL as it resolves then. The core checks again on the URL as sent, after the pre-request script and the environment file had their say, and stops the send before anything goes out (`NewServer`).
+- An answer typed for this very send, or a token just acquired, goes where that send goes.
+- The servers are forgotten with the answers and tokens: Clear Session…, another workspace, quit.
+
+It doesn't cover a value taken out through a server the user did allow (in a path on that host, say), or anything on disk. Masking stays a courtesy; the server rule is the control.
+
 ## How it is set up
 
 - **One socket per running HttpDesk**, since a window holds one workspace: a Unix domain socket in a folder only the user can read (under `$XDG_RUNTIME_DIR` or `$TMPDIR`, not the config folder, whose path nears macOS's 104-byte limit), or on Windows a randomly named pipe whose ACL admits only the current user and no remote client.
@@ -26,6 +36,10 @@ A program in a Terminal already has the user's shell: it can call any URL with `
 - Act while the page isn't ready. Commands fail then; nothing works headless.
 
 ## Considered options
+
+- **Session-only values: accept that a Terminal can obtain them, and say so (#346).** Rejected: a typed answer or a sign-in token isn't on disk, so "already has the user's shell" doesn't cover it.
+- **Ask for a remembered Prompt answer on every Terminal send.** Rejected: an agent re-sending the same request while it works would raise a form each time. Keyed to the server, re-sends ask nothing.
+- **Forget an answer when the request's text changes.** Rejected: the program can move a request without touching the `.http` file, through the environment file.
 
 - **Call the shell's send code from the socket server.** Rejected: it bypasses the page's rules unless they are rebuilt in Rust, and the user wouldn't see what was sent.
 - **A localhost TCP port.** Rejected: web pages can reach those (DNS rebinding).

@@ -27,9 +27,22 @@ export interface DialogField {
   value: string;
 }
 
+/**
+ * Who a dialog is shown for when the user didn't cause it: a Terminal whose program
+ * is sending a request (a Terminal send, ADR-0016).
+ */
+export interface DialogAsker {
+  /** Said in the dialog, under its message: which Terminal asked. */
+  line: string;
+  /** Aborted when the asker no longer waits (its program went away): the dialog closes, answered as Cancel. */
+  signal?: AbortSignal;
+}
+
 export interface DialogState {
   title: string;
   message?: string;
+  /** Who asked, when it wasn't the user (`DialogAsker.line`). */
+  asker?: string;
   input?: { value: string; placeholder?: string; selectStem?: boolean };
   /** A form of several fields; their values come back in `values`, in order. */
   fields?: DialogField[];

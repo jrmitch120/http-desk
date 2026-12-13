@@ -346,7 +346,7 @@ export class RunnerStore {
     const asked = [...fields.values()];
     const r = await this.host.openDialog({
       title: asked.length === 1 ? `Value for "${asked[0].label}"` : "Values for this run",
-      message: "Asked once for the whole run, then remembered for each request that asks for it until you open another workspace or quit. Never saved.",
+      message: "Asked once for the whole run, then remembered for each request that asks for it until you clear the Session, open another workspace or quit. Never saved.",
       fields: asked,
       buttons: [CANCEL, { label: "Run", value: "run", role: "primary" }],
     });

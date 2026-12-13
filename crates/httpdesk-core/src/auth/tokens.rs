@@ -13,7 +13,7 @@
 //! one per fingerprint (the Environments window's Test of edits not saved yet, say), up
 //! to [`HELD_PER_CONFIGURATION`]; the one for the values it has now is the one used.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -48,6 +48,10 @@ struct Held {
     cleared: u64,
     /// How many tokens the Session has ever held: what the next one's [`HeldToken::id`] is made from.
     counted: u64,
+    /// The servers (origins) each configuration's tokens have been sent to in this
+    /// Session (see [`crate::servers`]). Kept by configuration, not by token: a token
+    /// that replaces another (a refresh, a sign-in again) goes where it did.
+    servers: HashMap<ConfigurationKey, HashSet<String>>,
 }
 
 impl Held {
@@ -415,6 +419,17 @@ impl AcquiredTokens {
         })
     }
 
+    /// The servers (origins) the tokens of the configuration under `key` have been sent
+    /// to in this Session (see [`crate::servers`]).
+    pub fn servers(&self, key: &ConfigurationKey) -> HashSet<String> {
+        self.lock().servers.get(key).cloned().unwrap_or_default()
+    }
+
+    /// Notes that a token of the configuration under `key` went to server `origin`.
+    pub fn allow_server(&self, key: &ConfigurationKey, origin: &str) {
+        self.lock().servers.entry(key.clone()).or_default().insert(origin.to_string());
+    }
+
     /// Every token value held: access tokens, ID tokens and refresh tokens, expired
     /// ones included. What History and a Run's export mask wherever it appears in a
     /// request.
@@ -433,6 +448,7 @@ impl AcquiredTokens {
         {
             let mut held = self.lock();
             held.entries.clear();
+            held.servers.clear();
             held.cleared += 1;
         }
         self.in_progress.clear();

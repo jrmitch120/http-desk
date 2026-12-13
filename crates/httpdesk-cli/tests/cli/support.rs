@@ -81,6 +81,12 @@ impl Workspace {
         self.app_settings(serde_json::json!({ "recentWorkspaces": [self.root.join(rel)] }))
     }
 
+    /// The workspace root as the app names it: on Windows without the `\\?\` a
+    /// canonical path starts with there, which the app never sends or shows.
+    pub fn app_root(&self) -> PathBuf {
+        dunce::simplified(&self.root).to_path_buf()
+    }
+
     /// Runs `httpdesk args…` in the workspace root.
     pub fn httpdesk(&self, args: &[&str]) -> Run {
         self.httpdesk_in("", args)
@@ -89,6 +95,19 @@ impl Workspace {
     /// Runs `httpdesk args…` in the folder `rel` of the workspace.
     pub fn httpdesk_in(&self, rel: &str, args: &[&str]) -> Run {
         run(&self.root.join(rel), self.config.path(), args)
+    }
+
+    /// Runs `httpdesk args…` in the workspace root with the variables `env` besides,
+    /// as a Terminal of the app sets them.
+    pub fn httpdesk_with(&self, env: &[(&str, String)], args: &[&str]) -> Run {
+        self.httpdesk_in_with("", env, args)
+    }
+
+    /// [`Workspace::httpdesk_with`], in the folder `rel` of the workspace.
+    pub fn httpdesk_in_with(&self, rel: &str, env: &[(&str, String)], args: &[&str]) -> Run {
+        let mut command = command(&self.root.join(rel), self.config.path(), args);
+        command.envs(env.iter().map(|(name, value)| (name, value)));
+        output(command)
     }
 
     /// Runs `httpdesk args…` in the workspace root without the config-folder override,
@@ -101,6 +120,8 @@ impl Workspace {
             .args(args)
             .current_dir(&self.root)
             .env_remove("HTTPDESK_CONFIG_DIR")
+            .env_remove("HTTPDESK_SOCKET")
+            .env_remove("HTTPDESK_TOKEN")
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"));
         output(command)
@@ -146,9 +167,20 @@ impl Run {
 
 /// Runs the built program in `cwd` with the app config folder `config`.
 pub fn run(cwd: &Path, config: &Path, args: &[&str]) -> Run {
+    output(command(cwd, config, args))
+}
+
+/// The built program in `cwd` with the app config folder `config`, outside any Terminal
+/// of the app, wherever the tests themselves run.
+fn command(cwd: &Path, config: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_httpdesk-cli"));
-    command.args(args).current_dir(cwd).env("HTTPDESK_CONFIG_DIR", config);
-    output(command)
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("HTTPDESK_CONFIG_DIR", config)
+        .env_remove("HTTPDESK_SOCKET")
+        .env_remove("HTTPDESK_TOKEN");
+    command
 }
 
 /// What `command` printed and how it exited.

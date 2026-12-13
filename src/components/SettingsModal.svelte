@@ -155,6 +155,10 @@
             <Toggle ariaLabel="Show all files" checked={app.showAllFiles} onchange={(v) => void app.setShowAllFiles(v)} />
           </div>
           <div class="setting">
+            <div class="label"><span>Let programs in Terminals use HttpDesk</span><small class="muted">The httpdesk command in a Terminal can send requests and show things in this window. Off, it works on files alone; Terminals already open lose access at once</small></div>
+            <Toggle ariaLabel="Let programs in Terminals use HttpDesk" checked={app.terminalAccess} onchange={(v) => void app.setTerminalAccess(v)} />
+          </div>
+          <div class="setting">
             <div class="label"><span>Show parameter descriptions</span><small class="muted">Under each query param and header; click one to edit it</small></div>
             <Toggle ariaLabel="Show parameter descriptions" checked={settings.showDescriptions} onchange={(v) => set({ showDescriptions: v })} />
           </div>

@@ -3,9 +3,16 @@
 mod all_environments;
 mod broken_environments;
 mod check;
+mod connected;
 mod environments;
+mod fake_app;
 mod guide;
 mod help;
+mod live;
+mod open;
 mod panel;
 mod portability;
+mod problems;
+mod response;
+mod send;
 mod support;

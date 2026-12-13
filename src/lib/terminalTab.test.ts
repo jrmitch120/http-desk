@@ -2,22 +2,22 @@ import { describe, expect, it } from "vitest";
 import { cleanTitle, terminalTab, type TerminalTabFacts } from "./terminalTab";
 
 /** A Terminal on macOS or Linux, where the foreground program can be seen. */
-const unix = (facts: Partial<TerminalTabFacts>): TerminalTabFacts => ({ name: null, title: null, program: null, shell: "zsh", foregroundSeen: true, ...facts });
+const unix = (facts: Partial<TerminalTabFacts>): TerminalTabFacts => ({ number: 1, name: null, title: null, program: null, shell: "zsh", foregroundSeen: true, ...facts });
 /** A Terminal on Windows, where it can't: its program is never known. */
-const windows = (facts: Partial<TerminalTabFacts>): TerminalTabFacts => ({ name: null, title: null, program: null, shell: "zsh", foregroundSeen: false, ...facts });
+const windows = (facts: Partial<TerminalTabFacts>): TerminalTabFacts => ({ number: 1, name: null, title: null, program: null, shell: "zsh", foregroundSeen: false, ...facts });
 
 describe("terminalTab", () => {
   it("says the shell's name while only the shell runs", () => {
-    expect(terminalTab(unix({}))).toEqual({ text: "zsh", tooltip: "zsh" });
-    expect(terminalTab(windows({}))).toEqual({ text: "zsh", tooltip: "zsh" });
+    expect(terminalTab(unix({}))).toEqual({ text: "zsh", tooltip: "zsh (Terminal 1)", number: 1 });
+    expect(terminalTab(windows({}))).toEqual({ text: "zsh", tooltip: "zsh (Terminal 1)", number: 1 });
   });
 
   it("says the program running in the Terminal over its shell", () => {
-    expect(terminalTab(unix({ program: "claude" }))).toEqual({ text: "claude", tooltip: "claude" });
+    expect(terminalTab(unix({ program: "claude" }))).toEqual({ text: "claude", tooltip: "claude (Terminal 1)", number: 1 });
   });
 
   it("says Terminal before the shell has started, or when it couldn't", () => {
-    expect(terminalTab(unix({ shell: null }))).toEqual({ text: "Terminal", tooltip: "Terminal" });
+    expect(terminalTab(unix({ shell: null }))).toEqual({ text: "Terminal", tooltip: "Terminal 1", number: 1 });
   });
 
   it("says the Terminal name over the program and the shell", () => {
@@ -39,32 +39,39 @@ describe("terminalTab", () => {
     expect(terminalTab(unix({ name: "scratch" })).tooltip).toBe("scratch");
   });
 
+  it("shows the Terminal's number on the tab and in its tooltip while it has no Terminal name, as a Terminal send speaks of it", () => {
+    expect(terminalTab(unix({ number: 3, program: "npm" }))).toEqual({ text: "npm", tooltip: "npm (Terminal 3)", number: 3 });
+    expect(terminalTab(unix({ number: 3, name: "api server", program: "npm" }))).toEqual({ text: "api server", tooltip: "api server — npm", number: null });
+  });
+
   describe("with a Terminal title", () => {
     it("says the title of the program running over the program, which the tooltip adds", () => {
       expect(terminalTab(unix({ title: "Fix the login bug", program: "claude" }))).toEqual({
         text: "Fix the login bug",
-        tooltip: "Fix the login bug — claude",
+        tooltip: "Fix the login bug — claude (Terminal 1)",
+        number: 1,
       });
     });
 
     it("ignores a title while only the shell runs, on macOS and Linux", () => {
-      expect(terminalTab(unix({ title: "me@host: ~/code" }))).toEqual({ text: "zsh", tooltip: "zsh" });
+      expect(terminalTab(unix({ title: "me@host: ~/code" }))).toEqual({ text: "zsh", tooltip: "zsh (Terminal 1)", number: 1 });
     });
 
     it("says the title on Windows, where what runs can't be seen", () => {
-      expect(terminalTab(windows({ title: "Fix the login bug" }))).toEqual({ text: "Fix the login bug", tooltip: "Fix the login bug" });
+      expect(terminalTab(windows({ title: "Fix the login bug" }))).toEqual({ text: "Fix the login bug", tooltip: "Fix the login bug (Terminal 1)", number: 1 });
     });
 
     it("says the Terminal name over the title", () => {
       expect(terminalTab(unix({ name: "api server", title: "Fix the login bug", program: "claude" }))).toEqual({
         text: "api server",
         tooltip: "api server — claude",
+        number: null,
       });
       expect(terminalTab(windows({ name: "api server", title: "Fix the login bug" })).text).toBe("api server");
     });
 
     it("doesn't repeat the program in the tooltip when the title is it", () => {
-      expect(terminalTab(unix({ title: "claude", program: "claude" })).tooltip).toBe("claude");
+      expect(terminalTab(unix({ title: "claude", program: "claude" })).tooltip).toBe("claude (Terminal 1)");
     });
   });
 });

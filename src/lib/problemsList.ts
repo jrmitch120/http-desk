@@ -8,7 +8,7 @@
 // those editors. None of it ever blocks a send.
 import { differingLines, differsText, EDITORS, ReferenceChecks, shownMarks, type EditorName, type OutsideScope, type PortabilitySettings } from "./checks";
 import { fileUnderlines, textRead } from "./codemirror/underlines";
-import type { FileProblems, HttpFile } from "./types";
+import type { FileProblems, HttpFile, Support } from "./types";
 
 export interface ProblemEntry {
   /** 1-based, in the file's text (as its file view shows it). */
@@ -17,6 +17,10 @@ export interface ProblemEntry {
   message: string;
   /** 1-based character column on the line, where it's known: where the caret goes. */
   column?: number;
+  /** What it is, as `httpdesk check` names it: a problem's code (`missing-file`) or a Portability note's construct (`response-handler`). */
+  code: string;
+  /** The editor a Portability note is about (the line behaves differently there); none for a problem. */
+  editor?: EditorName;
 }
 
 export interface ProblemFile {
@@ -46,7 +50,7 @@ function referenceEntries(file: HttpFile, outside: OutsideScope, kept: Reference
       line++;
       at = nl + 1;
     }
-    return { line, tone: u.severity, message: u.message, column: Array.from(text.slice(at, u.from)).length + 1 };
+    return { line, tone: u.severity, message: u.message, column: Array.from(text.slice(at, u.from)).length + 1, code: u.code };
   });
 }
 
@@ -85,9 +89,12 @@ function listed(f: FileProblems, portability: PortabilitySettings, scope: Outsid
   const { editors, level } = portability;
   const references = f.file && scope ? referenceEntries(f.file, scope, kept(f.path)) : [];
   const entries: ProblemEntry[] = [
-    ...f.problems.map((p) => ({ line: p.line, tone: p.severity, message: p.message, column: p.column })),
+    ...f.problems.map((p) => ({ line: p.line, tone: p.severity, message: p.message, column: p.column, code: p.code })),
     ...references,
-    ...shownMarks(f.portability, portability).map((m) => ({ line: m.line, tone: level, message: m.hover })),
+    ...shownMarks(f.portability, portability).map((m): ProblemEntry => {
+      const editor = NOTE_EDITOR[m.support];
+      return { line: m.line, tone: level, message: m.hover, code: m.construct, ...(editor ? { editor } : {}) };
+    }),
   ];
   if (!entries.length) return [];
   // A stable sort keeps problems before notes on one line.
@@ -98,6 +105,9 @@ function listed(f: FileProblems, portability: PortabilitySettings, scope: Outsid
   const count = f.problems.length + references.length + (level === "warning" ? differing.reduce((n, [, lines]) => n + lines, 0) : 0);
   return [{ path: f.path, entries, summary, count }];
 }
+
+/** The editor a Portability note on a line only one of them reads is about: the other one. */
+const NOTE_EDITOR: Partial<Record<Support, EditorName>> = { "jetbrains-only": "vscode", "vscode-only": "rider" };
 
 /** The count on the panel's toggle. */
 export function problemCount(files: ProblemFile[]): number {

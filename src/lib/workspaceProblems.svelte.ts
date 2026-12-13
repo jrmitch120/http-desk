@@ -230,8 +230,37 @@ export class WorkspaceProblems {
     );
   }
 
+  /** Each file's reading under way (`refresh`), by path: what `current` waits for. */
+  private reading = new Map<string, Promise<void>>();
+
+  /**
+   * The panel's files once every edit made so far is read: an open document's edits
+   * still waiting out PROBLEMS_READ_DELAY_MS are read at once, and readings and a scan
+   * under way are waited for. What `httpdesk problems` lists.
+   */
+  async current(): Promise<ProblemFile[]> {
+    // An edit's effect (`track`) runs after the change that made it: let it run.
+    await Promise.resolve();
+    const waiting = [...this.timers.keys()];
+    for (const path of waiting) {
+      clearTimeout(this.timers.get(path));
+      this.timers.delete(path);
+      void this.refresh(path);
+    }
+    await Promise.all([...this.reading.values(), this.scanning]);
+    return this.list;
+  }
+
   /** Reads the file at `path` again: the open document as the app has it, or else from disk. */
-  async refresh(path: string): Promise<void> {
+  refresh(path: string): Promise<void> {
+    const reading = this.read(path).finally(() => {
+      if (this.reading.get(path) === reading) this.reading.delete(path);
+    });
+    this.reading.set(path, reading);
+    return reading;
+  }
+
+  private async read(path: string): Promise<void> {
     if (!this.host.root) return;
     const open = this.opens;
     const ask = ++this.asks;

@@ -207,7 +207,8 @@ test("restoring a workspace starts no shell, and nothing about the Terminal is s
   await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).length)).toBeGreaterThan(0);
 
   const saved = await page.evaluate(() => JSON.stringify({ ...sessionStorage }) + JSON.stringify((window as unknown as { __mock: { settings: unknown } }).__mock.settings));
-  expect(saved).not.toMatch(/terminal|secret/i);
+  // The Terminal access switch is an app setting, not something about the Terminal.
+  expect(saved.replace(/terminalAccess\\?":(true|false)/g, "")).not.toMatch(/terminal|secret/i);
 
   await page.reload();
   await expect(page.getByRole("tab", { name: /List pets/ })).toBeVisible();

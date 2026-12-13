@@ -10,6 +10,7 @@ import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
 import { toSendError } from "./sendError";
+import { askerLine } from "./sendOrigin";
 import { anyAuthConfigurationNames, requestAuthReferences } from "./authReference";
 import { dropDocs } from "./responseDocs";
 import { definesVariable, renameInEnvironments, renameInFile, renameScope, type RenamePreviewRow } from "./rename";
@@ -21,7 +22,7 @@ import type { MatrixSort } from "./envMatrix";
 import type { PortabilitySettings } from "./checks";
 import { SHARED } from "./vars";
 import { wording } from "./platform";
-import { CANCEL, type DialogAnswer, type DialogButton, type DialogState } from "./dialog";
+import { CANCEL, type DialogAnswer, type DialogAsker, type DialogButton, type DialogState } from "./dialog";
 import { SessionStore, type SessionHost, type TestMark } from "./session.svelte";
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
@@ -53,6 +54,7 @@ import type {
   HttpFile,
   HttpResponse,
   NamedExchange,
+  NewServer,
   ParsedFile,
   ParsedRequest,
   PortabilityMark,
@@ -62,6 +64,8 @@ import type {
   RunProgress,
   SearchHit,
   SendError,
+  SendOrigin,
+  SentRequest,
   StoredCookie,
   TestResult,
   TreeNode,
@@ -112,7 +116,39 @@ export interface RunState {
   bodyKept?: HistoryBodyKept;
   /** A response restored from History (not sent in this Session): when its entry was sent. */
   fromHistory?: string;
+  /** The Terminal whose program made this send (a Terminal send, ADR-0016); none for the user's own. */
+  origin?: SendOrigin;
+  /**
+   * The request as `response` went out, masked as History masks it: kept for a
+   * Terminal send (`keepSentRequest`) so `httpdesk response` can echo it as `send` did.
+   */
+  sentRequest?: SentRequest;
 }
+
+/** Who a send is made for when it isn't the user's own: the Terminal whose program asked. */
+
+/**
+ * How `sendTab` ended, for a caller that reports it (a Terminal send does; the
+ * user's own send shows it in the tab):
+ * - `sent`: a response came back (whatever its status and tests);
+ * - `failed`: the shell refused or couldn't send it, or no response came (`error`);
+ * - `cancelled`: cancelled while it was going out, from the window or by the Terminal's
+ *   program going away (which may be before it went out: no `runId` then);
+ * - `declined`: the user said no to the dialog `asked` (the Prompt variables form,
+ *   the production confirmation, the trust question);
+ * - `alreadySending`: the tab has a send under way, or one waiting on a dialog;
+ * - `invalidSource`: the tab's Source text doesn't parse;
+ * - `gone`: there was no such request tab, or it closed before the send ended.
+ * `runId` is the send's id in the shell, when it got that far.
+ */
+export type SendOutcome =
+  | { kind: "sent"; runId: string; response: HttpResponse }
+  | { kind: "failed"; runId: string; error: SendError }
+  | { kind: "cancelled"; runId?: string }
+  | { kind: "declined"; asked: "prompts" | "server" | "production" | "trust" }
+  | { kind: "alreadySending" }
+  | { kind: "invalidSource" }
+  | { kind: "gone"; runId?: string };
 
 export type { Runner, RunItem, RunItemState } from "./runner.svelte";
 
@@ -126,6 +162,12 @@ export interface Toast {
   /** Hovered or has selected text: not auto-dismissed (see `holdToast`). */
   held?: boolean;
 }
+
+/**
+ * How long the Prompt form says an answer is remembered: for the request, and for the
+ * servers it has gone to (ADR-0016), until the Session ends.
+ */
+const PROMPTS_REMEMBERED = "Asked once, then remembered for this request and server until you clear the Session, open another workspace or quit. Never saved.";
 
 export { CANCEL, type DialogButton, type DialogField, type DialogState } from "./dialog";
 
@@ -329,6 +371,13 @@ class AppStore {
   /** Turns the Preview tabs switch on or off, for every workspace, and keeps the choice in settings. */
   setPreviewTabs(on: boolean): Promise<boolean> {
     return this.updateSettings({ previewTabs: on });
+  }
+  /** "Let programs in Terminals use HttpDesk": on unless a saved `terminalAccess: false` turns it off (as lib.rs reads it). */
+  terminalAccess = $derived(this.settings?.terminalAccess !== false);
+  /** Turns Terminal access on or off. The shell closes its socket at once when it is saved off,
+   *  and Terminals started after it is saved on can use the app. */
+  setTerminalAccess(on: boolean): Promise<boolean> {
+    return this.updateSettings({ terminalAccess: on });
   }
   /** The switch "New requests take the file's shared authorization and headers": on unless a
    *  saved `newRequestsTakeShared: false` turns it off (as lib.rs reads it). */
@@ -1903,23 +1952,74 @@ class AppStore {
    * Asks for the request's Prompt variables that the Session has no value for, all in
    * one form, and has the Session remember the answers. False if the user cancelled.
    */
-  private async askPrompts(tab: RequestTab, req: Request): Promise<boolean> {
+  private async askPrompts(tab: RequestTab, req: Request, asker?: DialogAsker): Promise<boolean> {
     const remembered = await this.promptAnswers(tab);
     const asked = requestPrompts(req).filter((p) => !Object.hasOwn(remembered, p.name));
     if (!asked.length) return true;
     const r = await this.openDialog({
       title: asked.length === 1 ? `Value for "${asked[0].name}"` : "Values for this request",
-      message: "Asked once, then remembered for this request until you open another workspace or quit. Never saved.",
+      message: PROMPTS_REMEMBERED,
       fields: asked.map((p) => ({ label: p.name, help: p.description, masked: promptMasked(p.name), value: "" })),
       buttons: [
         CANCEL,
         { label: "Send", value: "send", role: "primary" },
       ],
-    });
+    }, asker);
     if (r.button !== "send") return false;
     await api.answerPrompts(tab.key, Object.fromEntries(asked.map((p, i) => [p.name, r.values[i] ?? ""])));
     this.sessionVersion++;
     return true;
+  }
+
+  /**
+   * Before a Terminal send (ADR-0016, #346): if it would take a value only the Session
+   * holds to a server that value hasn't gone to, asks the user, naming the Terminal and
+   * the host. The remembered Prompt answers are asked for again, typed anew; a token
+   * is confirmed. Resolves with the server's origin the user allowed, null when there
+   * was nothing to ask, or false if they cancelled.
+   */
+  private async askNewServer(tab: RequestTab, req: Request, doc: Doc, asker?: DialogAsker): Promise<string | null | false> {
+    const server = await api.newServer(this.requestArgs(tab, req, doc)).catch(() => null);
+    if (!server) return null;
+    if (server.prompts && !(await this.askPromptsAgain(tab, req, server.host, asker))) return false;
+    if (server.tokens.length && !(await this.confirmTokenServer(server, asker))) return false;
+    return server.origin;
+  }
+
+  /** The Prompt form again, for the request's remembered answers, as they would go to new server `host`. False if the user cancelled. */
+  private async askPromptsAgain(tab: RequestTab, req: Request, host: string, asker?: DialogAsker): Promise<boolean> {
+    const remembered = await this.promptAnswers(tab);
+    const asked = requestPrompts(req).filter((p) => Object.hasOwn(remembered, p.name));
+    if (!asked.length) return true;
+    const r = await this.openDialog({
+      title: asked.length === 1 ? `Value for "${asked[0].name}"` : "Values for this request",
+      message: `This request now goes to ${host}, which ${asked.length === 1 ? "this answer hasn't" : "these answers haven't"} been sent to, so ${asked.length === 1 ? "it's" : "they're"} asked again. ${PROMPTS_REMEMBERED}`,
+      fields: asked.map((p) => ({ label: p.name, help: p.description, masked: promptMasked(p.name), value: "" })),
+      buttons: [
+        CANCEL,
+        { label: "Send", value: "send", role: "primary" },
+      ],
+    }, asker);
+    if (r.button !== "send") return false;
+    await api.answerPrompts(tab.key, Object.fromEntries(asked.map((p, i) => [p.name, r.values[i] ?? ""])));
+    this.sessionVersion++;
+    return true;
+  }
+
+  /** Asks before an Acquired token goes to new server `server.host`. True to go ahead. */
+  private async confirmTokenServer(server: NewServer, asker?: DialogAsker): Promise<boolean> {
+    const names = server.tokens.map((n) => `"${n}"`);
+    const which = names.length === 1 ? `the token of Auth configuration ${names[0]}` : `the tokens of Auth configurations ${joinAnd(names)}`;
+    const r = await this.choose(
+      names.length === 1 ? "Send token to a new server?" : "Send tokens to a new server?",
+      `This request would send ${which} to ${server.host}, which ${names.length === 1 ? "it hasn't" : "they haven't"} been sent to in this Session.`,
+      [
+        { ...CANCEL, focus: true },
+        { label: "Send", value: "send", role: "primary", danger: true },
+      ],
+      asker,
+    );
+    return r.button === "send";
   }
 
   /** What sending the tab's request would send, without sending it (see `api.previewRequest`). */
@@ -1930,42 +2030,70 @@ class AppStore {
     return api.previewRequest(this.requestArgs(tab, req, doc));
   }
 
+  /** The user's own send of tab `tabId` (the Send button, ⌘↵, Retry): it keeps the Preview tab. */
   async send(tabId: string) {
     const typing = this.tabs.find((t) => t.id === tabId);
     this.keepTab(tabId);
     if (typing?.kind === "file") return this.sendUnderCursor(typing);
+    await this.sendTab(tabId);
+  }
+
+  /**
+   * Sends the request of request tab `tabId` and shows how it goes in the tab: the one
+   * send flow (the Prompt variables form, the production confirmation, the trust
+   * question, History, the response view). `send` is the user's own; with `origin` it
+   * is a Terminal send (ADR-0016), which leaves the Preview tab a Preview tab, and whose
+   * dialogs say which Terminal asked. Aborting `signal` (the Terminal's program no
+   * longer waits) closes the dialog the send waits on, or cancels it if it is going
+   * out. Resolves with how it ended, once it has.
+   */
+  async sendTab(tabId: string, origin?: SendOrigin, signal?: AbortSignal): Promise<SendOutcome> {
+    const typing = this.tabs.find((t) => t.id === tabId);
     // Text typed in the Source view a moment ago is sent too (and only then awaited).
-    if (typing && this.texts.waiting(typing.path, sourceView(typing.key))) await this.texts.readNow(typing.path, sourceView(typing.key));
+    if (typing?.kind === "request" && this.texts.waiting(typing.path, sourceView(typing.key))) await this.texts.readNow(typing.path, sourceView(typing.key));
     const tab = this.tabs.find((t): t is RequestTab => t.id === tabId && t.kind === "request");
     const req = this.requestFor(tab ?? null);
     const doc = tab && this.docs[tab.path];
-    if (!tab || !req || !doc) return;
-    if (this.runs[tabId]?.loading || this.confirmingSend.has(tabId)) return;
+    if (!tab || !req || !doc) return { kind: "gone" };
+    if (this.runs[tabId]?.loading || this.confirmingSend.has(tabId)) return { kind: "alreadySending" };
     // What would be sent is the request as it last read, not the text shown: say so instead.
     if (this.texts.isInvalid(tab.path, sourceView(tab.key))) {
       this.toast("error", `The source of "${displayName(req)}" doesn't parse. Fix the text to send it.`);
-      return;
+      return { kind: "invalidSource" };
     }
     // Only awaited for a request with prompts, so an ordinary send starts loading at once.
-    if (requestPrompts(req).length && !(await this.confirming(tabId, () => this.askPrompts(tab, req)))) return;
+    const asker = origin && { line: askerLine(origin), signal };
+    if (requestPrompts(req).length && !(await this.confirming(tabId, () => this.askPrompts(tab, req, asker)))) return { kind: "declined", asked: "prompts" };
+    // A Terminal send takes the Session's values only to servers they have gone to (ADR-0016).
+    let allowedServer: string | undefined;
+    if (origin) {
+      const allowed = await this.confirming(tabId, () => this.askNewServer(tab, req, doc, asker));
+      if (allowed === false) return { kind: "declined", asked: "server" };
+      allowedServer = allowed ?? undefined;
+    }
     const env = this.guardedEnvironment(tab.path, req.method);
-    if (env && !(await this.confirming(tabId, () => this.confirmProductionSend(env, req.method)))) return;
+    if (env && !(await this.confirming(tabId, () => this.confirmProductionSend(env, req.method, asker)))) return { kind: "declined", asked: "production" };
     // A send blocked as unsent runs no script, so it needs no trust: the shell reports the
     // block. Only awaited for a request with scripts, like the prompts.
     const runsScripts = hasScripts(req) && (await this.trust.sendRunsScripts(tab.path, req, requestNames(doc.file)));
-    const scripts = runsScripts ? await this.confirming(tabId, () => this.trust.scriptsAllowed()) : "none";
-    if (scripts === "cancel") return;
+    const scripts = runsScripts ? await this.confirming(tabId, () => this.trust.scriptsAllowed("send", asker)) : "none";
+    if (scripts === "cancel") return { kind: "declined", asked: "trust" };
+    if (signal?.aborted) return { kind: "cancelled" };
     const runId = uid();
     const previous = this.runs[tabId]?.response;
     // A response from History stays marked until a live one replaces it.
     const fromHistory = this.runs[tabId]?.fromHistory;
     const bodyKept = fromHistory && this.runs[tabId]?.bodyKept;
-    this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous };
+    const previousSent = this.runs[tabId]?.sentRequest;
+    this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous, origin };
     // Whether the send may acquire a token: a reference the request writes, or one held in
     // the value of a variable it can use, its environment's included.
     const usesAuth = requestAuthReferences(req, [...fileVariables(doc.file), ...this.environmentVariablesFor(tab.path)]).length > 0;
+    // Only this send: one the user starts in the tab later isn't the program's to cancel.
+    const stop = () => void (this.runs[tabId]?.runId === runId && this.cancel(tabId));
+    signal?.addEventListener("abort", stop);
     try {
-      const response = await api.sendRequest({ runId, ...this.requestArgs(tab, req, doc), skipScripts: scripts === "skip" });
+      const response = await api.sendRequest({ runId, ...this.requestArgs(tab, req, doc), skipScripts: scripts === "skip", origin, allowedServer });
       // The Session changed if the jar kept cookies the response set, if the request is
       // named (its exchange is now the latest, which Request variables read), if its
       // scripts ran (they may have set Global variables), or if it uses an Auth
@@ -1977,28 +2105,40 @@ class AppStore {
       // A tab that closed (or a workspace that changed) meanwhile never shows it.
       if (this.runs[tabId]?.runId !== runId) {
         this.releaseResponse(response);
-        return;
+        return { kind: "gone", runId };
       }
-      this.runs[tabId] = { runId, loading: false, startedAt: 0, response };
+      this.runs[tabId] = { runId, loading: false, startedAt: 0, response, origin };
       if (previous?.id !== response.id) this.releaseResponse(previous);
       this.markTests(tab.key, response.tests);
+      return { kind: "sent", runId, response };
     } catch (e) {
       // A pre-request script that failed may have set Global variables first, and a send
       // that uses an Auth configuration leaves a token request behind when the identity
       // provider refuses it, or a token when only the API then couldn't be reached.
       if (scripts === "run" || usesAuth) this.sessionVersion++;
-      if (this.runs[tabId]?.runId !== runId) return;
+      if (this.runs[tabId]?.runId !== runId) return { kind: "gone", runId };
       if (this.cancelled.delete(runId)) {
-        this.runs[tabId] = { runId, loading: false, startedAt: 0, cancelled: true, response: previous, fromHistory: previous && fromHistory, bodyKept: (previous && bodyKept) || undefined };
-      } else {
-        const error = toSendError(e);
-        this.runs[tabId] = { runId, loading: false, startedAt: 0, error };
-        this.releaseResponse(previous);
-        this.clearTestMark(tab.key);
-        // The shell knows best: trust revoked elsewhere asks again on the next send.
-        if (error.kind === "untrustedWorkspace") this.trust.refusedByShell();
+        this.runs[tabId] = {
+          runId,
+          loading: false,
+          startedAt: 0,
+          cancelled: true,
+          response: previous,
+          fromHistory: previous && fromHistory,
+          bodyKept: (previous && bodyKept) || undefined,
+          sentRequest: (previous && previousSent) || undefined,
+        };
+        return { kind: "cancelled", runId };
       }
+      const error = toSendError(e);
+      this.runs[tabId] = { runId, loading: false, startedAt: 0, error, origin };
+      this.releaseResponse(previous);
+      this.clearTestMark(tab.key);
+      // The shell knows best: trust revoked elsewhere asks again on the next send.
+      if (error.kind === "untrustedWorkspace") this.trust.refusedByShell();
+      return { kind: "failed", runId, error };
     } finally {
+      signal?.removeEventListener("abort", stop);
       this.cancelled.delete(runId);
       // The shell recorded it in History if anything went out.
       this.history.sent();
@@ -2018,6 +2158,11 @@ class AppStore {
     if (!tab || !req) return;
     await this.openRequest(tab.path, { key: req._key });
     if (this.activeTabId) await this.send(this.activeTabId);
+  }
+
+  /** Whether the dialog on screen is one a Terminal send waits on (it says which Terminal asked). */
+  get dialogAskedByTerminal(): boolean {
+    return this.dialog?.asker !== undefined;
   }
 
   /** Tabs whose send is waiting on the prompt form, the production confirmation or the trust question. */
@@ -2049,13 +2194,24 @@ class AppStore {
   }
 
   /** Asks before sending with production environment `env`. True to go ahead. */
-  private async confirmProductionSend(env: string, method: string): Promise<boolean> {
+  private async confirmProductionSend(env: string, method: string, asker?: DialogAsker): Promise<boolean> {
     const verb = verbOf(method);
-    const r = await this.choose("Send to production?", `"${env}" is a production environment. Send this ${verb} request anyway?`, [
-      { ...CANCEL, focus: true },
-      { label: `Send ${verb}`, value: "send", role: "primary", danger: true },
-    ]);
+    const r = await this.choose(
+      "Send to production?",
+      `"${env}" is a production environment. Send this ${verb} request anyway?`,
+      [
+        { ...CANCEL, focus: true },
+        { label: `Send ${verb}`, value: "send", role: "primary", danger: true },
+      ],
+      asker,
+    );
     return r.button === "send";
+  }
+
+  /** Keeps the request as sent (masked) with the response of send `runId`, while its tab still shows that response. */
+  keepSentRequest(runId: string, request: SentRequest) {
+    const run = Object.values(this.runs).find((r) => r.runId === runId);
+    if (run?.response && !run.loading) run.sentRequest = request;
   }
 
   /** Records the bytes received so far for a send that is still loading; a
@@ -2387,7 +2543,7 @@ class AppStore {
         return store.settings;
       },
       toast: (kind, message) => store.toast(kind, message),
-      choose: (title, message, buttons) => store.choose(title, message, buttons),
+      choose: (title, message, buttons, asker) => store.choose(title, message, buttons, asker),
       exchangeShape: (path, name) => store.session.exchangeShape(path, name),
     };
   }
@@ -3125,17 +3281,30 @@ class AppStore {
   /** Dialogs waiting for the one on screen (`dialog`) to be answered, oldest first. */
   private dialogQueue: DialogState[] = [];
 
-  /** Shows the dialog, or queues it behind the one on screen. */
-  private openDialog(d: Omit<DialogState, "resolve">): Promise<DialogAnswer> {
+  /**
+   * Shows the dialog, or queues it behind the one on screen. With `asker` it says who
+   * asked, and closes as cancelled when the asker stops waiting.
+   */
+  private openDialog(d: Omit<DialogState, "resolve" | "asker">, asker?: DialogAsker): Promise<DialogAnswer> {
     return new Promise((resolve) => {
-      const next = { ...d, resolve };
+      const cancel = d.buttons.find((b) => b.role === "cancel")?.value ?? "cancel";
+      if (asker?.signal?.aborted) return resolve({ button: cancel, value: "", values: [] });
+      const next: DialogState = { ...d, asker: asker?.line, resolve };
+      asker?.signal?.addEventListener("abort", () => this.dismissDialog(resolve, cancel), { once: true });
       if (this.dialog) this.dialogQueue.push(next);
       else this.dialog = next;
     });
   }
 
-  async choose(title: string, message: string, buttons: DialogButton[]): Promise<{ button: string; value: string }> {
-    const { button, value } = await this.openDialog({ title, message, buttons });
+  /** Closes the dialog that answers through `resolve`, on screen or queued, as answered with `button`. Nothing to do once it has been answered. */
+  private dismissDialog(resolve: DialogState["resolve"], button: string) {
+    if (this.dialog?.resolve === resolve) return this.closeDialog(button);
+    const queued = this.dialogQueue.findIndex((d) => d.resolve === resolve);
+    if (queued >= 0) this.dialogQueue.splice(queued, 1)[0].resolve({ button, value: "", values: [] });
+  }
+
+  async choose(title: string, message: string, buttons: DialogButton[], asker?: DialogAsker): Promise<{ button: string; value: string }> {
+    const { button, value } = await this.openDialog({ title, message, buttons }, asker);
     return { button, value };
   }
 

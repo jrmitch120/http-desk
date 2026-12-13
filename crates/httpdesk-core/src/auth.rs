@@ -304,6 +304,31 @@ pub fn held_tokens(
     tokens
 }
 
+/// The Auth configurations `references` name, by name with their keys, as a request in
+/// folder `dir` reads them with `environment` selected; one that doesn't resolve is
+/// left out (its send is blocked for it anyway). What the rule on where a token may
+/// go ([`crate::servers`]) is told a send uses.
+pub(crate) fn configuration_keys(
+    root: Option<&Path>,
+    dir: &Path,
+    environment: Option<&str>,
+    variables: &HashMap<String, String>,
+    references: &[AuthReference],
+) -> Vec<(String, ConfigurationKey)> {
+    let (Some(root), Some(environment)) = (root, environment) else { return Vec::new() };
+    let configurations = configurations(root, dir, environment);
+    let mut keys: Vec<(String, ConfigurationKey)> = Vec::new();
+    for reference in references {
+        if keys.iter().any(|(name, _)| name == &reference.name) {
+            continue;
+        }
+        if let Ok(configuration) = configurations.resolve(&reference.name, variables) {
+            keys.push((reference.name.clone(), configuration.key));
+        }
+    }
+    keys
+}
+
 /// What `$auth.token` and `$auth.idToken` read for `configuration` of `acquired`, its
 /// Acquired token if it has a valid one: with `"Use ID Token": true` the former reads
 /// the ID token too. A token that came with no ID token is a problem for whichever

@@ -40,6 +40,7 @@ _Avoid_: cycle, recursive variable
 **Prompt variable**:
 A variable declared with `# @prompt name [description]` whose value the user types when sending the request.
 It overrides any other variable of the same name, and its value is never written to disk.
+The answer is remembered for the request in the Session, with the servers it has been sent to; a Terminal send asks again before it goes to another server.
 _Avoid_: input variable, ask variable
 
 **Production environment**:
@@ -60,6 +61,7 @@ What HttpDesk obtained from an identity provider for one Auth configuration.
 It is the access token together with the ID token and the refresh token that came with it, when they did.
 It is held in the Session, never written to disk, and masked wherever a Secret is.
 It is held for the values its Auth configuration resolved to when it was acquired (grant, URLs, client, scope, parameters, PKCE, Use ID Token): a send uses it only while the saved configuration still resolves to those values, and otherwise acquires another.
+The Session also remembers the servers each configuration's tokens have been sent to; a Terminal send asks before taking one to another server.
 _Avoid_: cached token, access token (for the concept), OAuth secret
 
 ### Bodies
@@ -87,10 +89,11 @@ _Avoid_: log, request log
 **Terminal send**:
 A send that a program in a Terminal asked HttpDesk to make: it goes out as if the user pressed Send, is shown in the window and recorded in History, and is marked with its Terminal.
 It may be an agent's or the user's own command; HttpDesk can't tell them apart and doesn't try. The environment is the one the user selected, which a Terminal send never changes.
+It takes a value only the Session holds (a Prompt variable answer, an Acquired token) only to a server that value has already gone to; for a new server the user is asked first, naming the Terminal and the host (ADR-0016).
 _Avoid_: agent send, remote send, CLI send
 
 **Session**:
-What HttpDesk remembers about a workspace from one send to the next: the latest exchange of each named request, Global variables, cookies, prompt answers and Acquired tokens.
+What HttpDesk remembers about a workspace from one send to the next: the latest exchange of each named request, Global variables, cookies, prompt answers and Acquired tokens, and the servers those answers and tokens have been sent to.
 It lives in memory until the workspace is closed or HttpDesk quits, and is never written to disk.
 _Avoid_: context, state
 

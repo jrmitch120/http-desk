@@ -34,6 +34,7 @@
   import { runCommand, shortcutHint } from "../lib/commands";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import RequestHistory from "./RequestHistory.svelte";
+  import OriginMark from "./OriginMark.svelte";
   import Self from "./ResponseViewer.svelte";
   import { otherResponsePosition, responsePosition } from "../lib/responsePositions";
   import { HISTORY_BODY_CAP_TEXT, sentAt, TRUNCATED_AT_CAP } from "../lib/history.svelte";
@@ -167,7 +168,9 @@
   <div class="pane-switch"><SegmentedControl label="Response pane" options={PANES} value={showingHistory ? "history" : "response"} onchange={(v) => app.history.show(t.id, v === "history")} /></div>
 {/snippet}
 
-{#snippet fromHistory()}
+<!-- Where the response came from, when not the user's own send just now: a Terminal (ADR-0016), History. -->
+{#snippet provenance()}
+  {#if run?.origin}<OriginMark origin={run.origin} />{/if}
   {#if run?.fromHistory}
     <span class="muted small" use:tooltip={"The last response recorded in History, not sent in this Session: Request variables reading it count it unsent"}>from History, {sentAt(run.fromHistory)}</span>
   {/if}
@@ -196,20 +199,21 @@
           {/if}
           {#if run.received !== undefined}<span class="received">{formatBytes(run.received)} received</span>{/if}
         </span>
+        {#if run.origin}<OriginMark origin={run.origin} />{/if}
         <span class="spacer"></span>
         {#if tab}<button class="btn small" onclick={() => app.cancel(tab.id)}>Cancel</button>{/if}
       {:else if run?.cancelled && !res}
         <Badge size="md">Cancelled</Badge>
-        {@render fromHistory()}
+        {@render provenance()}
       {:else if run && res}
         {#if run.cancelled}<span class="tip" use:tooltip={"The last send was cancelled; this is the response before it"}><Badge size="md">Cancelled</Badge></span>{/if}
         <span class="tip" use:tooltip={statusTooltip}><Badge size="md" status={res.status}>{res.status} {res.statusText}</Badge></span>
         <span class="metric" use:tooltip={timeTooltip}><span class="muted">Time</span> {formatDuration(res.timeMs)}</span>
         <span class="metric" use:tooltip={sizeTooltip}><span class="muted">Size</span> {formatBytes(res.bodySize + res.headersSize)}</span>
-        {@render fromHistory()}
+        {@render provenance()}
       {:else if run?.error}
         <Badge size="md" tone="danger">Error</Badge>
-        {@render fromHistory()}
+        {@render provenance()}
       {/if}
       {#if bodyActions || historyTab}
         <span class="body-actions">

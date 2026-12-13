@@ -88,6 +88,7 @@ pub fn context(root: &Path, environment: Option<&str>, session: &Arc<Session>) -
         session: session.clone(),
         clients: ClientPool::default(),
         auth: AuthHost::default(),
+        sender: Default::default(),
     }
 }
 
