@@ -123,6 +123,30 @@ fn one_variable_alone_or_a_socket_that_has_gone_is_not_connected() {
 }
 
 #[test]
+fn in_a_terminal_of_an_app_that_couldnt_open_its_socket_status_says_access_isnt_available_and_why() {
+    let ws = Workspace::new();
+    let why = ("HTTPDESK_UNAVAILABLE", "/tmp/httpdesk-501 isn't a folder of this user's".to_string());
+
+    let run = ws.httpdesk_with(std::slice::from_ref(&why), &["status"]);
+
+    assert_eq!((run.stdout.as_str(), run.code), ("", 3));
+    assert!(
+        run.stderr.starts_with(
+            "httpdesk: Terminal access isn't available in this HttpDesk: /tmp/httpdesk-501 isn't a folder of this user's."
+        ),
+        "{}",
+        run.stderr
+    );
+    let run = ws.httpdesk_with(std::slice::from_ref(&why), &["status", "--json"]);
+    assert_eq!(run.code, 3);
+    assert_eq!(run.json()["error"]["code"], "not-connected");
+    // The file commands work as they do outside HttpDesk.
+    for command in ["check", "guide"] {
+        assert_eq!(ws.httpdesk_with(std::slice::from_ref(&why), &[command]).code, 0, "{command}");
+    }
+}
+
+#[test]
 fn check_and_guide_work_on_files_alone_whether_or_not_the_app_answers() {
     let ws = Workspace::new();
     ws.write("a.http", "GET https://example.com\n");

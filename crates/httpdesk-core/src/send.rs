@@ -299,12 +299,26 @@ impl Drop for StopOnDrop {
 ///
 /// Made [`Attempt::for_history`] for a send History will record, it also keeps what
 /// the entry needs and the request as sent doesn't hold: the start of the body sent,
-/// up to History's body cap, and the values to mask, as the send resolved them. Any
-/// other send (a Run's, a `# @no-log` one, one while History is off) copies nothing.
+/// up to History's body cap, and the values to mask, as the send resolved them. Made
+/// [`Attempt::masking`], it keeps only the values to mask, so that what is said about
+/// a send History doesn't record can be masked as History would mask it. Any other
+/// send (a Run's) copies nothing.
 #[derive(Debug, Default)]
 pub struct Attempt {
     request: Mutex<Option<SentRequest>>,
-    history: Option<Mutex<BodyAndMaskedValues>>,
+    keeping: Keeping,
+}
+
+/// What an [`Attempt`] keeps besides the request as sent.
+#[derive(Debug, Default)]
+enum Keeping {
+    /// Nothing ([`Attempt::default`]).
+    #[default]
+    Nothing,
+    /// The values History would mask ([`Attempt::masking`]).
+    Masking(Mutex<MaskedValues>),
+    /// What a History entry needs ([`Attempt::for_history`]).
+    History(Mutex<BodyAndMaskedValues>),
 }
 
 /// What a recorded send keeps for its History entry that the request as sent doesn't
@@ -314,6 +328,9 @@ pub(crate) struct BodyAndMaskedValues {
     /// The start of the body it sent, up to [`crate::history::BODY_CAP`] bytes: more
     /// of it than the request as sent shows ([`SentRequest::body_preview`]).
     pub body: Option<Vec<u8>>,
+    /// Its echo ([`exec::PreparedRequest::body_echo`]), up to the same cap: whole, so
+    /// that it is masked before it is cut ([`SentRequest::body_echo`] is cut already).
+    pub echo: Option<String>,
     /// The values to mask in it: its Secret values and prompt answers
     /// ([`MaskedValues::for_history`]), and the Session's Acquired tokens.
     pub masked: MaskedValues,
@@ -322,7 +339,12 @@ pub(crate) struct BodyAndMaskedValues {
 impl Attempt {
     /// An attempt for a send History records (see [`Attempt`]).
     pub fn for_history() -> Attempt {
-        Attempt { history: Some(Mutex::default()), ..Attempt::default() }
+        Attempt { keeping: Keeping::History(Mutex::default()), ..Attempt::default() }
+    }
+
+    /// An attempt that notes only the values History would mask (see [`Attempt`]).
+    pub fn masking() -> Attempt {
+        Attempt { keeping: Keeping::Masking(Mutex::default()), ..Attempt::default() }
     }
 
     /// The request as it went out, before any redirect; `None` if nothing went out.
@@ -332,35 +354,58 @@ impl Attempt {
 
     /// What it kept for History, taken out of it; `None` if it wasn't made for History.
     pub(crate) fn take_for_history(&self) -> Option<BodyAndMaskedValues> {
-        self.history.as_ref().map(|h| std::mem::take(&mut *h.lock().unwrap()))
+        match &self.keeping {
+            Keeping::History(kept) => Some(std::mem::take(&mut *kept.lock().unwrap())),
+            _ => None,
+        }
     }
 
     /// The values History masks in what it sent, as known so far; `None` if it wasn't
-    /// made for History.
+    /// made for History or for masking.
     pub(crate) fn masked_values(&self) -> Option<MaskedValues> {
-        self.history.as_ref().map(|h| h.lock().unwrap().masked.clone())
+        match &self.keeping {
+            Keeping::Nothing => None,
+            Keeping::Masking(masked) => Some(masked.lock().unwrap().clone()),
+            Keeping::History(kept) => Some(kept.lock().unwrap().masked.clone()),
+        }
+    }
+
+    /// `f` of what it keeps for History so far, left in it; `None` if it wasn't made for
+    /// History.
+    pub(crate) fn with_kept<R>(&self, f: impl FnOnce(&BodyAndMaskedValues) -> R) -> Option<R> {
+        match &self.keeping {
+            Keeping::History(kept) => Some(f(&kept.lock().unwrap())),
+            _ => None,
+        }
+    }
+
+    /// Changes the values to mask, if it notes them.
+    fn masking_with(&self, change: impl FnOnce(MaskedValues) -> MaskedValues) {
+        let apply = |values: &mut MaskedValues| *values = change(std::mem::take(values));
+        match &self.keeping {
+            Keeping::Nothing => {}
+            Keeping::Masking(values) => apply(&mut values.lock().unwrap()),
+            Keeping::History(kept) => apply(&mut kept.lock().unwrap().masked),
+        }
     }
 
     /// Notes the values to mask, from the scope the send resolved its variables in.
     fn resolved(&self, scope: &RequestScope) {
-        if let Some(history) = &self.history {
-            history.lock().unwrap().masked = MaskedValues::for_history(scope);
-        }
+        self.masking_with(|_| MaskedValues::for_history(scope));
     }
 
     /// Notes the Session's Acquired tokens as values to mask too: one is masked
     /// wherever it appears in the request, like a Secret.
     fn acquired(&self, session: &Session) {
-        if let Some(history) = &self.history {
-            let mut history = history.lock().unwrap();
-            history.masked = std::mem::take(&mut history.masked).with(session.acquired_tokens().values());
-        }
+        self.masking_with(|masked| masked.with(session.acquired_tokens().values()));
     }
 
     fn went_out(&self, p: &exec::PreparedRequest) {
         *self.request.lock().unwrap() = Some(SentRequest::of(p));
-        if let Some(history) = &self.history {
-            history.lock().unwrap().body = p.body.as_ref().map(|b| b[..b.len().min(crate::history::BODY_CAP)].to_vec());
+        if let Keeping::History(kept) = &self.keeping {
+            let mut kept = kept.lock().unwrap();
+            kept.body = p.body.as_deref().map(|b| crate::history::capped(b).to_vec());
+            kept.echo = p.body_echo.as_deref().map(|e| crate::history::capped_text(e).to_string());
         }
     }
 }

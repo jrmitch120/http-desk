@@ -175,6 +175,42 @@ test("the echoed request has the Secret, the prompt answer and the credential he
   await expect(page.locator(".sent-line")).toContainText("key=dev-token-123&code=842913");
 });
 
+test("the echoed request body is cut at 4 KB between characters, saying how much more there is, and full echoes all of it", async ({ page }) => {
+  await openApp(page, "?asSent=1");
+  // A two-byte character straddles the 4 KB cut.
+  const body = `${"a".repeat(4095)}é${"b".repeat(1000)}`;
+  await writeFileText(page, "/demo/api/pets.http", `### Long\nPOST {{baseUrl}}/pets\nContent-Type: text/plain\n\n${body}\n`);
+
+  const cut = await sent(page, "api/pets.http", "Long");
+  expect(cut.request!.body).toBe("a".repeat(4095));
+  const echoed = new TextEncoder().encode(body).length;
+  expect(cut.request).toMatchObject({ bodySize: body.length, bodyMore: echoed - 4095 });
+
+  const whole = await sent(page, "api/pets.http", "Long", { full: true });
+  expect(whole.request).toMatchObject({ body, bodyMore: 0 });
+});
+
+test("a failed or blocked send's reason has the Secret and the prompt answer masked; the window shows them", async ({ page }) => {
+  // The mock's error quotes the URL as resolved, as the core's does.
+  for (const kind of ["refused", "invalidUrl"]) {
+    await openApp(page, `?asSent=1&sendError=${kind}`);
+    await writeFileText(page, "/demo/api/pets.http", "### Sign in\n# @prompt otp\nPOST {{baseUrl}}/login?key={{token}}&code={{otp}}\n");
+
+    const waiting = refusal(page, sendCommand("api/pets.http", "Sign in"));
+    const form = dialog(page, 'Value for "otp"');
+    await form.getByLabel("otp", { exact: true }).fill("842913");
+    await form.getByLabel("otp", { exact: true }).press("Enter");
+    const error = await waiting;
+
+    expect(error.code).toBe(kind === "refused" ? "send-failed" : "blocked");
+    expect(error.message).toContain("/login?key=••••••••&code=••••••••");
+    expect(error.message).not.toContain("dev-token-123");
+    expect(error.message).not.toContain("842913");
+    // The user's window shows the reason as it is.
+    await expect(page.locator(".err-msg")).toContainText("key=dev-token-123&code=842913");
+  }
+});
+
 test("a Terminal send uses the selected environment and the Session the user's sends made", async ({ page }) => {
   await openApp(page, "?trusted=1&globals=1&asSent=1&response=cookies");
   // The user's send stores a Global variable (its handler) and cookies (its response).

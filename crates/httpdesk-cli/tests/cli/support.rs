@@ -105,7 +105,13 @@ impl Workspace {
 
     /// [`Workspace::httpdesk_with`], in the folder `rel` of the workspace.
     pub fn httpdesk_in_with(&self, rel: &str, env: &[(&str, String)], args: &[&str]) -> Run {
-        let mut command = command(&self.root.join(rel), self.config.path(), args);
+        self.httpdesk_at_with(&self.root.join(rel), env, args)
+    }
+
+    /// [`Workspace::httpdesk_with`], in the folder `cwd` as it is written there (on
+    /// Windows, perhaps in another letter case than on disk).
+    pub fn httpdesk_at_with(&self, cwd: &Path, env: &[(&str, String)], args: &[&str]) -> Run {
+        let mut command = command(cwd, self.config.path(), args);
         command.envs(env.iter().map(|(name, value)| (name, value)));
         output(command)
     }
@@ -122,6 +128,7 @@ impl Workspace {
             .env_remove("HTTPDESK_CONFIG_DIR")
             .env_remove("HTTPDESK_SOCKET")
             .env_remove("HTTPDESK_TOKEN")
+            .env_remove("HTTPDESK_UNAVAILABLE")
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"));
         output(command)
@@ -179,7 +186,8 @@ fn command(cwd: &Path, config: &Path, args: &[&str]) -> Command {
         .current_dir(cwd)
         .env("HTTPDESK_CONFIG_DIR", config)
         .env_remove("HTTPDESK_SOCKET")
-        .env_remove("HTTPDESK_TOKEN");
+        .env_remove("HTTPDESK_TOKEN")
+        .env_remove("HTTPDESK_UNAVAILABLE");
     command
 }
 

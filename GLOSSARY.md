@@ -92,6 +92,10 @@ It may be an agent's or the user's own command; HttpDesk can't tell them apart a
 It takes a value only the Session holds (a Prompt variable answer, an Acquired token) only to a server that value has already gone to; for a new server the user is asked first, naming the Terminal and the host (ADR-0016).
 _Avoid_: agent send, remote send, CLI send
 
+**Body echo**:
+The request body as a Terminal's program is shown it after a Terminal send: its text as sent, with each file that isn't text standing as one line naming the file and its size, never its bytes, and Secrets and prompt answers masked as History masks them.
+_Avoid_: body preview (the Request tab's view of the bytes), echo body, request dump
+
 **Session**:
 What HttpDesk remembers about a workspace from one send to the next: the latest exchange of each named request, Global variables, cookies, prompt answers and Acquired tokens, and the servers those answers and tokens have been sent to.
 It lives in memory until the workspace is closed or HttpDesk quits, and is never written to disk.

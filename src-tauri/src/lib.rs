@@ -335,6 +335,9 @@ struct AppState {
     /// The request each finished Terminal send put on the wire, masked, by run id,
     /// until the page takes it (`masked_sent_request`) or reloads.
     masked_sent: Mutex<HashMap<String, exec::SentRequest>>,
+    /// Why each failed send from a tab failed (a `SendError`), masked as History masks
+    /// it, by run id, until the page takes it (`masked_send_error`) or reloads.
+    masked_errors: Mutex<HashMap<String, httpdesk_core::history::MaskedSendError>>,
     /// Runs under way, by run id, to stop them (`cancel_request`).
     runs: Mutex<HashMap<String, run::Cancel>>,
     /// Idle HTTP clients, so a send can reuse a connection an earlier one left open.
@@ -928,10 +931,13 @@ async fn send_request<R: tauri::Runtime>(
     let pending = history::Pending::begin(ctx.root.as_deref(), &out)
         .filter(|_| state.settings.lock().unwrap().history.enabled)
         .map(|p| p.from_terminal(origin.clone()));
-    // A Terminal send notes what to mask too, recorded or not: its request goes back masked.
+    // Any send from a tab notes what to mask, recorded or not: a Terminal send's request
+    // goes back masked, and a failed send's reason is told outside the window masked. A
+    // Terminal send keeps its body as a recorded one does, so that it is masked whole
+    // before it is cut (`history::masked_request`).
     let attempt = Arc::new(match pending.is_some() || origin.is_some() {
         true => send::Attempt::for_history(),
-        false => send::Attempt::default(),
+        false => send::Attempt::masking(),
     });
     let task = {
         let attempt = attempt.clone();
@@ -952,6 +958,14 @@ async fn send_request<R: tauri::Runtime>(
         if let Some(request) = httpdesk_core::history::masked_request(&attempt, sent) {
             state.masked_sent.lock().unwrap().insert(run_id.clone(), request);
         }
+    }
+    let masked_error = match &result {
+        Ok(Err(e)) => httpdesk_core::history::masked_error(&attempt, e),
+        Err(e) if !e.is_cancelled() => httpdesk_core::history::masked_error(&attempt, &ExecError::Other(e.to_string())),
+        _ => None,
+    };
+    if let Some(error) = masked_error {
+        state.masked_errors.lock().unwrap().insert(run_id.clone(), error);
     }
     let (recording, retention) = {
         let settings = state.settings.lock().unwrap();
@@ -978,6 +992,15 @@ async fn send_request<R: tauri::Runtime>(
 #[tauri::command]
 fn masked_sent_request(state: State<'_, AppState>, run_id: String) -> Option<exec::SentRequest> {
     state.masked_sent.lock().unwrap().remove(&run_id)
+}
+
+/// Why send `run_id` from a tab failed, as the `SendError` it failed with, masked as
+/// History masks it (`history::masked_error`): what the page tells a Terminal's program
+/// (`httpdesk send`, `httpdesk response`), the window showing the error as it is.
+/// Handed over once. Null for a send that didn't fail, or was cancelled.
+#[tauri::command]
+fn masked_send_error(state: State<'_, AppState>, run_id: String) -> Option<httpdesk_core::history::MaskedSendError> {
+    state.masked_errors.lock().unwrap().remove(&run_id)
 }
 
 /// What a Run sends: its requests in order (each as the webview's `RequestArgs`
@@ -1390,6 +1413,7 @@ fn page_loaded(state: &AppState) {
     drop_kept(state, None);
     state.terminals.close_all();
     state.masked_sent.lock().unwrap().clear();
+    state.masked_errors.lock().unwrap().clear();
     // Nor does anything answer the commands the last page was forwarded.
     state.live.page_gone();
 }
@@ -1570,7 +1594,8 @@ fn save_settings<R: tauri::Runtime>(
     match access {
         // Terminals started from now on can use the app.
         Some(true) => live::start(&app),
-        // At once: Terminals already open lose the app too, and don't get it back.
+        // At once: Terminals already open lose the app too, and don't get it back. The socket
+        // closes first, so a Terminal starting meanwhile either has no address or loses its token.
         Some(false) => {
             state.live.stop();
             state.terminals.end_access();
@@ -1829,6 +1854,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             save_environments,
             send_request,
             masked_sent_request,
+            masked_send_error,
             run_requests,
             export_run,
             check_script_file,
@@ -1896,6 +1922,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             terminals::terminal_foreground,
             live::terminal_command_accepted,
             live::terminal_command_reply,
+            live::terminal_access_problem,
         ])
 }
 

@@ -382,6 +382,8 @@ act on the window the user is looking at, through its own rules: everything you 
 there shows in the window, and the user stays in charge of it. Outside a Terminal in
 HttpDesk (or with Settings → General → "Let programs in Terminals use HttpDesk" off)
 they fail with "HttpDesk isn't connected" and exit 3; `check` and `guide` always work.
+When the setting is on but HttpDesk couldn't open its socket, they fail with "Terminal
+access isn't available" and the reason, exit 3 too.
 
 Name a request as `<file>#<request>`: the file from the working directory, the request
 by its `###` name or its `# @name` (`api/pets.http#Create pet`; quote it in the shell).
@@ -392,16 +394,20 @@ Every live command takes `--json` and `--help`.
 
 - `httpdesk status`: whether the window is connected, its workspace, the selected
   environment (and whether it is a Production environment), the active tab's file and
-  request, and whether the workspace is trusted. Run it first.
+  request, and whether the workspace is trusted. Run it first: when access isn't
+  available (HttpDesk couldn't open its socket), it says so, and why.
 - `httpdesk send <file>#<request>`: sends the request from the window, as if the user
   had pressed Send. This is a **Terminal send**: it uses the environment the user
   selected and the window's Session (the login, cookies and Global variables they
   already have, and earlier responses for Request variables), runs the request's
   scripts, shows in the window and goes into History marked with this Terminal. A
   request that isn't open opens in the Preview tab. It prints the request as sent
-  (`>` lines, Secrets and prompt answers masked), the status and headers (`<` lines),
-  the first 4 KB of the body, the test results and what the scripts logged; `--full`
-  prints the whole body. An error status (404, 500) is still a response: exit 0.
+  (`>` lines, Secrets and prompt answers masked, a body file that isn't text as one
+  line naming it and its size, the first 4 KB of the body), the status and headers
+  (`<` lines), the first 4 KB of the body, the test results and what the scripts
+  logged; `--full` prints both bodies whole. An error status (404, 500) is still a
+  response: exit 0. A send that fails or is blocked says why, with Secrets and prompt
+  answers masked too.
 - `httpdesk response <file>#<request>`: the latest response the window holds for the
   request, printed as `send` prints it (`--full` too), without sending again or opening
   or changing a tab. Responses live on the request's tab, so a request with no tab, or
@@ -447,7 +453,7 @@ A refused send sends nothing and exits 4, with a reason and a stable code in `--
 Exit 1 means the request went out and failed: a network error, an error in the
 response handler, or a failed test; the reason is on the last line. Exit 2 is a bad command line, or no such
 file or request; a file you created a moment ago may not be in the window yet: try
-again. Exit 3 is not connected, or the window isn't ready (loading, or showing a
+again. Exit 3 is not connected, access not available, or the window isn't ready (loading, or showing a
 dialog of its own): wait and try again, or ask the user. While a dialog your `send` is
 waiting on is open, `send` and `open` aren't ready either (they would change the window
 under the user's question); `status`, `problems` and `response` still answer.

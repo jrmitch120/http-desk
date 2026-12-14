@@ -20,21 +20,25 @@ Name the request by its file, from this folder, and its `###` name or `# @name`:
   httpdesk send api/pets.http#Create pet
 
 Prints the request as sent (`>` lines; Secrets, prompt answers and credential
-headers masked), the status and response headers (`<` lines), the first 4 KB of
-the body, the test results and what the scripts logged.
+headers masked, a file that isn't text as one line naming it and its size, the
+first 4 KB of its body), the status and response headers (`<` lines), the first
+4 KB of the body, the test results and what the scripts logged.
 
 HttpDesk refuses to send, and says why, when the request has unsaved edits in the
 window, when it is already being sent, when `--env` names another environment
 than the selected one, and when the send is blocked before anything goes out (a
 request to send first, a body file that isn't there, a pre-request script that
-fails, the request's text in its tab not parsing). Nothing is sent then.
+fails, the request's text in its tab not parsing). Nothing is sent then. The
+reason a send failed or was blocked has Secrets and prompt answers masked too.
 
 Options:
   --env <name>  Send only if <name> is the environment selected in the window.
                 Nothing here changes the selection: ask the user to switch
-  --full        Print the whole body
-  --json        Print one JSON object: request, response (status, statusText,
-                headers, body: text, size, more), tests, logs, warnings, failed.
+  --full        Print the whole body, and the whole body of the request as sent
+  --json        Print one JSON object: request (method, url, headers, body: as
+                printed, bodySize: bytes sent, bodyMore: bytes of it not printed),
+                response (status, statusText, headers, body: text, size, more),
+                tests, logs, warnings, failed.
                 A refusal is an `error` with a `code` and a `message`, its code one of
                 unsaved-edits, wrong-environment, already-sending, blocked,
                 declined, cancelled
@@ -114,12 +118,7 @@ fn print(command: &str, sent: &Value) {
     if request.is_object() {
         println!("> {} {}", text(&request["method"]), text(&request["url"]));
         headers(">", &request["headers"]);
-        if let Some(body) = request["body"].as_str().filter(|body| !body.is_empty()) {
-            println!(">");
-            for line in body.lines() {
-                println!("> {line}");
-            }
-        }
+        request_body(command, request);
     }
     let response = &sent["response"];
     println!("< {} {}", response["status"], text(&response["statusText"]));
@@ -158,6 +157,29 @@ fn text(value: &Value) -> &str {
 fn headers(mark: &str, headers: &Value) {
     for header in headers.as_array().map(Vec::as_slice).unwrap_or_default() {
         println!("{mark} {}: {}", text(&header[0]), text(&header[1]));
+    }
+}
+
+/// The request's body as echoed (a file that isn't text is one line naming it), each
+/// line after `>`, with a note of how much of the echo isn't printed when it was cut,
+/// and how many bytes the body sent was.
+/// Nothing for a request without a body.
+fn request_body(command: &str, request: &Value) {
+    let Some(body) = request["body"].as_str().filter(|body| !body.is_empty()) else {
+        return;
+    };
+    println!(">");
+    for line in body.lines() {
+        match line {
+            "" => println!(">"),
+            line => println!("> {line}"),
+        }
+    }
+    let (size, more) = (request["bodySize"].as_u64().unwrap_or(0), request["bodyMore"].as_u64().unwrap_or(0));
+    if more > 0 {
+        // `more` counts what is printed (the echo), `size` what was sent: a file that isn't
+        // text is echoed in one short line, so the two needn't add up.
+        println!("> [{more} more bytes not printed ({size} bytes sent): `httpdesk {command} --full` prints them]");
     }
 }
 

@@ -399,6 +399,12 @@ export interface SentRequest {
   bodyPreview: string | null;
   /** Set on an opened History entry's request whose body History cut off at its 10 MB cap (`bodyPreview` is the live send's 64 KB preview either way). */
   bodyTruncated?: boolean;
+  /**
+   * The body as a Terminal's program is shown it (`httpdesk send`): its text as sent, but
+   * a file (or a body) that isn't text as one line naming it and its size, cut at 64 KB
+   * like `bodyPreview`. Null without a body; absent from a History entry recorded before it.
+   */
+  bodyEcho?: string | null;
   bodySize: number;
 }
 

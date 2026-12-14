@@ -10,12 +10,14 @@ Usage: httpdesk status [--json]
 Says what the HttpDesk window this Terminal is in has open: the workspace, the
 selected environment (and whether it is a Production environment), the active
 tab's file and request, and whether the workspace is trusted. Outside a Terminal
-in HttpDesk it says HttpDesk isn't connected.
+in HttpDesk it says HttpDesk isn't connected. In a Terminal of an HttpDesk that
+couldn't open its socket, it says Terminal access isn't available, and why.
 
 Options:
   --json   Print one JSON object: connected, workspace, environment, production, tab, trusted
 
-Exit status: 0 connected, 2 a bad command line, 3 HttpDesk isn't connected or isn't ready.
+Exit status: 0 connected, 2 a bad command line, 3 HttpDesk isn't connected, isn't
+available or isn't ready.
 ";
 
 pub fn run(args: &[String]) -> Outcome {

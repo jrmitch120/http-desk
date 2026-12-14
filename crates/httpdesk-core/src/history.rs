@@ -56,15 +56,13 @@ pub enum BodyKept {
 
 /// The first [`BODY_CAP`] bytes of `body`, cut back to the start of a UTF-8
 /// character so a text body doesn't end in half of one.
-fn capped(body: &[u8]) -> &[u8] {
-    if body.len() <= BODY_CAP {
-        return body;
-    }
-    let mut end = BODY_CAP;
-    while end > BODY_CAP - 3 && body[end] & 0xC0 == 0x80 {
-        end -= 1;
-    }
-    &body[..end]
+pub(crate) fn capped(body: &[u8]) -> &[u8] {
+    exec::cut_bytes(body, BODY_CAP)
+}
+
+/// [`capped`] for text.
+pub(crate) fn capped_text(text: &str) -> &str {
+    exec::cut_text(text, BODY_CAP)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -99,6 +97,36 @@ impl Masking {
             };
         }
         request.body_preview = request.body_preview.map(|body| self.values.mask(&body));
+        request.body_echo = request.body_echo.map(|echo| self.values.mask(&echo));
+        request
+    }
+
+    /// `request` masked, its body and echo masked whole, from what the send `kept` of
+    /// them, and only then cut: a masked value across a cut leaves none of itself
+    /// behind. The body is left as long as History keeps it (up to [`BODY_CAP`]; a read
+    /// cuts it, [`previewed`]) unless `cut_body`; the echo is cut as the request as
+    /// sent cuts it ([`exec::text_preview`]). A body or echo the request no longer
+    /// has (a redirect dropped it) stays out.
+    fn whole_then_cut(
+        &self,
+        mut request: SentRequest,
+        kept: &send::BodyAndMaskedValues,
+        cut_body: bool,
+    ) -> SentRequest {
+        let total = request.body_size;
+        if let (Some(_), Some(body)) = (&request.body_preview, &kept.body) {
+            let body = capped(body);
+            request.body_truncated = !cut_body && body.len() < total;
+            request.body_preview = Some(String::from_utf8_lossy(body).into_owned());
+        }
+        if let (Some(_), Some(echo)) = (&request.body_echo, &kept.echo) {
+            request.body_echo = Some(echo.clone());
+        }
+        let mut request = self.request(request);
+        if cut_body {
+            request.body_preview = request.body_preview.map(|body| exec::text_preview(&body, total));
+        }
+        request.body_echo = request.body_echo.map(|echo| exec::text_preview(&echo, total));
         request
     }
 
@@ -122,9 +150,35 @@ impl Masking {
 /// [`Attempt::for_history`]. Call it before [`Pending::finish`], which takes what the
 /// attempt kept.
 pub fn masked_request(attempt: &Attempt, sent: Option<&Sent>) -> Option<SentRequest> {
+    let request = sent.map(|sent| sent.response.request.clone()).or_else(|| attempt.request());
+    attempt
+        .with_kept(|kept| {
+            let masking = Masking { values: kept.masked.clone() };
+            request.map(|request| masking.whole_then_cut(request, kept, true))
+        })
+        .flatten()
+}
+
+/// A send error ([`ExecError`]) as the page reads it (`SendError`: `{ kind, message,
+/// details }`), masked as a History entry's is ([`masked_error`]).
+#[derive(Debug, Clone, Serialize)]
+pub struct MaskedSendError {
+    kind: exec::ErrorKind,
+    message: String,
+    details: Value,
+}
+
+/// Send error `error` masked as a History entry's is: it can quote the resolved URL.
+/// What is said about a failed send outside the window (to a Terminal's program,
+/// ADR-0016). `None` if the attempt wasn't made [`Attempt::for_history`] or
+/// [`Attempt::masking`].
+pub fn masked_error(attempt: &Attempt, error: &ExecError) -> Option<MaskedSendError> {
     let masking = Masking { values: attempt.masked_values()? };
-    let request = sent.map(|sent| sent.response.request.clone()).or_else(|| attempt.request())?;
-    Some(masking.request(request))
+    Some(MaskedSendError {
+        kind: error.kind(),
+        message: masking.values.mask(&error.to_string()),
+        details: masking.error(error.details()),
+    })
 }
 
 /// The Terminal a Terminal send came from (ADR-0016), as History marks its entry:
@@ -195,16 +249,9 @@ impl Pending {
     /// its body up to [`BODY_CAP`], more than the request as sent shows.
     pub fn finish(self, attempt: &Attempt, finished: Finished<'_>) -> Option<NewEntry> {
         let elapsed = self.started.elapsed();
-        let send::BodyAndMaskedValues { body, masked } = attempt.take_for_history()?;
-        let masking = &Masking { values: masked };
-        let request = |mut request: SentRequest| {
-            if let (Some(_), Some(body)) = (&request.body_preview, &body) {
-                let kept = capped(body);
-                request.body_truncated = kept.len() < request.body_size;
-                request.body_preview = Some(String::from_utf8_lossy(kept).into_owned());
-            }
-            masking.request(request)
-        };
+        let kept = attempt.take_for_history()?;
+        let masking = &Masking { values: kept.masked.clone() };
+        let request = |request: SentRequest| masking.whole_then_cut(request, &kept, false);
         let outcome = match finished {
             Finished::Sent(sent) => {
                 // The response carries the request too, and the URL it was sent to:

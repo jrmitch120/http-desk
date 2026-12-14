@@ -36,6 +36,7 @@ import type {
   RequestVariableReading,
   RunRequestReport,
   SearchHit,
+  SendError,
   SendOrigin,
   SentRequest,
   SpecSummary,
@@ -106,6 +107,9 @@ export const api = {
   terminalCommandAccepted: (id: number) => invoke<void>("terminal_command_accepted", { id }),
   /** The page's reply to the forwarded Terminal command `id`: `{ result }` or `{ error: { code, message } }`. */
   terminalCommandReply: (id: number, reply: unknown) => invoke<void>("terminal_command_reply", { id, reply }),
+  /** Why Terminals can't use the app though "Let programs in Terminals use HttpDesk" is on
+   *  (its socket couldn't be opened); null while they can, or while it is off. */
+  terminalAccessProblem: () => invoke<string | null>("terminal_access_problem"),
   /** Opens a link from a Terminal's output in the browser. The shell opens only http and https URLs. */
   openTerminalLink: (url: string) => invoke<void>("open_terminal_link", { url }),
   getTree: () => invoke<TreeNode>("get_tree"),
@@ -160,6 +164,12 @@ export const api = {
    * Handed over once; null if nothing went out.
    */
   maskedSentRequest: (runId: string) => invoke<SentRequest | null>("masked_sent_request", { runId }),
+  /**
+   * Why send `runId` from a tab failed, masked as History masks it (Secret values and
+   * prompt answers, wherever the error quotes them): what a Terminal's program is told.
+   * Handed over once; null if it didn't fail, or was cancelled.
+   */
+  maskedSendError: (runId: string) => invoke<SendError | null>("masked_send_error", { runId }),
   /**
    * Acquires a token for an Auth configuration: "Acquire or refresh" leaves a valid
    * Acquired token alone (the Get token of a send that "Acquire Automatically": false

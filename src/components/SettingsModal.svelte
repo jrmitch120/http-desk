@@ -44,6 +44,7 @@
   const settings = $derived(app.settings);
   let version = $state("");
   appInfo().then((i) => (version = settingsVersionLabel(i))).catch(() => {});
+  void app.refreshTerminalAccessProblem();
 
   type PathKey = "caCertPath" | "clientCertPath" | "clientKeyPath";
 
@@ -158,6 +159,9 @@
             <div class="label"><span>Let programs in Terminals use HttpDesk</span><small class="muted">The httpdesk command in a Terminal can send requests and show things in this window. Off, it works on files alone; Terminals already open lose access at once</small></div>
             <Toggle ariaLabel="Let programs in Terminals use HttpDesk" checked={app.terminalAccess} onchange={(v) => void app.setTerminalAccess(v)} />
           </div>
+          {#if app.terminalAccess && app.terminalAccessProblem}
+            <Banner severity="warning" inline class="terminal-access-problem">Terminal access isn't available: {app.terminalAccessProblem}. Programs in Terminals can't use HttpDesk; httpdesk status in a Terminal says why.</Banner>
+          {/if}
           <div class="setting">
             <div class="label"><span>Show parameter descriptions</span><small class="muted">Under each query param and header; click one to edit it</small></div>
             <Toggle ariaLabel="Show parameter descriptions" checked={settings.showDescriptions} onchange={(v) => set({ showDescriptions: v })} />
@@ -345,7 +349,8 @@
     font-size: 11.5px;
     line-height: 1.5;
   }
-  .page :global(.tls-off) {
+  .page :global(.tls-off),
+  .page :global(.terminal-access-problem) {
     margin: 2px 0 6px;
   }
 </style>

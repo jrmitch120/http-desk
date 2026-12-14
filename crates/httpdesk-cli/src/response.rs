@@ -17,11 +17,14 @@ Name the request by its file, from this folder, and its `###` name or `# @name`:
 
 Prints the status and response headers (`<` lines), the first 4 KB of the body, the
 test results and what the scripts logged; after `httpdesk send`, the request as
-sent first (`>` lines; Secrets, prompt answers and credential headers masked).
+sent first (`>` lines; Secrets, prompt answers and credential headers masked, a
+file that isn't text as one line naming it and its size, the first 4 KB of its
+body). When its last send got no response, it says why, masked the same way.
 
 Options:
-  --full   Print the whole body
-  --json   Print one JSON object: request (null after the user's own send),
+  --full   Print the whole body, and the whole body of the request as sent
+  --json   Print one JSON object: request (null after the user's own send; method,
+           url, headers, body, bodySize, bodyMore as `httpdesk send --help` says),
            response (status, statusText, headers, body: text, size, more), tests,
            logs, warnings, failed
 

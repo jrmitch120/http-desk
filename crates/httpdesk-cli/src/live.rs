@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 
-use httpdesk_core::live::{ErrorCode, Reply, Request, SOCKET_VARIABLE, TOKEN_VARIABLE};
+use httpdesk_core::live::{ErrorCode, Reply, Request, SOCKET_VARIABLE, TOKEN_VARIABLE, UNAVAILABLE_VARIABLE};
 use serde_json::{json, Value};
 
 use crate::report::Format;
@@ -26,6 +26,16 @@ impl Failure {
         let message = format!(
             "HttpDesk isn't connected: {why}. `httpdesk check` and `httpdesk guide` work on files alone; \
              the other commands need a Terminal in HttpDesk."
+        );
+        Failure { code: ErrorCode::NotConnected, message, reply: None }
+    }
+
+    /// This is a Terminal of an HttpDesk that lets Terminals use it but couldn't open
+    /// its socket, for the reason `why`.
+    fn unavailable(why: &str) -> Self {
+        let message = format!(
+            "Terminal access isn't available in this HttpDesk: {why}. `httpdesk check` and `httpdesk guide` \
+             work on files alone; the other commands need HttpDesk to be able to open its socket."
         );
         Failure { code: ErrorCode::NotConnected, message, reply: None }
     }
@@ -55,6 +65,9 @@ impl Connection {
     pub fn open() -> Result<Self, Failure> {
         let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());
         let (Some(socket), Some(token)) = (variable(SOCKET_VARIABLE), variable(TOKEN_VARIABLE)) else {
+            if let Some(why) = variable(UNAVAILABLE_VARIABLE) {
+                return Err(Failure::unavailable(why.to_string_lossy().trim_end_matches('.')));
+            }
             return Err(Failure::not_connected("this isn't a Terminal in HttpDesk"));
         };
         let gone = || Failure::not_connected("the HttpDesk this Terminal was opened in isn't answering");

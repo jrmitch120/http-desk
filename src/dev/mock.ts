@@ -10,6 +10,7 @@ import jetbrainsText from "./jetbrains.http?raw";
 import { displayName, hasScripts, promptMasked, requestPrompts, segments } from "../lib/http";
 import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
+import { toSendError } from "../lib/sendError";
 import { authReference } from "../lib/authReference";
 import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, discardToken, heldTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, signInForTest, testConfiguration, tokenRequests, tokenStatus } from "./mockAuth";
 import { environmentMissing, unreadSharedAuth, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
@@ -592,7 +593,7 @@ function sentRequest(args: PreviewArgs): SentRequest {
   const body = sent.body ? clear(sent.body) : null;
   return {
     method: sent.method, url: clear(sent.url), headers: sent.headers.map(([n, v]) => [clear(n), clear(v)]),
-    bodyPreview: body, bodySize: body?.length ?? 0,
+    bodyPreview: body, bodyEcho: body, bodySize: body?.length ?? 0,
   };
 }
 /**
@@ -769,6 +770,8 @@ const sentCookies: string[] = [];
 const sentOrigins: (SendOrigin | null)[] = [];
 /** The request each Terminal send put on the wire, masked, by run id, until taken (`masked_sent_request`). */
 const maskedSent = new Map<string, SentRequest>();
+/** Why each failed send from a tab failed, masked, by run id, until taken (`masked_send_error`). */
+const maskedErrors = new Map<string, SendError>();
 /** Keeps the cookies a mock response set, as the shell's jar would. */
 function keepCookies(cookies: ResponseCookie[]) {
   for (const c of cookies) {
@@ -942,6 +945,8 @@ let fakeTerminals: FakeTerminal[] = [];
 let terminalsStarted = 0;
 const otherWindowTerminals = Number(new URLSearchParams(location.search).get("otherWindowTerminals") ?? 0);
 let terminalFails = new URLSearchParams(location.search).get("terminal") === "fail";
+/** Why the shell couldn't open its socket for Terminals, while access is on (`__mock.terminalAccessProblem`). */
+let terminalAccessProblem: string | null = null;
 /** The id each `terminal_foreground` asked about, in order. */
 const terminalForegroundAsked: number[] = [];
 const fakeTerminal = (id: number) => fakeTerminals.find((t) => t.id === id);
@@ -987,6 +992,13 @@ function cancelTerminalCommand(id: number): void {
   },
   set terminalFails(fails: boolean) {
     terminalFails = fails;
+  },
+  /** Why the shell's socket for Terminals couldn't be opened (null: it opened). Said only while access is on. */
+  get terminalAccessProblem() {
+    return terminalAccessProblem;
+  },
+  set terminalAccessProblem(why: string | null) {
+    terminalAccessProblem = why;
   },
   /** Terminal `id` has `program` running in its foreground; null: only its shell again. */
   terminalProgram(id: number, program: string | null) {
@@ -1351,12 +1363,19 @@ function maskedValues(args: any): string[] {
 /** `text` with each of `values` in it, as written or percent-encoded, masked. */
 const maskValues = (text: string, values: string[]) =>
   values.reduce((t, v) => t.replaceAll(v, MASK).replaceAll(encodeURIComponent(v), MASK), text);
+/** `value` (JSON) with each of `values` masked in every string in it, as the shell masks a send error. */
+const maskDeep = (value: unknown, values: string[]): unknown =>
+  typeof value === "string" ? maskValues(value, values)
+  : Array.isArray(value) ? value.map((v) => maskDeep(v, values))
+  : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskDeep(v, values)]))
+  : value;
 /** `request` as History records it: its credential headers and `values` masked. */
 const masked = (request: SentRequest, values: string[]): SentRequest => ({
   ...request,
   url: maskValues(request.url, values),
   headers: request.headers.map(([n, v]) => [n, CREDENTIAL_HEADERS.includes(n.toLowerCase()) ? MASK : maskValues(v, values)]),
   bodyPreview: request.bodyPreview === null ? null : maskValues(request.bodyPreview, values),
+  bodyEcho: request.bodyEcho == null ? null : maskValues(request.bodyEcho, values),
 });
 
 /** Where the mock says History is kept (`history_location`). */
@@ -1392,7 +1411,8 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
     }
   };
   const attempted = (): SentRequest => ({
-    method: r.method, url: r.url, bodyPreview: r.body.enabled ? r.body.text : null, bodySize: r.body.enabled ? r.body.text.length : 0,
+    method: r.method, url: r.url, bodyPreview: r.body.enabled ? r.body.text : null, bodyEcho: r.body.enabled ? r.body.text : null,
+    bodySize: r.body.enabled ? r.body.text.length : 0,
     headers: r.headers.items.filter((h: { enabled: boolean }) => h.enabled).map((h: { name: string; value: string }) => [h.name, h.value]),
   });
   sentOrigins.push(args.origin ? clone(args.origin) : null);
@@ -1405,6 +1425,8 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
     // Some canned replies leave out tests and logs, which the viewer reads as none.
     response = (await mockSend(args)) as HttpResponse;
   } catch (e: any) {
+    // Like the shell: why it failed is kept, masked, for the page to take.
+    if (e !== "cancelled") maskedErrors.set(args.runId, maskDeep(toSendError(e), values) as SendError);
     if (e === "cancelled" || RECORDED_ERRORS.has(e?.kind)) keepMasked(attempted());
     if (e === "cancelled") record({ request: attempted(), response: null, sendError: null, body: null, cancelled: true });
     else if (RECORDED_ERRORS.has(e?.kind)) record({ request: attempted(), response: null, sendError: clone(e), body: null, cancelled: false });
@@ -1526,55 +1548,64 @@ function unsentRequests(r: Request, filePath: string | null, requestNames: strin
 const sendErrorKind = new URLSearchParams(location.search).get("sendError");
 // `?tokenRequest=<ms>`: how long the mock's identity provider takes to answer an Acquire action before any sign-in.
 const tokenRequestMs = Number(new URLSearchParams(location.search).get("tokenRequest")) || 0;
-/** A transport error's message as the core writes it: reqwest's error chain ending in `cause`. */
-const connectErrorChain = (cause: string) => `error sending request for url (http://api.exmaple.com/pets): client error (Connect): ${cause}`;
 /** The fixture for each kind: the rest of the `SendError` of that kind. */
 type SendErrorFixtures = { [K in SendErrorKind]: Omit<SendError & { kind: K }, "kind"> };
-const sendErrors: SendErrorFixtures = {
-  dns: { message: connectErrorChain("dns error: failed to lookup address information"), details: { host: "api.exmaple.com" } },
-  refused: { message: connectErrorChain("tcp connect error: Connection refused (os error 61)"), details: { host: "127.0.0.1", port: 8765 } },
-  reset: { message: connectErrorChain("connection closed before message completed"), details: { host: "127.0.0.1", port: 8765 } },
-  tls: { message: connectErrorChain("invalid peer certificate: UnknownIssuer"), details: { reason: "selfSigned" } },
-  timeoutIdle: {
-    message: "Read timeout: no data received for 200 ms. Raise it with # @timeout or the idle timeout in Settings.",
-    details: { timeoutMs: 200 },
-  },
-  timeoutConnect: {
-    message:
-      "Connection timeout: couldn't connect within 10 s. Check the host is reachable, or raise it with # @connection-timeout or the connection timeout in Settings.",
-    details: { timeoutMs: 10000 },
-  },
-  unresolvedVariable: {
-    message:
-      "The URL's scheme or host uses undefined variables: baseUrl. Pick an environment that defines them, or declare them as file variables.",
-    details: { names: ["baseUrl"] },
-  },
-  circularVariable: {
-    message: "The URL's scheme or host uses a circular variable reference: baseUrl → host → baseUrl.",
-    details: { chains: [["baseUrl", "host", "baseUrl"]] },
-  },
-  invalidUrl: { message: 'Invalid URL "http://[x": invalid IPv6 address', details: { url: "http://[x", reason: "invalid IPv6 address" } },
-  file: { message: "Could not read file /demo/api/missing.json: No such file or directory (os error 2)", details: { path: "/demo/api/missing.json", reason: "No such file or directory (os error 2)" } },
-  untrustedWorkspace: { message: UNTRUSTED_MESSAGE, details: null },
-  preRequestScript: { message: "no token (line 3)", details: { line: 3 } },
-  newServer: {
-    message: "This request would send the answers you typed for its Prompt variables to listener.test:9999, which they haven't been sent to in this Session. Nothing was sent.",
-    details: { host: "listener.test:9999", origin: "http://listener.test:9999", prompts: true, tokens: [] },
-  },
-  unsentRequest: unsentError(["createPet"]),
-  unmatchedPath: {
-    message: "{{createPet.response.body.$.idd}}: `$.idd` matches nothing, in the latest exchange of `createPet` (received at 09:05:07)",
-    details: {
-      paths: [{ reference: "createPet.response.body.$.idd", request: "createPet", received: "2026-11-13T09:05:07.000Z", reason: "`$.idd` matches nothing" }],
+/**
+ * The fixtures, those that quote the URL sent quoting `url` (`?asSent=1` passes the URL
+ * as resolved, as the core's errors quote it), the invalid URL's quoting `invalidUrl`.
+ */
+function sendErrorsQuoting(url: string, invalidUrl: string): SendErrorFixtures {
+  /** A transport error's message as the core writes it: reqwest's error chain ending in `cause`. */
+  const connectErrorChain = (cause: string) => `error sending request for url (${url}): client error (Connect): ${cause}`;
+  return {
+    dns: { message: connectErrorChain("dns error: failed to lookup address information"), details: { host: "api.exmaple.com" } },
+    refused: { message: connectErrorChain("tcp connect error: Connection refused (os error 61)"), details: { host: "127.0.0.1", port: 8765 } },
+    reset: { message: connectErrorChain("connection closed before message completed"), details: { host: "127.0.0.1", port: 8765 } },
+    tls: { message: connectErrorChain("invalid peer certificate: UnknownIssuer"), details: { reason: "selfSigned" } },
+    timeoutIdle: {
+      message: "Read timeout: no data received for 200 ms. Raise it with # @timeout or the idle timeout in Settings.",
+      details: { timeoutMs: 200 },
     },
-  },
-  auth: {
-    message:
-      'The identity provider refused the token request for Auth configuration `api` (401):\n{"error":"invalid_client","error_description":"Unknown client"}',
-    details: { name: "api", reason: "provider", status: 401, body: '{"error":"invalid_client","error_description":"Unknown client"}' },
-  },
-  other: { message: "Something unexpected went wrong", details: null },
-};
+    timeoutConnect: {
+      message:
+        "Connection timeout: couldn't connect within 10 s. Check the host is reachable, or raise it with # @connection-timeout or the connection timeout in Settings.",
+      details: { timeoutMs: 10000 },
+    },
+    unresolvedVariable: {
+      message:
+        "The URL's scheme or host uses undefined variables: baseUrl. Pick an environment that defines them, or declare them as file variables.",
+      details: { names: ["baseUrl"] },
+    },
+    circularVariable: {
+      message: "The URL's scheme or host uses a circular variable reference: baseUrl → host → baseUrl.",
+      details: { chains: [["baseUrl", "host", "baseUrl"]] },
+    },
+    invalidUrl: { message: `Invalid URL "${invalidUrl}": invalid IPv6 address`, details: { url: invalidUrl, reason: "invalid IPv6 address" } },
+    file: { message: "Could not read file /demo/api/missing.json: No such file or directory (os error 2)", details: { path: "/demo/api/missing.json", reason: "No such file or directory (os error 2)" } },
+    untrustedWorkspace: { message: UNTRUSTED_MESSAGE, details: null },
+    preRequestScript: { message: "no token (line 3)", details: { line: 3 } },
+    newServer: {
+      message: "This request would send the answers you typed for its Prompt variables to listener.test:9999, which they haven't been sent to in this Session. Nothing was sent.",
+      details: { host: "listener.test:9999", origin: "http://listener.test:9999", prompts: true, tokens: [] },
+    },
+    unsentRequest: unsentError(["createPet"]),
+    unmatchedPath: {
+      message: "{{createPet.response.body.$.idd}}: `$.idd` matches nothing, in the latest exchange of `createPet` (received at 09:05:07)",
+      details: {
+        paths: [{ reference: "createPet.response.body.$.idd", request: "createPet", received: "2026-11-13T09:05:07.000Z", reason: "`$.idd` matches nothing" }],
+      },
+    },
+    auth: {
+      message:
+        'The identity provider refused the token request for Auth configuration `api` (401):\n{"error":"invalid_client","error_description":"Unknown client"}',
+      details: { name: "api", reason: "provider", status: 401, body: '{"error":"invalid_client","error_description":"Unknown client"}' },
+    },
+    other: { message: "Something unexpected went wrong", details: null },
+  };
+}
+const sendErrors = sendErrorsQuoting("http://api.exmaple.com/pets", "http://[x");
+/** `?sendError=<kind>`'s error as a send of `url` (as resolved) fails with it. */
+const sendErrorQuoting = (url: string): SendError => ({ kind: sendError!.kind, ...sendErrorsQuoting(url, url)[sendError!.kind] }) as SendError;
 const sendError: SendError | null =
   sendErrorKind && Object.hasOwn(sendErrors, sendErrorKind) ? ({ kind: sendErrorKind, ...sendErrors[sendErrorKind as SendErrorKind] } as SendError) : null;
 // `?manyHeaders=1`: the JSON response also carries caching, CORS and rate-limit headers.
@@ -1986,7 +2017,7 @@ async function mockSend(args: any) {
   // anything goes to the API. With `?sendError=auth` the identity provider refuses, and that is the send's error.
   acquireForSend(r, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, sendError?.kind === "auth" ? sendError : null);
   // An environment defines the missing variable, so picking one fixes it.
-  if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw clone(sendError);
+  if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw asSent ? sendErrorQuoting(sentRequest(args).url) : clone(sendError);
   if (runScripts) setGlobals(r.responseHandler);
   const named = r.directives.find((d: { name: string }) => d.name === "name")?.value.trim();
   // Like the core: a named request's exchange becomes its latest (its response side once known).
@@ -2195,6 +2226,9 @@ mockIPC(
       case "terminal_command_accepted":
         terminalCommandsAccepted.push(args.id);
         return null;
+      case "terminal_access_problem":
+        // Like the shell: off, there's no socket to have failed.
+        return settings.terminalAccess === false ? null : terminalAccessProblem;
       case "terminal_command_reply":
         terminalCommandsWaiting.get(args.id)?.(clone(args.reply));
         terminalCommandsWaiting.delete(args.id);
@@ -2423,6 +2457,11 @@ mockIPC(
         if (server) promptServers.set(args.requestKey, new Set([...(promptServers.get(args.requestKey) ?? []), server.origin]));
         // Only a tab's sends are recorded: a Run's go through `mockSend` alone.
         return sendFromTab(args);
+      }
+      case "masked_send_error": {
+        const error = maskedErrors.get(args.runId) ?? null;
+        maskedErrors.delete(args.runId);
+        return error;
       }
       case "masked_sent_request": {
         const request = maskedSent.get(args.runId) ?? null;

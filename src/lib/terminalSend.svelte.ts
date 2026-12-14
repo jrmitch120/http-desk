@@ -3,7 +3,8 @@
 // Preview tab when it wasn't open, and it stays one), goes through the one send flow
 // (`app.sendTab`) with the selected environment and the Session, and shows in the
 // tab like any send. What the program gets back is `SendResult`: the request as
-// sent, masked by the shell as History masks it, and the response as received.
+// sent, masked by the shell as History masks it, and the response as received; or,
+// when no response came, why, masked the same way (the window shows it as it is).
 // `httpdesk response` reads the latest response the window holds for a request in
 // the same shape, without sending or touching a tab.
 import { api } from "./api";
@@ -26,7 +27,7 @@ export interface SendResult {
    * headers, Secret values and prompt answers masked as History masks them. Null when
    * the shell no longer holds it.
    */
-  request: { method: string; url: string; headers: [string, string][]; body: string | null } | null;
+  request: ResultRequest | null;
   /** The response as received. */
   response: { status: number; statusText: string; headers: [string, string][]; body: ResultBody };
   /** The scripts' test results, and a response handler's own failure. */
@@ -37,6 +38,49 @@ export interface SendResult {
   warnings: string[];
   /** Why the send counts as failed though a response came (a failed test, a script error); null when it doesn't. */
   failed: string | null;
+}
+
+/**
+ * The request as sent in a result. `body` is its echo (`SentRequest.bodyEcho`), never
+ * its bytes: text as sent, but a file or body that isn't text as one line naming it and
+ * its size. Unless the whole of it is asked for (`--full`) it is cut like the response
+ * body (`BODY_PREVIEW_BYTES`, between characters); `bodyMore` is how many bytes of the
+ * echo that leaves out, `bodySize` how many bytes of body were sent. Null without a body.
+ */
+export interface ResultRequest {
+  method: string;
+  url: string;
+  headers: [string, string][];
+  body: string | null;
+  bodySize: number;
+  bodyMore: number;
+}
+
+/** UTF-8 `bytes` as text: all of them with `full`, else their first `BODY_PREVIEW_BYTES` (cut between characters); and how many bytes that leaves out. */
+function cutBytes(bytes: Uint8Array, full: boolean): { text: string; more: number } {
+  let end = full ? bytes.length : Math.min(bytes.length, BODY_PREVIEW_BYTES);
+  // Not through the middle of a character (UTF-8 continuation bytes are 10xxxxxx).
+  while (end < bytes.length && end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  return { text: new TextDecoder().decode(bytes.subarray(0, end)), more: bytes.length - end };
+}
+
+/** `text` cut as `cutBytes` cuts its UTF-8. */
+function cutText(text: string, full: boolean): { text: string; more: number } {
+  return cutBytes(new TextEncoder().encode(text), full);
+}
+
+/** The request as sent, `request` (masked by the shell), for a result: its body's echo all with `full`, else its start. */
+function resultRequest(request: SentRequest, full: boolean): ResultRequest {
+  const echo = request.bodyEcho ?? null;
+  const body = echo === null ? null : cutText(echo, full);
+  return {
+    method: request.method,
+    url: request.url,
+    headers: request.headers,
+    body: body && body.text,
+    bodySize: request.bodySize,
+    bodyMore: body?.more ?? 0,
+  };
 }
 
 /**
@@ -60,10 +104,7 @@ async function resultBody(response: HttpResponse, full: boolean): Promise<Result
     // Not text (an image, a download), which the shell hands out only as bytes.
     return { text: null, size: response.bodySize, more: response.bodySize };
   }
-  let end = full ? bytes.length : Math.min(bytes.length, BODY_PREVIEW_BYTES);
-  // Not through the middle of a character (UTF-8 continuation bytes are 10xxxxxx).
-  while (end < bytes.length && end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
-  return { text: new TextDecoder().decode(bytes.subarray(0, end)), size: bytes.length, more: bytes.length - end };
+  return { ...cutBytes(bytes, full), size: bytes.length };
 }
 
 /** Why a send whose response has `tests` failed, or null if none of them did. */
@@ -82,7 +123,7 @@ function failedTests(tests: TestResult[]): string | null {
  */
 export async function sendResult(response: HttpResponse, request: SentRequest | null, full: boolean): Promise<SendResult> {
   return {
-    request: request && { method: request.method, url: request.url, headers: request.headers, body: request.bodyPreview },
+    request: request && resultRequest(request, full),
     response: { status: response.status, statusText: response.statusText, headers: response.headers, body: await resultBody(response, full) },
     tests: response.tests ?? [],
     logs: response.logs ?? [],
@@ -114,11 +155,16 @@ function failureCode(error: SendError): TerminalErrorCode {
   return BLOCKED.has(error.kind) ? "blocked" : "send-failed";
 }
 
-/** A failed send's reason on one line: what the tab's error panel says. */
-function failureMessage(error: SendError): string {
-  const { heading, hint } = describeSendError(error);
+/**
+ * A failed send's reason on one line: what the tab's error panel says, from `masked`,
+ * the error masked as History masks it (`api.maskedSendError`), never `error`, which
+ * can quote a Secret or prompt answer in the URL. Without it, only `error`'s heading.
+ */
+function failureMessage(error: SendError, masked: SendError | null | undefined): string {
+  if (!masked) return `${describeSendError(error).heading}. HttpDesk shows why in the window.`;
+  const { heading, hint } = describeSendError(masked);
   // (The hint of an unsent request offers the panel's button, and its message already names the request to send first.)
-  return [`${heading}:`, error.message, error.kind === "unsentRequest" ? null : hint].filter(Boolean).join(" ");
+  return [`${heading}:`, masked.message, masked.kind === "unsentRequest" ? null : hint].filter(Boolean).join(" ");
 }
 
 /**
@@ -183,7 +229,7 @@ export async function send(args: Record<string, unknown>, from: ForwardedCommand
       if (sent) app.keepSentRequest(outcome.runId, sent);
       return sendResult(outcome.response, sent, args.full === true);
     case "failed":
-      throw new Refusal(failureCode(outcome.error), failureMessage(outcome.error));
+      throw new Refusal(failureCode(outcome.error), failureMessage(outcome.error, outcome.maskedError));
     case "cancelled":
       throw new Refusal("cancelled", "The send was cancelled in HttpDesk.");
     case "declined":
@@ -212,7 +258,7 @@ export async function response(args: Record<string, unknown>): Promise<SendResul
   const notSent = (why = "") => new Refusal("not-sent-yet", `${name} hasn't been sent since HttpDesk opened this workspace${why}: \`httpdesk send\` sends it.`);
   if (!run) throw notSent();
   if (run.loading) throw new Refusal("not-sent-yet", `${name} is being sent now, and its response isn't in yet. Ask again once it is.`);
-  if (run.error) throw new Refusal(failureCode(run.error), failureMessage(run.error));
+  if (run.error) throw new Refusal(failureCode(run.error), failureMessage(run.error, run.maskedError));
   if (!run.response) throw notSent();
   if (run.fromHistory) throw notSent(" (its tab shows an earlier response from History)");
   return sendResult(run.response, run.sentRequest ?? null, args.full === true);
