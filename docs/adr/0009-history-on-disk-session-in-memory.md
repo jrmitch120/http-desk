@@ -12,3 +12,4 @@ History (#40) puts Exchanges on disk, and a response can't be reliably cleaned o
 
 - A tab restored after a restart shows its last response from History, but that response is not in the Session.
 - Turning History off asks whether to delete what's already stored.
+- An entry keeps the body a request sent up to its 10 MB cap only when that body is all text. A body that isn't (a binary body, or a multipart body with a file part that isn't text) is kept as its echo alone, masked: its text as sent, with each such file one line naming it and its size (#353). Its bytes made text could only show as garbage, yet would take as much room as the file. Entries recorded before this keep what they stored, until retention removes them.

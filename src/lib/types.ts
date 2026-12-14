@@ -396,6 +396,11 @@ export interface SentRequest {
   method: string;
   url: string;
   headers: [string, string][];
+  /**
+   * Null without a body, and in a History entry recorded since #353 whose body isn't all
+   * text (a binary body, or a multipart body with a file part that isn't text): History
+   * keeps only its `bodyEcho`.
+   */
   bodyPreview: string | null;
   /** Set on an opened History entry's request whose body History cut off at its 10 MB cap (`bodyPreview` is the live send's 64 KB preview either way). */
   bodyTruncated?: boolean;

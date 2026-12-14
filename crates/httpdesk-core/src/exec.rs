@@ -280,6 +280,10 @@ pub struct PreparedRequest {
     /// lines (the echo then goes by the bytes alone).
     #[serde(skip)]
     pub body_echo: Option<String>,
+    /// Whether `body_echo` names a file in place of its contents (one that isn't
+    /// text), so the body isn't all text ([`PreparedRequest::body_is_text`]).
+    #[serde(skip)]
+    pub body_echo_names_a_file: bool,
     pub follow_redirects: bool,
     pub timeout_ms: u64,
     pub connect_timeout_ms: u64,
@@ -293,6 +297,17 @@ pub struct PreparedRequest {
 impl PreparedRequest {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+
+    /// Whether the body it sends is all text, by the rule its echo follows
+    /// ([`SentRequest::body_echo`]): none of its files is echoed as a line naming it,
+    /// or, a body not built from a request's lines, [`decode_text`] finds its text.
+    /// True without a body.
+    pub fn body_is_text(&self) -> bool {
+        match (&self.body, &self.body_echo) {
+            (Some(body), None) => decode_text(body, self.header("content-type")).is_some(),
+            _ => !self.body_echo_names_a_file,
+        }
     }
 }
 
@@ -334,12 +349,14 @@ type ReadFile<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, ExecError>;
 struct BuiltBody {
     bytes: Vec<u8>,
     echo: String,
+    /// Whether the echo names a file in place of its contents.
+    names_a_file: bool,
 }
 
 impl BuiltBody {
     /// A body of text alone, which is its own echo.
     fn text(text: String) -> Self {
-        BuiltBody { bytes: text.clone().into_bytes(), echo: text }
+        BuiltBody { bytes: text.clone().into_bytes(), echo: text, names_a_file: false }
     }
 
     /// Adds `text` to both.
@@ -370,6 +387,7 @@ fn body_line(
         true => resolver.resolve(&String::from_utf8_lossy(&read_bytes)).into_bytes(),
         false => read_bytes,
     };
+    let names_a_file = decoded.is_none();
     let echo = match decoded {
         Some(text) if !file.substitute => text,
         // Its variables filled in, it is sent as UTF-8.
@@ -379,7 +397,7 @@ fn body_line(
             format!("{mark} {} ({} bytes)", file.path.trim(), bytes.len())
         }
     };
-    Ok(BuiltBody { bytes, echo })
+    Ok(BuiltBody { bytes, echo, names_a_file })
 }
 
 /// The Content-Type of the part of a multipart body its lines are in, followed line by
@@ -449,7 +467,7 @@ fn build_body(
     // skipped, as `join_form_lines` skips them and VS Code drops them.
     let form = body.mode == BodyMode::FormUrlEncoded;
     let mut part = PartContentType::new(content_type);
-    let mut out = BuiltBody { bytes: Vec::new(), echo: String::new() };
+    let mut out = BuiltBody { bytes: Vec::new(), echo: String::new(), names_a_file: false };
     for (i, line) in lines.into_iter().filter(|l| !(form && is_comment(l.text))).enumerate() {
         if i > 0 && !multipart {
             out.push("\n");
@@ -464,6 +482,7 @@ fn build_body(
         let built = body_line(line, line_type, resolver, read)?;
         out.bytes.extend(built.bytes);
         out.echo.push_str(&built.echo);
+        out.names_a_file |= built.names_a_file;
         if multipart {
             out.push("\r\n");
         }
@@ -818,10 +837,11 @@ pub fn prepare(
     // The Content-Type written, not one only implied: whether a body file is text goes by
     // what the request says it is.
     let content_type = headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str());
-    let (body, body_echo) = match build_body(&req.body, content_type, resolver, &|path| read_file(base_dir, path))? {
-        Some(BuiltBody { bytes, echo }) => (Some(bytes), Some(echo)),
-        None => (None, None),
-    };
+    let (body, body_echo, body_echo_names_a_file) =
+        match build_body(&req.body, content_type, resolver, &|path| read_file(base_dir, path))? {
+            Some(BuiltBody { bytes, echo, names_a_file }) => (Some(bytes), Some(echo), names_a_file),
+            None => (None, None, false),
+        };
     dynamic_errors(resolver)?;
     request_variable_errors(resolver)?;
     auth_errors(resolver)?;
@@ -840,6 +860,7 @@ pub fn prepare(
         headers,
         body,
         body_echo,
+        body_echo_names_a_file,
         follow_redirects,
         timeout_ms,
         connect_timeout_ms,

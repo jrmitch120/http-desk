@@ -1760,3 +1760,36 @@ fn a_body_with_no_echo_of_its_own_is_text_as_its_content_type_says() {
     prepared.body = Some(b"PNG but UTF-8".to_vec());
     assert_eq!(exec::SentRequest::of(&prepared).body_echo.as_deref(), Some("[13 bytes of image/png]"));
 }
+
+#[test]
+fn a_body_is_text_unless_its_echo_names_a_file_in_place_of_its_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.pdf"), pdf_bytes(500)).unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hello").unwrap();
+    let is_text = |text: &str| {
+        let req = parse(text).requests.remove(0);
+        prepare(&req, &Resolver::new(env(&[])), dir.path(), &ExecSettings::default()).unwrap().body_is_text()
+    };
+    let part = |ct: &str, file: &str| {
+        format!(
+            "POST https://x.test\nContent-Type: multipart/form-data; boundary=B\n\n--B\nContent-Disposition: form-data; name=\"a\"\n\nnote\n\
+             --B\nContent-Disposition: form-data; name=\"f\"; filename=\"{file}\"\nContent-Type: {ct}\n\n< ./{file}\n--B--\n"
+        )
+    };
+
+    assert!(is_text("GET https://x.test\n"), "no body");
+    assert!(is_text("POST https://x.test\nContent-Type: application/json\n\n{\"a\":1}\n"));
+    assert!(is_text("POST https://x.test\nContent-Type: text/plain\n\n< ./a.txt\n"));
+    assert!(!is_text("POST https://x.test\nContent-Type: application/pdf\n\n< ./a.pdf\n"));
+    assert!(is_text(&part("text/plain", "a.txt")), "a multipart body of text parts");
+    assert!(!is_text(&part("application/pdf", "a.pdf")), "a multipart body with a file part that isn't text");
+
+    // A body with no echo of its own goes by its bytes and content type, as its echo does.
+    let req = parse("POST https://x.test\nContent-Type: image/png\n\nx\n").requests.remove(0);
+    let mut prepared = prepare(&req, &Resolver::new(env(&[])), dir.path(), &ExecSettings::default()).unwrap();
+    (prepared.body, prepared.body_echo) = (Some(b"\x89PNG".to_vec()), None);
+    assert!(!prepared.body_is_text());
+    prepared.headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+    prepared.body = Some(b"plain".to_vec());
+    assert!(prepared.body_is_text());
+}

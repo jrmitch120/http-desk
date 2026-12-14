@@ -195,6 +195,87 @@ fn an_opened_entrys_short_request_body_is_whole_and_not_marked_truncated() {
     assert_eq!(opened["request"]["bodyTruncated"], Value::Null);
 }
 
+/// The request stored for the newest entry, as written in the store.
+fn stored_request(cfg: &Path) -> Value {
+    let conn = rusqlite::Connection::open(cfg.join(crate::history::FILE_NAME)).unwrap();
+    conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let request: String =
+        conn.query_row("SELECT request FROM entries ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+    serde_json::from_str(&request).unwrap()
+}
+
+#[test]
+fn a_binary_request_body_is_kept_as_its_echo_alone_and_opens_showing_it() {
+    let h = Harness::new();
+    let url = serve("text/plain", b"ok".to_vec());
+    let (_ws, root) = workspace(
+        &h,
+        &format!(
+            "POST {url}/upload\nContent-Type: application/pdf\n\n< ./a.pdf\n\n###\n\
+             POST {url}/form\nContent-Type: multipart/form-data; boundary=B\n\n\
+             --B\nContent-Disposition: form-data; name=\"note\"\n\nhello\n\
+             --B\nContent-Disposition: form-data; name=\"f\"; filename=\"a.pdf\"\nContent-Type: application/pdf\n\n\
+             < ./a.pdf\n--B--\n"
+        ),
+    );
+    let size = 3 * 1024 * 1024;
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.extend(noise(size - pdf.len()));
+    std::fs::write(root.join("a.pdf"), &pdf).unwrap();
+
+    h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
+    let stored = stored_request(&h.config_dir());
+    let echo = format!("< ./a.pdf ({size} bytes)");
+    assert_eq!((&stored["bodyEcho"], &stored["bodyPreview"]), (&json!(echo), &Value::Null), "{stored}");
+    assert!(store_bytes(&h.config_dir()).len() < 1024 * 1024, "the file isn't in the store");
+    let opened = the_entry(&h);
+    for request in [&opened["request"], &opened["response"]["request"]] {
+        assert_eq!(request["bodyEcho"], echo.as_str());
+        assert_eq!(request["bodyPreview"], Value::Null, "no bytes made text");
+        assert_eq!(request["bodySize"], size, "the size sent, for the Body title");
+        assert_eq!(request["bodyTruncated"], Value::Null);
+    }
+
+    h.ok("send_request", send_args(&root, &request(&h, &root, 1)));
+    let opened = h.ok("open_history_entry", json!({ "id": all_history(&h)[0]["id"] }));
+    let request = &opened["request"];
+    assert_eq!(
+        request["bodyEcho"],
+        format!(
+            "--B\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n\
+             --B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.pdf\"\r\nContent-Type: application/pdf\r\n\r\n\
+             {echo}\r\n--B--\r\n"
+        )
+    );
+    assert_eq!(request["bodyPreview"], Value::Null);
+    assert!(request["bodySize"].as_u64().unwrap() > size as u64, "{request}");
+    assert!(store_bytes(&h.config_dir()).len() < 1024 * 1024, "neither file is in the store");
+}
+
+#[test]
+fn an_entry_stored_with_its_binary_request_body_made_text_opens_as_before() {
+    let h = Harness::new();
+    let url = serve("text/plain", b"ok".to_vec());
+    let (_ws, root) = workspace(&h, &format!("POST {url}/upload\nContent-Type: text/plain\n\nhello\n"));
+    h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
+    // What History stored for a binary body before #353: its bytes made text, up to
+    // 10 MB, and no echo (an entry from before #351).
+    let mangled = String::from_utf8_lossy(&noise(100 * 1024)).into_owned();
+    let size = 100 * 1024;
+    let old = json!({ "method": "POST", "url": format!("{url}/upload"), "headers": [], "bodyPreview": mangled, "bodySize": size });
+    let conn = rusqlite::Connection::open(h.config_dir().join(crate::history::FILE_NAME)).unwrap();
+    conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    conn.execute("UPDATE entries SET request = ?1", [old.to_string()]).unwrap();
+    drop(conn);
+
+    let opened = the_entry(&h);
+    let request = &opened["request"];
+    let preview = request["bodyPreview"].as_str().unwrap();
+    assert!(preview.ends_with(&format!("\n… ({size} bytes total)")), "cut back to the live preview");
+    assert!(preview.len() < mangled.len());
+    assert_eq!((&request["bodyEcho"], &request["bodySize"]), (&Value::Null, &json!(size)));
+}
+
 /// The URLs of the open workspace's entries, newest first.
 fn urls(h: &Harness) -> Vec<String> {
     all_history(h).iter().map(|e| e["url"].as_str().unwrap().to_string()).collect()

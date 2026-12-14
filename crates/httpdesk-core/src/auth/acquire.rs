@@ -257,6 +257,7 @@ impl<'a> Acquirer<'a> {
             headers,
             body: Some(form.into_bytes()),
             body_echo: None,
+            body_echo_names_a_file: false,
             follow_redirects: false,
             timeout_ms: self.settings.timeout_ms,
             connect_timeout_ms: self.settings.connect_timeout_ms,

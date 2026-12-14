@@ -38,7 +38,8 @@ const CREDENTIAL_HEADERS: [&str; 3] = ["authorization", "proxy-authorization", "
 const DEFAULT_LIMIT: u32 = 200;
 
 /// The most of a body an entry keeps, the request's and the response's: 10 MB. A
-/// text body over it is kept cut off; a binary response body over it isn't kept.
+/// text body over it is kept cut off; a binary response body over it isn't kept. A
+/// request body that isn't all text is kept as its echo alone, whatever its size.
 pub const BODY_CAP: usize = 10 * 1024 * 1024;
 
 /// How much of its response body an entry kept (see [`BODY_CAP`]).
@@ -106,7 +107,9 @@ impl Masking {
     /// behind. The body is left as long as History keeps it (up to [`BODY_CAP`]; a read
     /// cuts it, [`previewed`]) unless `cut_body`; the echo is cut as the request as
     /// sent cuts it ([`exec::text_preview`]). A body or echo the request no longer
-    /// has (a redirect dropped it) stays out.
+    /// has (a redirect dropped it) stays out. For History (not `cut_body`), a body
+    /// that isn't all text is left out, its echo kept in its place: its bytes made
+    /// text are of no use, and would take as much room as the body.
     fn whole_then_cut(
         &self,
         mut request: SentRequest,
@@ -114,6 +117,9 @@ impl Masking {
         cut_body: bool,
     ) -> SentRequest {
         let total = request.body_size;
+        if !cut_body && !kept.body_is_text && request.body_echo.is_some() {
+            request.body_preview = None;
+        }
         if let (Some(_), Some(body)) = (&request.body_preview, &kept.body) {
             let body = capped(body);
             request.body_truncated = !cut_body && body.len() < total;
@@ -246,7 +252,8 @@ impl Pending {
     /// The entry for the send once it has `finished`, with what `attempt` (made
     /// [`Attempt::for_history`]) saw go out, masked. `None` when nothing went out (the
     /// send was blocked), or the attempt wasn't made for History. The request keeps
-    /// its body up to [`BODY_CAP`], more than the request as sent shows.
+    /// its body up to [`BODY_CAP`], more than the request as sent shows, if it is all
+    /// text; one that isn't keeps its echo alone (see [`Masking::whole_then_cut`]).
     pub fn finish(self, attempt: &Attempt, finished: Finished<'_>) -> Option<NewEntry> {
         let elapsed = self.started.elapsed();
         let kept = attempt.take_for_history()?;
