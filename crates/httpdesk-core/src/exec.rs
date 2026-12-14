@@ -923,9 +923,9 @@ pub struct SentRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body_preview: Option<String>,
-    /// The body as a Terminal's program is shown it (`httpdesk send`): its text as
-    /// sent, but a file (or a body) that isn't text as one line naming it and its size,
-    /// never its bytes. Cut at [`BODY_PREVIEW`] like `body_preview`, with how many bytes
+    /// The body as the Request tab and a Terminal's program (`httpdesk send`) show it:
+    /// its text as sent, but a file (or a body) that isn't text as one line naming it
+    /// and its size, never its bytes. Cut at [`BODY_PREVIEW`] like `body_preview`, with how many bytes
     /// were sent. `None` without a body, as `body_preview`, and in a History entry
     /// recorded before it was kept.
     #[serde(default)]

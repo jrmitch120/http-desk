@@ -639,3 +639,33 @@ fn a_history_store_from_before_terminal_sends_were_marked_opens_with_its_entries
     let marks: Vec<Value> = all_history(&h).iter().map(|e| e["origin"].clone()).collect();
     assert_eq!(marks, [json!({ "number": 5, "name": null }), Value::Null]);
 }
+
+#[test]
+fn an_opened_entry_carries_the_body_echo_a_binary_part_named_and_a_secret_masked() {
+    let h = Harness::new();
+    let url = answer_once("HTTP/1.1 200 OK\r\ncontent-type: text/plain", "ok");
+    let text = format!(
+        "POST {url}/upload\nContent-Type: multipart/form-data; boundary=B\n\n\
+         --B\nContent-Disposition: form-data; name=\"note\"\n\n{{\"token\":\"{{{{token}}}}\"}}\n\
+         --B\nContent-Disposition: form-data; name=\"file\"; filename=\"agreement.pdf\"\nContent-Type: application/pdf\n\n\
+         < ./agreement.pdf\n--B--\n"
+    );
+    let (_ws, root) = workspace(&h, &text);
+    let mut pdf = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    pdf.extend((0..2_000 - pdf.len()).map(|i| (i % 251) as u8 | 0x80));
+    std::fs::write(root.join("agreement.pdf"), &pdf).unwrap();
+    std::fs::write(root.join("http-client.env.json"), json!({ "local": { "token": "" } }).to_string()).unwrap();
+    std::fs::write(root.join("http-client.private.env.json"), json!({ "local": { "token": "tok-7Qz9" } }).to_string())
+        .unwrap();
+    h.ok("send_request", send_in(&root, &request(&h, &root, 0), "local"));
+
+    let opened = the_entry(&h);
+    for request in [&opened["request"], &opened["response"]["request"]] {
+        assert_eq!(
+            request["bodyEcho"],
+            "--B\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n{\"token\":\"••••••••\"}\r\n\
+             --B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"agreement.pdf\"\r\n\
+             Content-Type: application/pdf\r\n\r\n< ./agreement.pdf (2000 bytes)\r\n--B--\r\n"
+        );
+    }
+}
