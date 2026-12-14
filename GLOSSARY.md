@@ -93,8 +93,8 @@ It takes a value only the Session holds (a Prompt variable answer, an Acquired t
 _Avoid_: agent send, remote send, CLI send
 
 **Body echo**:
-The request body as a Terminal's program is shown it after a Terminal send: its text as sent, with each file that isn't text standing as one line naming the file and its size, never its bytes, and Secrets and prompt answers masked as History masks them.
-_Avoid_: body preview (the Request tab's view of the bytes), echo body, request dump
+The request body as it is shown: on the Request tab, and to a Terminal's program after a Terminal send. Its text as sent, with each file that isn't text standing as one line naming the file and its size, never its bytes; in History and to a Terminal's program, Secrets and prompt answers masked as History masks them.
+_Avoid_: body preview (the request's first 64 KB as bytes decoded lossily, shown only for a History entry recorded before the echo was kept), echo body, request dump
 
 **Session**:
 What HttpDesk remembers about a workspace from one send to the next: the latest exchange of each named request, Global variables, cookies, prompt answers and Acquired tokens, and the servers those answers and tokens have been sent to.

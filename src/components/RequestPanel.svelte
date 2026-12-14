@@ -2,9 +2,13 @@
   The response viewer's Request tab: the request that reached the server that
   sent the final response, as the core reconstructs it (after redirects, the
   last hop's URL, method, body and headers), with the send's timing. The
-  Authorization value is masked. The body shows its first 64 KB, then how many
-  bytes were sent; an opened History entry's is marked "Truncated at 10 MB" when
-  History cut it off at its cap (`bodyTruncated`).
+  Authorization value is masked. The body is shown as the request echoes it
+  (`bodyEcho`): its text as sent, but a file (or a body) that isn't text as one
+  line naming it and its size, never its bytes; its first 64 KB, then how many
+  bytes were sent. Its title gives the size of what was sent. An opened History
+  entry recorded before the echo was kept shows its body's first 64 KB as text
+  (`bodyPreview`), and one is marked "Truncated at 10 MB" when History cut its
+  body off at its cap (`bodyTruncated`).
 -->
 <script lang="ts">
   import { formatBytes, formatDuration } from "../lib/http";
@@ -13,6 +17,9 @@
   import type { HttpResponse } from "../lib/types";
 
   let { res }: { res: HttpResponse } = $props();
+
+  /** The body as shown: its echo, or, in an entry recorded before the echo was kept, its preview. Null without a body. */
+  const body = $derived(res.request.bodyEcho ?? res.request.bodyPreview);
 
   /** Keeps the scheme ("Bearer") and hides the credential. */
   const shown = (name: string, value: string) => (name.toLowerCase() === "authorization" ? value.replace(/^(\S+\s+).+$/, "$1••••••••") : value);
@@ -27,9 +34,9 @@
       {/each}
     </tbody>
   </table>
-  {#if res.request.bodyPreview !== null}
+  {#if body !== null}
     <div class="sent-body-title muted">Body · {formatBytes(res.request.bodySize)}{#if res.request.bodyTruncated} · {TRUNCATED_AT_CAP}{/if}</div>
-    <pre class="sent-body selectable mono">{res.request.bodyPreview}</pre>
+    <pre class="sent-body selectable mono">{body}</pre>
   {/if}
   <div class="sent-body-title muted">Timing · {formatDuration(res.timeMs)} total{res.timings.redirects ? `, ${redirectNote(res.timings.redirects)}` : ""}</div>
   <div class="sent-timing selectable mono">
