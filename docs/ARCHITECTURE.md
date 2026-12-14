@@ -898,7 +898,7 @@ Decisions made during implementation, beyond the plan above:
   result as itself), `{{x.response.headers.Name}}`
   (case-insensitive; repeated headers joined with `, `), and the same under
   `{{x.request…}}` for the request as sent (its headers, default ones included, and its
-  full body, not the Request tab's 64 KB preview). A reference is one when its first
+  full body, not the first 64 KB of its body echo the Request tab shows). A reference is one when its first
   dot is followed by `response` or `request` (`exchange::split_reference`, and
   `requestVariable` in `src/lib/vars.ts`); it never falls back to a variable called
   `x`, and a plain `{{x}}` is always a File variable. Only `# @name` names count, never

@@ -650,9 +650,11 @@ function sentRequest(args: PreviewArgs): SentRequest {
   };
 }
 /**
- * Body `text` as sent from the `.http` file at `filePath` (`exec::build_body`): each
- * `< path` (or `<@ path`) line that reads one of `uploadFiles` replaced by the file, and
- * its echo, where a file that isn't text is one line naming it and its size.
+ * A rough stand-in for the core's `exec::build_body` (tested for real in Rust): body
+ * `text` as sent from the `.http` file at `filePath`, each File line that reads one of
+ * `uploadFiles` replaced by the file, and its echo, where a file that isn't text is one
+ * line naming it and its size. Whether a file is text is its `binary` flag here, not
+ * what its Content-Type says, as in the core.
  */
 function builtBody(text: string, filePath: string): { sent: string; echo: string } {
   const sent: string[] = [];
@@ -665,8 +667,10 @@ function builtBody(text: string, filePath: string): { sent: string; echo: string
   }
   return { sent: sent.join("\n"), echo: echo.join("\n") };
 }
+/** `text`'s first `limit` characters and, when it has more, how many bytes were sent in all (`total`). */
+const cutText = (text: string, limit: number, total: number) => (text.length <= limit ? text : `${text.slice(0, limit)}\n… (${total} bytes total)`);
 /** What the request as sent shows of a body's text (`exec::text_preview`): its first 64 KB, then how many bytes were sent. */
-const textPreview = (text: string, total: number) => (text.length <= BODY_PREVIEW ? text : `${text.slice(0, BODY_PREVIEW)}\n… (${total} bytes total)`);
+const textPreview = (text: string, total: number) => cutText(text, BODY_PREVIEW, total);
 /**
  * A rough stand-in for the core's `workspace::usages` (tested for real in Rust):
  * every `{{name}}` in the files (open documents as given), then in the env values.
@@ -1407,7 +1411,7 @@ const capRequest = (request: SentRequest): SentRequest =>
     ? { ...request, bodyPreview: request.bodyPreview.slice(0, HISTORY_CAP), bodyEcho: request.bodyEcho && cappedEcho(request.bodyEcho, request.bodySize), bodyTruncated: true }
     : request;
 /** An echo kept up to the cap (`history::capped_text`), then cut as the request as sent cuts it. */
-const cappedEcho = (echo: string, total: number) => (echo.length <= HISTORY_CAP ? echo : `${echo.slice(0, HISTORY_CAP)}\n… (${total} bytes total)`);
+const cappedEcho = (echo: string, total: number) => cutText(echo, HISTORY_CAP, total);
 /** How much of a request body the request as sent shows (core `exec::BODY_PREVIEW`). */
 const BODY_PREVIEW = 64 * 1024;
 /**

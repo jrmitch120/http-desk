@@ -85,3 +85,21 @@ test("a History entry recorded before the echo was kept shows its body as before
   await expect(body).toContainText("%PDF");
   await expect(body).not.toContainText(PDF_LINE);
 });
+
+test("a text body over 64 KB is cut as before, saying how many bytes were sent", async ({ page }) => {
+  await openApp(page, "?asSent=1");
+  // Create pet's body made 70000 bytes, as another editor would.
+  await page.evaluate(() => {
+    const mock = (window as unknown as { __mock: { files: Record<string, { requests: { body: { text: string } }[] }>; writeFile: (p: string, f: unknown) => void } }).__mock;
+    const file = mock.files["/demo/api/pets.http"];
+    file.requests[1].body.text = `{"name": "${"x".repeat(70_000 - 12)}"}`;
+    mock.writeFile("/demo/api/pets.http", file);
+  });
+  await openRequest(page, ["api", "pets.http"], "Create pet");
+  await send(page);
+
+  await page.getByRole("radio", { name: "Request" }).click();
+
+  await expect(page.locator(".sent-body")).toContainText("… (70000 bytes total)");
+  expect((await page.locator(".sent-body").textContent())?.length).toBeLessThan(66_000);
+});
