@@ -2635,6 +2635,13 @@ file that isn't UTF-8 or a read-only file is refused while planning, naming the 
 the write then puts each file's new text beside it first and renames them into place
 only once all are written, so a file that fails to be written leaves every file as it
 was. The page's `AgentInstructions.svelte` shows the plan and calls the write on Add.
+The Terminal panel's hint (`src/lib/agentHint.svelte.ts`, #364) offers the command:
+when the workspace's first Terminal starts, unless the hint was dismissed there, the page
+asks for the plan, and shows the hint if the plan would create `AGENTS.md` or add the
+block to it (a plan that only replaces an older block, or writes only `CLAUDE.md`, means
+the workspace has the Agent instructions). Adding them hides it; *Dismiss* adds the
+workspace root to the `agentHintDismissed` setting, kept with the other settings and
+never in the workspace.
 
 **Where Terminals find it** (`src-tauri/src/cli.rs`, #328). The app carries the program
 named `httpdesk` in a folder of its own, `cli/`, holding nothing else. Not beside the

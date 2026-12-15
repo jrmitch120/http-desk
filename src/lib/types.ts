@@ -882,6 +882,9 @@ export interface AppSettings {
   trustedWorkspaces: string[];
   /** Per workspace root: the Runner's options, as last set in its panel. */
   runnerOptions: Record<string, RunnerOptions>;
+  /** The workspace roots whose Terminal panel hint about Agent instructions was dismissed
+   *  (#364): kept here, never in the workspace. None unless saved. */
+  agentHintDismissed?: string[];
   /** History's settings (Settings → History), for every workspace. */
   history: HistorySettings;
 }

@@ -143,6 +143,10 @@ struct AppSettings {
     /// Per workspace: the Runner's options, as last set in its panel.
     #[serde(deserialize_with = "or_default")]
     runner_options: HashMap<String, RunnerOptions>,
+    /// The workspaces whose Terminal panel hint about Agent instructions was dismissed, by
+    /// root as the page names it: kept here, never in the workspace (#364).
+    #[serde(deserialize_with = "or_default")]
+    agent_hint_dismissed: Vec<String>,
     /// History's settings (Settings → History), for every workspace.
     #[serde(deserialize_with = "or_default")]
     history: HistorySettings,
@@ -314,6 +318,7 @@ impl Default for AppSettings {
             env_matrix_widths: HashMap::new(),
             trusted_workspaces: Vec::new(),
             runner_options: HashMap::new(),
+            agent_hint_dismissed: Vec::new(),
             history: HistorySettings::default(),
         }
     }

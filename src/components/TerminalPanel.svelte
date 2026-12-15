@@ -6,6 +6,9 @@
   this panel ends nothing. Which program a Terminal runs, for its tab, is asked
   there too (`Terminals.watch`).
 
+  Above the Terminal, the hint about Agent instructions (`app.agentHint`, #364)
+  when the workspace's first Terminal started without them.
+
   A right-click on the Terminal opens the app's own menu (ADR-0002), not the
   edit menu a text field gets: the emulator's input is a textarea, but nothing
   in a Terminal is cut or edited in place.
@@ -15,6 +18,7 @@
   import { app } from "../lib/store.svelte";
   import { runCommand } from "../lib/commands";
   import { menu } from "../lib/menu.svelte";
+  import Banner from "./Banner.svelte";
 
   let body: HTMLElement | undefined = $state();
 
@@ -52,10 +56,22 @@
   }
 </script>
 
+{#if app.agentHint.shown}
+  <Banner severity="info" inline class="agent-hint">
+    Agents in this workspace don't know about <code>httpdesk</code> yet.
+    {#snippet actions()}
+      <button class="btn small" onclick={() => (app.modal = "agent-instructions")}>Add Agent Instructions…</button>
+      <button class="btn small" onclick={() => void app.agentHint.dismiss()}>Dismiss</button>
+    {/snippet}
+  </Banner>
+{/if}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="terminal" bind:this={body} oncontextmenu={contextMenu}></div>
 
 <style>
+  :global(.banner.agent-hint) {
+    margin: 6px 12px 0;
+  }
   .terminal {
     flex: 1;
     min-height: 0;

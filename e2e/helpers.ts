@@ -129,6 +129,8 @@ export interface MockState {
   runOptions: { skipScripts?: boolean; delayMs?: number; stopOnFailure?: boolean }[];
   /** The options each OpenAPI generation got, dry runs included, in order. */
   openapiOptions: { authConfigurations?: boolean; paramDescriptions?: boolean; grouping?: string }[];
+  /** How many times the page asked what Add Agent Instructions… would write (`agent_instructions_plan`). */
+  agentInstructionsPlanned: number;
   /** Each plan Add Agent Instructions… wrote (`add_agent_instructions`), in order. */
   agentInstructionsAdded: { files: { path: string; change: string; text: string }[] }[];
   /** The settings it last saved. */
@@ -152,6 +154,8 @@ export interface MockState {
     environmentSettings: Record<string, Record<string, { production?: boolean; color?: string | null }>>;
     trustedWorkspaces: string[];
     runnerOptions: Record<string, { delayMs: number; stopOnFailure: boolean }>;
+    /** The workspaces whose Terminal panel hint about Agent instructions was dismissed. */
+    agentHintDismissed?: string[];
     history: { enabled: boolean; maxPerRequest: number; maxAgeDays: number; maxSizeMb: number };
   };
   /** `.http` file models by path, as last saved. */
