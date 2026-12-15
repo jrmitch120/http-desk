@@ -3027,7 +3027,7 @@ goes to standard error.
 
 **`response`** (#339; `response` in `src/lib/terminalSend.svelte.ts`,
 `crates/httpdesk-cli/src/response.rs`). `httpdesk response [--full] [--json]
-<file>#<request>` reads the latest response the window holds for a request without
+<file>#<request>` reads how a request's latest send went, its response if the window holds it, without
 sending it or opening or changing a tab. It is addressed as `send` is and sends the same
 `{ "file", "request", "full" }`; the CLI shares `send`'s option loop and printing
 (`send::call`, whose `--full` hint names the command). The page finds the request's tab
@@ -3037,12 +3037,20 @@ request with no tab has none. `request` is the masked request a Terminal send to
 the shell, kept on the run as `RunState.sentRequest` (`AppStore.keepSentRequest`) and
 carried over a later cancelled send as the response is; after the user's own send it is
 null (the shell keeps a masked request only for sends with an origin), and the CLI
-prints no `>` lines. Refusals: `not-sent-yet` (exit 4) when the request has no tab, its
-tab has no response, its tab shows a response from History (not from this run of the
-window), or its send is still going out; and, when the tab's last send got no response,
-the error `send` gave for it (`send-failed`, exit 1). A failed test is `failed` as in
+prints no `>` lines. **It reports the latest send** (#361), never an earlier response:
+the Session keeps, per request (`exchangeKey` of its file and request key), how its
+latest send went (`SessionStore.startSend` / `latestSend`, a `LatestSend`: `sending`, or
+`sendTab`'s `SendOutcome`), recorded by `AppStore.sendTab` for every send that gets past
+its own refusals, the user's and a Terminal's alike, and forgotten with the Session
+(Clear Session…, another workspace). A latest send that ended without a response is
+refused as `send` refused it (`endedRefusal`, shared with `send`): `declined` or
+`cancelled` (exit 4) even when the tab still shows the response before it, `blocked`
+(exit 4) or `send-failed` (exit 1) with its masked reason. Otherwise `not-sent-yet`
+(exit 4): the request has no latest send in this Session, the tab's run isn't the one
+the latest send left (the tab closed, or shows a response from History, not from this
+run of the window), or its send is still under way. A failed test is `failed` as in
 `send` (exit 1). Tests: `e2e/terminal-response.spec.ts`, `tests/cli/response.rs`, and
-the fixture's "the response of a request not sent yet".
+the fixture's "the response of …" samples, one per latest-send state.
 
 **The guide and the hint** (#340). Connected (`Connection::open` succeeds; nothing is
 sent), `httpdesk guide` prints a second build of the guide: `guide.md`'s lines between

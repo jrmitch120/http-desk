@@ -408,10 +408,12 @@ Every live command takes `--json` and `--help`.
   logged; `--full` prints both bodies whole. An error status (404, 500) is still a
   response: exit 0. A send that fails or is blocked says why, with Secrets and prompt
   answers masked too.
-- `httpdesk response <file>#<request>`: the latest response the window holds for the
-  request, printed as `send` prints it (`--full` too), without sending again or opening
-  or changing a tab. Responses live on the request's tab, so a request with no tab, or
-  not sent since the window opened, says "not sent yet".
+- `httpdesk response <file>#<request>`: how the request's latest send went, whoever
+  made it (you or the user), never an earlier response. Its response is printed as
+  `send` prints it (`--full` too); a latest send that was declined, cancelled, failed
+  or blocked is reported with the code and exit `send` gave it. It sends nothing and
+  opens or changes no tab. Responses live on the request's tab, so a request with no
+  tab, or not sent since the window opened, says "not sent yet".
 - `httpdesk open <file>#<request>`, `httpdesk open <file>:<line>`, `httpdesk open problems`:
   show the user a request's tab, a file at a line, or the Problems panel. It never
   closes anything. Use it to point at what you changed or what you're asking about.
