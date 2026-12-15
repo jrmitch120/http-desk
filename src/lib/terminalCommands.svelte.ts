@@ -59,16 +59,19 @@ export interface Waited {
 }
 
 /**
- * Does one command and returns its result (any JSON), or throws a `Refusal`. `stopped`
- * aborts when the program that ran it no longer waits for the answer and it is to stop;
- * `waited` is where it says what it waits on, for when the program stops waiting and it isn't.
+ * What a command is run with beside its arguments: the Terminal it came `from`;
+ * `stopped`, which aborts when the program that ran it no longer waits for the answer
+ * and it is to stop; and `waited`, where it says what it waits on, for when the
+ * program stops waiting and it isn't to stop.
  */
-type TerminalCommand = (
-  args: Record<string, unknown>,
-  from: ForwardedCommand["terminal"],
-  stopped: AbortSignal,
-  waited: Waited,
-) => unknown | Promise<unknown>;
+export interface CommandRun {
+  from: ForwardedCommand["terminal"];
+  stopped: AbortSignal;
+  waited: Waited;
+}
+
+/** Does one command and returns its result (any JSON), or throws a `Refusal`. */
+type TerminalCommand = (args: Record<string, unknown>, run: CommandRun) => unknown | Promise<unknown>;
 
 /** `httpdesk status`: what the window has open. */
 function status() {
@@ -194,7 +197,7 @@ export async function runTerminalCommand(message: ForwardedCommand): Promise<Ter
   const waited: Waited = {};
   running.set(message.id, { stop, waited });
   try {
-    return { result: await command(message.args ?? {}, message.terminal, stop.signal, waited) };
+    return { result: await command(message.args ?? {}, { from: message.terminal, stopped: stop.signal, waited }) };
   } catch (e) {
     if (e instanceof Refusal) return refuse(e.code, e.message);
     if (e instanceof StillPending) return { pending: e.pending };

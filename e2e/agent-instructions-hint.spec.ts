@@ -100,3 +100,16 @@ test("the hint isn't dismissed by closing the dialog its button opened", async (
   await expect(hint(page)).toBeVisible();
   expect((await mockState(page, "settings")).agentHintDismissed ?? []).toEqual([]);
 });
+
+test("the hint floats over the Terminal: coming and going, it moves nothing", async ({ page }) => {
+  await openApp(page);
+  await startTerminal(page);
+  const terminal = panel(page).locator(".terminal-emulator");
+  await expect(hint(page)).toBeVisible();
+  const shown = await terminal.boundingBox();
+
+  await hint(page).getByRole("button", { name: "Dismiss" }).click();
+  await expect(hint(page)).toBeHidden();
+
+  expect(await terminal.boundingBox()).toEqual(shown);
+});

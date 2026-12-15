@@ -114,6 +114,8 @@ export const LOCAL_SECURITY = {
 
 /** What the mocked backend exposes to tests as `window.__mock` (see src/dev/mock.ts). */
 export interface MockState {
+  /** How many times the shell was asked whether a send goes to a new server (`new_server`). */
+  newServerAsked: number;
   /** The id of each forwarded Terminal command the page said it took, in order. */
   terminalCommandsAccepted: number[];
   sent: { method: string; url: string }[];
@@ -360,6 +362,11 @@ export function fileText(page: Page, path: string): Promise<string> {
 /** Puts `text` in the `.http` file at `path` "on disk" (it's there after a reload too), new or not, without telling the page: no watcher event. */
 export function writeFileText(page: Page, path: string, text: string): Promise<void> {
   return page.evaluate(([p, t]) => (window as unknown as { __mock: { writeText: (p: string, t: string) => void } }).__mock.writeText(p, t), [path, text]);
+}
+
+/** Deletes the file at `path` "on disk" without telling the page: no watcher event. */
+export function deleteFile(page: Page, path: string): Promise<void> {
+  return page.evaluate((p) => (window as unknown as { __mock: { deleteFile: (p: string) => void } }).__mock.deleteFile(p), path);
 }
 
 /** The OS clipboard's text, as the clipboard plugin (src/lib/clipboard.ts) reads and writes it. */

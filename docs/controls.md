@@ -87,6 +87,7 @@ Its e2e test measures those, and may expect the dialog to grow.
 | What an edit will do, shown before it is written (a line per group, a total when several change, the files) | [Summary](#summary) |
 | A count or a name that opens to what is behind it (the requests of a group, of a file) | [DisclosureButton](#disclosurebutton) |
 | The files an edit across files will change, each with a count | [FileCounts](#filecounts) |
+| The files an action will create or change, each with the exact text it gets | [FileTexts](#filetexts) |
 | A list of rows that each open or show what they name | [`use:rovingList`](#userovinglist), rows styled [`.list-row`](#buttons-inputs-and-links) |
 | A column of categories beside the one page shown (the Settings rail) | [`use:rovingTabs`](#userovingtabs), tabs styled [`.list-row`](#buttons-inputs-and-links) |
 | An icon button with a count beside it | [`.icon-btn.counted`](#buttons-inputs-and-links) |
@@ -795,6 +796,21 @@ Paths are shown relative to the workspace.
   the plan's rows, the total and the unsaved-edits row; no FileCounts); a new
   Multi-request edit uses that rather than arranging them again.
 
+### FileTexts
+
+`FileTexts.svelte`. A list of files, each with a muted note of what happens to it
+("Created, holding:", "Added at the end:") and, under it, the exact text it gets in a
+bordered, selectable monospace block (scrolling past 30% of the window's height). For an
+action that writes a few files whose words matter, shown before anything is written: Add
+Agent Instructions. Paths are shown relative to the workspace.
+
+- Props: `files` (`{ path, detail, text }[]`, absolute paths), `label` (the list's
+  accessible name, "Files").
+- It fits its rows, so where it arrives after a lookup it belongs below everything else
+  that is always shown, in a top-anchored [Modal](#modal-and-dialog) that grows
+  downward ([stable layout](#stable-layout)).
+- For counts of what an edit changes in many files, use [FileCounts](#filecounts).
+
 ### DisclosureButton
 
 `DisclosureButton.svelte`. A button that shows or hides the part it controls
@@ -909,10 +925,15 @@ values come back in order as `values`. The Prompt variables form uses it.
 A dialog the user didn't cause says who asked: `choose` (and the dialogs built on it)
 takes an optional `DialogAsker` (`src/lib/dialog.ts`): `line`, shown in the dialog under
 its message ("A program in Terminal 2 asked to send this request.", worded by
-`askerLine` in `src/lib/sendOrigin.ts`), and `signal`, whose abort closes the dialog,
-on screen or still queued, answered as its `cancel` button. A Terminal send's Prompt
-variables form, production confirmation and trust question pass one; the user's own
-sends never do, so their dialogs have no such line. Don't use it for anything else.
+`askerLine` in `src/lib/sendOrigin.ts`), `signal`, whose abort closes the dialog,
+on screen or still queued, answered as its `cancel` button, and `send`, the tab whose
+send asks and which of its dialogs this is (`trust`, `production-confirmation`,
+`prompt-form`, `new-server-confirmation`), which a Pending send reads to say what it
+waits on (`app.sendWaitsOn`). A Terminal send makes one `SendAsker` and each of its
+dialogs (the Prompt variables form, the new-server confirmation, the production
+confirmation and the trust question) asks it for the asker naming that dialog; the
+user's own sends never pass one, so their dialogs have no such line. Don't use it for
+anything else.
 A form that needs a choice or checks its input as you type (Extract to variable:
 a name, a [SegmentedControl](#segmentedcontrol) for where it goes, an inline error and a
 warning Banner) is its own small `Modal` with Cancel and a primary button that stays
@@ -973,7 +994,9 @@ private env file isn't git-ignored, TLS checks are off, a send failed, the Termi
 panel's hint that agents in the workspace don't know about `httpdesk` yet (an inline
 info banner with *Add Agent Instructions…*, which opens that dialog, and *Dismiss*;
 shown when the workspace's first Terminal starts without the Agent instructions, until
-they are added or it is dismissed in that workspace; `e2e/agent-instructions-hint.spec.ts`).
+they are added or it is dismissed in that workspace; it floats, opaque, over the
+Terminal's bottom right corner (where a new Terminal has no output yet), as it appears only once a lookup has answered, so it moves
+nothing ([stable layout](#stable-layout)); `e2e/agent-instructions-hint.spec.ts`).
 
 - Props: `severity` (`warning`, `error`, `info`), `inline?`, `heading?` (a bold first
   line), `actions?` (a snippet of `.btn.small` buttons at the end), `class?`, `children`.

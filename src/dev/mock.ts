@@ -930,6 +930,9 @@ let agentInstructionsPlanned = 0;
 const agentInstructionsAdded: AgentInstructionsPlan[] = [];
 /** Why `add_agent_instructions` fails, if it does (`__mock.agentInstructionsFail`). */
 let agentInstructionsFail: string | null = null;
+/** While set, `agent_instructions_plan` waits for it to resolve (`__mock.holdAgentInstructionsPlan()`). */
+let agentInstructionsPlanHeld: Promise<void> | null = null;
+let releaseAgentInstructionsPlan = () => {};
 // `?gone=/demo,/work/api`: recent workspaces whose folders are gone (`path_exists` is false).
 const goneFolders = new URLSearchParams(location.search).get("gone")?.split(",") ?? [];
 /** The response ids `copy_response_body` copied to the clipboard, in order. */
@@ -1171,6 +1174,14 @@ function letGoOfTerminalCommand(id: number): void {
   set agentInstructionsFail(why: string | null) {
     agentInstructionsFail = why;
   },
+  /** `agent_instructions_plan` answers only once `releaseAgentInstructionsPlan()` is called. */
+  holdAgentInstructionsPlan() {
+    agentInstructionsPlanHeld = new Promise<void>((r) => (releaseAgentInstructionsPlan = r));
+  },
+  releaseAgentInstructionsPlan() {
+    agentInstructionsPlanHeld = null;
+    releaseAgentInstructionsPlan();
+  },
   /** Every token request the mock's identity provider got, in order (see mockAuth.ts). */
   get tokenRequests() {
     return clone(tokenRequests);
@@ -1264,6 +1275,12 @@ function letGoOfTerminalCommand(id: number): void {
   /** Lets held bodies through (`?body=hold`). */
   releaseBody: () => releaseBody(),
   releaseReads: () => releaseReads(),
+  /** Lets held `new_server` checks through (`?newServer=hold`). */
+  releaseNewServer: () => releaseNewServer(),
+  /** How many times `new_server` was asked. */
+  get newServerAsked() {
+    return newServerAsked;
+  },
   /** Builds the perf test's large bodies (`jsonBytes` sets the JSON body's size, 50 MB by default); from then on sends answer with them (e2e/perf). */
   preparePerf: (jsonBytes?: number) => preparePerf(jsonBytes),
   /** Makes api/pets.http a file of `requests` requests (`largeHttpFile`), for the large-file perf test (e2e/perf). Before it's opened. */
@@ -1282,6 +1299,12 @@ function letGoOfTerminalCommand(id: number): void {
   writeFile: writeDiskFile,
   /** `writeFile` with the file's text, read as the shell reads it from disk. */
   writeText: (path: string, text: string) => writeDiskFile(path, invokeCore<HttpFile>("parse_file", { text })),
+  /** Deletes the file at `path` "on disk" without telling the page: no watcher event. */
+  deleteFile: (path: string) => {
+    removeNode(path);
+    delete diskFiles[path];
+    sessionStorage.setItem(SAVED_FILES, JSON.stringify(diskFiles));
+  },
   /** Writes a `.http` file model "on disk" while the app runs, then tells it like the watcher does (`workspace-changed`). */
   async changeFile(path: string, file: unknown) {
     writeDiskFile(path, file);
@@ -1825,6 +1848,12 @@ const prettyReleased = prettyHeld ? new Promise<void>((r) => (releasePretty = r)
 const bodyHeld = new URLSearchParams(location.search).get("body") === "hold";
 let releaseBody: () => void = () => {};
 const bodyReleased = bodyHeld ? new Promise<void>((r) => (releaseBody = r)) : Promise.resolve();
+// `?newServer=hold`: every `new_server` (the check a Terminal send makes before its
+// dialogs) waits until a test calls `__mock.releaseNewServer()`; `newServerAsked` counts them.
+const newServerHeld = new URLSearchParams(location.search).get("newServer") === "hold";
+let releaseNewServer: () => void = () => {};
+const newServerReleased = newServerHeld ? new Promise<void>((r) => (releaseNewServer = r)) : Promise.resolve();
+let newServerAsked = 0;
 // `?reads=hold`: every `read_http_file` waits until a test calls `__mock.releaseReads()`.
 const readsHeld = new URLSearchParams(location.search).get("reads") === "hold";
 let releaseReads: () => void = () => {};
@@ -2300,6 +2329,7 @@ mockIPC(
         return !goneFolders.includes(args.path);
       case "agent_instructions_plan":
         agentInstructionsPlanned++;
+        if (agentInstructionsPlanHeld) await agentInstructionsPlanHeld;
         return clone(agentInstructionsPlan ?? defaultAgentInstructionsPlan());
       case "add_agent_instructions":
         if (agentInstructionsFail) throw agentInstructionsFail;
@@ -2593,6 +2623,8 @@ mockIPC(
         openedInDefaultApp.push(args.path);
         return null;
       case "new_server":
+        newServerAsked++;
+        await newServerReleased;
         return newServer(args);
       case "send_request": {
         // Like the core: a Terminal send stops before a server its answers haven't gone to; any send notes where they went.

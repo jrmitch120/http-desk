@@ -5,7 +5,7 @@
 // unsaved edits is left alone: `send` still refuses it, and `open` and `response` use the
 // window's copy without raising the reload-or-keep question.
 import { expect, test, type Page } from "@playwright/test";
-import { activeTab, answered, forwarded, openApp, openRequest, refusal, requestCommand, sendCommand, sentRequests, tab, terminalCommand, urlBar, userSends, writeFileText } from "./helpers";
+import { activeTab, answered, deleteFile, fileText, forwarded, openApp, openRequest, refusal, requestCommand, sendCommand, sentRequests, tab, terminalCommand, urlBar, userSends, writeFileText } from "./helpers";
 
 const PETS = "/demo/api/pets.http";
 const ORDERS = "/demo/api/orders.http";
@@ -104,4 +104,29 @@ test("a missing file or request is still not-found", async ({ page }) => {
   expect((await refusal(page, sendCommand("api/orders.http", "Delete order"))).code).toBe("not-found");
   expect((await refusal(page, sendCommand("api/invoices.http", "List invoices"))).code).toBe("not-found");
   expect(await open(page, { file: "/demo/api/invoices.http", line: 1 })).toMatchObject({ error: { code: "not-found" } });
+});
+
+test("a file deleted on disk with no watcher event is not-found, though its tab is open and the Explorer still lists it", async ({ page }) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+
+  await deleteFile(page, PETS);
+
+  expect((await refusal(page, sendCommand("api/pets.http", "List pets"))).code).toBe("not-found");
+  expect(await open(page, { file: PETS, request: "List pets" })).toMatchObject({ error: { code: "not-found" } });
+  expect(await sentRequests(page)).toEqual([]);
+});
+
+test("a change on disk that leaves every request as it was (a byte order mark added) is taken too, so a later save keeps it", async ({ page }) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  const text = await fileText(page, PETS);
+
+  await writeFileText(page, PETS, `\uFEFF${text}`);
+  expect(await open(page, { file: PETS, request: "List pets" })).toEqual({ result: { file: PETS, request: "List pets" } });
+  await editUrl(page, "&mine=1");
+  await page.keyboard.press("Meta+s");
+
+  await expect.poll(() => fileText(page, PETS)).toContain("&mine=1");
+  expect((await fileText(page, PETS)).startsWith("\uFEFF")).toBe(true);
 });

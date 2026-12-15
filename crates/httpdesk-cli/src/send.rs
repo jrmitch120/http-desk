@@ -46,7 +46,8 @@ Options:
   --env <name>  Send only if <name> is the environment selected in the window.
                 Nothing here changes the selection: ask the user to switch
   --wait <seconds>
-                Stop waiting after <seconds> (a whole number, 1 or more) without
+                Stop waiting after <seconds> (a whole number from 1 to
+                86400, a day) without
                 cancelling the send. Pass less than the time limit of whatever runs
                 this command (an agent's harness), so it is never killed mid-send
   --full        Print the whole body, and the whole body of the request as sent
@@ -70,6 +71,18 @@ ran out (`--wait`) and the send carries on in the window.
 "
 );
 
+/// The longest `--wait`: a day. Longer is surely a mistake, and the app must be able
+/// to keep the time.
+const LONGEST_WAIT: u64 = 24 * 60 * 60;
+
+/// The seconds `--wait` was given: what the app waits before it lets go of the send.
+fn seconds(written: Option<&str>) -> Result<u64, String> {
+    match written.map(str::parse::<u64>) {
+        Some(Ok(seconds)) if (1..=LONGEST_WAIT).contains(&seconds) => Ok(seconds),
+        _ => Err(format!("--wait needs a whole number of seconds, from 1 to {LONGEST_WAIT}")),
+    }
+}
+
 pub fn run(args: &[String]) -> Outcome {
     call("send", HELP, args)
 }
@@ -84,31 +97,25 @@ pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
     let mut wait = None;
     let mut selectors = Vec::new();
     let needs_name = || "--env needs the name of an environment".to_string();
-    // What the app waits before it lets go of the send: whole seconds, 1 or more.
-    let seconds = |written: Option<&str>| match written.map(str::parse::<u64>) {
-        Some(Ok(seconds)) if seconds > 0 => Ok(seconds),
-        _ => Err("--wait needs a whole number of seconds, 1 or more".to_string()),
-    };
     let line = live::command_line(command, help, args, |flag, rest| {
         if let Some(selector) = Selector::read(flag, rest) {
             selectors.push(selector?);
             return Ok(true);
         }
-        match flag {
-            "--full" => full = true,
+        // An option's value follows it, or is written in it (`--wait=30`).
+        let (name, inline) = match flag.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (flag, None),
+        };
+        let mut value = || inline.or_else(|| rest.next().map(String::as_str));
+        match name {
+            "--full" if inline.is_none() => full = true,
             // `--env` asserts what a send goes out with; `response` sends nothing, so it has none.
-            "--env" if command == "send" => match rest.next() {
-                Some(name) if !name.is_empty() => environment = Some(name.clone()),
+            "--env" if command == "send" => match value() {
+                Some(name) if !name.is_empty() => environment = Some(name.to_string()),
                 _ => return Err(needs_name()),
             },
-            flag if command == "send" && flag.starts_with("--env=") => match &flag["--env=".len()..] {
-                "" => return Err(needs_name()),
-                name => environment = Some(name.to_string()),
-            },
-            "--wait" => wait = Some(seconds(rest.next().map(String::as_str))?),
-            flag if flag.starts_with("--wait=") => {
-                wait = Some(seconds(Some(&flag["--wait=".len()..]))?);
-            }
+            "--wait" => wait = Some(seconds(value())?),
             _ => return Ok(false),
         }
         Ok(true)

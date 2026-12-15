@@ -313,7 +313,11 @@ fn response_with_a_wait_that_isnt_a_positive_whole_number_of_seconds_is_a_bad_co
     ] {
         let run = ws.httpdesk_with(&app.env(), args);
         assert_eq!((run.stdout.as_str(), run.code), ("", 2), "{args:?}");
-        assert!(run.stderr.contains("--wait needs a whole number of seconds, 1 or more"), "{args:?}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("--wait needs a whole number of seconds, from 1 to 86400"),
+            "{args:?}: {}",
+            run.stderr
+        );
     }
     assert!(app.requests().is_empty());
 }

@@ -1403,20 +1403,44 @@ fn a_reply_that_comes_before_the_wait_runs_out_goes_back_as_usual_whatever_the_c
 }
 
 #[test]
-fn a_page_that_doesnt_say_what_a_command_waits_on_still_lets_go_of_it_without_cancelling() {
+fn a_page_that_doesnt_say_what_a_command_waits_on_holds_up_no_other_command_and_its_reply_still_goes_back() {
     let h = Harness::new();
-    h.app.state::<crate::AppState>().live.answer_within_for_tests(Duration::from_millis(300));
     let mut a = Access::new(&h);
     let (_, vars) = a.terminal();
+    let (_, other_vars) = a.terminal();
 
     let waiting = send(&vars, &command_line(&vars, "send", json!({ "wait": 1 })));
     let taken = a.forwarded();
     a.accept(&taken["id"]);
+    // The page has nothing to say yet: the command is about to reply.
     assert_eq!(a.let_go(), json!({ "id": taken["id"] }));
 
-    let reply = reply_on(waiting);
-    assert_eq!(reply["pending"]["reason"], "other", "{reply}");
+    // Another Terminal's command reaches the page meanwhile, without waiting on the first.
+    let started = std::time::Instant::now();
+    let other = send(&other_vars, &request(&other_vars.token));
+    let others = a.forwarded();
+    assert!(started.elapsed() < Duration::from_secs(1), "another Terminal's command waited {:?}", started.elapsed());
+    a.reply(&others["id"], &json!({ "result": "other" }));
+    assert_eq!(reply_on(other), json!({ "result": "other" }));
+
+    // The first's own reply is its program's answer: no pending reason is made up for it.
+    a.reply(&taken["id"], &json!({ "result": "sent" }));
+    assert_eq!(reply_on(waiting), json!({ "result": "sent" }));
     assert!(a.nothing_cancelled(), "a command that was let go of was cancelled");
+}
+
+#[test]
+fn a_wait_too_long_to_keep_is_kept_as_no_wait() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let waiting = send(&vars, &command_line(&vars, "send", json!({ "wait": u64::MAX })));
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    a.reply(&taken["id"], &json!({ "result": "sent" }));
+
+    assert_eq!(reply_on(waiting), json!({ "result": "sent" }));
 }
 
 // ------------------------------------------- `response --wait` collects a Pending send (#363)

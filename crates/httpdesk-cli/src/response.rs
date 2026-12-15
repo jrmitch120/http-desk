@@ -34,7 +34,8 @@ first. Waiting never cancels the send.
 
 Options:
   --wait <seconds>
-           Wait up to <seconds> (a whole number, 1 or more) for a latest send that
+           Wait up to <seconds> (a whole number from 1 to
+           86400, a day) for a latest send that
            is still going, to collect its result. Pass less than the time limit of
            whatever runs this command (an agent's harness)
   --full   Print the whole body, and the whole body of the request as sent

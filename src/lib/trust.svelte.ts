@@ -5,7 +5,7 @@
 // unsent runs no script, so it never asks.
 import { api, errorMessage } from "./api";
 import { requestVariableReads } from "./checks";
-import { CANCEL, type DialogAsker, type DialogButton } from "./dialog";
+import { CANCEL, type DialogAsker, type DialogButton, type SendAsker } from "./dialog";
 import { getDirective, hasScripts } from "./http";
 import type { AppSettings, ExchangeShape, Request } from "./types";
 
@@ -79,7 +79,7 @@ export class Trust {
    * workspace that isn't trusted; "Trust and run" is stored by the shell, in the app
    * settings. `asker` is the Terminal a Terminal send is made for: the question names it.
    */
-  async scriptsAllowed(what: "send" | "run" = "send", asker?: DialogAsker): Promise<ScriptsChoice> {
+  async scriptsAllowed(what: "send" | "run" = "send", asker?: SendAsker): Promise<ScriptsChoice> {
     if (this.trusted) return "run";
     const { root } = this.host;
     if (root && this.skippedIn === root) return "skip";
@@ -91,7 +91,7 @@ export class Trust {
         { label: what === "run" ? "Run without scripts" : "Send without scripts", value: "skip" },
         { label: "Trust and run", value: "trust", role: "primary" },
       ],
-      asker && { ...asker, dialog: "trust" },
+      asker?.("trust"),
     );
     if (r.button === "skip") {
       this.skippedIn = root;

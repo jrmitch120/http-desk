@@ -114,9 +114,10 @@ pub enum PendingReason {
     WaitingForUser,
     /// The request went out and the server hasn't replied.
     WaitingForServer,
-    /// A reason this build doesn't know.
+    /// A reason this build doesn't know (from a later app on the same protocol). No
+    /// app sends it.
     #[serde(other)]
-    Other,
+    Unknown,
 }
 
 /// The dialog a Pending send waits on the user in (`pending.dialog`).
@@ -131,9 +132,10 @@ pub enum PendingDialog {
     PromptForm,
     /// Whether an Acquired token may go to a server it hasn't been sent to.
     NewServerConfirmation,
-    /// A dialog this build doesn't know.
+    /// A dialog this build doesn't know (from a later app on the same protocol). No
+    /// app sends it.
     #[serde(other)]
-    Other,
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -164,18 +166,6 @@ impl Reply {
     /// The window can't take a command now.
     pub fn not_ready() -> Self {
         Reply::error(ErrorCode::NotReady, "HttpDesk isn't ready: its window is loading or busy. Try again.")
-    }
-
-    /// The page took the command and didn't say what it still waits on when the app
-    /// let go of it.
-    pub fn pending_unsaid() -> Self {
-        Reply::Pending(Pending {
-            reason: PendingReason::Other,
-            dialog: None,
-            message: "HttpDesk hasn't finished this yet, and its window didn't say what it is waiting on. \
-                      It carries on in the window."
-                .to_string(),
-        })
     }
 
     pub fn to_value(&self) -> Value {

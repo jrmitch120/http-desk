@@ -14,7 +14,7 @@ import { isRequestTab } from "./tabView";
 import { addressedRequest } from "./terminalAddress.svelte";
 import { sourceView } from "./textViews.svelte";
 import type { SendDialog } from "./dialog";
-import type { ForwardedCommand, Pending, Waited } from "./terminalCommands.svelte";
+import type { CommandRun, Pending } from "./terminalCommands.svelte";
 import { Refusal, StillPending, type TerminalErrorCode } from "./terminalRefusal";
 import type { HttpResponse, SendError, SentRequest, TestResult } from "./types";
 
@@ -204,12 +204,12 @@ const DIALOG_SAID: Record<SendDialog, string> = {
 };
 
 /**
- * What the Terminal send of `name` in tab `tabId` waits on now, for the program that
- * stops waiting for it (a Pending send): the user, in one of its dialogs, or the
- * server. Null between the two, and once the response is in: it is about to answer.
+ * What the Terminal send of `name` in tab `tabId` (if it has one) waits on now, for
+ * the program that stops waiting for it (a Pending send): the user, in one of its
+ * dialogs, else the server: going out to it, or about to.
  */
-function pendingSend(tabId: string, name: string): Pending | null {
-  const dialog = app.sendWaitsOn(tabId);
+function pendingSend(tabId: string | undefined, name: string): Pending {
+  const dialog = tabId && app.sendWaitsOn(tabId);
   if (dialog) {
     return {
       reason: "waiting-for-user",
@@ -217,8 +217,8 @@ function pendingSend(tabId: string, name: string): Pending | null {
       message: `HttpDesk is waiting for the user to answer the ${DIALOG_SAID[dialog]} for ${name}. The send carries on in the window, where the user can finish or cancel it.`,
     };
   }
-  if (!app.runs[tabId]?.loading) return null;
-  return { reason: "waiting-for-server", message: `${name} was sent and the server hasn't replied yet. The send carries on in the window, where the user can cancel it.` };
+  const message = tabId && app.runs[tabId]?.loading ? `${name} was sent and the server hasn't replied yet.` : `${name} is about to go out to the server.`;
+  return { reason: "waiting-for-server", message: `${message} The send carries on in the window, where the user can cancel it.` };
 }
 
 /**
@@ -234,7 +234,7 @@ function pendingSend(tabId: string, name: string): Pending | null {
  * (`waited.pending`), and the send carries on here to its end, a Pending send: shown
  * and recorded as any Terminal send, with no one to answer.
  */
-export async function send(args: Record<string, unknown>, from: ForwardedCommand["terminal"], stopped?: AbortSignal, waited?: Waited): Promise<SendResult> {
+export async function send(args: Record<string, unknown>, { from, stopped, waited }: CommandRun): Promise<SendResult> {
   const { path, key, name } = await addressedRequest(args);
   assertEnvironment(args.env);
   // Text typed a moment ago counts.
@@ -249,15 +249,13 @@ export async function send(args: Record<string, unknown>, from: ForwardedCommand
   const tab = app.activeTab;
   if (!isRequestTab(tab) || tab.path !== path || tab.key !== key) throw new Refusal("blocked", `HttpDesk couldn't open ${name} in a tab.`);
 
-  if (waited) waited.pending = () => pendingSend(tab.id, name);
+  waited.pending = () => pendingSend(tab.id, name);
   // History marks the send with the Terminal as its tab shows it now: its Terminal name, else its number.
   const outcome = await app.sendTab(tab.id, app.terminals.origin(from.id), stopped);
-  // The shell keeps the request as sent, masked, until it is taken: taken however the send ended.
-  const sent = "runId" in outcome && outcome.runId ? await api.maskedSentRequest(outcome.runId).catch(() => null) : null;
   if (outcome.kind !== "sent") throw endedRefusal(outcome, name);
-  // Kept with the response, for `httpdesk response` to echo too.
-  if (sent) app.keepSentRequest(outcome.runId, sent);
-  return sendResult(outcome.response, sent, args.full === true);
+  // The request as sent, masked, which `sendTab` kept with the response.
+  const run = app.runs[tab.id];
+  return sendResult(outcome.response, run?.runId === outcome.runId ? (run.sentRequest ?? null) : null, args.full === true);
 }
 
 /** Why a send of `name` that ended as `outcome` got no response, as `send` and `response` refuse it. */
@@ -283,19 +281,9 @@ function requestTab(path: string, key: string) {
   return app.tabs.find((t) => isRequestTab(t) && t.path === path && t.key === key);
 }
 
-/**
- * What the latest send of `name` (key `key` in file `path`), still under way, waits on,
- * as a Pending send says it: its tab's dialog or the server, else (between the two)
- * only that it hasn't finished.
- */
+/** What the latest send of `name` (key `key` in file `path`), still under way, waits on, as a Pending send says it. */
 function stillSending(path: string, key: string, name: string): Pending {
-  const tab = requestTab(path, key);
-  return (
-    (tab && pendingSend(tab.id, name)) ?? {
-      reason: "other",
-      message: `${name} is being sent now and hasn't finished yet. The send carries on in the window.`,
-    }
-  );
+  return pendingSend(requestTab(path, key)?.id, name);
 }
 
 /** Resolves once `ended` does; refuses as cancelled once `stopped` aborts (the program waiting went away). */
@@ -326,11 +314,11 @@ function endOrStop(ended: Promise<void>, stopped?: AbortSignal): Promise<void> {
  * told what the send waits on (`waited.pending`); the send is never this one's to
  * cancel: `stopped` aborting stops only the waiting.
  */
-export async function response(args: Record<string, unknown>, _from?: ForwardedCommand["terminal"], stopped?: AbortSignal, waited?: Waited): Promise<SendResult> {
+export async function response(args: Record<string, unknown>, { stopped, waited }: Pick<CommandRun, "stopped" | "waited">): Promise<SendResult> {
   const { path, key, name } = await addressedRequest(args);
   let latest = app.session.latestSend(path, key);
   if (latest?.kind === "sending" && args.wait === undefined) throw new StillPending(stillSending(path, key, name));
-  if (waited) waited.pending = () => (app.session.latestSend(path, key)?.kind === "sending" ? stillSending(path, key, name) : null);
+  waited.pending = () => (app.session.latestSend(path, key)?.kind === "sending" ? stillSending(path, key, name) : null);
   // Till the latest send has ended: another can start as one ends.
   while (latest?.kind === "sending") {
     await endOrStop(latest.ended, stopped);
@@ -344,11 +332,7 @@ export async function response(args: Record<string, unknown>, _from?: ForwardedC
       `${name} hasn't been sent since HttpDesk opened this workspace${run?.fromHistory ? " (its tab shows an earlier response from History)" : ""}: \`httpdesk send\` sends it.`,
     );
   if (!latest) throw notSent();
-  switch (latest.kind) {
-    case "sent":
-      if (run?.runId !== latest.runId || !run.response || run.fromHistory) throw notSent();
-      return sendResult(run.response, run.sentRequest ?? null, args.full === true);
-    default:
-      throw endedRefusal(latest, name);
-  }
+  if (latest.kind !== "sent") throw endedRefusal(latest, name);
+  if (run?.runId !== latest.runId || !run.response || run.fromHistory) throw notSent();
+  return sendResult(run.response, run.sentRequest ?? null, args.full === true);
 }
