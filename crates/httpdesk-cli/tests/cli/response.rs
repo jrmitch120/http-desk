@@ -212,7 +212,7 @@ fn response_has_help_and_the_programs_help_names_it() {
     let help = ws.httpdesk(&["response", "--help"]);
     assert_eq!(help.code, 0);
     assert!(
-        help.stdout.starts_with("Usage: httpdesk response [--full] [--json] <file>#<request>\n"),
+        help.stdout.starts_with("Usage: httpdesk response [--full] [--json] [selector…] <file>#<request>\n"),
         "{}",
         help.stdout
     );

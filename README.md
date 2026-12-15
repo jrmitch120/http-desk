@@ -129,6 +129,9 @@ doesn't take part.
 - `httpdesk --help` lists the commands, including the live ones (`status`, `send`,
   `response`, `open`, `problems`), which work only in a Terminal in HttpDesk, with its window. There
   `httpdesk guide` explains them and `httpdesk check` ends by naming `send`.
+  `send` and `response` take `--jsonpath <path>`, `--header <name>` and `--status` to
+  print just those values, one line each, so an agent reads one field, not the whole
+  response.
 - `httpdesk send <file>#<request>` waits until the send finishes, however long you take
   to answer its dialog; stopping it (Ctrl+C) cancels the send. With `--wait <seconds>`
   it stops waiting after that long without cancelling: it exits 5, saying whether the

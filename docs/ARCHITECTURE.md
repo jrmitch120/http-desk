@@ -63,6 +63,7 @@ crates/httpdesk-cli/    the `httpdesk` command-line program (Cargo binary `httpd
   address.rs            how a live command names a request (`<file>#<request>`) and a path: absolute to the app, from the working directory when printed
   problems.rs           `httpdesk problems [--json]`: the Problems panel's list, printed as `check` prints findings
   send.rs               `httpdesk send [--full] [--json] <file>#<request>`: asks for a Terminal send, prints its result
+  select.rs             `send`'s and `response`'s selectors (`--jsonpath`, `--header`, `--status`): the values to print in place of the whole result
   guide.rs              `httpdesk guide`: prints the guide built from `guide.md`
   guide.md              the guide's prose, with a `<!-- generated: … -->` line where each table goes
   build.rs              makes the guide's tables from their single sources and fills them into `guide.md`; writes the guide with and without the live commands' section
@@ -3072,6 +3073,26 @@ window), or its send is still going out; and, when the tab's last send got no re
 the error `send` gave for it (`send-failed`, exit 1). A failed test is `failed` as in
 `send` (exit 1). Tests: `e2e/terminal-response.spec.ts`, `tests/cli/response.rs`, and
 the fixture's "the response of a request not sent yet".
+
+**Selectors** (#359; `crates/httpdesk-cli/src/select.rs`). `send` and `response` take
+`--jsonpath <path>`, `--header <name>` and `--status`, repeatable and mixable. The CLI
+applies them; the page is unchanged. With any selector the CLI asks for `"full": true`,
+so a value past the first 4 KB is found, and evaluates JSONPath with core's
+`JsonDocument::matches`, the RFC 9535 evaluation Request variables use (`first`),
+copying each match from the body's own text minified (`9007199254740993`, `10.50` as
+sent). It prints one line per selector in order: a single string match unquoted,
+anything else compact JSON, several matches one JSON array; `--header` matches in any
+case and joins a repeated header's values with `, `, as Request variables do. The `>`
+and `<` lines aren't printed, the tests, log and warnings go to standard error and the
+exit is unchanged (a `failed` result still exits 1, after the values). A selector that
+selects nothing (no such header, no match, a body that isn't JSON or isn't text) prints
+no value, names it on standard error and exits 1; with `--json` that is
+`{"error":{"code":"no-match",…}}`, said by the CLI, not the page. Otherwise `--json` is
+the page's reply plus `selected`: `{"selector":"jsonpath","path":…,"value":…}`,
+`{"selector":"header","name":…,"value":…}`, `{"selector":"status","value":…}`. A
+`--jsonpath` that isn't one (no leading `$`, not parsing) is a bad command line, before
+anything is asked. Tests: `tests/cli/selectors.rs`, and the fixture's "send with
+selectors".
 
 **The guide and the hint** (#340). Connected (`Connection::open` succeeds; nothing is
 sent), `httpdesk guide` prints a second build of the guide: `guide.md`'s lines between
