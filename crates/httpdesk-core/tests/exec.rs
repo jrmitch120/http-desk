@@ -1,11 +1,14 @@
 //! Execution tests against a local mock server. The key property: disabled
 //! components are never sent.
 
+mod bodies;
+
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use bodies::pdf_bytes;
 use httpdesk_core::body_format::ResponseKind;
 use httpdesk_core::cookies::CookieJar;
 use httpdesk_core::env::SslConfig;
@@ -1648,13 +1651,6 @@ fn echo_of(text: &str, vars: &[(&str, &str)], dir: &Path) -> Option<String> {
     exec::SentRequest::of(&prepared).body_echo
 }
 
-/// The start of a PDF: not text.
-fn pdf_bytes(size: usize) -> Vec<u8> {
-    let mut bytes = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
-    bytes.extend((0..size - bytes.len()).map(|i| (i % 251) as u8 | 0x80));
-    bytes
-}
-
 #[test]
 fn a_binary_body_file_is_echoed_as_one_line_naming_it_and_its_size() {
     let dir = tempfile::tempdir().unwrap();
@@ -1759,4 +1755,37 @@ fn a_body_with_no_echo_of_its_own_is_text_as_its_content_type_says() {
     prepared.headers.push(("Content-Type".into(), "image/png".into()));
     prepared.body = Some(b"PNG but UTF-8".to_vec());
     assert_eq!(exec::SentRequest::of(&prepared).body_echo.as_deref(), Some("[13 bytes of image/png]"));
+}
+
+#[test]
+fn a_body_is_text_unless_its_echo_names_something_in_place_of_bytes_that_arent_text() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.pdf"), pdf_bytes(500)).unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hello").unwrap();
+    let is_text = |text: &str| {
+        let req = parse(text).requests.remove(0);
+        prepare(&req, &Resolver::new(env(&[])), dir.path(), &ExecSettings::default()).unwrap().body_is_text()
+    };
+    let part = |ct: &str, file: &str| {
+        format!(
+            "POST https://x.test\nContent-Type: multipart/form-data; boundary=B\n\n--B\nContent-Disposition: form-data; name=\"a\"\n\nnote\n\
+             --B\nContent-Disposition: form-data; name=\"f\"; filename=\"{file}\"\nContent-Type: {ct}\n\n< ./{file}\n--B--\n"
+        )
+    };
+
+    assert!(is_text("GET https://x.test\n"), "no body");
+    assert!(is_text("POST https://x.test\nContent-Type: application/json\n\n{\"a\":1}\n"));
+    assert!(is_text("POST https://x.test\nContent-Type: text/plain\n\n< ./a.txt\n"));
+    assert!(!is_text("POST https://x.test\nContent-Type: application/pdf\n\n< ./a.pdf\n"));
+    assert!(is_text(&part("text/plain", "a.txt")), "a multipart body of text parts");
+    assert!(!is_text(&part("application/pdf", "a.pdf")), "a multipart body with a file part that isn't text");
+
+    // A body with no echo of its own goes by its bytes and content type, as its echo does.
+    let req = parse("POST https://x.test\nContent-Type: image/png\n\nx\n").requests.remove(0);
+    let mut prepared = prepare(&req, &Resolver::new(env(&[])), dir.path(), &ExecSettings::default()).unwrap();
+    (prepared.body, prepared.body_echo) = (Some(b"\x89PNG".to_vec()), None);
+    assert!(!prepared.body_is_text());
+    prepared.headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+    prepared.body = Some(b"plain".to_vec());
+    assert!(prepared.body_is_text());
 }

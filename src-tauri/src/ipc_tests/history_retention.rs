@@ -118,13 +118,26 @@ fn a_binary_body_over_10_mb_keeps_only_its_headers_and_size() {
     assert!(store_bytes(&h.config_dir()).len() < 1024 * 1024, "the body isn't in the store");
 }
 
-/// The request body kept in the store for the newest entry, and whether it's marked cut off.
-fn stored_request_body(cfg: &Path) -> (String, bool) {
-    let conn = rusqlite::Connection::open(cfg.join(crate::history::FILE_NAME)).unwrap();
+/// The store `h`'s History writes to, once every write asked for so far is done: History
+/// records on a thread of its own, and a command reads only after the writes before it.
+fn settled_store(h: &Harness) -> rusqlite::Connection {
+    all_history(h);
+    let conn = rusqlite::Connection::open(h.config_dir().join(crate::history::FILE_NAME)).unwrap();
     conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    conn
+}
+
+/// The request stored for the newest entry, as written in the store.
+fn stored_request(h: &Harness) -> Value {
+    let conn = settled_store(h);
     let request: String =
         conn.query_row("SELECT request FROM entries ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
-    let request: Value = serde_json::from_str(&request).unwrap();
+    serde_json::from_str(&request).unwrap()
+}
+
+/// The request body kept in the store for the newest entry, and whether it's marked cut off.
+fn stored_request_body(h: &Harness) -> (String, bool) {
+    let request = stored_request(h);
     (request["bodyPreview"].as_str().unwrap().to_string(), request["bodyTruncated"] == true)
 }
 
@@ -146,7 +159,7 @@ fn the_request_as_sent_keeps_its_body_up_to_10_mb_marked_truncated_past_it_and_o
     assert!(preview.len() < small.len(), "the live preview stays short");
     let entries = all_history(&h);
     let opened = h.ok("open_history_entry", json!({ "id": entries[0]["id"] }));
-    assert_eq!(stored_request_body(&h.config_dir()), (String::from_utf8(small).unwrap(), false), "kept whole");
+    assert_eq!(stored_request_body(&h), (String::from_utf8(small).unwrap(), false), "kept whole");
     assert_eq!(opened["request"]["bodyPreview"], preview, "the reply carries the live send's preview");
     assert_eq!(opened["request"]["bodySize"], 100 * 1024);
     assert_eq!(opened["request"]["bodyTruncated"], Value::Null, "the preview stops short, but History kept it whole");
@@ -155,7 +168,7 @@ fn the_request_as_sent_keeps_its_body_up_to_10_mb_marked_truncated_past_it_and_o
     let sent = h.ok("send_request", send_args(&root, &request(&h, &root, 1)));
     let entries = all_history(&h);
     let opened = h.ok("open_history_entry", json!({ "id": entries[0]["id"] }));
-    let (stored, cut_off) = stored_request_body(&h.config_dir());
+    let (stored, cut_off) = stored_request_body(&h);
     assert_eq!((stored.as_bytes(), cut_off), (&big[..CAP], true), "kept up to 10 MB, marked cut off");
     let request = &opened["request"];
     assert_eq!(request["bodySize"], CAP + 10);
@@ -193,6 +206,77 @@ fn an_opened_entrys_short_request_body_is_whole_and_not_marked_truncated() {
     let opened = h.ok("open_history_entry", json!({ "id": all_history(&h)[0]["id"] }));
     assert_eq!(opened["request"]["bodyPreview"], "hello");
     assert_eq!(opened["request"]["bodyTruncated"], Value::Null);
+}
+
+#[test]
+fn a_binary_request_body_is_kept_as_its_echo_alone_and_opens_showing_it() {
+    let h = Harness::new();
+    let url = serve("text/plain", b"ok".to_vec());
+    let (_ws, root) = workspace(
+        &h,
+        &format!(
+            "POST {url}/upload\nContent-Type: application/pdf\n\n< ./a.pdf\n\n###\n\
+             POST {url}/form\nContent-Type: multipart/form-data; boundary=B\n\n\
+             --B\nContent-Disposition: form-data; name=\"note\"\n\nhello\n\
+             --B\nContent-Disposition: form-data; name=\"f\"; filename=\"a.pdf\"\nContent-Type: application/pdf\n\n\
+             < ./a.pdf\n--B--\n"
+        ),
+    );
+    let size = 3 * 1024 * 1024;
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.extend(noise(size - pdf.len()));
+    std::fs::write(root.join("a.pdf"), &pdf).unwrap();
+
+    h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
+    let stored = stored_request(&h);
+    let echo = format!("< ./a.pdf ({size} bytes)");
+    assert_eq!((&stored["bodyEcho"], &stored["bodyPreview"]), (&json!(echo), &Value::Null), "{stored}");
+    assert!(store_bytes(&h.config_dir()).len() < 1024 * 1024, "the file isn't in the store");
+    let opened = the_entry(&h);
+    for request in [&opened["request"], &opened["response"]["request"]] {
+        assert_eq!(request["bodyEcho"], echo.as_str());
+        assert_eq!(request["bodyPreview"], Value::Null, "no bytes made text");
+        assert_eq!(request["bodySize"], size, "the size sent, for the Body title");
+        assert_eq!(request["bodyTruncated"], Value::Null);
+    }
+
+    h.ok("send_request", send_args(&root, &request(&h, &root, 1)));
+    let opened = h.ok("open_history_entry", json!({ "id": all_history(&h)[0]["id"] }));
+    let request = &opened["request"];
+    assert_eq!(
+        request["bodyEcho"],
+        format!(
+            "--B\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n\
+             --B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.pdf\"\r\nContent-Type: application/pdf\r\n\r\n\
+             {echo}\r\n--B--\r\n"
+        )
+    );
+    assert_eq!(request["bodyPreview"], Value::Null);
+    assert!(request["bodySize"].as_u64().unwrap() > size as u64, "{request}");
+    assert!(store_bytes(&h.config_dir()).len() < 1024 * 1024, "neither file is in the store");
+}
+
+#[test]
+fn an_entry_stored_with_its_binary_request_body_made_text_opens_as_before() {
+    let h = Harness::new();
+    let url = serve("text/plain", b"ok".to_vec());
+    let (_ws, root) = workspace(&h, &format!("POST {url}/upload\nContent-Type: text/plain\n\nhello\n"));
+    h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
+    // What History stored for a binary body before #353: its bytes made text, up to
+    // 10 MB, and no echo (an entry from before #351).
+    let mangled = String::from_utf8_lossy(&noise(100 * 1024)).into_owned();
+    let size = 100 * 1024;
+    let old = json!({ "method": "POST", "url": format!("{url}/upload"), "headers": [], "bodyPreview": mangled, "bodySize": size });
+    let conn = settled_store(&h);
+    conn.execute("UPDATE entries SET request = ?1", [old.to_string()]).unwrap();
+    drop(conn);
+
+    let opened = the_entry(&h);
+    let request = &opened["request"];
+    let preview = request["bodyPreview"].as_str().unwrap();
+    assert!(preview.ends_with(&format!("\n… ({size} bytes total)")), "cut back to the live preview");
+    assert!(preview.len() < mangled.len());
+    assert_eq!((&request["bodyEcho"], &request["bodySize"]), (&Value::Null, &json!(size)));
 }
 
 /// The URLs of the open workspace's entries, newest first.
