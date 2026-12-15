@@ -1418,3 +1418,62 @@ fn a_page_that_doesnt_say_what_a_command_waits_on_still_lets_go_of_it_without_ca
     assert_eq!(reply["pending"]["reason"], "other", "{reply}");
     assert!(a.nothing_cancelled(), "a command that was let go of was cancelled");
 }
+
+// ------------------------------------------- `response --wait` collects a Pending send (#363)
+
+#[test]
+fn response_with_wait_prints_the_latest_send_once_the_page_answers() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let cli = a.httpdesk(&vars, &["response", "--wait", "60", "a.http#x"]);
+    let taken = a.forwarded();
+    assert_eq!((&taken["command"], &taken["args"]["wait"]), (&json!("response"), &json!(60)));
+    a.accept(&taken["id"]);
+    // The user is still answering the send's dialog: the CLI waits, and nothing is let go of.
+    assert!(a.nothing_let_go_for(Duration::from_millis(1200)), "a response whose wait hadn't run out was let go of");
+    let response = json!({ "result": {
+        "request": null,
+        "response": { "status": 201, "statusText": "Created", "headers": [], "body": { "text": "", "size": 0, "more": 0 } },
+        "tests": [], "logs": [], "warnings": [], "failed": null,
+    } });
+    a.reply(&taken["id"], &response);
+    let run = finish(cli);
+
+    assert_eq!((run.stdout.as_str(), run.stderr.as_str(), run.code), ("< 201 Created\n", "", Some(0)));
+}
+
+#[test]
+fn response_whose_wait_runs_out_exits_5_saying_why_and_cancels_nothing() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let cli = a.httpdesk(&vars, &["response", "--wait", "1", "--json", "a.http#x"]);
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    assert_eq!(a.let_go(), json!({ "id": taken["id"] }));
+    a.reply(&taken["id"], &pending());
+    let run = finish(cli);
+
+    assert_eq!((serde_json::from_str::<Value>(&run.stdout).unwrap(), run.code), (pending(), Some(5)));
+    assert!(a.nothing_cancelled(), "a response that stopped waiting cancelled its command");
+}
+
+#[test]
+fn response_without_wait_is_never_let_go_of() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let cli = a.httpdesk(&vars, &["response", "a.http#x"]);
+    let taken = a.forwarded();
+    assert_eq!(taken["args"].get("wait"), None);
+    a.accept(&taken["id"]);
+    // The page answers a response at once, a send still going included.
+    a.reply(&taken["id"], &pending());
+
+    assert_eq!(finish(cli).code, Some(5));
+    assert!(a.nothing_let_go_for(Duration::from_millis(300)), "a response without --wait was let go of");
+}

@@ -75,8 +75,8 @@ pub fn run(args: &[String]) -> Outcome {
 }
 
 /// Runs live command `command` (`send`, or `response`, which answers in `send`'s
-/// shape) on the request `args` name: its options are `--full` and `--json`, and
-/// for `send` alone `--env` and `--wait`; its result is printed as `print` prints it, and a
+/// shape) on the request `args` name: its options are `--full`, `--json` and
+/// `--wait`, and for `send` alone `--env`; its result is printed as `print` prints it, and a
 /// `failed` result exits 1.
 pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
     let mut full = false;
@@ -105,8 +105,8 @@ pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
                 "" => return Err(needs_name()),
                 name => environment = Some(name.to_string()),
             },
-            "--wait" if command == "send" => wait = Some(seconds(rest.next().map(String::as_str))?),
-            flag if command == "send" && flag.starts_with("--wait=") => {
+            "--wait" => wait = Some(seconds(rest.next().map(String::as_str))?),
+            flag if flag.starts_with("--wait=") => {
                 wait = Some(seconds(Some(&flag["--wait=".len()..]))?);
             }
             _ => return Ok(false),
@@ -133,7 +133,7 @@ pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
     if let Some(environment) = environment {
         args["env"] = json!(environment);
     }
-    // The app keeps the time, and lets go of the send without cancelling it.
+    // The app keeps the time, and lets go of the command without cancelling the send.
     if let Some(wait) = wait {
         args[WAIT_ARGUMENT] = json!(wait);
     }

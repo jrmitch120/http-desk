@@ -5,7 +5,7 @@
 // user's to finish, decline or cancel, marked with its Terminal as usual, even after
 // that Terminal has closed.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, forwarded, letGoOfTerminalCommand, mockState, openApp, sendCommand, sentRequests, terminalCommand, terminalReply } from "./helpers";
+import { cancelTerminalCommand, dialog, forwarded, letGoOfTerminalCommand, mockState, openApp, requestCommand, sendCommand, sentRequests, terminalCommand, terminalReply } from "./helpers";
 import { rename, startTerminals, tabs } from "./terminalTabs";
 
 const environments = (page: Page) => dialog(page, "Environments");
@@ -186,5 +186,118 @@ test("a send that isn't let go of answers when it finishes, as before, and letti
   await letGoOfTerminalCommand(page, command.id);
   await page.waitForTimeout(200);
   await expect(statusbar(page)).toContainText("200");
+  expect(await sentRequests(page)).toHaveLength(1);
+});
+
+// #363: `httpdesk response` of a request whose latest send is a Pending send says what
+// it waits on, at once; `response --wait` collects its result once it finishes.
+
+const response = (more: { wait?: number; terminal?: number } = {}) => requestCommand("response", "api/pets.http", "Create pet", more);
+
+test("response of a Pending send answers at once with what it waits on, and the dialog stays", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await pendingOnProduction(page);
+
+  expect(await terminalReply(page, response({ terminal: 4 }))).toEqual({
+    pending: {
+      reason: "waiting-for-user",
+      dialog: "production-confirmation",
+      message: "HttpDesk is waiting for the user to answer the Production confirmation for Create pet. The send carries on in the window, where the user can finish or cancel it.",
+    },
+  });
+  await expect(production(page)).toBeVisible();
+  expect(await sentRequests(page)).toEqual([]);
+});
+
+test("response --wait of a Pending send answers with its response once the user answers its dialog", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await pendingOnProduction(page);
+
+  let done = false;
+  const waiting = terminalReply(page, response({ wait: 30 })).finally(() => (done = true));
+  await page.waitForTimeout(300);
+  expect(done).toBe(false);
+  await production(page).getByRole("button", { name: "Send POST" }).click();
+
+  expect(await waiting).toMatchObject({ result: { response: { status: 201 } } });
+  expect(await sentRequests(page)).toHaveLength(1);
+});
+
+test("response --wait of a Pending send the user declines answers declined", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await pendingOnProduction(page);
+
+  const waiting = terminalReply(page, response({ wait: 30 }));
+  await production(page).getByRole("button", { name: "Cancel" }).click();
+
+  expect(await waiting).toEqual({
+    error: { code: "declined", message: "The user chose not to send this request to a production environment, so nothing was sent." },
+  });
+});
+
+test("response --wait whose wait runs out says again what the send waits on, and its program going away cancels nothing", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await pendingOnProduction(page);
+
+  const first = response({ wait: 30 });
+  const waiting = terminalReply(page, first);
+  await letGoOfTerminalCommand(page, first.id);
+  expect(await waiting).toMatchObject({ pending: { reason: "waiting-for-user", dialog: "production-confirmation" } });
+
+  // Another waits, and its program goes away (interrupted): the send isn't its to cancel.
+  const second = response({ wait: 30 });
+  void terminalReply(page, second);
+  await page.waitForTimeout(100);
+  await cancelTerminalCommand(page, second.id);
+  await page.waitForTimeout(200);
+
+  await expect(production(page)).toBeVisible();
+  await production(page).getByRole("button", { name: "Send POST" }).click();
+  await expect(statusbar(page)).toContainText("201");
+  expect(await terminalReply(page, response())).toMatchObject({ result: { response: { status: 201 } } });
+});
+
+test("response --wait of a send going out to a slow server answers with its response when it arrives", async ({ page }) => {
+  await openApp(page, "?download=slow");
+
+  const command = sendCommand("api/pets.http", "List pets");
+  const sending = terminalReply(page, command);
+  await expect(page.locator("button.send.cancel")).toBeVisible();
+  await letGoOfTerminalCommand(page, command.id);
+  expect(await sending).toMatchObject({ pending: { reason: "waiting-for-server" } });
+
+  const collected = terminalReply(page, requestCommand("response", "api/pets.http", "List pets", { wait: 30 }));
+  expect(await collected).toMatchObject({ result: { response: { status: 200 } } });
+});
+
+test("response without --wait of a request whose latest send has finished answers as before", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await pendingOnProduction(page);
+  await production(page).getByRole("button", { name: "Send POST" }).click();
+  await expect(statusbar(page)).toContainText("201");
+
+  // `--wait` changes nothing once the send is over.
+  expect(await terminalReply(page, response({ wait: 30 }))).toMatchObject({ result: { response: { status: 201 } } });
+  expect(await terminalReply(page, response())).toMatchObject({ result: { response: { status: 201 } } });
+});
+
+test("send of a request whose Pending send is going out is refused as already-sending, and the Pending send goes on", async ({ page }) => {
+  await openApp(page, "?download=slow");
+
+  const command = sendCommand("api/pets.http", "List pets");
+  const sending = terminalReply(page, command);
+  await expect(page.locator("button.send.cancel")).toBeVisible();
+  await letGoOfTerminalCommand(page, command.id);
+  await sending;
+
+  expect(await terminalReply(page, sendCommand("api/pets.http", "List pets", { terminal: 4 }))).toEqual({
+    error: { code: "already-sending", message: "List pets is already being sent. Wait for that send to finish." },
+  });
+  await expect(statusbar(page)).toContainText("200", { timeout: 10_000 });
   expect(await sentRequests(page)).toHaveLength(1);
 });

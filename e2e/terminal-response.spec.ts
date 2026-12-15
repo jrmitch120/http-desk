@@ -210,15 +210,15 @@ test("a request is addressed as for open and send, with the same refusals", asyn
   await expect(tabs(page)).toHaveCount(1);
 });
 
-test("while its send is going out, the response isn't in yet: refused, and the send goes on", async ({ page }) => {
+test("while its send is going out, response answers at once that it waits on the server, and the send goes on", async ({ page }) => {
   await openApp(page, "?download=slow");
   await openRequest(page, ["api", "pets.http"], "List pets");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator("button.send.cancel")).toBeVisible();
 
-  const error = await refused(page, "api/pets.http", "List pets");
-
-  expect(error).toEqual({ code: "not-sent-yet", message: "List pets is being sent now, and its response isn't in yet. Ask again once it is." });
+  expect(await reply(page, requestCommand("response", "api/pets.http", "List pets"))).toEqual({
+    pending: { reason: "waiting-for-server", message: "List pets was sent and the server hasn't replied yet. The send carries on in the window, where the user can cancel it." },
+  });
   await expect(page.locator("button.send.cancel")).toBeVisible();
 });
 

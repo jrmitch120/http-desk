@@ -27,7 +27,13 @@ export const exchangeKey = (path: string, name: string) => `${path}\0${name}`;
  * still under way, or how it ended (`SendOutcome`). A send refused before it started
  * (`alreadySending`, `invalidSource`) isn't one.
  */
-export type LatestSend = { kind: "sending" } | Exclude<SendOutcome, { kind: "alreadySending" | "invalidSource" }>;
+export type LatestSend = Sending | Exclude<SendOutcome, { kind: "alreadySending" | "invalidSource" }>;
+
+/** A request's latest send while it is under way: `ended` resolves once it has ended, however it did. */
+export interface Sending {
+  kind: "sending";
+  ended: Promise<void>;
+}
 
 /** A request's test marker: whether every test of its latest send passed. */
 export type TestMark = "passed" | "failed";
@@ -124,13 +130,16 @@ export class SessionStore {
    */
   startSend(path: string, key: string): (ended: LatestSend) => void {
     const id = exchangeKey(path, key);
-    const sending: LatestSend = { kind: "sending" };
+    let end = () => {};
+    const sending: Sending = { kind: "sending", ended: new Promise((resolve) => (end = resolve)) };
     this.latestSends.set(id, sending);
     let current: LatestSend = sending;
     return (ended) => {
-      if (this.latestSends.get(id) !== current) return;
-      this.latestSends.set(id, ended);
-      current = ended;
+      if (this.latestSends.get(id) === current) {
+        this.latestSends.set(id, ended);
+        current = ended;
+      }
+      end();
     };
   }
 

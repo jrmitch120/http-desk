@@ -11,9 +11,10 @@ interface Case {
   name: string;
   /**
    * How the window is when the command arrives: `query` is the mock's (`?problems=1`), `open` a request to open (folders,
-   * file, request); `send`, the user then sends it, pressing the button it names next (the form's or the send's Cancel).
+   * file, request); `send`, the user then sends it, pressing the button it names next (the form's or the send's Cancel);
+   * `sending`, the user sends it and the command arrives while it is going out.
    */
-  window: { query?: string; open?: string[]; send?: boolean | string };
+  window: { query?: string; open?: string[]; send?: boolean | string; sending?: boolean };
   message: ForwardedCommand;
   reply: unknown;
   /** The shell lets go of the command (its wait runs out) once the window shows the dialog titled `dialog`, or the send going out. */
@@ -36,6 +37,10 @@ for (const c of shared.cases as Case[]) {
     await openApp(page, c.window.query);
     if (c.window.open) await openRequest(page, c.window.open.slice(0, -1), c.window.open.at(-1)!);
     if (c.window.send) await userSendsAndAnswers(page, c.window.send);
+    if (c.window.sending) {
+      await userSends(page);
+      await expect(page.locator("button.send.cancel")).toBeVisible();
+    }
 
     const answer = terminalCommand(page, c.message);
     if (c.letGo) {

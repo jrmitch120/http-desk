@@ -411,9 +411,11 @@ Every live command takes `--json` and `--help`.
 - `httpdesk response <file>#<request>`: how the request's latest send went, whoever
   made it (you or the user), never an earlier response. Its response is printed as
   `send` prints it (`--full` too); a latest send that was declined, cancelled, failed
-  or blocked is reported with the code and exit `send` gave it. It sends nothing and
-  opens or changes no tab. Responses live on the request's tab, so a request with no
-  tab, or not sent since the window opened, says "not sent yet".
+  or blocked is reported with the code and exit `send` gave it, and one still going
+  (a Pending send) exits 5 with what it waits on, as `send --wait` did. It answers at
+  once, sends nothing and opens or changes no tab. Responses live on the request's
+  tab, so a request with no tab, or not sent since the window opened, says "not sent
+  yet".
 - Selectors, on `send` and `response`: `--jsonpath <path>`, `--header <name>` and
   `--status` print only those values, one line each in the order given, from the
   whole body (not just its first 4 KB). Read the one field or header you need this
@@ -457,10 +459,17 @@ When that time runs out before the send finishes, `send` exits 5 and its last li
 says what the send waits on: the user, in a dialog it names, or the server, which
 hasn't replied. Nothing is cancelled: the send is now a **Pending send**, which carries
 on in the window and is the user's to finish or cancel, even after this Terminal
-closes. Tell the user what is waiting for them, and don't send it again meanwhile.
-With `--json` the reason is `pending.reason`: `waiting-for-user` (with `pending.dialog`:
-`trust`, `production-confirmation`, `prompt-form` or `new-server-confirmation`) or
-`waiting-for-server`.
+closes. Tell the user what is waiting for them, and don't send it again meanwhile
+(that is refused as `already-sending`). With `--json` the reason is `pending.reason`:
+`waiting-for-user` (with `pending.dialog`: `trust`, `production-confirmation`,
+`prompt-form` or `new-server-confirmation`) or `waiting-for-server`.
+
+To collect a Pending send's result, run `httpdesk response --wait <seconds>
+<file>#<request>`, again shorter than your harness's time limit: it waits for the send
+to finish, then prints its response, or why it got none, as `response` does. If the
+time runs out first, it exits 5 again with what the send still waits on; nothing is
+cancelled, so run it again once the user has answered. Without `--wait`, `response`
+answers at once.
 
 A prompt answer or an acquired token goes only to servers it has already been sent to.
 If the request now goes to another host (its URL or `{{baseUrl}}` changed), the user is
@@ -488,7 +497,8 @@ file or request (`not-found`): check the path and the request's name. Exit 3 is 
 dialog of its own): wait and try again, or ask the user. While a dialog your `send` is
 waiting on is open, `send` and `open` aren't ready either (they would change the window
 under the user's question); `status`, `problems` and `response` still answer. Exit 5 is
-a Pending send: `send --wait` stopped waiting, and the send carries on in the window.
+a Pending send: `send --wait` or `response --wait` stopped waiting (or `response` found
+the send still going), and the send carries on in the window.
 
 <!-- end -->
 ## Before you finish

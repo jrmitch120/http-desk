@@ -121,7 +121,7 @@ fn response_help_says_it_reports_the_latest_send() {
     let help = Workspace::new().httpdesk(&["response", "--help"]).stdout;
 
     assert!(help.contains("latest send"), "{help}");
-    assert!(help.contains("was declined, cancelled or blocked."), "{help}");
+    assert!(help.contains("was declined, cancelled or blocked,"), "{help}");
 }
 
 /// A workspace whose one Request file has an error.
