@@ -2,8 +2,8 @@
 // shell's plan creates or changes in the workspace folder, with the text it adds,
 // before anything is written. Add writes that plan; Cancel writes nothing. The
 // mock answers with a plan (`agentInstructionsPlan`) and records what was written.
-import { expect, test, type Page } from "@playwright/test";
-import { dialog, menuClick, menuItem, mockState, openApp } from "./helpers";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { dialog, dialogSettled, menuClick, menuItem, mockState, openApp } from "./helpers";
 
 const BLOCK =
   "<!-- httpdesk -->\nThis folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.\n<!-- /httpdesk -->\n";
@@ -75,7 +75,43 @@ test("with the instructions already there, there is nothing to add", async ({ pa
   const form = dialog(page, "Add Agent Instructions");
 
   await expect(form).toContainText("already has the Agent instructions");
-  await expect(form.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+  await expect(form.getByRole("button", { name: "Nothing to change", exact: true })).toBeDisabled();
+});
+
+const box = async (locator: Locator) => {
+  const b = await locator.boundingBox();
+  if (!b) throw new Error("not on screen");
+  return b;
+};
+
+test("while the files are read, the button says so, and what arrives grows the dialog downward, moving nothing above it", async ({ page }) => {
+  await openApp(page);
+  await setPlan(page, PLAN);
+  await page.evaluate(() => (window as unknown as { __mock: { holdAgentInstructionsPlan: () => void } }).__mock.holdAgentInstructionsPlan());
+  await menuClick(page, "add-agent-instructions");
+  const form = dialog(page, "Add Agent Instructions");
+  const gemini = form.getByText("Gemini CLI reads");
+  await expect(form.getByRole("button", { name: "Reading the files…" })).toBeDisabled();
+  await dialogSettled(form);
+  const [before, note] = [await box(form), await box(gemini)];
+
+  await page.evaluate(() => (window as unknown as { __mock: { releaseAgentInstructionsPlan: () => void } }).__mock.releaseAgentInstructionsPlan());
+  await expect(form.getByRole("listitem")).toHaveCount(2);
+  await expect(form.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
+
+  const after = await box(form);
+  expect(after.y).toBe(before.y);
+  expect(after.height).toBeGreaterThan(before.height);
+  expect(await box(gemini)).toEqual(note);
+
+  // A write that fails says so below the files: nothing above it moves either.
+  await page.evaluate(() => ((window as unknown as { __mock: { agentInstructionsFail: string } }).__mock.agentInstructionsFail = "Could not write /demo/AGENTS.md"));
+  const files = await box(form.getByRole("list", { name: "Files" }));
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form.getByRole("alert")).toBeVisible();
+  expect((await box(form)).y).toBe(before.y);
+  expect(await box(gemini)).toEqual(note);
+  expect(await box(form.getByRole("list", { name: "Files" }))).toEqual(files);
 });
 
 test("the menu command is in File, and disabled with no workspace open", async ({ page }) => {

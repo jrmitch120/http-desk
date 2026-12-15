@@ -6,8 +6,10 @@
   this panel ends nothing. Which program a Terminal runs, for its tab, is asked
   there too (`Terminals.watch`).
 
-  Above the Terminal, the hint about Agent instructions (`app.agentHint`, #364)
-  when the workspace's first Terminal started without them.
+  Over the Terminal's bottom right corner, where a new Terminal has no output yet, the hint about Agent instructions
+  (`app.agentHint`, #364) when the workspace's first Terminal started without them.
+  It floats rather than taking a row: it appears once a lookup has answered, and
+  going or coming it moves nothing (docs/controls.md, "Stable layout").
 
   A right-click on the Terminal opens the app's own menu (ADR-0002), not the
   edit menu a text field gets: the emulator's input is a textarea, but nothing
@@ -56,21 +58,31 @@
   }
 </script>
 
-{#if app.agentHint.shown}
-  <Banner severity="info" inline class="agent-hint">
-    Agents in this workspace don't know about <code>httpdesk</code> yet.
-    {#snippet actions()}
-      <button class="btn small" onclick={() => (app.modal = "agent-instructions")}>Add Agent Instructions…</button>
-      <button class="btn small" onclick={() => void app.agentHint.dismiss()}>Dismiss</button>
-    {/snippet}
-  </Banner>
-{/if}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="terminal" bind:this={body} oncontextmenu={contextMenu}></div>
+<div class="terminal" bind:this={body} oncontextmenu={contextMenu}>
+  {#if app.agentHint.shown}
+    <Banner severity="info" inline class="agent-hint">
+      Agents in this workspace don't know about <code>httpdesk</code> yet.
+      {#snippet actions()}
+        <button class="btn small" onclick={() => (app.modal = "agent-instructions")}>Add Agent Instructions…</button>
+        <button class="btn small" onclick={() => void app.agentHint.dismiss()}>Dismiss</button>
+      {/snippet}
+    </Banner>
+  {/if}
+</div>
 
 <style>
-  :global(.banner.agent-hint) {
-    margin: 6px 12px 0;
+  /* Floats over the Terminal, opaque, so it moves nothing as it comes and goes. */
+  .terminal :global(.banner.agent-hint) {
+    position: absolute;
+    bottom: var(--space-2);
+    right: var(--space-3);
+    z-index: 1;
+    max-width: calc(100% - 2 * var(--space-3));
+    background:
+      linear-gradient(color-mix(in srgb, var(--info) 12%, transparent), color-mix(in srgb, var(--info) 12%, transparent)),
+      var(--popup-bg);
+    box-shadow: var(--popup-shadow);
   }
   .terminal {
     flex: 1;
