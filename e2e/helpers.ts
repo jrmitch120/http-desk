@@ -129,6 +129,8 @@ export interface MockState {
   runOptions: { skipScripts?: boolean; delayMs?: number; stopOnFailure?: boolean }[];
   /** The options each OpenAPI generation got, dry runs included, in order. */
   openapiOptions: { authConfigurations?: boolean; paramDescriptions?: boolean; grouping?: string }[];
+  /** Each plan Add Agent Instructions… wrote (`add_agent_instructions`), in order. */
+  agentInstructionsAdded: { files: { path: string; change: string; text: string }[] }[];
   /** The settings it last saved. */
   settings: {
     theme: string;

@@ -62,6 +62,7 @@ export function menuLayout(os: OS): TopMenu[] {
     cmd("new-folder"),
     SEP,
     cmd("import-openapi"),
+    cmd("add-agent-instructions"),
     SEP,
     cmd("save"),
     cmd("save-all"),

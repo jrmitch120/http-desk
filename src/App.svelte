@@ -16,6 +16,7 @@
   import TooltipHost from "./components/TooltipHost.svelte";
   import EnvironmentEditor from "./components/EnvironmentEditor.svelte";
   import OpenApiImport from "./components/OpenApiImport.svelte";
+  import AgentInstructions from "./components/AgentInstructions.svelte";
   import SettingsModal from "./components/SettingsModal.svelte";
   import AboutModal from "./components/AboutModal.svelte";
   import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal.svelte";
@@ -173,6 +174,7 @@
 
 {#if app.modal === "env"}<EnvironmentEditor />{/if}
 {#if app.modal === "openapi"}<OpenApiImport />{/if}
+{#if app.modal === "agent-instructions"}<AgentInstructions />{/if}
 {#if app.modal === "settings"}<SettingsModal />{/if}
 {#if app.modal === "about"}<AboutModal />{/if}
 {#if app.modal === "shortcuts"}<KeyboardShortcutsModal />{/if}

@@ -198,7 +198,7 @@ It counts only while a program other than the shell is running: a shell's own ti
 _Avoid_: window title, tab title, Terminal name (which is the user's)
 
 **Agent instructions**:
-A short block that HttpDesk writes, only when the user asks, into the agent instruction file of a workspace folder. It tells agents working there to run `httpdesk guide` before editing Request files and `httpdesk check` before finishing, and copies nothing from the guide.
+A short block that HttpDesk writes, only when the user asks, into the agent instruction file of a workspace folder (ADR-0017). It tells agents working there to run `httpdesk guide` before editing Request files and `httpdesk check` before finishing, and copies nothing from the guide.
 _Avoid_: agent pointer, AGENTS.md snippet, skill
 
 **Terminal panel**:

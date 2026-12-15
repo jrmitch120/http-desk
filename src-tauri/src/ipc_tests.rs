@@ -2,6 +2,7 @@
 //! payloads the frontend sends (camelCase args, frontend-only `_key` fields),
 //! covering the vertical slice open → edit → toggle → send → save → reopen.
 
+mod agent_instructions;
 mod app_info;
 mod auth;
 mod auth_sign_in;
