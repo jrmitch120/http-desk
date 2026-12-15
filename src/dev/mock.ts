@@ -125,6 +125,13 @@ const scriptFiles: Record<string, string> = {
 };
 /** The workspace's files a request body reads (`< path`), besides its `.http` and script files. */
 const bodyFiles = new Set([`${ROOT}/samples/request-form-data.json`]);
+/**
+ * The contents of the body files a send reads (`?uploads=1`), by path: `text` is what
+ * goes out (for a binary file, one character per byte), `binary` whether it isn't text.
+ */
+const uploadFiles: Record<string, { binary: boolean; text: string }> = {};
+/** `size` bytes that start like a PDF and aren't text, one character per byte. */
+const pdfLike = (size: number) => "%PDF-1.7\n%âãÏÓ\n".padEnd(size, "\u0000\u0081ÿ\u0007");
 /** `path` as a send finds it (`exec::body_file_path`): relative to the folder of the `.http` file at `filePath`, unless absolute. */
 function resolveFrom(filePath: string, path: string): string {
   if (path.startsWith("/")) return path;
@@ -239,6 +246,52 @@ if (new URLSearchParams(location.search).get("problems") === "1") {
     children: [
       { name: "broken.http", path: `${ROOT}/problems/broken.http`, kind: "file" },
       { name: "upload.http", path: `${ROOT}/problems/upload.http`, kind: "file" },
+    ],
+  });
+}
+// `?uploads=1` adds uploads/upload.http, whose requests send ./credit-card-agreement.pdf
+// (bytes that aren't text) whole and as a multipart part beside ./note.txt, for the
+// Request tab's body (#352).
+if (new URLSearchParams(location.search).get("uploads") === "1") {
+  const upload = [
+    "### Upload agreement",
+    "POST {{baseUrl}}/uploads",
+    "Content-Type: application/pdf",
+    "",
+    "< ./credit-card-agreement.pdf",
+    "",
+    "### Upload agreement with a note",
+    "POST {{baseUrl}}/uploads",
+    "Content-Type: multipart/form-data; boundary=B",
+    "",
+    "--B",
+    'Content-Disposition: form-data; name="meta"',
+    "",
+    '{"token":"{{token}}"}',
+    "--B",
+    'Content-Disposition: form-data; name="note"; filename="note.txt"',
+    "",
+    "< ./note.txt",
+    "--B",
+    'Content-Disposition: form-data; name="file"; filename="credit-card-agreement.pdf"',
+    "Content-Type: application/pdf",
+    "",
+    "< ./credit-card-agreement.pdf",
+    "--B--",
+    "",
+  ].join("\n");
+  files[`${ROOT}/uploads/upload.http`] = invokeCore("parse_file", { text: upload });
+  uploadFiles[`${ROOT}/uploads/credit-card-agreement.pdf`] = { binary: true, text: pdfLike(227_589) };
+  uploadFiles[`${ROOT}/uploads/note.txt`] = { binary: false, text: "Signed by Jo" };
+  for (const path of Object.keys(uploadFiles)) bodyFiles.add(path);
+  tree.children.splice(2, 0, {
+    name: "uploads",
+    path: `${ROOT}/uploads`,
+    kind: "dir",
+    children: [
+      { name: "credit-card-agreement.pdf", path: `${ROOT}/uploads/credit-card-agreement.pdf`, kind: "file" },
+      { name: "note.txt", path: `${ROOT}/uploads/note.txt`, kind: "file" },
+      { name: "upload.http", path: `${ROOT}/uploads/upload.http`, kind: "file" },
     ],
   });
 }
@@ -590,12 +643,34 @@ const asSent = new URLSearchParams(location.search).has("asSent");
 function sentRequest(args: PreviewArgs): SentRequest {
   const sent = previewRequest(args, true);
   const clear = (text: string) => text.replaceAll(SECRET_OPEN, "").replaceAll(SECRET_CLOSE, "");
-  const body = sent.body ? clear(sent.body) : null;
+  const body = sent.body ? builtBody(clear(sent.body), args.filePath ?? "") : null;
   return {
     method: sent.method, url: clear(sent.url), headers: sent.headers.map(([n, v]) => [clear(n), clear(v)]),
-    bodyPreview: body, bodyEcho: body, bodySize: body?.length ?? 0,
+    bodyPreview: body?.sent ?? null, bodyEcho: body && textPreview(body.echo, body.sent.length), bodySize: body?.sent.length ?? 0,
   };
 }
+/**
+ * A rough stand-in for the core's `exec::build_body` (tested for real in Rust): body
+ * `text` as sent from the `.http` file at `filePath`, each File line that reads one of
+ * `uploadFiles` replaced by the file, and its echo, where a file that isn't text is one
+ * line naming it and its size. Whether a file is text is its `binary` flag here, not
+ * what its Content-Type says, as in the core.
+ */
+function builtBody(text: string, filePath: string): { sent: string; echo: string } {
+  const sent: string[] = [];
+  const echo: string[] = [];
+  for (const line of text.split("\n")) {
+    const read = /^(<@?)\s+(.+)$/.exec(line);
+    const file = read ? uploadFiles[resolveFrom(filePath, read[2].trim())] : undefined;
+    sent.push(file ? file.text : line);
+    echo.push(!file ? line : file.binary ? `${read![1]} ${read![2].trim()} (${file.text.length} bytes)` : file.text);
+  }
+  return { sent: sent.join("\n"), echo: echo.join("\n") };
+}
+/** `text`'s first `limit` characters and, when it has more, how many bytes were sent in all (`total`). */
+const cutText = (text: string, limit: number, total: number) => (text.length <= limit ? text : `${text.slice(0, limit)}\n… (${total} bytes total)`);
+/** What the request as sent shows of a body's text (`exec::text_preview`): its first 64 KB, then how many bytes were sent. */
+const textPreview = (text: string, total: number) => cutText(text, BODY_PREVIEW, total);
 /**
  * A rough stand-in for the core's `workspace::usages` (tested for real in Rust):
  * every `{{name}}` in the files (open documents as given), then in the env values.
@@ -1330,9 +1405,25 @@ const MOCK_HISTORY_BODY_BYTES = 1024 * 1024;
  * a binary one not at all. `?historyCap=<bytes>` lowers it, so a test needn't send 10 MB.
  */
 const HISTORY_CAP = Number(new URLSearchParams(location.search).get("historyCap")) || 10 * 1024 * 1024;
-/** `request` with its body cut off at the cap, marked, as History keeps it. */
+/**
+ * Whether `request`'s body isn't all text (the core's `BodyEcho::binary`): here, its
+ * echo isn't its text as sent, which only a file that isn't text, named on one line,
+ * makes so (`builtBody`).
+ */
+const binaryBody = (request: SentRequest): boolean =>
+  request.bodyPreview !== null && request.bodyEcho != null && request.bodyEcho !== textPreview(request.bodyPreview, request.bodySize);
+/**
+ * `request` as History keeps it: a body that isn't all text as its echo alone (#353),
+ * a text body cut off at the cap, marked.
+ */
 const capRequest = (request: SentRequest): SentRequest =>
-  request.bodyPreview !== null && request.bodySize > HISTORY_CAP ? { ...request, bodyPreview: request.bodyPreview.slice(0, HISTORY_CAP), bodyTruncated: true } : request;
+  binaryBody(request)
+    ? { ...request, bodyPreview: null }
+    : request.bodyPreview !== null && request.bodySize > HISTORY_CAP
+      ? { ...request, bodyPreview: request.bodyPreview.slice(0, HISTORY_CAP), bodyEcho: request.bodyEcho && cappedEcho(request.bodyEcho, request.bodySize), bodyTruncated: true }
+      : request;
+/** An echo kept up to the cap (`history::capped_text`), then cut as the request as sent cuts it. */
+const cappedEcho = (echo: string, total: number) => cutText(echo, HISTORY_CAP, total);
 /** How much of a request body the request as sent shows (core `exec::BODY_PREVIEW`). */
 const BODY_PREVIEW = 64 * 1024;
 /**
