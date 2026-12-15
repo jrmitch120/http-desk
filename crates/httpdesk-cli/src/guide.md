@@ -412,6 +412,17 @@ Every live command takes `--json` and `--help`.
   request, printed as `send` prints it (`--full` too), without sending again or opening
   or changing a tab. Responses live on the request's tab, so a request with no tab, or
   not sent since the window opened, says "not sent yet".
+- Selectors, on `send` and `response`: `--jsonpath <path>`, `--header <name>` and
+  `--status` print only those values, one line each in the order given, from the
+  whole body (not just its first 4 KB). Read the one field or header you need this
+  way rather than the whole response. JSONPath is the syntax of Request variables'
+  `{{name.response.body.$.path}}`; a string prints without quotes, anything else as
+  compact JSON, several matches as one JSON array. `--header` matches the name in any
+  case. The `>`/`<` lines aren't printed; test results and the log go to standard
+  error, and the exit status stays (a failed test still exits 1, after the values).
+  A selector that matches nothing, or `--jsonpath` on a body that isn't JSON, prints
+  no value, names the selector on standard error and exits 1, code `no-match`.
+  `--json` adds `selected`: each selector with its value.
 - `httpdesk open <file>#<request>`, `httpdesk open <file>:<line>`, `httpdesk open problems`:
   show the user a request's tab, a file at a line, or the Problems panel. It never
   closes anything. Use it to point at what you changed or what you're asking about.

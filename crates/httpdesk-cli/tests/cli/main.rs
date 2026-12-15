@@ -14,5 +14,6 @@ mod panel;
 mod portability;
 mod problems;
 mod response;
+mod selectors;
 mod send;
 mod support;
