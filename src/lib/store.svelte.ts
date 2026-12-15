@@ -1120,6 +1120,22 @@ class AppStore {
     return r.button === "overwrite";
   }
 
+  /**
+   * Brings the window's copy of Request file `path` up to date with the disk before a
+   * Terminal command looks a request up in it (ADR-0016), so a file an agent changed or
+   * created a moment ago is used as it is on disk, before the watcher says so. Reads the
+   * file: a document without unsaved edits whose text differs is reloaded as the
+   * watcher's reload would; one with unsaved edits (text typed a moment ago included) is
+   * left alone, and isn't asked about. False when the file can't be read from disk.
+   */
+  async catchUpWithDisk(path: string): Promise<boolean> {
+    if (this.texts.waiting(path)) await this.texts.readNow(path);
+    const disk = await api.readHttpFile(path).catch(() => null);
+    const doc = this.docs[path];
+    if (disk && doc && !this.isDocDirty(path) && (doc.missing || !this.matchesSaved(doc, disk))) await this.reload(path);
+    return !!disk;
+  }
+
   /** Handles a `workspace-changed` event from the watcher. */
   async onExternalChange(paths: string[]) {
     if (this.reloadTimer) clearTimeout(this.reloadTimer);

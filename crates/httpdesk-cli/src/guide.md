@@ -416,7 +416,14 @@ Every live command takes `--json` and `--help`.
   show the user a request's tab, a file at a line, or the Problems panel. It never
   closes anything. Use it to point at what you changed or what you're asking about.
 - `httpdesk problems`: what the window's Problems panel lists, in `check`'s format, with
-  the user's unsaved edits; `check` reads the files on disk.
+  the user's unsaved edits. It shows the window, which can lag the disk for a moment
+  after you write a file; `check` reads the files on disk, so use it for files you just
+  wrote.
+
+`send`, `response` and `open <file>…` read the file they name from disk first: a request
+you just edited is used as it is on disk, and a file you just created is found. A tab
+with unsaved edits is the user's and is left as it is: `send` refuses it
+(`unsaved-edits`), and `response` and `open` use the window's copy.
 
 What isn't yours to change: the selected environment, trust and settings are the
 user's, and no command changes them. `send --env <name>` doesn't select `<name>`: it
@@ -452,8 +459,7 @@ A refused send sends nothing and exits 4, with a reason and a stable code in `--
 
 Exit 1 means the request went out and failed: a network error, an error in the
 response handler, or a failed test; the reason is on the last line. Exit 2 is a bad command line, or no such
-file or request; a file you created a moment ago may not be in the window yet: try
-again. Exit 3 is not connected, access not available, or the window isn't ready (loading, or showing a
+file or request (`not-found`): check the path and the request's name. Exit 3 is not connected, access not available, or the window isn't ready (loading, or showing a
 dialog of its own): wait and try again, or ask the user. While a dialog your `send` is
 waiting on is open, `send` and `open` aren't ready either (they would change the window
 under the user's question); `status`, `problems` and `response` still answer.

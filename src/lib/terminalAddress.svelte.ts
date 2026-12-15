@@ -4,7 +4,6 @@
 // `# @name`. Every command that acts on a request (open, send, response) finds it
 // here, so they all refuse a file outside the workspace, a missing file or request,
 // and a name two requests share, the same way.
-import { api } from "./api";
 import { displayName, getDirective, joinAnd, verbOf, workspaceLabel } from "./http";
 import { app } from "./store.svelte";
 import { currentOS } from "./platform";
@@ -53,8 +52,11 @@ export async function workspaceFile(args: Record<string, unknown>): Promise<stri
   const path = node?.path ?? Object.keys(app.docs).find((open) => samePath(open, named, os)) ?? inRoot(root, named);
   const label = workspaceLabel(root, path);
   if (!isRequestFile(path)) throw new Refusal("bad-arguments", `${label} isn't a Request file (.http or .rest).`);
-  // A tree cut short at its cap may not list a file that is there.
-  const exists = node ? node.kind === "file" : !!app.docs[path] || (!!app.tree?.truncated && (await api.pathExists(path)));
+  // The window catches up with the disk first (#358): a file changed there is used as it
+  // is now, and one the Explorer doesn't list yet (just created, or past a truncated
+  // tree's cap) is there all the same.
+  const onDisk = await app.catchUpWithDisk(path);
+  const exists = onDisk || (node ? node.kind === "file" : !!app.docs[path]);
   if (!exists) throw new Refusal("not-found", `There's no file ${label} in the workspace.`);
   return path;
 }
