@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use tauri::Manager;
+
 use super::Harness;
 
 /// The block as written into a file with `\n` line endings.
@@ -274,4 +276,22 @@ fn a_write_that_fails_after_another_file_was_prepared_leaves_that_file_as_it_was
         std::fs::read_dir(&f.ws).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     names.sort();
     assert_eq!(names, ["AGENTS.md", "CLAUDE.md", "pets.http"], "no file is left half written beside them");
+}
+
+#[test]
+fn the_terminal_hint_dismissed_in_a_workspace_stays_dismissed_across_a_restart_and_writes_nothing_there() {
+    let f = Fixture::new();
+    let root = f.ws.to_string_lossy().to_string();
+    let mut settings = f.h.ok("get_settings", json!({}));
+    assert_eq!(settings["agentHintDismissed"], json!([]));
+    settings["agentHintDismissed"] = json!([root.clone()]);
+    f.h.ok("save_settings", json!({ "settings": settings }));
+
+    // A restart: the defaults, then whatever settings.json holds.
+    *f.h.app.state::<crate::AppState>().settings.lock().unwrap() = crate::AppSettings::default();
+    crate::load_settings(f.h.app.handle());
+    assert_eq!(f.h.ok("get_settings", json!({}))["agentHintDismissed"], json!([root]));
+    let mut names: Vec<_> = std::fs::read_dir(&f.ws).unwrap().map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["pets.http"], "the workspace folder holds only its own files");
 }

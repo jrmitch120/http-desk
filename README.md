@@ -142,6 +142,8 @@ above it, Claude Code reads that instead, so the workspace folder's `CLAUDE.md` 
 it adds, before anything is written; nothing outside the workspace folder is touched,
 and running it again replaces the block rather than adding a second. Gemini CLI reads
 `AGENTS.md` only when its `context.fileName` setting names it.
+The first time a Terminal starts in a workspace without them, the Terminal panel offers
+the command once; *Dismiss* hides that hint for good in that workspace.
 
 The command comes with the app and nothing is installed system-wide: a Terminal puts
 the app's own `cli` folder first on its PATH, and sets `HTTPDESK_CLI` to the program's

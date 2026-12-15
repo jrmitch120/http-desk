@@ -31,6 +31,7 @@
     try {
       await api.addAgentInstructions(plan);
       close();
+      app.agentHint.added();
       app.toast("success", "Agent instructions added");
       void app.refreshTree();
     } catch (e) {
