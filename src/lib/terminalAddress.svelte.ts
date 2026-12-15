@@ -53,10 +53,11 @@ export async function workspaceFile(args: Record<string, unknown>): Promise<stri
   const label = workspaceLabel(root, path);
   if (!isRequestFile(path)) throw new Refusal("bad-arguments", `${label} isn't a Request file (.http or .rest).`);
   // The window catches up with the disk first (#358): a file changed there is used as it
-  // is now, and one the Explorer doesn't list yet (just created, or past a truncated
-  // tree's cap) is there all the same.
+  // is now, one the Explorer doesn't list yet (just created, or past a truncated tree's
+  // cap) is there all the same, and one gone from disk is gone, whatever the Explorer or
+  // an open tab still shows, unless the window holds unsaved edits of it.
   const onDisk = await app.catchUpWithDisk(path);
-  const exists = onDisk || (node ? node.kind === "file" : !!app.docs[path]);
+  const exists = onDisk || (!!app.docs[path] && app.isDocDirty(path));
   if (!exists) throw new Refusal("not-found", `There's no file ${label} in the workspace.`);
   return path;
 }

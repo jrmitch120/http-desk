@@ -225,6 +225,39 @@ test("response --wait of a Pending send answers with its response once the user 
   expect(await sentRequests(page)).toHaveLength(1);
 });
 
+test("response --wait of a Pending send echoes the request as sent, masked, as the send would have", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await pendingOnProduction(page);
+
+  const waiting = terminalReply(page, response({ wait: 30 }));
+  await production(page).getByRole("button", { name: "Send POST" }).click();
+
+  const collected = await waiting;
+  expect(collected).toMatchObject({ result: { request: { method: "POST" }, response: { status: 201 } } });
+  // The same echo `response` gives afterwards.
+  expect(await terminalReply(page, response())).toEqual(collected);
+});
+
+test("let go of between its dialogs, a send still says what it waits on", async ({ page }) => {
+  // The send has started and asks nothing yet: the shell's check for a new server is held.
+  await openApp(page, "?newServer=hold");
+
+  const command = sendCommand("api/pets.http", "List pets");
+  const waiting = terminalReply(page, command);
+  await expect.poll(() => mockState(page, "newServerAsked")).toBe(1);
+  await letGoOfTerminalCommand(page, command.id);
+
+  expect(await Promise.race([waiting, page.waitForTimeout(1000).then(() => "no reply")])).toEqual({
+    pending: {
+      reason: "waiting-for-server",
+      message: "List pets is about to go out to the server. The send carries on in the window, where the user can cancel it.",
+    },
+  });
+  await page.evaluate(() => (window as unknown as { __mock: { releaseNewServer: () => void } }).__mock.releaseNewServer());
+  await expect(statusbar(page)).toContainText("200");
+});
+
 test("response --wait of a Pending send the user declines answers declined", async ({ page }) => {
   await openApp(page);
   await localIsProduction(page);

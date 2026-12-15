@@ -27,7 +27,10 @@ export const exchangeKey = (path: string, name: string) => `${path}\0${name}`;
  * still under way, or how it ended (`SendOutcome`). A send refused before it started
  * (`alreadySending`, `invalidSource`) isn't one.
  */
-export type LatestSend = Sending | Exclude<SendOutcome, { kind: "alreadySending" | "invalidSource" }>;
+export type LatestSend = Sending | EndedSend;
+
+/** How a send that started ended: a `SendOutcome` but for a send refused before it started. */
+export type EndedSend = Exclude<SendOutcome, { kind: "alreadySending" | "invalidSource" }>;
 
 /** A request's latest send while it is under way: `ended` resolves once it has ended, however it did. */
 export interface Sending {
@@ -128,7 +131,7 @@ export class SessionStore {
    * now the request's latest send. Returns how to record the way it ended, which does
    * nothing once another send of the request has started (or the Session was cleared).
    */
-  startSend(path: string, key: string): (ended: LatestSend) => void {
+  startSend(path: string, key: string): (ended: EndedSend) => void {
     const id = exchangeKey(path, key);
     let end = () => {};
     const sending: Sending = { kind: "sending", ended: new Promise((resolve) => (end = resolve)) };
@@ -205,7 +208,7 @@ export class SessionStore {
   async clear() {
     const r = await this.host.choose(
       "Clear the session?",
-      "HttpDesk forgets what it remembers for this workspace between sends: Global variables, cookies, Acquired tokens, prompt answers, the latest exchange of each named request and test results. Files and environments aren't changed.",
+      "HttpDesk forgets what it remembers for this workspace between sends: Global variables, cookies, Acquired tokens, prompt answers, the latest exchange of each named request, how each request's latest send went, and test results. Files and environments aren't changed.",
       [
         { ...CANCEL, focus: true },
         { label: "Clear session", value: "clear", role: "primary", danger: true },

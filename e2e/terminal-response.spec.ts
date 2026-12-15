@@ -265,6 +265,9 @@ test("after a Terminal send the user cancels in the window, response says cancel
   expect((await waiting).code).toBe("cancelled");
 
   expect(await refused(page, "api/pets.http", "List pets")).toEqual({ code: "cancelled", message: "The send was cancelled in HttpDesk." });
+  // The window still shows the response before it, marked as such.
+  await expect(page.locator(".statusbar").first()).toContainText("Cancelled");
+  await expect(page.locator(".statusbar").first()).toContainText("200");
 });
 
 test("the user's own send after a declined one is the latest: response answers with its response", async ({ page }) => {
@@ -301,4 +304,18 @@ test("a send blocked before anything went out is reported with why", async ({ pa
 
   expect(error.code).toBe("blocked");
   expect(error.message).toContain("Send `createPet` first.");
+});
+
+test("Clear session forgets each request's latest send, as its question says: response then says not sent yet", async ({ page }) => {
+  await openApp(page);
+  await terminalSend(page, "api/pets.http", "List pets");
+
+  await page.keyboard.press("Meta+j");
+  await page.getByRole("region", { name: "Session" }).getByRole("button", { name: "Clear session" }).click();
+  const question = dialog(page, "Clear the session?");
+  await expect(question).toContainText("how each request's latest send went");
+  await question.getByRole("button", { name: "Clear session" }).click();
+  await expect(question).toBeHidden();
+
+  expect((await refused(page, "api/pets.http", "List pets")).code).toBe("not-sent-yet");
 });
