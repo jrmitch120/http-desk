@@ -107,6 +107,32 @@ impl JsonDocument {
         let span = source_spans(&self.text, &[node.location()]).remove(0);
         Ok(Some(self.text[span].to_string()))
     }
+
+    /// Every value the JSONPath `expression` matches, as Request variables match them
+    /// (`httpdesk send --jsonpath`), in document order: each its JSON text as in the
+    /// body (a string still quoted), with no whitespace between tokens.
+    pub fn matches(&self, expression: &str) -> Result<Vec<String>, FilterError> {
+        let located = parse_path(expression)?.query_located(&self.root).all();
+        let locations: Vec<&NormalizedPath> = located.iter().map(|n| n.location()).collect();
+        source_spans(&self.text, &locations)
+            .into_iter()
+            .map(|span| format_json(&self.text[span], FormatMode::Minify).map_err(|e| FilterError(e.to_string())))
+            .collect()
+    }
+}
+
+/// Whether `expression` is a JSONPath a Request variable reads with: one starting with
+/// `$` that parses. Says why when it isn't.
+pub fn check_path(expression: &str) -> Result<(), FilterError> {
+    if !expression.trim_start().starts_with('$') {
+        return Err(FilterError(format!("`{expression}` isn't a JSONPath starting with `$`")));
+    }
+    parse_path(expression).map(drop)
+}
+
+fn parse_path(expression: &str) -> Result<JsonPath, FilterError> {
+    JsonPath::parse(expression.trim())
+        .map_err(|e| FilterError(format!("Invalid JSONPath at position {}: {}", e.position(), e.message())))
 }
 
 /// At most this many keys are kept per place in a [`Shape`]. Objects used as
