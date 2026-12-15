@@ -49,7 +49,7 @@ fn a_command_carries_the_protocol_version_and_the_terminals_token() {
 
     ws.httpdesk_with(&app.env(), &["status"]);
 
-    assert_eq!(app.requests(), [json!({ "version": 1, "token": TOKEN, "command": "status", "args": {} })]);
+    assert_eq!(app.requests(), [json!({ "version": 2, "token": TOKEN, "command": "status", "args": {} })]);
 }
 
 #[test]

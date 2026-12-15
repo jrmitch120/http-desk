@@ -11,12 +11,20 @@
 // the shell says so with a `terminal-command-cancelled` event carrying the command's
 // id, and the command stops: its dialog closes and its send is cancelled.
 //
+// A program can also stop waiting without cancelling (`httpdesk send --wait`): the
+// shell keeps the time, and when it runs out asks what the command still waits on
+// with a `terminal-command-let-go` event carrying its id. A command that waits on the
+// user or a server says so (`Waited.pending`), and that pending reply is the
+// program's answer. The command carries on (a Pending send); the reply it gives when
+// it finishes goes to the shell as usual, which drops it: no one waits for it.
+//
 // The message, the reply and the error codes are the protocol's
 // (crates/httpdesk-core/src/live.rs); sample messages and replies both sides'
 // tests read are in crates/httpdesk-core/tests/fixtures/forwarded-commands.json.
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { displayName } from "./http";
+import type { SendDialog } from "./dialog";
 import { modalOpen } from "./modal.svelte";
 import { app } from "./store.svelte";
 import { isRequestTab } from "./tabView";
@@ -37,14 +45,40 @@ export interface ForwardedCommand {
   args: Record<string, unknown>;
 }
 
-/** What the page answers a forwarded command with. */
-export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string } };
+/** What the page answers a forwarded command with: its result, why it wasn't done, or (let go of before it finished) what it still waits on. */
+export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string } } | { pending: Pending };
+
+/**
+ * What a command the shell let go of still waits on (`Pending` in the core's `live.rs`):
+ * the user, in the dialog `dialog`, or the server the request went to; `message` says
+ * it in a sentence for the program.
+ */
+export interface Pending {
+  reason: "waiting-for-user" | "waiting-for-server";
+  dialog?: SendDialog;
+  message: string;
+}
+
+/**
+ * What a command under way tells its dispatcher. `pending`, once the command sets it,
+ * answers what the command waits on now, or null when it waits on nothing that can
+ * take long (it is about to reply): asked when the shell lets go of the command.
+ */
+export interface Waited {
+  pending?: () => Pending | null;
+}
 
 /**
  * Does one command and returns its result (any JSON), or throws a `Refusal`. `stopped`
- * aborts when the program that ran it no longer waits for the answer.
+ * aborts when the program that ran it no longer waits for the answer and it is to stop;
+ * `waited` is where it says what it waits on, for when the program stops waiting and it isn't.
  */
-type TerminalCommand = (args: Record<string, unknown>, from: ForwardedCommand["terminal"], stopped: AbortSignal) => unknown | Promise<unknown>;
+type TerminalCommand = (
+  args: Record<string, unknown>,
+  from: ForwardedCommand["terminal"],
+  stopped: AbortSignal,
+  waited: Waited,
+) => unknown | Promise<unknown>;
 
 /** `httpdesk status`: what the window has open. */
 function status() {
@@ -142,12 +176,21 @@ function notReady(name: string): string | null {
   return "HttpDesk isn't ready: its window is asking the user about a request a Terminal is sending. Try again once that is answered.";
 }
 
-/** The commands under way, by id: what stops each when the shell says its program has gone. */
-const running = new Map<number, AbortController>();
+/** The commands under way, by id: what stops each when the shell says its program has gone, and what each says it waits on. */
+const running = new Map<number, { stop: AbortController; waited: Waited }>();
 
 /** The shell says the program that ran command `id` no longer waits for it: the command stops, if it is still under way. */
 export function cancelTerminalCommand(id: number): void {
-  running.get(id)?.abort();
+  running.get(id)?.stop.abort();
+}
+
+/**
+ * The shell says the wait of command `id` ran out: what the command still waits on,
+ * for the pending reply. Null when it is over, or about to reply (the reply itself
+ * is the answer then). The command isn't stopped.
+ */
+export function letGoOfTerminalCommand(id: number): Pending | null {
+  return running.get(id)?.waited.pending?.() ?? null;
 }
 
 /** Does the forwarded command `message` if it can run now, and returns the reply for the shell. */
@@ -158,9 +201,10 @@ export async function runTerminalCommand(message: ForwardedCommand): Promise<Ter
   const command = COMMANDS.get(message.command);
   if (!command) return refuse("unknown-command", `HttpDesk has no command ${message.command}.`);
   const stop = new AbortController();
-  running.set(message.id, stop);
+  const waited: Waited = {};
+  running.set(message.id, { stop, waited });
   try {
-    return { result: await command(message.args ?? {}, message.terminal, stop.signal) };
+    return { result: await command(message.args ?? {}, message.terminal, stop.signal, waited) };
   } catch (e) {
     if (e instanceof Refusal) return refuse(e.code, e.message);
     throw e;
@@ -185,4 +229,8 @@ export async function startTerminalCommands(): Promise<void> {
       .catch((e) => console.warn("terminal_command_reply failed", e));
   });
   await listen<{ id: number }>("terminal-command-cancelled", ({ payload }) => cancelTerminalCommand(payload.id));
+  await listen<{ id: number }>("terminal-command-let-go", ({ payload }) => {
+    const pending = letGoOfTerminalCommand(payload.id);
+    if (pending) api.terminalCommandReply(payload.id, { pending } satisfies TerminalReply).catch((e) => console.warn("terminal_command_reply failed", e));
+  });
 }

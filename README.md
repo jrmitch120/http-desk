@@ -132,6 +132,12 @@ doesn't take part.
   `send` and `response` take `--jsonpath <path>`, `--header <name>` and `--status` to
   print just those values, one line each, so an agent reads one field, not the whole
   response.
+- `httpdesk send <file>#<request>` waits until the send finishes, however long you take
+  to answer its dialog; stopping it (Ctrl+C) cancels the send. With `--wait <seconds>`
+  it stops waiting after that long without cancelling: it exits 5, saying whether the
+  send waits on you (and in which dialog) or on the server, and the send carries on in
+  the window as a Pending send, yours to finish or cancel, even if its Terminal closes.
+  Agents should pass a `--wait` shorter than their own command time limit.
 
 So that agents know the command is there without being told each time, *File → Add
 Agent Instructions…* adds a short block to the workspace folder's `AGENTS.md` (creating

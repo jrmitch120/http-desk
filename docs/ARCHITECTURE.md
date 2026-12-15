@@ -2792,13 +2792,14 @@ protects").
 build on). JSON lines, one request and one reply per connection:
 
 ```json
-{"version":1,"token":"9f2c…","command":"status","args":{}}
+{"version":2,"token":"9f2c…","command":"status","args":{}}
 {"result":{"workspace":"/work/shop","environment":"dev","production":false,"tab":{"file":"/work/shop/api/pets.http","request":"List pets"},"trusted":true}}
 {"error":{"code":"not-ready","message":"HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed."}}
+{"pending":{"reason":"waiting-for-user","dialog":"production-confirmation","message":"HttpDesk is waiting for the user to answer the Production confirmation for Create pet. …"}}
 ```
 
 The shell reads at most 64 KB, within 5 seconds of the connection. It checks the
-version first and alone (`Request::parse`): any line whose `version` isn't 1 is
+version first and alone (`Request::parse`): any line whose `version` isn't 2 (1 had no pending reply) is
 answered `unknown-version` with a message that says to open a new Terminal, whatever
 else it holds, so an old `httpdesk` in a Terminal that outlived an update fails
 plainly. Then the token: missing, wrong or ended is `bad-token`. Only then is the
@@ -2810,7 +2811,8 @@ has its exit code (`ErrorCode::outcome`, an `Outcome`: core owns the exit codes,
 `ambiguous`, `outside-workspace`), 3 not connected or not ready (`not-connected`,
 which only the CLI says, `bad-token`, `unknown-version`, `bad-request`, `not-ready`),
 4 refused (`unsaved-edits`, `wrong-environment`, `already-sending`, `declined`,
-`blocked`, `cancelled`, `not-sent-yet`, and any code a CLI doesn't know).
+`blocked`, `cancelled`, `not-sent-yet`, and any code a CLI doesn't know). A pending
+reply is no error and has no code: it exits 5 (`Outcome::Pending`).
 
 **The forwarded-command message.** The shell emits the event `terminal-command`:
 
@@ -2856,6 +2858,33 @@ it. A `Connection` that can't tell (the default `hung_up`) is cancelled only by 
 Terminal closing. Closing the socket (`Server::stop`: access turned off, or the app
 quitting) cancels every waiting command the same way, answered `cancelled`. A reload
 doesn't: its commands are answered `not-ready` and the page, which is gone, isn't told.
+
+**A command that is let go of: a Pending send** (#360, ADR-0016 amended). A program
+can stop waiting without cancelling: `httpdesk send --wait <seconds>` puts the wait in
+the request's arguments (`"wait"`, `WAIT_ARGUMENT`), and the shell keeps the time, so
+the CLI's one request and one reply stay as they are. The connection's thread notes
+when the wait ends (from when the request arrived, as the program's own clock runs) and,
+looking as above, sends `ToPage::LetGo(id)` once it has: the forwarding thread emits
+the event `terminal-command-let-go` with `{ "id": 7 }`, after the command itself. The
+page (`letGoOfTerminalCommand`) asks the command what it waits on (`Waited.pending`,
+which `send` sets to `pendingSend`): the user, in the dialog of that tab's send
+(`app.sendWaitsOn(tabId)`, read from the `send` a `DialogAsker` now carries: `trust`,
+`production-confirmation`, `prompt-form` or `new-server-confirmation`), or the server
+(the tab's run is loading). It answers with `terminal_command_reply` and a
+`{"pending":{"reason","dialog"?,"message"}}` reply, which reaches the CLI like any
+reply and ends the waiting. Nothing is cancelled and the command isn't stopped: with
+its reply given, no connection watches for a hang-up or a closed Terminal on its
+behalf, so neither cancels it, and `sendTab` runs to its end as for any Terminal send
+(the dialog keeps its line, History its mark: both were made from the `origin` when the
+send began). The reply the page gives when the send finishes is dropped by the shell.
+A command that waits on neither (between dialogs, or its response already in) says
+nothing, and its real reply follows; if the page says nothing for 3 seconds the shell
+answers `pending` itself, with reason `other` (`Reply::pending_unsaid`). A hang-up or a
+closed Terminal before the wait runs out still cancels, and a command without `wait` is
+never let go of. The timer is the server's and looks at no command name, so any
+command can carry `wait` (`response --wait`, #363, needs only the page's side). The
+CLI prints `httpdesk: pending: <message>` on standard error, or the reply itself with
+`--json`, and exits 5.
 
 **The page** (`src/lib/terminalCommands.svelte.ts`, started beside the native menu in
 `App.svelte`). `runTerminalCommand(message)` is the one entry: it refuses with
@@ -2949,7 +2978,7 @@ error. Tests: `e2e/terminal-problems.spec.ts` (the panel's order, unsaved edits)
 `tests/cli/problems.rs`.
 
 **`send`** (#335; `src/lib/terminalSend.svelte.ts`, `crates/httpdesk-cli/src/send.rs`).
-`httpdesk send [--env <name>] [--full] [--json] <file>#<request>` makes a **Terminal send**. The CLI
+`httpdesk send [--env <name>] [--wait <seconds>] [--full] [--json] <file>#<request>` makes a **Terminal send**. The CLI
 names the request as every live command does (`address.rs`) and sends
 `{ "file", "request", "full" }`, and `"env"` with `--env`. The page finds the request
 (`addressedRequest` in `terminalAddress.svelte.ts`, with its refusals), and refuses
@@ -3020,7 +3049,7 @@ line from its `origin` (`askerLine`, `src/lib/sendOrigin.ts`) and passes it with
 `openDialog` closes such a dialog as cancelled when the signal aborts, on screen or
 still queued, and `sendTab` cancels the send itself if it is already going out (only
 that run: a later send in the tab is the user's). Nothing is sent and no script runs
-until the user answers, and the CLI waits with no time limit. Saying no is `declined`
+until the user answers, and the CLI waits with no time limit unless it was given one (`--wait`, a Pending send, above). Saying no is `declined`
 (exit 4) with a message naming what was declined. "Send without scripts" sends, and
 the result's `warnings` carry the shell's "Sent without scripts: …" line, as they do
 for every later Terminal send while that choice holds; "Trust and run" trusts the

@@ -29,6 +29,16 @@
 //! A command cancelled before its turn never reaches the page. Closing the socket (access
 //! is turned off, or the app quits) cancels every command still waiting, the same way.
 //!
+//! A command can say how long its program will wait (`args.wait`, in seconds:
+//! `httpdesk send --wait`). The time is kept here. When it runs out before the page's
+//! reply, the page is asked what the command still waits on with a
+//! `terminal-command-let-go` event carrying its `id`, and answers with a pending reply
+//! (`{"pending":{"reason":…}}`), which goes to the program like any reply. The command
+//! is then let go of, not cancelled: it carries on in the page (a Pending send), no one
+//! here waits for it, and so neither its program going away nor its Terminal closing
+//! cancels it. What the page replies when it does finish goes nowhere. Any command can
+//! carry a wait; the page decides what its pending reply says.
+//!
 //! The socket itself is the OS's part: a Unix domain socket (`unix`), and on Windows a
 //! named pipe (`windows`).
 
@@ -37,9 +47,9 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use httpdesk_core::live::{ErrorCode, Reply, Request, MAX_REQUEST_BYTES};
+use httpdesk_core::live::{ErrorCode, Reply, Request, MAX_REQUEST_BYTES, WAIT_ARGUMENT};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -61,7 +71,12 @@ pub const COMMAND_EVENT: &str = "terminal-command";
 /// The event that tells the page a forwarded command is cancelled: `{ "id": 7 }`.
 pub const CANCELLED_EVENT: &str = "terminal-command-cancelled";
 
-/// How long the page has to say a forwarded command is its own.
+/// The event that asks the page what a forwarded command still waits on, its wait
+/// having run out: `{ "id": 7 }`. The page answers with a pending reply.
+pub const LET_GO_EVENT: &str = "terminal-command-let-go";
+
+/// How long the page has to say a forwarded command is its own, and to say what one
+/// that is being let go of waits on.
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 
 /// How often a command waiting for the page's reply looks whether its program and
@@ -83,6 +98,8 @@ enum ToPage {
     Command(u64, Value),
     /// Command `id` is cancelled.
     Cancelled(u64),
+    /// Command `id`'s wait ran out: the page is to say what it still waits on.
+    LetGo(u64),
 }
 
 /// What takes each connection the socket accepts, on a thread of its own.
@@ -149,6 +166,17 @@ impl Server {
                     ToPage::Cancelled(id) => {
                         let _ = page.emit(CANCELLED_EVENT, json!({ "id": id }));
                     }
+                    // Answered meanwhile: there is nothing to let go of.
+                    ToPage::LetGo(id) if !waiting.has(id) => {}
+                    // After the command itself, so the page has it. The page's pending
+                    // reply answers the command like any other; a page that doesn't say
+                    // leaves the program told that much.
+                    ToPage::LetGo(id) => {
+                        let asked = page.emit(LET_GO_EVENT, json!({ "id": id })).is_ok();
+                        if !(asked && waiting.answered(id, answer_within)) {
+                            waiting.answer(id, Reply::pending_unsaid().to_value());
+                        }
+                    }
                 }
             }
         });
@@ -174,12 +202,22 @@ impl Server {
             if forward.send(ToPage::Command(id, message)).is_err() {
                 waiting.answer(id, Reply::not_ready().to_value());
             }
+            // When the program stops waiting (`--wait`), if it said: kept from now, as its own clock runs.
+            let mut let_go_at = wait_of(&request.args).map(|wait| Instant::now() + wait);
             let reply = loop {
-                if let Some(reply) = answered.wait_for(LOOK_EVERY) {
+                let look_in =
+                    let_go_at.map_or(LOOK_EVERY, |at| at.saturating_duration_since(Instant::now()).min(LOOK_EVERY));
+                if let Some(reply) = answered.wait_for(look_in) {
                     break reply;
                 }
                 let closed = terminal_of(&request.token) != Some(terminal);
                 if !(closed || connection.hung_up()) {
+                    // The wait ran out: the page says what the command waits on, and that
+                    // reply ends the waiting here without cancelling anything.
+                    if let_go_at.is_some_and(|at| Instant::now() >= at) {
+                        let_go_at = None;
+                        let _ = forward.send(ToPage::LetGo(id));
+                    }
                     continue;
                 }
                 // Forgotten first: the page's reply, if it still comes, goes nowhere.
@@ -298,6 +336,12 @@ fn read(connection: &mut dyn Connection, terminal_of: impl Fn(&str) -> Option<u3
     }
 }
 
+/// How long the program that sent a command with `args` waits for it, if it said
+/// (`args.wait`, whole seconds from 1).
+fn wait_of(args: &Value) -> Option<Duration> {
+    args.get(WAIT_ARGUMENT).and_then(Value::as_u64).filter(|seconds| *seconds > 0).map(Duration::from_secs)
+}
+
 /// The commands forwarded to the page and not yet answered, by id.
 #[derive(Default)]
 struct Waiting {
@@ -318,8 +362,10 @@ struct Answered {
 struct Progress {
     /// The page has said it has the command.
     taken: bool,
-    /// The page's reply, once it comes.
+    /// The page's reply, once it comes, until the connection that waits for it takes it.
     reply: Option<Value>,
+    /// The command has its reply.
+    answered: bool,
 }
 
 impl Answered {
@@ -367,8 +413,22 @@ impl Waiting {
     /// answered (a page that replies after it was given up on).
     fn answer(&self, id: u64, reply: Value) -> bool {
         let Some(command) = self.commands.lock().unwrap().remove(&id) else { return false };
-        command.update(|progress| progress.reply = Some(reply));
+        command.update(|progress| {
+            progress.reply = Some(reply);
+            progress.answered = true;
+        });
         true
+    }
+
+    /// Whether command `id` has its reply within `limit`.
+    fn answered(&self, id: u64, limit: Duration) -> bool {
+        let Some(command) = self.commands.lock().unwrap().get(&id).cloned() else {
+            return true;
+        };
+        let unanswered = |progress: &mut Progress| !progress.answered;
+        let (progress, _) =
+            command.changed.wait_timeout_while(command.progress.lock().unwrap(), limit, unanswered).unwrap();
+        progress.answered
     }
 
     /// Whether the page takes command `id` (says it has, or replies) within `limit`.
@@ -420,7 +480,8 @@ pub fn terminal_command_accepted(state: tauri::State<'_, AppState>, id: u64) {
     state.live.accepted(id);
 }
 
-/// The page's reply to forwarded command `id`: `{"result":…}` or `{"error":{"code","message"}}`.
+/// The page's reply to forwarded command `id`: `{"result":…}`, `{"error":{"code","message"}}`,
+/// or, asked what the command still waits on, `{"pending":{"reason",…}}`.
 #[tauri::command]
 pub fn terminal_command_reply(state: tauri::State<'_, AppState>, id: u64, reply: Value) {
     state.live.reply(id, reply);
