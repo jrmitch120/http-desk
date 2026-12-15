@@ -862,8 +862,8 @@ request/response split.
 
 ### Modal and Dialog
 
-`Modal.svelte` is the window for Settings, Environments, OpenAPI import, About and
-Keyboard Shortcuts: props `title` (also its accessible name), `target?`, `heading?` (a
+`Modal.svelte` is the window for Settings, Environments, OpenAPI import, Add Agent
+Instructions, About and Keyboard Shortcuts: props `title` (also its accessible name), `target?`, `heading?` (a
 snippet the header shows in place of `title`, which still names the dialog: Keyboard
 Shortcuts' title with its key caps), `onclose`, `width?`, `size?`, `height?`, `children`,
 `footer?`, `note?`, `anchor?`, `onsubmit?`. `target` is what the form acts on, shown

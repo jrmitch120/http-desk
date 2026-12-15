@@ -23,6 +23,7 @@ use httpdesk_core::{HttpFile, Request, Variable};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+mod agent_instructions;
 mod auth;
 mod bodies;
 mod cli;
@@ -713,6 +714,19 @@ async fn delete_permanently<R: tauri::Runtime>(app: AppHandle<R>, path: PathBuf)
         deleting::delete_permanently(&path)
     })
     .await
+}
+
+/// What File → Add Agent Instructions… would write in the workspace folder (ADR-0017).
+#[tauri::command]
+async fn agent_instructions_plan<R: tauri::Runtime>(app: AppHandle<R>) -> CmdResult<agent_instructions::Plan> {
+    off_main(app, |state| agent_instructions::plan(&state.root()?)).await
+}
+
+/// Writes the Agent instructions the user confirmed, `plan`, refused if the workspace
+/// folder's files no longer give that plan. Only ever called from that confirmation.
+#[tauri::command]
+async fn add_agent_instructions<R: tauri::Runtime>(app: AppHandle<R>, plan: agent_instructions::Plan) -> CmdResult<()> {
+    off_main(app, move |state| agent_instructions::apply(&state.root()?, &plan)).await
 }
 
 #[tauri::command]
@@ -1849,6 +1863,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             delete_path,
             delete_permanently,
             path_exists,
+            agent_instructions_plan,
+            add_agent_instructions,
             load_environments,
             load_folder_environments,
             save_environments,

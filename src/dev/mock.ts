@@ -19,7 +19,7 @@ import type { BodyFetchView } from "../lib/api";
 import { currentOS, forceOS } from "../lib/platform";
 import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
-import type { AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
+import type { AgentInstructionsPlan, AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
 import type { ForwardedCommand } from "../lib/terminalCommands.svelte";
 
 /** What the shell rejects with for a response id whose body has been released. */
@@ -909,6 +909,24 @@ const runExports: { format: "junit" | "json"; path: string; requests: RunRequest
 const shapeRequests: string[] = [];
 /** The response ids `release_response` was called with, in order. */
 const releasedResponses: string[] = [];
+// What `agent_instructions_plan` answers (`__mock.agentInstructionsPlan`): by default, as for a
+// workspace folder without AGENTS.md inside a repository with a CLAUDE.md at its root.
+let agentInstructionsPlan: AgentInstructionsPlan = {
+  files: [
+    {
+      path: `${ROOT}/AGENTS.md`,
+      change: "create",
+      text: "<!-- httpdesk -->\nThis folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.\n<!-- /httpdesk -->\n",
+    },
+    { path: `${ROOT}/CLAUDE.md`, change: "create", text: "@AGENTS.md\n" },
+  ],
+};
+/** Each plan `add_agent_instructions` was asked to write, in order. */
+const agentInstructionsAdded: AgentInstructionsPlan[] = [];
+/** Why `add_agent_instructions` fails, if it does (`__mock.agentInstructionsFail`). */
+let agentInstructionsFail: string | null = null;
+// `?gone=/demo,/work/api`: recent workspaces whose folders are gone (`path_exists` is false).
+const goneFolders = new URLSearchParams(location.search).get("gone")?.split(",") ?? [];
 /** The response ids `copy_response_body` copied to the clipboard, in order. */
 const bodyCopies: string[] = [];
 let settingsServed = false;
@@ -1132,6 +1150,18 @@ function letGoOfTerminalCommand(id: number): void {
   },
   /** A click on the native menu item `id`: sends the `menu` event the shell would. */
   menuClick,
+  /** What `agent_instructions_plan` answers from now on. */
+  set agentInstructionsPlan(plan: AgentInstructionsPlan) {
+    agentInstructionsPlan = plan;
+  },
+  /** Each plan `add_agent_instructions` was asked to write, in order. */
+  get agentInstructionsAdded() {
+    return clone(agentInstructionsAdded);
+  },
+  /** Why `add_agent_instructions` fails from now on; null: it writes. */
+  set agentInstructionsFail(why: string | null) {
+    agentInstructionsFail = why;
+  },
   /** Every token request the mock's identity provider got, in order (see mockAuth.ts). */
   get tokenRequests() {
     return clone(tokenRequests);
@@ -2258,7 +2288,13 @@ mockIPC(
         sessionStorage.setItem(SAVED_SETTINGS, JSON.stringify(settings));
         return clone(settings.trustedWorkspaces);
       case "path_exists":
-        return true;
+        return !goneFolders.includes(args.path);
+      case "agent_instructions_plan":
+        return clone(agentInstructionsPlan);
+      case "add_agent_instructions":
+        if (agentInstructionsFail) throw agentInstructionsFail;
+        agentInstructionsAdded.push(clone(args.plan));
+        return null;
       case "terminal_start": {
         if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
         const terminal: FakeTerminal = { id: otherWindowTerminals + ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };

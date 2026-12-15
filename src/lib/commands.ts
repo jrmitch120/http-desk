@@ -22,6 +22,7 @@ export type CommandId =
   | "new-file"
   | "new-folder"
   | "import-openapi"
+  | "add-agent-instructions"
   | "save"
   | "save-all"
   | "close-tab"
@@ -184,6 +185,7 @@ const COMMANDS: Command[] = [
   { id: "new-file", label: "New .http File…", enabled: inWorkspace, run: () => void app.createFile(app.root!) },
   { id: "new-folder", label: "New Folder…", enabled: inWorkspace, run: () => void app.createFolder(app.root!) },
   { id: "import-openapi", label: "Import OpenAPI…", enabled: inWorkspace, run: () => (app.modal = "openapi") },
+  { id: "add-agent-instructions", label: "Add Agent Instructions…", enabled: inWorkspace, run: () => (app.modal = "agent-instructions") },
   {
     id: "save",
     label: "Save",
