@@ -223,43 +223,57 @@ export async function send(args: Record<string, unknown>, from: ForwardedCommand
   const outcome = await app.sendTab(tab.id, app.terminals.origin(from.id), stopped);
   // The shell keeps the request as sent, masked, until it is taken: taken however the send ended.
   const sent = "runId" in outcome && outcome.runId ? await api.maskedSentRequest(outcome.runId).catch(() => null) : null;
+  if (outcome.kind !== "sent") throw endedRefusal(outcome, name);
+  // Kept with the response, for `httpdesk response` to echo too.
+  if (sent) app.keepSentRequest(outcome.runId, sent);
+  return sendResult(outcome.response, sent, args.full === true);
+}
+
+/** Why a send of `name` that ended as `outcome` got no response, as `send` and `response` refuse it. */
+function endedRefusal(outcome: Exclude<SendOutcome, { kind: "sent" }>, name: string): Refusal {
   switch (outcome.kind) {
-    case "sent":
-      // Kept with the response, for `httpdesk response` to echo too.
-      if (sent) app.keepSentRequest(outcome.runId, sent);
-      return sendResult(outcome.response, sent, args.full === true);
     case "failed":
-      throw new Refusal(failureCode(outcome.error), failureMessage(outcome.error, outcome.maskedError));
+      return new Refusal(failureCode(outcome.error), failureMessage(outcome.error, outcome.maskedError));
     case "cancelled":
-      throw new Refusal("cancelled", "The send was cancelled in HttpDesk.");
+      return new Refusal("cancelled", "The send was cancelled in HttpDesk.");
     case "declined":
-      throw new Refusal("declined", DECLINED[outcome.asked]);
+      return new Refusal("declined", DECLINED[outcome.asked]);
     case "alreadySending":
-      throw new Refusal("already-sending", `${name} is already being sent. Wait for that send to finish.`);
+      return new Refusal("already-sending", `${name} is already being sent. Wait for that send to finish.`);
     case "invalidSource":
-      throw unparsed(name);
+      return unparsed(name);
     case "gone":
-      throw new Refusal("cancelled", `The tab of ${name} was closed before its response arrived.`);
+      return new Refusal("cancelled", `The tab of ${name} was closed before its response arrived.`);
   }
 }
 
 /**
- * `httpdesk response`: the latest response the window holds for the request `args`
- * name (`file`, `request`), the one its tab shows, as `send` answered with it (the
- * whole body with `args.full`). Sends nothing and opens or changes no tab. A request
- * with no response from this run of the window (no tab, never sent there, its tab
- * showing one from History) is refused as not sent yet, and one whose last send got
- * no response with why, as `send` refused it.
+ * `httpdesk response`: how the latest send of the request `args` name (`file`,
+ * `request`) went, whoever made it, never an earlier one's response. With a response
+ * the window still holds (its tab shows it), that response as `send` answered with it
+ * (the whole body with `args.full`); without one, refused as `send` refused it
+ * (declined, cancelled, failed, blocked). Sends nothing and opens or changes no tab. A
+ * request not sent in this Session, or whose response the window no longer holds (its
+ * tab closed, or showing one from History), is refused as not sent yet.
  */
 export async function response(args: Record<string, unknown>): Promise<SendResult> {
   const { path, key, name } = await addressedRequest(args);
   const tab = app.tabs.find((t) => isRequestTab(t) && t.path === path && t.key === key);
   const run = tab && app.runs[tab.id];
-  const notSent = (why = "") => new Refusal("not-sent-yet", `${name} hasn't been sent since HttpDesk opened this workspace${why}: \`httpdesk send\` sends it.`);
-  if (!run) throw notSent();
-  if (run.loading) throw new Refusal("not-sent-yet", `${name} is being sent now, and its response isn't in yet. Ask again once it is.`);
-  if (run.error) throw new Refusal(failureCode(run.error), failureMessage(run.error, run.maskedError));
-  if (!run.response) throw notSent();
-  if (run.fromHistory) throw notSent(" (its tab shows an earlier response from History)");
-  return sendResult(run.response, run.sentRequest ?? null, args.full === true);
+  const notSent = () =>
+    new Refusal(
+      "not-sent-yet",
+      `${name} hasn't been sent since HttpDesk opened this workspace${run?.fromHistory ? " (its tab shows an earlier response from History)" : ""}: \`httpdesk send\` sends it.`,
+    );
+  const latest = app.session.latestSend(path, key);
+  if (!latest) throw notSent();
+  switch (latest.kind) {
+    case "sending":
+      throw new Refusal("not-sent-yet", `${name} is being sent now, and its response isn't in yet. Ask again once it is.`);
+    case "sent":
+      if (run?.runId !== latest.runId || !run.response || run.fromHistory) throw notSent();
+      return sendResult(run.response, run.sentRequest ?? null, args.full === true);
+    default:
+      throw endedRefusal(latest, name);
+  }
 }

@@ -408,15 +408,35 @@ Every live command takes `--json` and `--help`.
   logged; `--full` prints both bodies whole. An error status (404, 500) is still a
   response: exit 0. A send that fails or is blocked says why, with Secrets and prompt
   answers masked too.
-- `httpdesk response <file>#<request>`: the latest response the window holds for the
-  request, printed as `send` prints it (`--full` too), without sending again or opening
-  or changing a tab. Responses live on the request's tab, so a request with no tab, or
-  not sent since the window opened, says "not sent yet".
+- `httpdesk response <file>#<request>`: how the request's latest send went, whoever
+  made it (you or the user), never an earlier response. Its response is printed as
+  `send` prints it (`--full` too); a latest send that was declined, cancelled, failed
+  or blocked is reported with the code and exit `send` gave it. It sends nothing and
+  opens or changes no tab. Responses live on the request's tab, so a request with no
+  tab, or not sent since the window opened, says "not sent yet".
+- Selectors, on `send` and `response`: `--jsonpath <path>`, `--header <name>` and
+  `--status` print only those values, one line each in the order given, from the
+  whole body (not just its first 4 KB). Read the one field or header you need this
+  way rather than the whole response. JSONPath is the syntax of Request variables'
+  `{{name.response.body.$.path}}`; a string prints without quotes, anything else as
+  compact JSON, several matches as one JSON array. `--header` matches the name in any
+  case. The `>`/`<` lines aren't printed; test results and the log go to standard
+  error, and the exit status stays (a failed test still exits 1, after the values).
+  A selector that matches nothing, or `--jsonpath` on a body that isn't JSON, prints
+  no value, names the selector on standard error and exits 1, code `no-match`.
+  `--json` adds `selected`: each selector with its value.
 - `httpdesk open <file>#<request>`, `httpdesk open <file>:<line>`, `httpdesk open problems`:
   show the user a request's tab, a file at a line, or the Problems panel. It never
   closes anything. Use it to point at what you changed or what you're asking about.
 - `httpdesk problems`: what the window's Problems panel lists, in `check`'s format, with
-  the user's unsaved edits; `check` reads the files on disk.
+  the user's unsaved edits. It shows the window, which can lag the disk for a moment
+  after you write a file; `check` reads the files on disk, so use it for files you just
+  wrote.
+
+`send`, `response` and `open <file>…` read the file they name from disk first: a request
+you just edited is used as it is on disk, and a file you just created is found. A tab
+with unsaved edits is the user's and is left as it is: `send` refuses it
+(`unsaved-edits`), and `response` and `open` use the window's copy.
 
 What isn't yours to change: the selected environment, trust and settings are the
 user's, and no command changes them. `send --env <name>` doesn't select `<name>`: it
@@ -452,8 +472,7 @@ A refused send sends nothing and exits 4, with a reason and a stable code in `--
 
 Exit 1 means the request went out and failed: a network error, an error in the
 response handler, or a failed test; the reason is on the last line. Exit 2 is a bad command line, or no such
-file or request; a file you created a moment ago may not be in the window yet: try
-again. Exit 3 is not connected, access not available, or the window isn't ready (loading, or showing a
+file or request (`not-found`): check the path and the request's name. Exit 3 is not connected, access not available, or the window isn't ready (loading, or showing a
 dialog of its own): wait and try again, or ask the user. While a dialog your `send` is
 waiting on is open, `send` and `open` aren't ready either (they would change the window
 under the user's question); `status`, `problems` and `response` still answer.

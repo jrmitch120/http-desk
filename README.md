@@ -129,6 +129,9 @@ doesn't take part.
 - `httpdesk --help` lists the commands, including the live ones (`status`, `send`,
   `response`, `open`, `problems`), which work only in a Terminal in HttpDesk, with its window. There
   `httpdesk guide` explains them and `httpdesk check` ends by naming `send`.
+  `send` and `response` take `--jsonpath <path>`, `--header <name>` and `--status` to
+  print just those values, one line each, so an agent reads one field, not the whole
+  response.
 
 So that agents know the command is there without being told each time, *File → Add
 Agent Instructions…* adds a short block to the workspace folder's `AGENTS.md` (creating

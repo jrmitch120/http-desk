@@ -1120,6 +1120,22 @@ class AppStore {
     return r.button === "overwrite";
   }
 
+  /**
+   * Brings the window's copy of Request file `path` up to date with the disk before a
+   * Terminal command looks a request up in it (ADR-0016), so a file an agent changed or
+   * created a moment ago is used as it is on disk, before the watcher says so. Reads the
+   * file: a document without unsaved edits whose text differs is reloaded as the
+   * watcher's reload would; one with unsaved edits (text typed a moment ago included) is
+   * left alone, and isn't asked about. False when the file can't be read from disk.
+   */
+  async catchUpWithDisk(path: string): Promise<boolean> {
+    if (this.texts.waiting(path)) await this.texts.readNow(path);
+    const disk = await api.readHttpFile(path).catch(() => null);
+    const doc = this.docs[path];
+    if (disk && doc && !this.isDocDirty(path) && (doc.missing || !this.matchesSaved(doc, disk))) await this.reload(path);
+    return !!disk;
+  }
+
   /** Handles a `workspace-changed` event from the watcher. */
   async onExternalChange(paths: string[]) {
     if (this.reloadTimer) clearTimeout(this.reloadTimer);
@@ -2074,6 +2090,15 @@ class AppStore {
       this.toast("error", `The source of "${displayName(req)}" doesn't parse. Fix the text to send it.`);
       return { kind: "invalidSource" };
     }
+    // From here it is the request's latest send, the user's or a Terminal's (`httpdesk response` reports it).
+    const ended = this.session.startSend(tab.path, tab.key);
+    const outcome = await this.sendStarted(tabId, tab, req, doc, origin, signal);
+    if (outcome.kind !== "alreadySending" && outcome.kind !== "invalidSource") ended(outcome);
+    return outcome;
+  }
+
+  /** `sendTab` once the send has started: its dialogs, then sending it. */
+  private async sendStarted(tabId: string, tab: RequestTab, req: Request, doc: Doc, origin?: SendOrigin, signal?: AbortSignal): Promise<SendOutcome> {
     // Only awaited for a request with prompts, so an ordinary send starts loading at once.
     const asker = origin && { line: askerLine(origin), signal };
     if (requestPrompts(req).length && !(await this.confirming(tabId, () => this.askPrompts(tab, req, asker)))) return { kind: "declined", asked: "prompts" };
