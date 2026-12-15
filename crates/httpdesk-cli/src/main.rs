@@ -12,6 +12,7 @@ mod problems;
 mod references;
 mod report;
 mod response;
+mod select;
 mod send;
 mod status;
 
