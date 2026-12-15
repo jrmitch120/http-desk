@@ -118,18 +118,26 @@ fn a_binary_body_over_10_mb_keeps_only_its_headers_and_size() {
     assert!(store_bytes(&h.config_dir()).len() < 1024 * 1024, "the body isn't in the store");
 }
 
-/// The request stored for the newest entry, as written in the store.
-fn stored_request(cfg: &Path) -> Value {
-    let conn = rusqlite::Connection::open(cfg.join(crate::history::FILE_NAME)).unwrap();
+/// The store `h`'s History writes to, once every write asked for so far is done: History
+/// records on a thread of its own, and a command reads only after the writes before it.
+fn settled_store(h: &Harness) -> rusqlite::Connection {
+    all_history(h);
+    let conn = rusqlite::Connection::open(h.config_dir().join(crate::history::FILE_NAME)).unwrap();
     conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    conn
+}
+
+/// The request stored for the newest entry, as written in the store.
+fn stored_request(h: &Harness) -> Value {
+    let conn = settled_store(h);
     let request: String =
         conn.query_row("SELECT request FROM entries ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
     serde_json::from_str(&request).unwrap()
 }
 
 /// The request body kept in the store for the newest entry, and whether it's marked cut off.
-fn stored_request_body(cfg: &Path) -> (String, bool) {
-    let request = stored_request(cfg);
+fn stored_request_body(h: &Harness) -> (String, bool) {
+    let request = stored_request(h);
     (request["bodyPreview"].as_str().unwrap().to_string(), request["bodyTruncated"] == true)
 }
 
@@ -151,7 +159,7 @@ fn the_request_as_sent_keeps_its_body_up_to_10_mb_marked_truncated_past_it_and_o
     assert!(preview.len() < small.len(), "the live preview stays short");
     let entries = all_history(&h);
     let opened = h.ok("open_history_entry", json!({ "id": entries[0]["id"] }));
-    assert_eq!(stored_request_body(&h.config_dir()), (String::from_utf8(small).unwrap(), false), "kept whole");
+    assert_eq!(stored_request_body(&h), (String::from_utf8(small).unwrap(), false), "kept whole");
     assert_eq!(opened["request"]["bodyPreview"], preview, "the reply carries the live send's preview");
     assert_eq!(opened["request"]["bodySize"], 100 * 1024);
     assert_eq!(opened["request"]["bodyTruncated"], Value::Null, "the preview stops short, but History kept it whole");
@@ -160,7 +168,7 @@ fn the_request_as_sent_keeps_its_body_up_to_10_mb_marked_truncated_past_it_and_o
     let sent = h.ok("send_request", send_args(&root, &request(&h, &root, 1)));
     let entries = all_history(&h);
     let opened = h.ok("open_history_entry", json!({ "id": entries[0]["id"] }));
-    let (stored, cut_off) = stored_request_body(&h.config_dir());
+    let (stored, cut_off) = stored_request_body(&h);
     assert_eq!((stored.as_bytes(), cut_off), (&big[..CAP], true), "kept up to 10 MB, marked cut off");
     let request = &opened["request"];
     assert_eq!(request["bodySize"], CAP + 10);
@@ -220,7 +228,7 @@ fn a_binary_request_body_is_kept_as_its_echo_alone_and_opens_showing_it() {
     std::fs::write(root.join("a.pdf"), &pdf).unwrap();
 
     h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
-    let stored = stored_request(&h.config_dir());
+    let stored = stored_request(&h);
     let echo = format!("< ./a.pdf ({size} bytes)");
     assert_eq!((&stored["bodyEcho"], &stored["bodyPreview"]), (&json!(echo), &Value::Null), "{stored}");
     assert!(store_bytes(&h.config_dir()).len() < 1024 * 1024, "the file isn't in the store");
@@ -259,8 +267,7 @@ fn an_entry_stored_with_its_binary_request_body_made_text_opens_as_before() {
     let mangled = String::from_utf8_lossy(&noise(100 * 1024)).into_owned();
     let size = 100 * 1024;
     let old = json!({ "method": "POST", "url": format!("{url}/upload"), "headers": [], "bodyPreview": mangled, "bodySize": size });
-    let conn = rusqlite::Connection::open(h.config_dir().join(crate::history::FILE_NAME)).unwrap();
-    conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let conn = settled_store(&h);
     conn.execute("UPDATE entries SET request = ?1", [old.to_string()]).unwrap();
     drop(conn);
 
