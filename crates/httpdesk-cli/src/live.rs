@@ -14,7 +14,9 @@ use crate::Outcome;
 /// Why a live command wasn't done.
 #[derive(Debug)]
 pub struct Failure {
-    pub code: ErrorCode,
+    /// The error's code; none for a command the app let go of before it finished
+    /// (a Pending send), which is no error.
+    code: Option<ErrorCode>,
     pub message: String,
     /// The reply as the app gave it, which `--json` prints unchanged; none when the
     /// CLI itself says it (not connected).
@@ -27,7 +29,7 @@ impl Failure {
             "HttpDesk isn't connected: {why}. `httpdesk check` and `httpdesk guide` work on files alone; \
              the other commands need a Terminal in HttpDesk."
         );
-        Failure { code: ErrorCode::NotConnected, message, reply: None }
+        Failure { code: Some(ErrorCode::NotConnected), message, reply: None }
     }
 
     /// This is a Terminal of an HttpDesk that lets Terminals use it but couldn't open
@@ -37,12 +39,18 @@ impl Failure {
             "Terminal access isn't available in this HttpDesk: {why}. `httpdesk check` and `httpdesk guide` \
              work on files alone; the other commands need HttpDesk to be able to open its socket."
         );
-        Failure { code: ErrorCode::NotConnected, message, reply: None }
+        Failure { code: Some(ErrorCode::NotConnected), message, reply: None }
     }
 
     /// The failure as a reply: what `--json` prints.
     fn to_reply(&self) -> Value {
-        self.reply.clone().unwrap_or_else(|| Reply::error(self.code, &self.message).to_value())
+        let said = || Reply::error(self.code.unwrap_or(ErrorCode::Other), &self.message).to_value();
+        self.reply.clone().unwrap_or_else(said)
+    }
+
+    /// What the command exits with.
+    fn outcome(&self) -> Outcome {
+        self.code.map_or(Outcome::Pending, ErrorCode::outcome)
     }
 }
 
@@ -76,7 +84,7 @@ impl Connection {
     }
 
     /// Runs `command` in the app and returns its result. Waits as long as the app
-    /// takes: a send can wait on the user.
+    /// takes: a send can wait on the user. (A wait in `args` is the app's to keep.)
     pub fn call(mut self, command: &str, args: Value) -> Result<Value, Failure> {
         let gone = || Failure::not_connected("HttpDesk closed the connection without answering");
         let request = Request::new(&self.token, command, args);
@@ -86,7 +94,11 @@ impl Connection {
         let value: Value = serde_json::from_str(&line).map_err(|_| gone())?;
         match serde_json::from_value::<Reply>(value.clone()).map_err(|_| gone())? {
             Reply::Result(result) => Ok(result),
-            Reply::Error(error) => Err(Failure { code: error.code, message: error.message, reply: Some(value) }),
+            Reply::Error(error) => Err(Failure { code: Some(error.code), message: error.message, reply: Some(value) }),
+            // Let go of before it finished: said as "pending", so the last line reads as no failure.
+            Reply::Pending(pending) => {
+                Err(Failure { code: None, message: format!("pending: {}", pending.message), reply: Some(value) })
+            }
         }
     }
 }
@@ -146,11 +158,11 @@ pub fn finish(result: Result<Value, Failure>, format: Format, lines: impl FnOnce
         (Ok(result), Format::Lines) => lines(&result),
         (Err(failure), Format::Json) => {
             print_json(&failure.to_reply());
-            return failure.code.outcome();
+            return failure.outcome();
         }
         (Err(failure), Format::Lines) => {
             eprintln!("httpdesk: {}", failure.message);
-            return failure.code.outcome();
+            return failure.outcome();
         }
     }
     Outcome::Clean

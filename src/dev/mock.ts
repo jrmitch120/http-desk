@@ -1069,11 +1069,16 @@ function terminalCommand(message: ForwardedCommand): Promise<unknown> {
 function cancelTerminalCommand(id: number): void {
   void emit("terminal-command-cancelled", { id });
 }
+/** The shell's word that the wait of forwarded command `id` ran out (`send --wait`): the page is to say what it waits on. */
+function letGoOfTerminalCommand(id: number): void {
+  void emit("terminal-command-let-go", { id });
+}
 
 (window as unknown as { __mock: unknown }).__mock = {
-  /** Forwards `message` to the page as the shell does a Terminal's command; resolves with the page's reply. */
+  /** Forwards `message` to the page as the shell does a Terminal's command; resolves with the page's reply (its first: like the shell, the mock drops any later one). */
   terminalCommand,
   cancelTerminalCommand,
+  letGoOfTerminalCommand,
   /** The id of each forwarded command the page said it took (`terminal_command_accepted`), in order. */
   get terminalCommandsAccepted() {
     return [...terminalCommandsAccepted];

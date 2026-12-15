@@ -1,0 +1,190 @@
+// #360 (ADR-0016, amended): a Pending send. When the program that ran `httpdesk send
+// --wait` stops waiting before the send finished, the shell asks the page what the
+// send waits on (`terminal-command-let-go`) and the page's pending reply is the
+// program's answer. Nothing is cancelled: the dialog stays up, and the send is the
+// user's to finish, decline or cancel, marked with its Terminal as usual, even after
+// that Terminal has closed.
+import { expect, test, type Page } from "@playwright/test";
+import { dialog, forwarded, letGoOfTerminalCommand, mockState, openApp, sendCommand, sentRequests, terminalCommand, terminalReply } from "./helpers";
+import { rename, startTerminals, tabs } from "./terminalTabs";
+
+const environments = (page: Page) => dialog(page, "Environments");
+/** Marks the selected environment (`local`) a Production environment. */
+async function localIsProduction(page: Page) {
+  await page.getByRole("button", { name: "Manage environments" }).click();
+  await environments(page).getByRole("checkbox", { name: "Production" }).click();
+  await environments(page).getByRole("button", { name: "Save", exact: true }).click();
+  await expect(environments(page)).toBeHidden();
+}
+const production = (page: Page) => dialog(page, "Send to production?");
+const trust = (page: Page) => dialog(page, "Run this workspace's scripts?");
+const PROMPTS = `?asSent=1&prompts=${encodeURIComponent("baseUrl Where to send it;pass")}`;
+const promptForm = (page: Page) => dialog(page, "Values for this request");
+const statusbar = (page: Page) => page.locator(".statusbar").first();
+const history = (page: Page) => mockState(page, "history") as Promise<{ origin?: unknown }[]>;
+
+/** Sends `Create pet` from Terminal `terminal` to a Production environment and lets go of it while its confirmation is open. Resolves with the pending reply. */
+async function pendingOnProduction(page: Page, terminal = 1) {
+  const command = sendCommand("api/pets.http", "Create pet", { terminal });
+  const waiting = terminalReply(page, command);
+  await expect(production(page)).toBeVisible();
+  await letGoOfTerminalCommand(page, command.id);
+  return waiting;
+}
+
+test("let go of while its Production confirmation is open, a send says so and the confirmation stays; answering it sends, marked with the Terminal in History", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await startTerminals(page, 1);
+
+  expect(await pendingOnProduction(page)).toEqual({
+    pending: {
+      reason: "waiting-for-user",
+      dialog: "production-confirmation",
+      message: "HttpDesk is waiting for the user to answer the Production confirmation for Create pet. The send carries on in the window, where the user can finish or cancel it.",
+    },
+  });
+  // Nothing went out, and the question is still the user's to answer.
+  await expect(production(page)).toContainText("A program in Terminal 1 asked to send this request.");
+  expect(await sentRequests(page)).toEqual([]);
+
+  await production(page).getByRole("button", { name: "Send POST" }).click();
+
+  await expect(statusbar(page)).toContainText("201");
+  await expect(statusbar(page).locator(".origin")).toHaveText("Terminal 1");
+  expect(await sentRequests(page)).toHaveLength(1);
+  await expect.poll(async () => (await history(page)).map((entry) => entry.origin)).toEqual([{ number: 1, name: null }]);
+});
+
+test("let go of while its Prompt form is open, a send says so and the form keeps what the user typed; answering it sends", async ({ page }) => {
+  await openApp(page, PROMPTS);
+  await startTerminals(page, 1);
+
+  const command = sendCommand("api/pets.http", "List pets");
+  const waiting = terminalReply(page, command);
+  await promptForm(page).getByLabel("baseUrl", { exact: true }).fill("https://typed.example");
+  await letGoOfTerminalCommand(page, command.id);
+
+  expect(await waiting).toMatchObject({ pending: { reason: "waiting-for-user", dialog: "prompt-form" } });
+  await expect(promptForm(page)).toContainText("A program in Terminal 1 asked to send this request.");
+  await expect(promptForm(page).getByLabel("baseUrl", { exact: true })).toHaveValue("https://typed.example");
+  expect(await sentRequests(page)).toEqual([]);
+
+  await promptForm(page).getByLabel("pass", { exact: true }).fill("hunter2-typed");
+  await promptForm(page).getByRole("button", { name: "Send" }).click();
+
+  await expect(statusbar(page).locator(".origin")).toHaveText("Terminal 1");
+  expect((await mockState(page, "sentPrompts"))[0]).toMatchObject({ baseUrl: "https://typed.example", pass: "hunter2-typed" });
+  await expect.poll(async () => (await history(page)).map((entry) => entry.origin)).toEqual([{ number: 1, name: null }]);
+});
+
+test("let go of while the trust question is open, a send names that dialog", async ({ page }) => {
+  await openApp(page);
+
+  const command = sendCommand("samples/jetbrains.http", "Post with JSON body");
+  const waiting = terminalReply(page, command);
+  await expect(trust(page)).toBeVisible();
+  await letGoOfTerminalCommand(page, command.id);
+
+  expect(await waiting).toEqual({
+    pending: {
+      reason: "waiting-for-user",
+      dialog: "trust",
+      message: "HttpDesk is waiting for the user to answer the trust question for Post with JSON body. The send carries on in the window, where the user can finish or cancel it.",
+    },
+  });
+  await expect(trust(page)).toBeVisible();
+});
+
+test("the user can decline a Pending send: its dialog closes and nothing is sent", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+
+  await pendingOnProduction(page);
+  await production(page).getByRole("button", { name: "Cancel" }).click();
+
+  await expect(production(page)).toBeHidden();
+  expect(await sentRequests(page)).toEqual([]);
+  expect(await history(page)).toEqual([]);
+  // The request is free again: a Terminal can send it, and is asked about anew.
+  expect(await pendingOnProduction(page)).toMatchObject({ pending: { dialog: "production-confirmation" } });
+});
+
+test("let go of before the server replied, a send says it waits on the server and carries on to its response", async ({ page }) => {
+  await openApp(page, "?download=slow");
+  await startTerminals(page, 1);
+
+  const command = sendCommand("api/pets.http", "List pets");
+  const waiting = terminalReply(page, command);
+  await expect(page.locator("button.send.cancel")).toBeVisible();
+  await letGoOfTerminalCommand(page, command.id);
+
+  expect(await waiting).toEqual({
+    pending: { reason: "waiting-for-server", message: "List pets was sent and the server hasn't replied yet. The send carries on in the window, where the user can cancel it." },
+  });
+  // Still going out; then its response shows, marked with the Terminal.
+  await expect(page.locator("button.send.cancel")).toBeVisible();
+  await expect(statusbar(page).locator(".origin")).toHaveText("Terminal 1", { timeout: 10_000 });
+  await expect(statusbar(page)).toContainText("200");
+});
+
+test("the user can cancel a Pending send that is going out", async ({ page }) => {
+  await openApp(page, "?download=slow");
+
+  const command = sendCommand("api/pets.http", "List pets");
+  const waiting = terminalReply(page, command);
+  await expect(page.locator("button.send.cancel")).toBeVisible();
+  await letGoOfTerminalCommand(page, command.id);
+  expect(await waiting).toMatchObject({ pending: { reason: "waiting-for-server" } });
+
+  await page.locator("button.send.cancel").click();
+
+  await expect(page.locator("button.send.cancel")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+  await expect(statusbar(page)).not.toContainText("200");
+});
+
+test("a Pending send outlives its Terminal: its dialog still names the Terminal, and answering it sends, marked with that name", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await startTerminals(page, 1);
+  await rename(page, 0, "agent");
+
+  await pendingOnProduction(page);
+  // The Terminal closes under its dialog (its program exits and its shell with it).
+  await page.evaluate(() => (window as unknown as { __mock: { terminalExit: (id: number, code: number | null) => void } }).__mock.terminalExit(1, 0));
+  await expect(tabs(page)).toHaveCount(0);
+
+  await expect(production(page)).toContainText('A program in the Terminal "agent" asked to send this request.');
+  await production(page).getByRole("button", { name: "Send POST" }).click();
+
+  await expect(statusbar(page).locator(".origin")).toHaveText("agent");
+  await expect.poll(async () => (await history(page)).map((entry) => entry.origin)).toEqual([{ number: 1, name: "agent" }]);
+});
+
+test("while a Pending send's dialog is open, send and open from any Terminal aren't ready, and commands that only read are answered", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+
+  await pendingOnProduction(page);
+
+  expect(await terminalReply(page, sendCommand("api/pets.http", "Create pet", { terminal: 4 }))).toMatchObject({ error: { code: "not-ready" } });
+  expect(await terminalCommand(page, forwarded("open", { file: "/demo/api/pets.http", request: "List pets" }, 4))).toEqual({
+    error: { code: "not-ready", message: "HttpDesk isn't ready: its window is asking the user about a request a Terminal is sending. Try again once that is answered." },
+  });
+  expect(await terminalCommand(page, forwarded("status", {}, 4))).toMatchObject({ result: { workspace: "/demo" } });
+  await expect(production(page)).toBeVisible();
+});
+
+test("a send that isn't let go of answers when it finishes, as before, and letting go of one that has finished says nothing more", async ({ page }) => {
+  await openApp(page);
+
+  const command = sendCommand("api/pets.http", "List pets");
+  expect(await terminalReply(page, command)).toMatchObject({ result: { response: { status: 200 } } });
+
+  // The shell's word comes late: the send is over, and the window is as it was.
+  await letGoOfTerminalCommand(page, command.id);
+  await page.waitForTimeout(200);
+  await expect(statusbar(page)).toContainText("200");
+  expect(await sentRequests(page)).toHaveLength(1);
+});

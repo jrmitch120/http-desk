@@ -169,6 +169,16 @@ pub fn refusal(code: &str, message: &str) -> Value {
     json!({ "error": { "code": code, "message": message } })
 }
 
+/// A reply letting go of a command before it finished (a Pending send): why it still
+/// waits, on which dialog when it is the user, and the sentence saying so.
+pub fn pending(reason: &str, dialog: Option<&str>, message: &str) -> Value {
+    let mut reply = json!({ "pending": { "reason": reason, "message": message } });
+    if let Some(dialog) = dialog {
+        reply["pending"]["dialog"] = json!(dialog);
+    }
+    reply
+}
+
 /// One sample forwarded command: what the app forwards, the page's reply, and what
 /// the CLI shows for it.
 pub struct Case {
