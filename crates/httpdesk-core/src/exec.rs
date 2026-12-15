@@ -8,6 +8,7 @@ mod timing;
 
 pub use timing::Timings;
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -274,16 +275,12 @@ pub struct PreparedRequest {
     pub headers: Vec<(String, String)>,
     #[serde(skip)]
     pub body: Option<Vec<u8>>,
-    /// The body as the request as sent echoes it ([`SentRequest::body_echo`]), whole:
-    /// its text as sent, with each File line whose file isn't text as one line naming
-    /// it and its size. `None` when it has no body, or wasn't built from a request's
-    /// lines (the echo then goes by the bytes alone).
+    /// The body as the request as sent echoes it ([`SentRequest::body_echo`]), whole,
+    /// as built from its lines. `None` when it has no body, or wasn't built from a
+    /// request's lines: the echo then goes by the bytes alone
+    /// ([`PreparedRequest::echo`]).
     #[serde(skip)]
-    pub body_echo: Option<String>,
-    /// Whether `body_echo` names a file in place of its contents (one that isn't
-    /// text), so the body isn't all text ([`PreparedRequest::body_is_text`]).
-    #[serde(skip)]
-    pub body_echo_names_a_file: bool,
+    pub body_echo: Option<BodyEcho>,
     pub follow_redirects: bool,
     pub timeout_ms: u64,
     pub connect_timeout_ms: u64,
@@ -299,14 +296,48 @@ impl PreparedRequest {
         self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
 
-    /// Whether the body it sends is all text, by the rule its echo follows
-    /// ([`SentRequest::body_echo`]): none of its files is echoed as a line naming it,
-    /// or, a body not built from a request's lines, [`decode_text`] finds its text.
-    /// True without a body.
-    pub fn body_is_text(&self) -> bool {
+    /// The echo of its body, whole: the one built from its lines, else the one its
+    /// bytes make ([`BodyEcho::of_bytes`]). `None` without a body.
+    pub fn echo(&self) -> Option<Cow<'_, BodyEcho>> {
         match (&self.body, &self.body_echo) {
-            (Some(body), None) => decode_text(body, self.header("content-type")).is_some(),
-            _ => !self.body_echo_names_a_file,
+            (_, Some(echo)) => Some(Cow::Borrowed(echo)),
+            (Some(body), None) => Some(Cow::Owned(BodyEcho::of_bytes(body, self.header("content-type")))),
+            (None, None) => None,
+        }
+    }
+
+    /// Whether the body it sends is all text: its echo names nothing in place of
+    /// bytes that aren't text ([`BodyEcho::binary`]). True without a body.
+    pub fn body_is_text(&self) -> bool {
+        self.echo().is_none_or(|echo| !echo.binary)
+    }
+}
+
+/// A body as the request as sent echoes it ([`SentRequest::body_echo`]): its text as
+/// sent, with each file (or a body) that isn't text as one line naming it and its size.
+/// Whether a file or a body is text is [`decode_text`]'s answer for the content type
+/// it is sent as: the one rule, which the viewer applies too.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BodyEcho {
+    pub text: String,
+    /// Whether it names something in place of bytes that aren't text: the body isn't
+    /// all text, and its echo isn't its text.
+    pub binary: bool,
+}
+
+impl BodyEcho {
+    /// The echo of a body of text alone: the text itself.
+    fn text(text: String) -> Self {
+        BodyEcho { text, binary: false }
+    }
+
+    /// The echo of body `body` sent without one built from its lines: the body as text
+    /// when it is, else one line saying how many bytes of what content type it is.
+    fn of_bytes(body: &[u8], content_type: Option<&str>) -> Self {
+        match (decode_text(body, content_type), content_type) {
+            (Some(text), _) => BodyEcho::text(text),
+            (None, Some(ct)) => BodyEcho { text: format!("[{} bytes of {}]", body.len(), ct.trim()), binary: true },
+            (None, None) => BodyEcho { text: format!("[{} bytes]", body.len()), binary: true },
         }
     }
 }
@@ -348,21 +379,19 @@ type ReadFile<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, ExecError>;
 /// ([`PreparedRequest::body_echo`]).
 struct BuiltBody {
     bytes: Vec<u8>,
-    echo: String,
-    /// Whether the echo names a file in place of its contents.
-    names_a_file: bool,
+    echo: BodyEcho,
 }
 
 impl BuiltBody {
     /// A body of text alone, which is its own echo.
     fn text(text: String) -> Self {
-        BuiltBody { bytes: text.clone().into_bytes(), echo: text, names_a_file: false }
+        BuiltBody { bytes: text.clone().into_bytes(), echo: BodyEcho::text(text) }
     }
 
     /// Adds `text` to both.
     fn push(&mut self, text: &str) {
         self.bytes.extend(text.as_bytes());
-        self.echo.push_str(text);
+        self.echo.text.push_str(text);
     }
 }
 
@@ -387,17 +416,16 @@ fn body_line(
         true => resolver.resolve(&String::from_utf8_lossy(&read_bytes)).into_bytes(),
         false => read_bytes,
     };
-    let names_a_file = decoded.is_none();
     let echo = match decoded {
-        Some(text) if !file.substitute => text,
+        Some(text) if !file.substitute => BodyEcho::text(text),
         // Its variables filled in, it is sent as UTF-8.
-        Some(_) => String::from_utf8_lossy(&bytes).into_owned(),
+        Some(_) => BodyEcho::text(String::from_utf8_lossy(&bytes).into_owned()),
         None => {
             let mark = if file.substitute { "<@" } else { "<" };
-            format!("{mark} {} ({} bytes)", file.path.trim(), bytes.len())
+            BodyEcho { text: format!("{mark} {} ({} bytes)", file.path.trim(), bytes.len()), binary: true }
         }
     };
-    Ok(BuiltBody { bytes, echo, names_a_file })
+    Ok(BuiltBody { bytes, echo })
 }
 
 /// The Content-Type of the part of a multipart body its lines are in, followed line by
@@ -467,7 +495,7 @@ fn build_body(
     // skipped, as `join_form_lines` skips them and VS Code drops them.
     let form = body.mode == BodyMode::FormUrlEncoded;
     let mut part = PartContentType::new(content_type);
-    let mut out = BuiltBody { bytes: Vec::new(), echo: String::new(), names_a_file: false };
+    let mut out = BuiltBody { bytes: Vec::new(), echo: BodyEcho::default() };
     for (i, line) in lines.into_iter().filter(|l| !(form && is_comment(l.text))).enumerate() {
         if i > 0 && !multipart {
             out.push("\n");
@@ -481,8 +509,8 @@ fn build_body(
         };
         let built = body_line(line, line_type, resolver, read)?;
         out.bytes.extend(built.bytes);
-        out.echo.push_str(&built.echo);
-        out.names_a_file |= built.names_a_file;
+        out.echo.text.push_str(&built.echo.text);
+        out.echo.binary |= built.echo.binary;
         if multipart {
             out.push("\r\n");
         }
@@ -837,11 +865,10 @@ pub fn prepare(
     // The Content-Type written, not one only implied: whether a body file is text goes by
     // what the request says it is.
     let content_type = headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str());
-    let (body, body_echo, body_echo_names_a_file) =
-        match build_body(&req.body, content_type, resolver, &|path| read_file(base_dir, path))? {
-            Some(BuiltBody { bytes, echo, names_a_file }) => (Some(bytes), Some(echo), names_a_file),
-            None => (None, None, false),
-        };
+    let (body, body_echo) = match build_body(&req.body, content_type, resolver, &|path| read_file(base_dir, path))? {
+        Some(BuiltBody { bytes, echo }) => (Some(bytes), Some(echo)),
+        None => (None, None),
+    };
     dynamic_errors(resolver)?;
     request_variable_errors(resolver)?;
     auth_errors(resolver)?;
@@ -860,7 +887,6 @@ pub fn prepare(
         headers,
         body,
         body_echo,
-        body_echo_names_a_file,
         follow_redirects,
         timeout_ms,
         connect_timeout_ms,
@@ -1411,18 +1437,6 @@ pub fn text_preview(text: &str, total: usize) -> String {
     }
 }
 
-/// The echo of body `body` sent without one built from its lines (see
-/// [`PreparedRequest::body_echo`]): the body as text when it is, else one line saying
-/// how many bytes of what content type it is. Whether it is text is as [`decode_text`]
-/// says, from the content type, as the viewer says.
-fn bytes_echo(body: &[u8], content_type: Option<&str>) -> String {
-    match (decode_text(body, content_type), content_type) {
-        (Some(text), _) => text_preview(&text, body.len()),
-        (None, Some(ct)) => format!("[{} bytes of {}]", body.len(), ct.trim()),
-        (None, None) => format!("[{} bytes]", body.len()),
-    }
-}
-
 /// What the Request tab shows: the request as it reached the server that sent
 /// the final response. Without redirects that is `p`. After them it is rebuilt
 /// with the rules reqwest (and tower-http's follow-redirect under it) applies
@@ -1442,7 +1456,6 @@ fn bytes_echo(body: &[u8], content_type: Option<&str>) -> String {
 fn final_request(p: &PreparedRequest, hops: &[timing::Hop], final_url: &str) -> SentRequest {
     let mut method = p.method.clone();
     let mut body = p.body.as_deref();
-    let content_type = p.header("content-type").map(str::to_string);
     let mut headers = p.headers.clone();
     let without = |headers: &mut Vec<(String, String)>, names: &[&str]| {
         headers.retain(|(n, _)| !names.iter().any(|g| n.eq_ignore_ascii_case(g)));
@@ -1485,10 +1498,7 @@ fn final_request(p: &PreparedRequest, hops: &[timing::Hop], final_url: &str) -> 
         headers,
         body_size: body.map_or(0, <[u8]>::len),
         body_preview: body.map(|b| body_preview(b, b.len())),
-        body_echo: body.map(|b| match &p.body_echo {
-            Some(echo) => text_preview(echo, b.len()),
-            None => bytes_echo(b, content_type.as_deref()),
-        }),
+        body_echo: body.zip(p.echo()).map(|(b, echo)| text_preview(&echo.text, b.len())),
         body_truncated: false,
     }
 }

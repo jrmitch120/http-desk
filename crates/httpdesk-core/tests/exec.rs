@@ -1,11 +1,14 @@
 //! Execution tests against a local mock server. The key property: disabled
 //! components are never sent.
 
+mod bodies;
+
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use bodies::pdf_bytes;
 use httpdesk_core::body_format::ResponseKind;
 use httpdesk_core::cookies::CookieJar;
 use httpdesk_core::env::SslConfig;
@@ -1648,13 +1651,6 @@ fn echo_of(text: &str, vars: &[(&str, &str)], dir: &Path) -> Option<String> {
     exec::SentRequest::of(&prepared).body_echo
 }
 
-/// The start of a PDF: not text.
-fn pdf_bytes(size: usize) -> Vec<u8> {
-    let mut bytes = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
-    bytes.extend((0..size - bytes.len()).map(|i| (i % 251) as u8 | 0x80));
-    bytes
-}
-
 #[test]
 fn a_binary_body_file_is_echoed_as_one_line_naming_it_and_its_size() {
     let dir = tempfile::tempdir().unwrap();
@@ -1762,7 +1758,7 @@ fn a_body_with_no_echo_of_its_own_is_text_as_its_content_type_says() {
 }
 
 #[test]
-fn a_body_is_text_unless_its_echo_names_a_file_in_place_of_its_contents() {
+fn a_body_is_text_unless_its_echo_names_something_in_place_of_bytes_that_arent_text() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.pdf"), pdf_bytes(500)).unwrap();
     std::fs::write(dir.path().join("a.txt"), "hello").unwrap();

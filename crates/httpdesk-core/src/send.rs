@@ -328,9 +328,10 @@ pub(crate) struct BodyAndMaskedValues {
     /// The start of the body it sent, up to [`crate::history::BODY_CAP`] bytes: more
     /// of it than the request as sent shows ([`SentRequest::body_preview`]).
     pub body: Option<Vec<u8>>,
-    /// Whether that body is all text ([`exec::PreparedRequest::body_is_text`]): if
-    /// not, History keeps its echo alone, never a copy of its bytes made text.
-    pub body_is_text: bool,
+    /// Whether that body isn't all text ([`exec::PreparedRequest::body_is_text`]):
+    /// History then keeps its echo alone, never a copy of its bytes made text. False
+    /// until the request goes out, so a body is kept as text unless known not to be.
+    pub binary_body: bool,
     /// Its echo ([`exec::PreparedRequest::body_echo`]), up to the same cap: whole, so
     /// that it is masked before it is cut ([`SentRequest::body_echo`] is cut already).
     pub echo: Option<String>,
@@ -408,8 +409,8 @@ impl Attempt {
         if let Keeping::History(kept) = &self.keeping {
             let mut kept = kept.lock().unwrap();
             kept.body = p.body.as_deref().map(|b| crate::history::capped(b).to_vec());
-            kept.body_is_text = p.body_is_text();
-            kept.echo = p.body_echo.as_deref().map(|e| crate::history::capped_text(e).to_string());
+            kept.binary_body = !p.body_is_text();
+            kept.echo = p.body_echo.as_ref().map(|e| crate::history::capped_text(&e.text).to_string());
         }
     }
 }

@@ -118,13 +118,18 @@ fn a_binary_body_over_10_mb_keeps_only_its_headers_and_size() {
     assert!(store_bytes(&h.config_dir()).len() < 1024 * 1024, "the body isn't in the store");
 }
 
-/// The request body kept in the store for the newest entry, and whether it's marked cut off.
-fn stored_request_body(cfg: &Path) -> (String, bool) {
+/// The request stored for the newest entry, as written in the store.
+fn stored_request(cfg: &Path) -> Value {
     let conn = rusqlite::Connection::open(cfg.join(crate::history::FILE_NAME)).unwrap();
     conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
     let request: String =
         conn.query_row("SELECT request FROM entries ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
-    let request: Value = serde_json::from_str(&request).unwrap();
+    serde_json::from_str(&request).unwrap()
+}
+
+/// The request body kept in the store for the newest entry, and whether it's marked cut off.
+fn stored_request_body(cfg: &Path) -> (String, bool) {
+    let request = stored_request(cfg);
     (request["bodyPreview"].as_str().unwrap().to_string(), request["bodyTruncated"] == true)
 }
 
@@ -193,15 +198,6 @@ fn an_opened_entrys_short_request_body_is_whole_and_not_marked_truncated() {
     let opened = h.ok("open_history_entry", json!({ "id": all_history(&h)[0]["id"] }));
     assert_eq!(opened["request"]["bodyPreview"], "hello");
     assert_eq!(opened["request"]["bodyTruncated"], Value::Null);
-}
-
-/// The request stored for the newest entry, as written in the store.
-fn stored_request(cfg: &Path) -> Value {
-    let conn = rusqlite::Connection::open(cfg.join(crate::history::FILE_NAME)).unwrap();
-    conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
-    let request: String =
-        conn.query_row("SELECT request FROM entries ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
-    serde_json::from_str(&request).unwrap()
 }
 
 #[test]

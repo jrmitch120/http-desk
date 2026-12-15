@@ -69,12 +69,18 @@ test("a History entry recorded before the echo was kept shows its body as before
   await openApp(page, "?uploads=1&asSent=1");
   await openRequest(page, ["uploads", "upload.http"], "Upload agreement with a note");
   await send(page);
-  // As an entry recorded before #351: its request has no echo.
-  await page.evaluate(() => {
+  // As an entry recorded before #351: its request has no echo, and keeps its body's
+  // bytes made text (History keeps a binary body as its echo alone since #353).
+  await page.evaluate((pdfLine) => {
     const entries = JSON.parse(sessionStorage.getItem("httpdesk-mock-history")!);
-    for (const e of entries) for (const r of [e.request, e.response?.request]) if (r) delete r.bodyEcho;
+    for (const e of entries)
+      for (const r of [e.request, e.response?.request])
+        if (r) {
+          r.bodyPreview = r.bodyEcho.replace(pdfLine, "%PDF-1.7\n%\ufffd\ufffd\ufffd\ufffd");
+          delete r.bodyEcho;
+        }
     sessionStorage.setItem("httpdesk-mock-history", JSON.stringify(entries));
-  });
+  }, PDF_LINE);
   await page.reload();
   await openRequest(page, ["uploads", "upload.http"], "Upload agreement with a note");
 

@@ -117,7 +117,7 @@ impl Masking {
         cut_body: bool,
     ) -> SentRequest {
         let total = request.body_size;
-        if !cut_body && !kept.body_is_text && request.body_echo.is_some() {
+        if !cut_body && kept.binary_body && request.body_echo.is_some() {
             request.body_preview = None;
         }
         if let (Some(_), Some(body)) = (&request.body_preview, &kept.body) {

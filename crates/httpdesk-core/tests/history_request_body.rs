@@ -4,9 +4,12 @@
 //! bytes made text. Recorded as a tab's send is (`Pending::finish`) against a mock
 //! server, into a store in a temporary folder.
 
+mod bodies;
+
 use std::path::Path;
 use std::sync::Arc;
 
+use bodies::pdf_bytes;
 use httpdesk_core::exec::{self, ClientPool, ExecSettings, SentRequest};
 use httpdesk_core::history::{self, Finished};
 use httpdesk_core::send::{self, Attempt, Outgoing, Scripts, SendContext};
@@ -69,19 +72,6 @@ async fn record(root: &Path, text: &str, token: &str, answers: &[(&str, &str)]) 
     let store =
         std::fs::read_dir(store_dir.path()).unwrap().flat_map(|f| std::fs::read(f.unwrap().path()).unwrap()).collect();
     Recorded { stored: serde_json::from_str(&stored).unwrap(), opened, store }
-}
-
-/// `size` bytes of a PDF: not text, and not compressible into nothing.
-fn pdf_bytes(size: usize) -> Vec<u8> {
-    let mut bytes = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
-    let mut x: u32 = 0x9e37_79b9;
-    bytes.extend((0..size - bytes.len()).map(|_| {
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        (x as u8) | 0x80
-    }));
-    bytes
 }
 
 #[tokio::test]

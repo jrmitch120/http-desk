@@ -1405,11 +1405,23 @@ const MOCK_HISTORY_BODY_BYTES = 1024 * 1024;
  * a binary one not at all. `?historyCap=<bytes>` lowers it, so a test needn't send 10 MB.
  */
 const HISTORY_CAP = Number(new URLSearchParams(location.search).get("historyCap")) || 10 * 1024 * 1024;
-/** `request` with its body cut off at the cap, marked, as History keeps it. */
+/**
+ * Whether `request`'s body isn't all text (the core's `BodyEcho::binary`): here, its
+ * echo isn't its text as sent, which only a file that isn't text, named on one line,
+ * makes so (`builtBody`).
+ */
+const binaryBody = (request: SentRequest): boolean =>
+  request.bodyPreview !== null && request.bodyEcho != null && request.bodyEcho !== textPreview(request.bodyPreview, request.bodySize);
+/**
+ * `request` as History keeps it: a body that isn't all text as its echo alone (#353),
+ * a text body cut off at the cap, marked.
+ */
 const capRequest = (request: SentRequest): SentRequest =>
-  request.bodyPreview !== null && request.bodySize > HISTORY_CAP
-    ? { ...request, bodyPreview: request.bodyPreview.slice(0, HISTORY_CAP), bodyEcho: request.bodyEcho && cappedEcho(request.bodyEcho, request.bodySize), bodyTruncated: true }
-    : request;
+  binaryBody(request)
+    ? { ...request, bodyPreview: null }
+    : request.bodyPreview !== null && request.bodySize > HISTORY_CAP
+      ? { ...request, bodyPreview: request.bodyPreview.slice(0, HISTORY_CAP), bodyEcho: request.bodyEcho && cappedEcho(request.bodyEcho, request.bodySize), bodyTruncated: true }
+      : request;
 /** An echo kept up to the cap (`history::capped_text`), then cut as the request as sent cuts it. */
 const cappedEcho = (echo: string, total: number) => cutText(echo, HISTORY_CAP, total);
 /** How much of a request body the request as sent shows (core `exec::BODY_PREVIEW`). */
