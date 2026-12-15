@@ -6,7 +6,7 @@
 import { api, errorMessage } from "./api";
 import { CANCEL, type DialogButton } from "./dialog";
 import { getDirective, uid } from "./http";
-import type { RunState, RequestTab } from "./store.svelte";
+import type { RunState, RequestTab, SendOutcome } from "./store.svelte";
 import { newTab } from "./tabView";
 import type { ExchangeShape, HttpResponse, NamedExchange, Request, StoredCookie, TestResult } from "./types";
 
@@ -21,6 +21,13 @@ export interface SessionHost {
 
 /** Identifies the named request `name` of the file at `path` (and so its latest exchange). */
 export const exchangeKey = (path: string, name: string) => `${path}\0${name}`;
+
+/**
+ * How a request's latest send went, whoever made it (`httpdesk response` reports it):
+ * still under way, or how it ended (`SendOutcome`). A send refused before it started
+ * (`alreadySending`, `invalidSource`) isn't one.
+ */
+export type LatestSend = { kind: "sending" } | Exclude<SendOutcome, { kind: "alreadySending" | "invalidSource" }>;
 
 /** A request's test marker: whether every test of its latest send passed. */
 export type TestMark = "passed" | "failed";
@@ -107,6 +114,31 @@ export class SessionStore {
     if (named) this.exchangeKeys.set(exchangeKey(path, named), key);
   }
 
+  /** Each request's latest send in this Session, by `exchangeKey` of its file and request key. */
+  private latestSends = new Map<string, LatestSend>();
+
+  /**
+   * Notes that a send of the request with key `key` in file `path` has started: it is
+   * now the request's latest send. Returns how to record the way it ended, which does
+   * nothing once another send of the request has started (or the Session was cleared).
+   */
+  startSend(path: string, key: string): (ended: LatestSend) => void {
+    const id = exchangeKey(path, key);
+    const sending: LatestSend = { kind: "sending" };
+    this.latestSends.set(id, sending);
+    let current: LatestSend = sending;
+    return (ended) => {
+      if (this.latestSends.get(id) !== current) return;
+      this.latestSends.set(id, ended);
+      current = ended;
+    };
+  }
+
+  /** The latest send in this Session of the request with key `key` in file `path`, if it has been sent. */
+  latestSend(path: string, key: string): LatestSend | undefined {
+    return this.latestSends.get(exchangeKey(path, key));
+  }
+
   /**
    * Forgets one named request's latest exchange, so its Request variables read as
    * unsent, with the test marker of the send that recorded it.
@@ -174,6 +206,7 @@ export class SessionStore {
     await this.change(() => api.clearSession());
     this.clearTestMarks();
     this.exchangeKeys.clear();
+    this.latestSends.clear();
   }
 
   /**
@@ -184,6 +217,7 @@ export class SessionStore {
     this.version++;
     this.clearTestMarks();
     this.exchangeKeys.clear();
+    this.latestSends.clear();
     this.shownExchange = null;
   }
 

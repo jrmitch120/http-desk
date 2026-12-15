@@ -1,5 +1,6 @@
-//! `httpdesk response` (#339, ADR-0016) against a fake app: it asks the window for the
-//! latest response it holds for a request, and prints it as `send` prints a send.
+//! `httpdesk response` (#339, ADR-0016) against a fake app: it asks the window how the
+//! request's latest send went (#361), and prints its response as `send` prints a send,
+//! or why it got none as `send` says it.
 
 use serde_json::{json, Value};
 
@@ -160,6 +161,29 @@ fn a_request_not_sent_yet_says_so_and_exits_4() {
 
     let run = ws.httpdesk_with(&app.env(), &["response", "a.http#x", "--json"]);
     assert_eq!((run.json(), run.code), (refusal("not-sent-yet", message), 4));
+}
+
+#[test]
+fn a_latest_send_that_got_no_response_is_reported_with_its_code_and_exit_as_send_reported_it() {
+    let ws = Workspace::new();
+    for (code, message, exit) in [
+        ("declined", "The user chose not to send this request to a production environment, so nothing was sent.", 4),
+        ("cancelled", "The send was cancelled in HttpDesk.", 4),
+        ("send-failed", "Connection refused: Nothing is listening on 127.0.0.1:8765. Is the server running?", 1),
+        ("blocked", "Body file not found: ./missing.json", 4),
+    ] {
+        let app = FakeApp::replying(refusal(code, message));
+
+        let run = ws.httpdesk_with(&app.env(), &["response", "a.http#x"]);
+        assert_eq!(
+            (run.stdout.as_str(), run.stderr.as_str(), run.code),
+            ("", &format!("httpdesk: {message}\n")[..], exit),
+            "{code}"
+        );
+
+        let run = ws.httpdesk_with(&app.env(), &["response", "a.http#x", "--json"]);
+        assert_eq!((run.json(), run.code), (refusal(code, message), exit), "{code} --json");
+    }
 }
 
 #[test]

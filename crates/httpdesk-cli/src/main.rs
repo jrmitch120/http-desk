@@ -84,7 +84,7 @@ pub const LIVE_COMMANDS: &[LiveCommand] = &[
     LiveCommand {
         name: "response",
         usage: "response <file>#<request>",
-        about: "print the latest response its window holds for a request",
+        about: "how a request's latest send in its window went: its response, or why none",
         run: response::run,
     },
 ];
