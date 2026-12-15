@@ -26,6 +26,8 @@ export interface TerminalsHost {
   emptied(): void;
   /** Something a Terminal was asked to do failed (a link that couldn't be opened). */
   failed(message: string): void;
+  /** A Terminal was started in the workspace. */
+  started(): void;
 }
 
 /** Emulators' Terminals, by the element that holds each: which Terminal an element is in. */
@@ -486,6 +488,7 @@ export class Terminals {
     this.list = [...this.list, terminal];
     this.active = terminal;
     this.watch();
+    this.host.started();
     return terminal;
   }
 

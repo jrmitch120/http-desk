@@ -788,6 +788,7 @@ let settings = {
   // `?trusted=/work/a,/work/b`: those workspaces are, instead.
   trustedWorkspaces: trustedQuery(new URLSearchParams(location.search).get("trusted")),
   runnerOptions: {} as Record<string, { delayMs: number; stopOnFailure: boolean }>,
+  agentHintDismissed: [] as string[],
   history: { enabled: true, maxPerRequest: 50, maxAgeDays: 30, maxSizeMb: 200 },
 };
 // Saved settings survive a reload of the page (like the real settings file), so
@@ -910,17 +911,21 @@ const shapeRequests: string[] = [];
 /** The response ids `release_response` was called with, in order. */
 const releasedResponses: string[] = [];
 // What `agent_instructions_plan` answers (`__mock.agentInstructionsPlan`): by default, as for a
-// workspace folder without AGENTS.md inside a repository with a CLAUDE.md at its root.
-let agentInstructionsPlan: AgentInstructionsPlan = {
+// workspace folder without AGENTS.md inside a repository with a CLAUDE.md at its root, in
+// whichever workspace is open. Once a plan is written, nothing is left to write.
+let agentInstructionsPlan: AgentInstructionsPlan | null = null;
+const defaultAgentInstructionsPlan = (): AgentInstructionsPlan => ({
   files: [
     {
-      path: `${ROOT}/AGENTS.md`,
+      path: `${openRoot}/AGENTS.md`,
       change: "create",
       text: "<!-- httpdesk -->\nThis folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.\n<!-- /httpdesk -->\n",
     },
-    { path: `${ROOT}/CLAUDE.md`, change: "create", text: "@AGENTS.md\n" },
+    { path: `${openRoot}/CLAUDE.md`, change: "create", text: "@AGENTS.md\n" },
   ],
-};
+});
+/** How many times `agent_instructions_plan` was asked. */
+let agentInstructionsPlanned = 0;
 /** Each plan `add_agent_instructions` was asked to write, in order. */
 const agentInstructionsAdded: AgentInstructionsPlan[] = [];
 /** Why `add_agent_instructions` fails, if it does (`__mock.agentInstructionsFail`). */
@@ -1153,6 +1158,10 @@ function letGoOfTerminalCommand(id: number): void {
   /** What `agent_instructions_plan` answers from now on. */
   set agentInstructionsPlan(plan: AgentInstructionsPlan) {
     agentInstructionsPlan = plan;
+  },
+  /** How many times `agent_instructions_plan` was asked. */
+  get agentInstructionsPlanned() {
+    return agentInstructionsPlanned;
   },
   /** Each plan `add_agent_instructions` was asked to write, in order. */
   get agentInstructionsAdded() {
@@ -2290,10 +2299,12 @@ mockIPC(
       case "path_exists":
         return !goneFolders.includes(args.path);
       case "agent_instructions_plan":
-        return clone(agentInstructionsPlan);
+        agentInstructionsPlanned++;
+        return clone(agentInstructionsPlan ?? defaultAgentInstructionsPlan());
       case "add_agent_instructions":
         if (agentInstructionsFail) throw agentInstructionsFail;
         agentInstructionsAdded.push(clone(args.plan));
+        agentInstructionsPlan = { files: [] };
         return null;
       case "terminal_start": {
         if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";

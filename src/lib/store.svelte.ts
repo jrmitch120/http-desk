@@ -35,6 +35,7 @@ import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
+import { AgentHint } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
@@ -812,6 +813,7 @@ class AppStore {
       // The shell ended the last workspace's Terminals (ADR-0012). This one starts none
       // until the user shows the Terminal panel.
       this.terminals.reset();
+      this.agentHint.reset();
       if (this.panel === "terminal") this.panel = null;
       this.activeTabId = null;
       this.expanded = { [info.root]: true };
@@ -2451,6 +2453,14 @@ class AppStore {
     root: () => this.root,
     emptied: () => this.hidePanel("terminal"),
     failed: (message) => this.toast("error", message),
+    started: () => void this.agentHint.terminalStarted(),
+  });
+  /** The Terminal panel's hint about Agent instructions (agentHint.svelte.ts). */
+  readonly agentHint: AgentHint = new AgentHint({
+    root: () => this.root,
+    dismissed: () => this.settings?.agentHintDismissed ?? [],
+    saveDismissed: (roots) => this.updateSettings({ agentHintDismissed: roots }),
+    plan: () => api.agentInstructionsPlan(),
   });
   /** Text typed in each document's views, its Source views and file view (textViews.svelte.ts). */
   readonly texts: TextViews = new TextViews(this.textViewsHost());

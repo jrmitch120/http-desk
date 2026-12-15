@@ -969,7 +969,11 @@ none. Use it wherever a send's origin is shown, rather than wording the Terminal
 ### Banner
 
 `Banner.svelte`. A message about the screen's current state: a file changed on disk, a
-private env file isn't git-ignored, TLS checks are off, a send failed.
+private env file isn't git-ignored, TLS checks are off, a send failed, the Terminal
+panel's hint that agents in the workspace don't know about `httpdesk` yet (an inline
+info banner with *Add Agent Instructions…*, which opens that dialog, and *Dismiss*;
+shown when the workspace's first Terminal starts without the Agent instructions, until
+they are added or it is dismissed in that workspace; `e2e/agent-instructions-hint.spec.ts`).
 
 - Props: `severity` (`warning`, `error`, `info`), `inline?`, `heading?` (a bold first
   line), `actions?` (a snippet of `.btn.small` buttons at the end), `class?`, `children`.
