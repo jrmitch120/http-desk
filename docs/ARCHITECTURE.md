@@ -2870,16 +2870,18 @@ page (`letGoOfTerminalCommand`) asks the command what it waits on (`Waited.pendi
 which `send` sets to `pendingSend`): the user, in the dialog of that tab's send
 (`app.sendWaitsOn(tabId)`, read from the `send` a `DialogAsker` now carries: `trust`,
 `production-confirmation`, `prompt-form` or `new-server-confirmation`), or the server
-(the tab's run is loading). It answers with `terminal_command_reply` and a
+(anything else while the send is under way: going out, or about to). It answers with `terminal_command_reply` and a
 `{"pending":{"reason","dialog"?,"message"}}` reply, which reaches the CLI like any
 reply and ends the waiting. Nothing is cancelled and the command isn't stopped: with
 its reply given, no connection watches for a hang-up or a closed Terminal on its
 behalf, so neither cancels it, and `sendTab` runs to its end as for any Terminal send
 (the dialog keeps its line, History its mark: both were made from the `origin` when the
 send began). The reply the page gives when the send finishes is dropped by the shell.
-A command that waits on neither (between dialogs, or its response already in) says
-nothing, and its real reply follows; if the page says nothing for 3 seconds the shell
-answers `pending` itself, with reason `other` (`Reply::pending_unsaid`). A hang-up or a
+A command that has nothing to say (its result already in, or not yet at its send)
+says nothing, and its real reply follows; the shell asks once, waits for nothing on
+the forwarding thread and makes up no reason, so other Terminals' commands go on
+reaching the page. The CLI refuses a `--wait` over a day, and a wait too long for the
+shell's clock is kept as none. A hang-up or a
 closed Terminal before the wait runs out still cancels, and a command without `wait` is
 never let go of. The timer is the server's and looks at no command name, so any
 command can carry `wait` (`response --wait`, #363, below, uses it as `send` does). The
@@ -2942,13 +2944,17 @@ each by its place in the file, method and URL.
 window read the named file from disk (`app.catchUpWithDisk`), so `send`, `response` and
 `open <file>…` don't depend on the watcher having caught up with an agent's write. A
 document without unsaved edits (text typed a moment ago is read first) whose disk text
-differs from what it was loaded or saved as is reloaded through the watcher's own path
+differs from what it was loaded or saved as (every part of the model, which holds the
+text whole, a byte order mark included: `matchesSaved`) is reloaded through the watcher's own path
 (`reload`: tabs stay on their requests, the tab shows the new text). A document with
 unsaved edits is left alone, and nothing is flagged, so no reload-or-keep banner comes
 up on the user's behalf: `send` refuses it as `unsaved-edits`, `response` and `open` use
-the window's copy. A file that reads from disk exists even when the Explorer's tree
-doesn't list it yet (just created, or past a truncated tree's cap), so `not-found` means
-only that there is no such file or request. `problems` and `status` don't catch up:
+the window's copy. Whether a file exists is the disk's say: one that reads exists even
+when the Explorer's tree doesn't list it yet (just created, or past a truncated tree's
+cap), and one that doesn't is `not-found` even while the tree or a tab still shows it
+(its document, without unsaved edits, is marked missing as the watcher would), so
+`not-found` means only that there is no such file or request. A file gone from disk
+whose tab holds unsaved edits is still the window's to address. `problems` and `status` don't catch up:
 `problems` is what the window shows, which can lag the disk briefly; `check` reads it.
 
 **`open`** shows the user something and closes nothing: `{ file, request }` focuses the
@@ -3045,7 +3051,8 @@ drawn by `Dialog.svelte`): "A program in Terminal 3 asked to send this request."
 `the Terminal "agent"` when the Terminal has a Terminal name (the `origin` `send` fills from
 `Terminals.origin`; the number is the one on the Terminal's tab, not the shell's id). `sendTab` makes the
 line from its `origin` (`askerLine`, `src/lib/sendOrigin.ts`) and passes it with the command's `AbortSignal` as a
-`DialogAsker` to `askPrompts`, `confirmProductionSend` and `Trust.scriptsAllowed`;
+`SendAsker` to `askPrompts`, `askNewServer`, `confirmProductionSend` and `Trust.scriptsAllowed`, each of
+which asks it for the `DialogAsker` of its own dialog (naming the tab and the dialog, for a Pending send);
 `openDialog` closes such a dialog as cancelled when the signal aborts, on screen or
 still queued, and `sendTab` cancels the send itself if it is already going out (only
 that run: a later send in the tab is the user's). Nothing is sent and no script runs
@@ -3107,7 +3114,9 @@ sending it or opening or changing a tab. It is addressed as `send` is and sends 
 and answers from its `RunState` with `sendResult`, so the result is `send`'s shape.
 Responses live only on a tab's run (ADR-0006: closing the tab releases the body), so a
 request with no tab has none. `request` is the masked request a Terminal send took from
-the shell, kept on the run as `RunState.sentRequest` (`AppStore.keepSentRequest`) and
+the shell, kept on the run as `RunState.sentRequest` (`AppStore.keepSentRequest`, which
+`sendTab` calls before it records the send as ended, so `response --wait` collecting a
+Pending send echoes it too) and
 carried over a later cancelled send as the response is; after the user's own send it is
 null (the shell keeps a masked request only for sends with an origin), and the CLI
 prints no `>` lines. **It reports the latest send** (#361), never an earlier response:

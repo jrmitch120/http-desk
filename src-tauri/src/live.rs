@@ -36,8 +36,10 @@
 //! (`{"pending":{"reason":…}}`), which goes to the program like any reply. The command
 //! is then let go of, not cancelled: it carries on in the page (a Pending send), no one
 //! here waits for it, and so neither its program going away nor its Terminal closing
-//! cancels it. What the page replies when it does finish goes nowhere. Any command can
-//! carry a wait; the page decides what its pending reply says.
+//! cancels it. What the page replies when it does finish goes nowhere. A page that
+//! has nothing to say (the command is about to reply) says nothing, and the command
+//! is answered by its own reply as usual. Any command can carry a wait; the page
+//! decides what its pending reply says.
 //!
 //! The socket itself is the OS's part: a Unix domain socket (`unix`), and on Windows a
 //! named pipe (`windows`).
@@ -75,8 +77,7 @@ pub const CANCELLED_EVENT: &str = "terminal-command-cancelled";
 /// having run out: `{ "id": 7 }`. The page answers with a pending reply.
 pub const LET_GO_EVENT: &str = "terminal-command-let-go";
 
-/// How long the page has to say a forwarded command is its own, and to say what one
-/// that is being let go of waits on.
+/// How long the page has to say a forwarded command is its own.
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 
 /// How often a command waiting for the page's reply looks whether its program and
@@ -169,13 +170,10 @@ impl Server {
                     // Answered meanwhile: there is nothing to let go of.
                     ToPage::LetGo(id) if !waiting.has(id) => {}
                     // After the command itself, so the page has it. The page's pending
-                    // reply answers the command like any other; a page that doesn't say
-                    // leaves the program told that much.
+                    // reply answers the command like any other. A page with nothing to
+                    // say is about to reply: the command waits for that, as it would have.
                     ToPage::LetGo(id) => {
-                        let asked = page.emit(LET_GO_EVENT, json!({ "id": id })).is_ok();
-                        if !(asked && waiting.answered(id, answer_within)) {
-                            waiting.answer(id, Reply::pending_unsaid().to_value());
-                        }
+                        let _ = page.emit(LET_GO_EVENT, json!({ "id": id }));
                     }
                 }
             }
@@ -202,8 +200,9 @@ impl Server {
             if forward.send(ToPage::Command(id, message)).is_err() {
                 waiting.answer(id, Reply::not_ready().to_value());
             }
-            // When the program stops waiting (`--wait`), if it said: kept from now, as its own clock runs.
-            let mut let_go_at = wait_of(&request.args).map(|wait| Instant::now() + wait);
+            // When the program stops waiting (`--wait`), if it said: kept from now, as its own
+            // clock runs. A wait too long for this clock to keep is no wait.
+            let mut let_go_at = wait_of(&request.args).and_then(|wait| Instant::now().checked_add(wait));
             let reply = loop {
                 let look_in =
                     let_go_at.map_or(LOOK_EVERY, |at| at.saturating_duration_since(Instant::now()).min(LOOK_EVERY));
@@ -362,10 +361,8 @@ struct Answered {
 struct Progress {
     /// The page has said it has the command.
     taken: bool,
-    /// The page's reply, once it comes, until the connection that waits for it takes it.
+    /// The page's reply, once it comes.
     reply: Option<Value>,
-    /// The command has its reply.
-    answered: bool,
 }
 
 impl Answered {
@@ -413,22 +410,8 @@ impl Waiting {
     /// answered (a page that replies after it was given up on).
     fn answer(&self, id: u64, reply: Value) -> bool {
         let Some(command) = self.commands.lock().unwrap().remove(&id) else { return false };
-        command.update(|progress| {
-            progress.reply = Some(reply);
-            progress.answered = true;
-        });
+        command.update(|progress| progress.reply = Some(reply));
         true
-    }
-
-    /// Whether command `id` has its reply within `limit`.
-    fn answered(&self, id: u64, limit: Duration) -> bool {
-        let Some(command) = self.commands.lock().unwrap().get(&id).cloned() else {
-            return true;
-        };
-        let unanswered = |progress: &mut Progress| !progress.answered;
-        let (progress, _) =
-            command.changed.wait_timeout_while(command.progress.lock().unwrap(), limit, unanswered).unwrap();
-        progress.answered
     }
 
     /// Whether the page takes command `id` (says it has, or replies) within `limit`.

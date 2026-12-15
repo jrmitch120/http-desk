@@ -95,9 +95,33 @@ fn a_wait_that_isnt_a_positive_whole_number_of_seconds_is_a_bad_command_line_and
     ] {
         let run = ws.httpdesk_with(&app.env(), args);
         assert_eq!((run.stdout.as_str(), run.code), ("", 2), "{args:?}");
-        assert!(run.stderr.contains("--wait needs a whole number of seconds, 1 or more"), "{args:?}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("--wait needs a whole number of seconds, from 1 to 86400"),
+            "{args:?}: {}",
+            run.stderr
+        );
     }
     assert!(app.requests().is_empty());
+}
+
+#[test]
+fn a_wait_longer_than_a_day_is_a_bad_command_line_and_asks_the_app_nothing() {
+    let ws = Workspace::new();
+    let app = FakeApp::replying(pendings()[0].clone());
+
+    for command in ["send", "response"] {
+        for wait in ["86401", "18446744073709551615"] {
+            let run = ws.httpdesk_with(&app.env(), &[command, "--wait", wait, "a.http#x"]);
+            assert_eq!((run.stdout.as_str(), run.code), ("", 2), "{command} --wait {wait}");
+            assert!(run.stderr.contains("--wait needs a whole number of seconds, from 1 to 86400"), "{}", run.stderr);
+        }
+    }
+    // A day is the longest.
+    ws.httpdesk_with(&app.env(), &["send", "--wait", "86400", "a.http#x"]);
+    assert_eq!(
+        app.requests().iter().map(|request| request["args"]["wait"].clone()).collect::<Vec<_>>(),
+        [json!(86400)]
+    );
 }
 
 #[test]
