@@ -118,7 +118,7 @@ fn imports_agents(text: &str) -> bool {
 
 /// Whether `a` and `b` are one file (a `CLAUDE.md` linked to `AGENTS.md`).
 fn same_file(a: &Path, b: &Path) -> bool {
-    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    matches!((crate::paths::canonicalize(a), crate::paths::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// The text of `path`, or None when there's no such file.
@@ -139,7 +139,10 @@ fn read(path: &Path) -> CmdResult<Option<String>> {
 /// written above it.
 fn inside(root: &Path, path: &Path) -> CmdResult<()> {
     let target = httpdesk_core::workspace::resolve_symlinks(path);
-    match target.parent().map(Path::canonicalize) {
+    // The workspace root is in the form `paths::canonicalize` gives (`C:\…`, not
+    // `\\?\C:\…` on Windows): compare the file's folder in that form too, or on Windows
+    // nothing is ever inside it.
+    match target.parent().map(crate::paths::canonicalize) {
         Some(Ok(dir)) if !dir.starts_with(root) => {
             Err(format!("Could not write {}: it links to a file outside the workspace folder", path.display()))
         }

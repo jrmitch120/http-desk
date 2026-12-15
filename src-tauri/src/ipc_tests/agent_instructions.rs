@@ -30,7 +30,7 @@ impl Fixture {
     fn with(setup: impl FnOnce(&Path, &Path)) -> Self {
         let h = Harness::new();
         let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().canonicalize().unwrap();
+        let repo = crate::paths::canonicalize(dir.path()).unwrap();
         let ws = repo.join("api");
         std::fs::create_dir(&ws).unwrap();
         std::fs::write(ws.join("pets.http"), "GET https://pets\n").unwrap();
