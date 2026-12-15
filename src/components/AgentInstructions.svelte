@@ -64,7 +64,7 @@
   {#snippet footer()}
     <div class="spacer"></div>
     <button class="btn" onclick={close}>Cancel</button>
-    <button class="btn primary" onclick={add} disabled={!ready}><SizedLabel text={label} widest={["Add", "Nothing to change"]} /></button>
+    <button class="btn primary" onclick={add} disabled={!ready}><SizedLabel text={label} widest={["Add", "Reading the files…", "Nothing to change"]} /></button>
   {/snippet}
 </Modal>
 

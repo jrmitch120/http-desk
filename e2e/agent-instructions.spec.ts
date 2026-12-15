@@ -94,10 +94,14 @@ test("while the files are read, the button says so, and what arrives grows the d
   await expect(form.getByRole("button", { name: "Reading the files…" })).toBeDisabled();
   await dialogSettled(form);
   const [before, note] = [await box(form), await box(gemini)];
+  const button = await box(form.getByRole("button", { name: "Reading the files…" }));
 
   await page.evaluate(() => (window as unknown as { __mock: { releaseAgentInstructionsPlan: () => void } }).__mock.releaseAgentInstructionsPlan());
   await expect(form.getByRole("listitem")).toHaveCount(2);
   await expect(form.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
+  // The button keeps its size whichever label it shows (it moves down with the dialog's growth).
+  const added = await box(form.getByRole("button", { name: "Add", exact: true }));
+  expect([added.width, added.height]).toEqual([button.width, button.height]);
 
   const after = await box(form);
   expect(after.y).toBe(before.y);
