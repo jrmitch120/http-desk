@@ -2875,7 +2875,7 @@ nothing, and its real reply follows; if the page says nothing for 3 seconds the 
 answers `pending` itself, with reason `other` (`Reply::pending_unsaid`). A hang-up or a
 closed Terminal before the wait runs out still cancels, and a command without `wait` is
 never let go of. The timer is the server's and looks at no command name, so any
-command can carry `wait` (`response --wait`, #363, needs only the page's side). The
+command can carry `wait` (`response --wait`, #363, below, uses it as `send` does). The
 CLI prints `httpdesk: pending: <message>` on standard error, or the reply itself with
 `--json`, and exits 5.
 
@@ -3092,7 +3092,7 @@ or that it isn't text), then `tests:`, `log:` and `warning:` lines; a failure's 
 goes to standard error.
 
 **`response`** (#339; `response` in `src/lib/terminalSend.svelte.ts`,
-`crates/httpdesk-cli/src/response.rs`). `httpdesk response [--full] [--json]
+`crates/httpdesk-cli/src/response.rs`). `httpdesk response [--wait <seconds>] [--full] [--json]
 <file>#<request>` reads how a request's latest send went, its response if the window holds it, without
 sending it or opening or changing a tab. It is addressed as `send` is and sends the same
 `{ "file", "request", "full" }`; the CLI shares `send`'s option loop and printing
@@ -3112,11 +3112,23 @@ its own refusals, the user's and a Terminal's alike, and forgotten with the Sess
 refused as `send` refused it (`endedRefusal`, shared with `send`): `declined` or
 `cancelled` (exit 4) even when the tab still shows the response before it, `blocked`
 (exit 4) or `send-failed` (exit 1) with its masked reason. Otherwise `not-sent-yet`
-(exit 4): the request has no latest send in this Session, the tab's run isn't the one
+(exit 4): the request has no latest send in this Session, or the tab's run isn't the one
 the latest send left (the tab closed, or shows a response from History, not from this
-run of the window), or its send is still under way. A failed test is `failed` as in
-`send` (exit 1). Tests: `e2e/terminal-response.spec.ts`, `tests/cli/response.rs`, and
-the fixture's "the response of …" samples, one per latest-send state.
+run of the window). A failed test is `failed` as in `send` (exit 1).
+**A latest send still under way** (#363; a Pending send, or any send going out, the
+user's included) is answered at once with a pending reply (exit 5), the same one a
+let-go `send` gives (`pendingSend`: its tab's dialog, or the server), or reason `other`
+between the two. The command throws `StillPending` (`terminalRefusal.ts`) and the
+dispatcher replies `{ "pending": … }`. With `wait` in its arguments (`response --wait
+<seconds>`), it instead sets `waited.pending` and waits for the send to end (the
+`LatestSend` of kind `sending` carries an `ended` promise, resolved however the send
+ends), then reports the new latest send; when the server's timer runs out first, the
+shell lets go of it as of a `send`, and the CLI exits 5 again. A hang-up stops only the
+waiting (the reply is `cancelled`, going nowhere): the send isn't the response's to
+cancel. Tests: `e2e/terminal-response.spec.ts`, the `response` tests of
+`e2e/terminal-pending.spec.ts`, `tests/cli/response.rs`, the `response --wait` tests in
+`terminal_access.rs`, and the fixture's "the response of …" samples, one per
+latest-send state.
 
 **Selectors** (#359; `crates/httpdesk-cli/src/select.rs`). `send` and `response` take
 `--jsonpath <path>`, `--header <name>` and `--status`, repeatable and mixable. The CLI

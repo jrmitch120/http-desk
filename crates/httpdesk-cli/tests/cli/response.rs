@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use crate::fake_app::{refusal, FakeApp};
+use crate::fake_app::{pending, refusal, FakeApp};
 use crate::support::Workspace;
 
 /// What the page answers: a response the window holds, in `send`'s shape. The user's
@@ -236,11 +236,100 @@ fn response_has_help_and_the_programs_help_names_it() {
     let help = ws.httpdesk(&["response", "--help"]);
     assert_eq!(help.code, 0);
     assert!(
-        help.stdout.starts_with("Usage: httpdesk response [--full] [--json] [selector…] <file>#<request>\n"),
+        help.stdout.starts_with(
+            "Usage: httpdesk response [--wait <seconds>] [--full] [--json] [selector…] <file>#<request>\n"
+        ),
         "{}",
         help.stdout
     );
 
     let help = ws.httpdesk(&["--help"]).stdout;
     assert!(help.lines().any(|l| l.trim_start().starts_with("response")), "{help}");
+}
+
+// #363: a latest send that is still going (a Pending send, or any send under way).
+
+/// What the page answers while the request's latest send is still going out.
+fn still_going() -> Value {
+    pending(
+        "waiting-for-server",
+        None,
+        "List pets was sent and the server hasn't replied yet. The send carries on in the window, where the user can cancel it.",
+    )
+}
+
+#[test]
+fn a_latest_send_still_going_exits_5_saying_what_it_waits_on() {
+    let ws = Workspace::new();
+    let reply = pending(
+        "waiting-for-user",
+        Some("production-confirmation"),
+        "HttpDesk is waiting for the user to answer the Production confirmation for x.",
+    );
+    let app = FakeApp::replying(reply.clone());
+
+    let run = ws.httpdesk_with(&app.env(), &["response", "a.http#x"]);
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str(), run.code),
+        ("", "httpdesk: pending: HttpDesk is waiting for the user to answer the Production confirmation for x.\n", 5)
+    );
+
+    let run = ws.httpdesk_with(&app.env(), &["response", "--json", "a.http#x"]);
+    assert_eq!((run.json(), run.code), (reply, 5));
+    assert_eq!(run.json()["pending"]["reason"], "waiting-for-user");
+}
+
+#[test]
+fn response_with_wait_asks_the_app_to_wait_that_many_seconds_and_without_it_to_answer_at_once() {
+    let ws = Workspace::new();
+    let app = FakeApp::replying(still_going());
+
+    ws.httpdesk_with(&app.env(), &["response", "--wait", "90", "a.http#x"]);
+    ws.httpdesk_with(&app.env(), &["response", "a.http#x", "--wait=5", "--full"]);
+    ws.httpdesk_with(&app.env(), &["response", "a.http#x"]);
+
+    let file = ws.app_root().join("a.http");
+    assert_eq!(
+        app.requests().iter().map(|request| request["args"].clone()).collect::<Vec<_>>(),
+        [
+            json!({ "file": file, "request": "x", "full": false, "wait": 90 }),
+            json!({ "file": file, "request": "x", "full": true, "wait": 5 }),
+            // No wait: the app answers at once, however the latest send stands.
+            json!({ "file": file, "request": "x", "full": false }),
+        ]
+    );
+}
+
+#[test]
+fn response_with_a_wait_that_isnt_a_positive_whole_number_of_seconds_is_a_bad_command_line() {
+    let ws = Workspace::new();
+    let app = FakeApp::replying(still_going());
+
+    for args in [
+        &["response", "a.http#x", "--wait"][..],
+        &["response", "--wait=", "a.http#x"],
+        &["response", "--wait", "0", "a.http#x"],
+        &["response", "--wait", "soon", "a.http#x"],
+    ] {
+        let run = ws.httpdesk_with(&app.env(), args);
+        assert_eq!((run.stdout.as_str(), run.code), ("", 2), "{args:?}");
+        assert!(run.stderr.contains("--wait needs a whole number of seconds, 1 or more"), "{args:?}: {}", run.stderr);
+    }
+    assert!(app.requests().is_empty());
+}
+
+#[test]
+fn response_help_and_the_guide_say_how_to_collect_a_pending_sends_result() {
+    let ws = Workspace::new();
+    let unwrapped = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let help = unwrapped(&ws.httpdesk(&["response", "--help"]).stdout);
+    assert!(help.starts_with("Usage: httpdesk response [--wait <seconds>] [--full] [--json]"), "{help}");
+    assert!(help.contains("--wait <seconds>"), "{help}");
+    assert!(help.contains("5 its latest send is still going"), "{help}");
+
+    let guide = ws.httpdesk_with(&FakeApp::replying(still_going()).env(), &["guide"]).stdout;
+    let live = unwrapped(&guide[guide.find("## Using the open app").expect("the guide has the section")..]);
+    assert!(live.contains("response --wait <seconds>"), "{live}");
+    assert!(live.contains("collect"), "{live}");
 }

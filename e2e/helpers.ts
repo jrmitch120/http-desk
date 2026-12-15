@@ -269,6 +269,8 @@ export interface Addressed {
   full?: boolean;
   /** `--env <env>` (send only). */
   env?: string;
+  /** `--wait <seconds>`. */
+  wait?: number;
   /** The shell's id of the Terminal it ran in (1 unless given). */
   terminal?: number;
 }
@@ -283,6 +285,7 @@ export function forwarded(command: string, args: Record<string, unknown> = {}, t
 export function requestCommand(command: string, file: string, request: string, more: Addressed = {}): ForwardedCommand {
   const args: Record<string, unknown> = { file: `/demo/${file}`, request, full: more.full ?? false };
   if (more.env !== undefined) args.env = more.env;
+  if (more.wait !== undefined) args.wait = more.wait;
   return forwarded(command, args, more.terminal);
 }
 

@@ -138,6 +138,10 @@ doesn't take part.
   send waits on you (and in which dialog) or on the server, and the send carries on in
   the window as a Pending send, yours to finish or cancel, even if its Terminal closes.
   Agents should pass a `--wait` shorter than their own command time limit.
+- `httpdesk response <file>#<request>` reports the request's latest send, never an older
+  response: while it is still going it exits 5 at once, saying what it waits on, and
+  `response --wait <seconds>` waits for it to finish and then reports it (or exits 5
+  again when the time runs out), which is how an agent collects a Pending send's result.
 
 So that agents know the command is there without being told each time, *File → Add
 Agent Instructions…* adds a short block to the workspace folder's `AGENTS.md` (creating

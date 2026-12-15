@@ -15,7 +15,7 @@ import { addressedRequest } from "./terminalAddress.svelte";
 import { sourceView } from "./textViews.svelte";
 import type { SendDialog } from "./dialog";
 import type { ForwardedCommand, Pending, Waited } from "./terminalCommands.svelte";
-import { Refusal, type TerminalErrorCode } from "./terminalRefusal";
+import { Refusal, StillPending, type TerminalErrorCode } from "./terminalRefusal";
 import type { HttpResponse, SendError, SentRequest, TestResult } from "./types";
 
 /** How much of a response body a result carries unless the whole of it is asked for (`--full`), in bytes. */
@@ -278,6 +278,39 @@ function endedRefusal(outcome: Exclude<SendOutcome, { kind: "sent" }>, name: str
   }
 }
 
+/** The tab of the request with key `key` in file `path`, if one is open. */
+function requestTab(path: string, key: string) {
+  return app.tabs.find((t) => isRequestTab(t) && t.path === path && t.key === key);
+}
+
+/**
+ * What the latest send of `name` (key `key` in file `path`), still under way, waits on,
+ * as a Pending send says it: its tab's dialog or the server, else (between the two)
+ * only that it hasn't finished.
+ */
+function stillSending(path: string, key: string, name: string): Pending {
+  const tab = requestTab(path, key);
+  return (
+    (tab && pendingSend(tab.id, name)) ?? {
+      reason: "other",
+      message: `${name} is being sent now and hasn't finished yet. The send carries on in the window.`,
+    }
+  );
+}
+
+/** Resolves once `ended` does; refuses as cancelled once `stopped` aborts (the program waiting went away). */
+function endOrStop(ended: Promise<void>, stopped?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(new Refusal("cancelled", "The program waiting for the response went away."));
+    if (stopped?.aborted) return stop();
+    stopped?.addEventListener("abort", stop, { once: true });
+    void ended.then(() => {
+      stopped?.removeEventListener("abort", stop);
+      resolve();
+    });
+  });
+}
+
 /**
  * `httpdesk response`: how the latest send of the request `args` name (`file`,
  * `request`) went, whoever made it, never an earlier one's response. With a response
@@ -286,21 +319,32 @@ function endedRefusal(outcome: Exclude<SendOutcome, { kind: "sent" }>, name: str
  * (declined, cancelled, failed, blocked). Sends nothing and opens or changes no tab. A
  * request not sent in this Session, or whose response the window no longer holds (its
  * tab closed, or showing one from History), is refused as not sent yet.
+ *
+ * A latest send still under way (a Pending send, or any send going out) is answered at
+ * once with what it waits on (`StillPending`), unless `args.wait` is given: then
+ * this waits for it to end and reports it. When the program stops waiting first, it is
+ * told what the send waits on (`waited.pending`); the send is never this one's to
+ * cancel: `stopped` aborting stops only the waiting.
  */
-export async function response(args: Record<string, unknown>): Promise<SendResult> {
+export async function response(args: Record<string, unknown>, _from?: ForwardedCommand["terminal"], stopped?: AbortSignal, waited?: Waited): Promise<SendResult> {
   const { path, key, name } = await addressedRequest(args);
-  const tab = app.tabs.find((t) => isRequestTab(t) && t.path === path && t.key === key);
+  let latest = app.session.latestSend(path, key);
+  if (latest?.kind === "sending" && args.wait === undefined) throw new StillPending(stillSending(path, key, name));
+  if (waited) waited.pending = () => (app.session.latestSend(path, key)?.kind === "sending" ? stillSending(path, key, name) : null);
+  // Till the latest send has ended: another can start as one ends.
+  while (latest?.kind === "sending") {
+    await endOrStop(latest.ended, stopped);
+    latest = app.session.latestSend(path, key);
+  }
+  const tab = requestTab(path, key);
   const run = tab && app.runs[tab.id];
   const notSent = () =>
     new Refusal(
       "not-sent-yet",
       `${name} hasn't been sent since HttpDesk opened this workspace${run?.fromHistory ? " (its tab shows an earlier response from History)" : ""}: \`httpdesk send\` sends it.`,
     );
-  const latest = app.session.latestSend(path, key);
   if (!latest) throw notSent();
   switch (latest.kind) {
-    case "sending":
-      throw new Refusal("not-sent-yet", `${name} is being sent now, and its response isn't in yet. Ask again once it is.`);
     case "sent":
       if (run?.runId !== latest.runId || !run.response || run.fromHistory) throw notSent();
       return sendResult(run.response, run.sentRequest ?? null, args.full === true);

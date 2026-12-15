@@ -11,7 +11,8 @@
 // the shell says so with a `terminal-command-cancelled` event carrying the command's
 // id, and the command stops: its dialog closes and its send is cancelled.
 //
-// A program can also stop waiting without cancelling (`httpdesk send --wait`): the
+// A program can also stop waiting without cancelling (`httpdesk send --wait`, and
+// `httpdesk response --wait` waiting for a send to finish): the
 // shell keeps the time, and when it runs out asks what the command still waits on
 // with a `terminal-command-let-go` event carrying its id. A command that waits on the
 // user or a server says so (`Waited.pending`), and that pending reply is the
@@ -24,15 +25,14 @@
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { displayName } from "./http";
-import type { SendDialog } from "./dialog";
 import { modalOpen } from "./modal.svelte";
 import { app } from "./store.svelte";
 import { isRequestTab } from "./tabView";
 import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
-import { Refusal, type TerminalErrorCode } from "./terminalRefusal";
+import { Refusal, StillPending, type Pending, type TerminalErrorCode } from "./terminalRefusal";
 import { response, send } from "./terminalSend.svelte";
 
-export { Refusal, type TerminalErrorCode };
+export { Refusal, type Pending, type TerminalErrorCode };
 
 /** A command as the shell forwards it. */
 export interface ForwardedCommand {
@@ -48,16 +48,6 @@ export interface ForwardedCommand {
 /** What the page answers a forwarded command with: its result, why it wasn't done, or (let go of before it finished) what it still waits on. */
 export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string } } | { pending: Pending };
 
-/**
- * What a command the shell let go of still waits on (`Pending` in the core's `live.rs`):
- * the user, in the dialog `dialog`, or the server the request went to; `message` says
- * it in a sentence for the program.
- */
-export interface Pending {
-  reason: "waiting-for-user" | "waiting-for-server";
-  dialog?: SendDialog;
-  message: string;
-}
 
 /**
  * What a command under way tells its dispatcher. `pending`, once the command sets it,
@@ -207,6 +197,7 @@ export async function runTerminalCommand(message: ForwardedCommand): Promise<Ter
     return { result: await command(message.args ?? {}, message.terminal, stop.signal, waited) };
   } catch (e) {
     if (e instanceof Refusal) return refuse(e.code, e.message);
+    if (e instanceof StillPending) return { pending: e.pending };
     throw e;
   } finally {
     running.delete(message.id);
