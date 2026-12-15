@@ -2908,6 +2908,19 @@ isn't a Request file with `bad-arguments`, a missing file or request with `not-f
 saying which, and a name more than one request answers to with `ambiguous`, listing
 each by its place in the file, method and URL.
 
+**Catching up with the disk** (#358). Before it looks anything up, `workspaceFile` has the
+window read the named file from disk (`app.catchUpWithDisk`), so `send`, `response` and
+`open <file>…` don't depend on the watcher having caught up with an agent's write. A
+document without unsaved edits (text typed a moment ago is read first) whose disk text
+differs from what it was loaded or saved as is reloaded through the watcher's own path
+(`reload`: tabs stay on their requests, the tab shows the new text). A document with
+unsaved edits is left alone, and nothing is flagged, so no reload-or-keep banner comes
+up on the user's behalf: `send` refuses it as `unsaved-edits`, `response` and `open` use
+the window's copy. A file that reads from disk exists even when the Explorer's tree
+doesn't list it yet (just created, or past a truncated tree's cap), so `not-found` means
+only that there is no such file or request. `problems` and `status` don't catch up:
+`problems` is what the window shows, which can lag the disk briefly; `check` reads it.
+
 **`open`** shows the user something and closes nothing: `{ file, request }` focuses the
 request's tab, or opens it as the Preview tab (`openRequest` with `preview`, so a kept
 tab stays kept); `{ file, line }` does the same with the file view at that line
@@ -3057,7 +3070,7 @@ goes to standard error.
 
 **`response`** (#339; `response` in `src/lib/terminalSend.svelte.ts`,
 `crates/httpdesk-cli/src/response.rs`). `httpdesk response [--full] [--json]
-<file>#<request>` reads the latest response the window holds for a request without
+<file>#<request>` reads how a request's latest send went, its response if the window holds it, without
 sending it or opening or changing a tab. It is addressed as `send` is and sends the same
 `{ "file", "request", "full" }`; the CLI shares `send`'s option loop and printing
 (`send::call`, whose `--full` hint names the command). The page finds the request's tab
@@ -3067,12 +3080,20 @@ request with no tab has none. `request` is the masked request a Terminal send to
 the shell, kept on the run as `RunState.sentRequest` (`AppStore.keepSentRequest`) and
 carried over a later cancelled send as the response is; after the user's own send it is
 null (the shell keeps a masked request only for sends with an origin), and the CLI
-prints no `>` lines. Refusals: `not-sent-yet` (exit 4) when the request has no tab, its
-tab has no response, its tab shows a response from History (not from this run of the
-window), or its send is still going out; and, when the tab's last send got no response,
-the error `send` gave for it (`send-failed`, exit 1). A failed test is `failed` as in
+prints no `>` lines. **It reports the latest send** (#361), never an earlier response:
+the Session keeps, per request (`exchangeKey` of its file and request key), how its
+latest send went (`SessionStore.startSend` / `latestSend`, a `LatestSend`: `sending`, or
+`sendTab`'s `SendOutcome`), recorded by `AppStore.sendTab` for every send that gets past
+its own refusals, the user's and a Terminal's alike, and forgotten with the Session
+(Clear Session…, another workspace). A latest send that ended without a response is
+refused as `send` refused it (`endedRefusal`, shared with `send`): `declined` or
+`cancelled` (exit 4) even when the tab still shows the response before it, `blocked`
+(exit 4) or `send-failed` (exit 1) with its masked reason. Otherwise `not-sent-yet`
+(exit 4): the request has no latest send in this Session, the tab's run isn't the one
+the latest send left (the tab closed, or shows a response from History, not from this
+run of the window), or its send is still under way. A failed test is `failed` as in
 `send` (exit 1). Tests: `e2e/terminal-response.spec.ts`, `tests/cli/response.rs`, and
-the fixture's "the response of a request not sent yet".
+the fixture's "the response of …" samples, one per latest-send state.
 
 **Selectors** (#359; `crates/httpdesk-cli/src/select.rs`). `send` and `response` take
 `--jsonpath <path>`, `--header <name>` and `--status`, repeatable and mixable. The CLI

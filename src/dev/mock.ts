@@ -302,9 +302,12 @@ if (new URLSearchParams(location.search).get("empty") === "1") tree.children.len
 const SAVED_FILES = "httpdesk-mock-files";
 const diskFiles: Record<string, unknown> = JSON.parse(sessionStorage.getItem(SAVED_FILES) ?? "{}");
 Object.assign(files, diskFiles);
+/** Puts a `.http` file model "on disk", telling the page nothing: a file that wasn't there
+ *  is in the tree the next time the page asks for it, as the shell's would be. */
 function writeDiskFile(path: string, file: unknown) {
   files[path] = diskFiles[path] = clone(file);
   sessionStorage.setItem(SAVED_FILES, JSON.stringify(diskFiles));
+  if (!findNode(tree, path)) addNode(path, "file");
 }
 // `?roots=/work/shop`: opening one of these folders opens a workspace of its own there
 // (a copy of the demo one, with its own paths), not the demo workspace again.
@@ -1235,7 +1238,8 @@ function letGoOfTerminalCommand(id: number): void {
   get files() {
     return clone(files);
   },
-  /** Writes a `.http` file model "on disk", as another editor would; it survives a reload. */
+  /** Writes a `.http` file model "on disk", as another editor would, without telling the
+   *  page (no watcher event: `changeFile` sends one); it survives a reload. */
   writeFile: writeDiskFile,
   /** `writeFile` with the file's text, read as the shell reads it from disk. */
   writeText: (path: string, text: string) => writeDiskFile(path, invokeCore<HttpFile>("parse_file", { text })),
