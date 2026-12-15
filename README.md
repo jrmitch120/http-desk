@@ -130,6 +130,16 @@ doesn't take part.
   `response`, `open`, `problems`), which work only in a Terminal in HttpDesk, with its window. There
   `httpdesk guide` explains them and `httpdesk check` ends by naming `send`.
 
+So that agents know the command is there without being told each time, *File → Add
+Agent Instructions…* adds a short block to the workspace folder's `AGENTS.md` (creating
+it if needed) telling agents to run `httpdesk guide` before editing Request files and
+`httpdesk check` before finishing. If a `CLAUDE.md` is in that folder or any folder
+above it, Claude Code reads that instead, so the workspace folder's `CLAUDE.md` gets an
+`@AGENTS.md` import too. A dialog shows every file it creates or changes, and the text
+it adds, before anything is written; nothing outside the workspace folder is touched,
+and running it again replaces the block rather than adding a second. Gemini CLI reads
+`AGENTS.md` only when its `context.fileName` setting names it.
+
 The command comes with the app and nothing is installed system-wide: a Terminal puts
 the app's own `cli` folder first on its PATH, and sets `HTTPDESK_CLI` to the program's
 full path in case your shell's startup files reset PATH (`"$HTTPDESK_CLI" check`).

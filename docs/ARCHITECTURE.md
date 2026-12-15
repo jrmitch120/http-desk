@@ -2612,6 +2612,29 @@ HttpDesk's syntax (a skill, an `AGENTS.md` pointer, a prompt) says to run `httpd
 guide` and never copies it, and the guide doesn't copy other docs: a fact it needs from
 the code is a generated table, not prose.
 
+**Agent instructions** (`src-tauri/src/agent_instructions.rs`, #362, ADR-0017) are how
+an agent learns the guide exists: *File → Add Agent Instructions…* (the
+`add-agent-instructions` menu command, disabled with no workspace) writes a block
+telling agents to run `httpdesk guide` and `httpdesk check` (`agent_instructions::TEXT`,
+the one copy of that text) into the workspace folder's `AGENTS.md`, between
+`<!-- httpdesk -->` and `<!-- /httpdesk -->` lines. Two shell commands do it, so the
+dialog and the write can't disagree: `agent_instructions_plan` reads the workspace folder
+and returns each file it would create or change, how (`create`, `add` at the end after
+one blank line, or `replace` the text between the markers of an older block) and the
+text it adds; `add_agent_instructions(plan)` makes the plan again from the disk, refuses
+if it isn't the one the user confirmed, and writes it. When a `CLAUDE.md`,
+`.claude/CLAUDE.md` or `CLAUDE.local.md` is in the workspace folder or any folder above
+it, Claude Code reads that instead of `AGENTS.md`, so the workspace folder's `CLAUDE.md`
+must import it: created holding only `@AGENTS.md`, left alone when a line `@AGENTS.md`
+or `@./AGENTS.md` is already there (or when it is a link to `AGENTS.md`), otherwise the
+import added in its own marked block. Every other byte of a file is kept; a block added
+to a file takes the file's line ending (CRLF if it has any). Nothing is written above
+the workspace folder: a file that links outside it is refused. A folder of that name, a
+file that isn't UTF-8 or a read-only file is refused while planning, naming the file;
+the write then puts each file's new text beside it first and renames them into place
+only once all are written, so a file that fails to be written leaves every file as it
+was. The page's `AgentInstructions.svelte` shows the plan and calls the write on Add.
+
 **Where Terminals find it** (`src-tauri/src/cli.rs`, #328). The app carries the program
 named `httpdesk` in a folder of its own, `cli/`, holding nothing else. Not beside the
 app's own program: on PATH that folder would bring the app's program and anything else

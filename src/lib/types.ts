@@ -954,6 +954,20 @@ export interface GenerateOptions {
   authConfigurations: boolean;
 }
 
+/** What File → Add Agent Instructions… would write (`agent_instructions::Plan`): each file of
+ *  the workspace folder it creates or changes, in order. Empty when nothing needs writing. */
+export interface AgentInstructionsPlan {
+  files: AgentInstructionsFile[];
+}
+
+export interface AgentInstructionsFile {
+  path: string;
+  /** `create`: a new file holding only `text`; `add`: `text` added at its end; `replace`: `text` in place of an older block. */
+  change: "create" | "add" | "replace";
+  /** The text added, with `\n` line endings. */
+  text: string;
+}
+
 export interface GenerateReport {
   files: string[];
   conflicts: string[];

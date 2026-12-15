@@ -18,6 +18,7 @@ import type {
   FolderEnvironments,
   GenerateOptions,
   GenerateReport,
+  AgentInstructionsPlan,
   HistoryEntry,
   HistoryQuery,
   HistorySummary,
@@ -147,6 +148,10 @@ export const api = {
   /** Unlinks for good. Only call after the user confirmed it. */
   deletePermanently: (path: string) => invoke<void>("delete_permanently", { path }),
   pathExists: (path: string) => invoke<boolean>("path_exists", { path }),
+  /** What Add Agent Instructions… would write in the workspace folder (ADR-0017). */
+  agentInstructionsPlan: () => invoke<AgentInstructionsPlan>("agent_instructions_plan"),
+  /** Writes `plan`, refused if the files no longer give that plan; nothing is written then, or when a file fails. */
+  addAgentInstructions: (plan: AgentInstructionsPlan) => invoke<void>("add_agent_instructions", { plan }),
 
   /** Folder `dir`'s own pair of env files (relative to the root, `/`-separated; the root's by default). */
   loadEnvironments: (dir = "") => invoke<EnvironmentSet>("load_environments", { dir }),
