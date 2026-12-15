@@ -129,6 +129,12 @@ doesn't take part.
 - `httpdesk --help` lists the commands, including the live ones (`status`, `send`,
   `response`, `open`, `problems`), which work only in a Terminal in HttpDesk, with its window. There
   `httpdesk guide` explains them and `httpdesk check` ends by naming `send`.
+- `httpdesk send <file>#<request>` waits until the send finishes, however long you take
+  to answer its dialog; stopping it (Ctrl+C) cancels the send. With `--wait <seconds>`
+  it stops waiting after that long without cancelling: it exits 5, saying whether the
+  send waits on you (and in which dialog) or on the server, and the send carries on in
+  the window as a Pending send, yours to finish or cancel, even if its Terminal closes.
+  Agents should pass a `--wait` shorter than their own command time limit.
 
 The command comes with the app and nothing is installed system-wide: a Terminal puts
 the app's own `cli` folder first on its PATH, and sets `HTTPDESK_CLI` to the program's

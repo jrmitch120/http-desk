@@ -22,7 +22,7 @@ import type { MatrixSort } from "./envMatrix";
 import type { PortabilitySettings } from "./checks";
 import { SHARED } from "./vars";
 import { wording } from "./platform";
-import { CANCEL, type DialogAnswer, type DialogAsker, type DialogButton, type DialogState } from "./dialog";
+import { CANCEL, type DialogAnswer, type DialogAsker, type DialogButton, type DialogState, type SendDialog } from "./dialog";
 import { SessionStore, type SessionHost, type TestMark } from "./session.svelte";
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
@@ -1977,7 +1977,7 @@ class AppStore {
         CANCEL,
         { label: "Send", value: "send", role: "primary" },
       ],
-    }, asker);
+    }, asker && { ...asker, dialog: "prompt-form" });
     if (r.button !== "send") return false;
     await api.answerPrompts(tab.key, Object.fromEntries(asked.map((p, i) => [p.name, r.values[i] ?? ""])));
     this.sessionVersion++;
@@ -2012,7 +2012,7 @@ class AppStore {
         CANCEL,
         { label: "Send", value: "send", role: "primary" },
       ],
-    }, asker);
+    }, asker && { ...asker, dialog: "prompt-form" });
     if (r.button !== "send") return false;
     await api.answerPrompts(tab.key, Object.fromEntries(asked.map((p, i) => [p.name, r.values[i] ?? ""])));
     this.sessionVersion++;
@@ -2030,7 +2030,7 @@ class AppStore {
         { ...CANCEL, focus: true },
         { label: "Send", value: "send", role: "primary", danger: true },
       ],
-      asker,
+      asker && { ...asker, dialog: "new-server-confirmation" },
     );
     return r.button === "send";
   }
@@ -2075,7 +2075,7 @@ class AppStore {
       return { kind: "invalidSource" };
     }
     // Only awaited for a request with prompts, so an ordinary send starts loading at once.
-    const asker = origin && { line: askerLine(origin), signal };
+    const asker = origin && { line: askerLine(origin), signal, tab: tabId };
     if (requestPrompts(req).length && !(await this.confirming(tabId, () => this.askPrompts(tab, req, asker)))) return { kind: "declined", asked: "prompts" };
     // A Terminal send takes the Session's values only to servers they have gone to (ADR-0016).
     let allowedServer: string | undefined;
@@ -2183,6 +2183,16 @@ class AppStore {
     return this.dialog?.asker !== undefined;
   }
 
+  /**
+   * The dialog the Terminal send of tab `tabId` waits on the user in (on screen, or
+   * behind the one that is), or null when it waits on none: what a Pending send says
+   * it is waiting on.
+   */
+  sendWaitsOn(tabId: string): SendDialog | null {
+    const asked = [this.dialog, ...this.dialogQueue].find((d) => d?.send?.tab === tabId);
+    return asked?.send?.dialog ?? null;
+  }
+
   /** Tabs whose send is waiting on the prompt form, the production confirmation or the trust question. */
   private confirmingSend = new Set<string>();
 
@@ -2221,7 +2231,7 @@ class AppStore {
         { ...CANCEL, focus: true },
         { label: `Send ${verb}`, value: "send", role: "primary", danger: true },
       ],
-      asker,
+      asker && { ...asker, dialog: "production-confirmation" },
     );
     return r.button === "send";
   }
@@ -3307,7 +3317,8 @@ class AppStore {
     return new Promise((resolve) => {
       const cancel = d.buttons.find((b) => b.role === "cancel")?.value ?? "cancel";
       if (asker?.signal?.aborted) return resolve({ button: cancel, value: "", values: [] });
-      const next: DialogState = { ...d, asker: asker?.line, resolve };
+      const send = asker?.tab !== undefined && asker.dialog ? { tab: asker.tab, dialog: asker.dialog } : undefined;
+      const next: DialogState = { ...d, asker: asker?.line, send, resolve };
       asker?.signal?.addEventListener("abort", () => this.dismissDialog(resolve, cancel), { once: true });
       if (this.dialog) this.dialogQueue.push(next);
       else this.dialog = next;

@@ -255,7 +255,11 @@ export function terminalCommand(page: Page, message: ForwardedCommand): Promise<
 }
 
 /** The page's reply to a forwarded command: its result, or why it wasn't done. */
-export type TerminalReply<T = unknown> = { result: T } | { error: { code: string; message: string } };
+export type TerminalReply<T = unknown> =
+  | { result: T }
+  | { error: { code: string; message: string } }
+  /** The command was let go of before it finished (a Pending send). */
+  | { pending: { reason: string; dialog?: string; message: string } };
 
 /** What a forwarded command names a request with, and the options of `send` and `response`. */
 export interface Addressed {
@@ -294,6 +298,7 @@ export function terminalReply(page: Page, message: ForwardedCommand): Promise<Te
 export async function answered(page: Page, message: ForwardedCommand): Promise<SendResult> {
   const answer = await terminalReply(page, message);
   if ("error" in answer) throw new Error(`refused: ${answer.error.code}: ${answer.error.message}`);
+  if ("pending" in answer) throw new Error(`pending: ${answer.pending.message}`);
   return answer.result;
 }
 
@@ -301,6 +306,7 @@ export async function answered(page: Page, message: ForwardedCommand): Promise<S
 export async function refusal(page: Page, message: ForwardedCommand): Promise<{ code: string; message: string }> {
   const answer = await terminalReply(page, message);
   if ("result" in answer) throw new Error(`${message.command} was done`);
+  if ("pending" in answer) throw new Error(`pending: ${answer.pending.message}`);
   return answer.error;
 }
 
@@ -322,6 +328,14 @@ export function italic(tab: Locator): Promise<boolean> {
 /** Tells the page, as the shell does, that forwarded command `id` is cancelled: its program went away, or its Terminal closed. */
 export function cancelTerminalCommand(page: Page, id: number): Promise<void> {
   return page.evaluate((i) => (window as unknown as { __mock: { cancelTerminalCommand: (id: number) => void } }).__mock.cancelTerminalCommand(i), id);
+}
+
+/**
+ * Tells the page, as the shell does, that the wait of forwarded command `id` ran out (`send --wait`): the page says what
+ * the command still waits on, which answers it (a pending reply), and the command carries on.
+ */
+export function letGoOfTerminalCommand(page: Page, id: number): Promise<void> {
+  return page.evaluate((i) => (window as unknown as { __mock: { letGoOfTerminalCommand: (id: number) => void } }).__mock.letGoOfTerminalCommand(i), id);
 }
 
 /** One value of the mock's test-facing state, read from the page. */

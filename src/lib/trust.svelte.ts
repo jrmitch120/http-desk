@@ -91,7 +91,7 @@ export class Trust {
         { label: what === "run" ? "Run without scripts" : "Send without scripts", value: "skip" },
         { label: "Trust and run", value: "trust", role: "primary" },
       ],
-      asker,
+      asker && { ...asker, dialog: "trust" },
     );
     if (r.button === "skip") {
       this.skippedIn = root;

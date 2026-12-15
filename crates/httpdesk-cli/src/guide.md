@@ -430,6 +430,18 @@ Terminal, and `send` waits, with no timeout, until they answer. Tell the user wh
 sent and why, since they're the one being asked. A prompt answer never comes back to
 you unmasked. Interrupting `send` (Ctrl+C) closes the dialog and cancels the send.
 
+Your harness probably stops a command after a minute or two, and a `send` it stops is
+an interrupted one: the dialog closes while the user may be typing in it, and the send
+is cancelled. So pass `send --wait <seconds>`, shorter than your harness's time limit.
+When that time runs out before the send finishes, `send` exits 5 and its last line
+says what the send waits on: the user, in a dialog it names, or the server, which
+hasn't replied. Nothing is cancelled: the send is now a **Pending send**, which carries
+on in the window and is the user's to finish or cancel, even after this Terminal
+closes. Tell the user what is waiting for them, and don't send it again meanwhile.
+With `--json` the reason is `pending.reason`: `waiting-for-user` (with `pending.dialog`:
+`trust`, `production-confirmation`, `prompt-form` or `new-server-confirmation`) or
+`waiting-for-server`.
+
 A prompt answer or an acquired token goes only to servers it has already been sent to.
 If the request now goes to another host (its URL or `{{baseUrl}}` changed), the user is
 asked again before anything is sent: the Prompt form, typed anew, or a confirmation
@@ -456,7 +468,8 @@ file or request; a file you created a moment ago may not be in the window yet: t
 again. Exit 3 is not connected, access not available, or the window isn't ready (loading, or showing a
 dialog of its own): wait and try again, or ask the user. While a dialog your `send` is
 waiting on is open, `send` and `open` aren't ready either (they would change the window
-under the user's question); `status`, `problems` and `response` still answer.
+under the user's question); `status`, `problems` and `response` still answer. Exit 5 is
+a Pending send: `send --wait` stopped waiting, and the send carries on in the window.
 
 <!-- end -->
 ## Before you finish

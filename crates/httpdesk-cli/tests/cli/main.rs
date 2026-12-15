@@ -11,6 +11,7 @@ mod help;
 mod live;
 mod open;
 mod panel;
+mod pending;
 mod portability;
 mod problems;
 mod response;

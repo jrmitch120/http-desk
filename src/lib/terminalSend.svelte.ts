@@ -13,7 +13,8 @@ import { app, type SendOutcome } from "./store.svelte";
 import { isRequestTab } from "./tabView";
 import { addressedRequest } from "./terminalAddress.svelte";
 import { sourceView } from "./textViews.svelte";
-import type { ForwardedCommand } from "./terminalCommands.svelte";
+import type { SendDialog } from "./dialog";
+import type { ForwardedCommand, Pending, Waited } from "./terminalCommands.svelte";
 import { Refusal, type TerminalErrorCode } from "./terminalRefusal";
 import type { HttpResponse, SendError, SentRequest, TestResult } from "./types";
 
@@ -194,6 +195,32 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
   server: "The user chose not to send the Session's values for this request to a server they haven't been sent to, so nothing was sent.",
 };
 
+/** How a Pending send names the dialog it waits on, in a sentence. */
+const DIALOG_SAID: Record<SendDialog, string> = {
+  trust: "trust question",
+  "production-confirmation": "Production confirmation",
+  "prompt-form": "Prompt form",
+  "new-server-confirmation": "new-server confirmation",
+};
+
+/**
+ * What the Terminal send of `name` in tab `tabId` waits on now, for the program that
+ * stops waiting for it (a Pending send): the user, in one of its dialogs, or the
+ * server. Null between the two, and once the response is in: it is about to answer.
+ */
+function pendingSend(tabId: string, name: string): Pending | null {
+  const dialog = app.sendWaitsOn(tabId);
+  if (dialog) {
+    return {
+      reason: "waiting-for-user",
+      dialog,
+      message: `HttpDesk is waiting for the user to answer the ${DIALOG_SAID[dialog]} for ${name}. The send carries on in the window, where the user can finish or cancel it.`,
+    };
+  }
+  if (!app.runs[tabId]?.loading) return null;
+  return { reason: "waiting-for-server", message: `${name} was sent and the server hasn't replied yet. The send carries on in the window, where the user can cancel it.` };
+}
+
 /**
  * `httpdesk send`: sends the request `args` name (`file`, `request`) for the program
  * in Terminal `from`, and answers with its `SendResult` (the whole body with
@@ -202,9 +229,12 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
  * the request's text in its tab doesn't parse (`blocked`), or the request has unsaved edits (neither its text in the window nor the file's is
  * what both sides expect to go out).
  * While it waits on the user its dialog says which Terminal asked; `stopped` aborting
- * (the program went away) closes that dialog and cancels the send.
+ * (the program went away) closes that dialog and cancels the send. A program that
+ * stops waiting without going away (`--wait`) is told what the send waits on
+ * (`waited.pending`), and the send carries on here to its end, a Pending send: shown
+ * and recorded as any Terminal send, with no one to answer.
  */
-export async function send(args: Record<string, unknown>, from: ForwardedCommand["terminal"], stopped?: AbortSignal): Promise<SendResult> {
+export async function send(args: Record<string, unknown>, from: ForwardedCommand["terminal"], stopped?: AbortSignal, waited?: Waited): Promise<SendResult> {
   const { path, key, name } = await addressedRequest(args);
   assertEnvironment(args.env);
   // Text typed a moment ago counts.
@@ -219,6 +249,7 @@ export async function send(args: Record<string, unknown>, from: ForwardedCommand
   const tab = app.activeTab;
   if (!isRequestTab(tab) || tab.path !== path || tab.key !== key) throw new Refusal("blocked", `HttpDesk couldn't open ${name} in a tab.`);
 
+  if (waited) waited.pending = () => pendingSend(tab.id, name);
   // History marks the send with the Terminal as its tab shows it now: its Terminal name, else its number.
   const outcome = await app.sendTab(tab.id, app.terminals.origin(from.id), stopped);
   // The shell keeps the request as sent, masked, until it is taken: taken however the send ended.

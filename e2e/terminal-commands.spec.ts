@@ -5,7 +5,7 @@
 // (crates/httpdesk-core/tests/fixtures/forwarded-commands.json, see its `about`).
 import { expect, test, type Page } from "@playwright/test";
 import shared from "../crates/httpdesk-core/tests/fixtures/forwarded-commands.json" with { type: "json" };
-import { dialog, menuClick, mockState, openApp, openRequest, terminalCommand, type ForwardedCommand } from "./helpers";
+import { dialog, letGoOfTerminalCommand, menuClick, mockState, openApp, openRequest, terminalCommand, type ForwardedCommand } from "./helpers";
 
 interface Case {
   name: string;
@@ -13,6 +13,8 @@ interface Case {
   window: { query?: string; open?: string[] };
   message: ForwardedCommand;
   reply: unknown;
+  /** The shell lets go of the command (its wait runs out) once the window shows the dialog titled `dialog`, or the send going out. */
+  letGo?: { dialog?: string; sending?: boolean };
 }
 
 const status: ForwardedCommand = { id: 40, terminal: { id: 1 }, command: "status", args: {} };
@@ -24,7 +26,13 @@ for (const c of shared.cases as Case[]) {
     await openApp(page, c.window.query);
     if (c.window.open) await openRequest(page, c.window.open.slice(0, -1), c.window.open.at(-1)!);
 
-    expect(await terminalCommand(page, c.message)).toEqual(c.reply);
+    const answer = terminalCommand(page, c.message);
+    if (c.letGo) {
+      if (c.letGo.dialog) await expect(dialog(page, c.letGo.dialog)).toBeVisible();
+      else await expect(page.locator("button.send.cancel")).toBeVisible();
+      await letGoOfTerminalCommand(page, c.message.id);
+    }
+    expect(await answer).toEqual(c.reply);
     // The shell was told the command was taken, so it waits for the reply however long it takes.
     expect(await mockState(page, "terminalCommandsAccepted")).toEqual([c.message.id]);
   });
