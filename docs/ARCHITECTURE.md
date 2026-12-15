@@ -2879,6 +2879,19 @@ isn't a Request file with `bad-arguments`, a missing file or request with `not-f
 saying which, and a name more than one request answers to with `ambiguous`, listing
 each by its place in the file, method and URL.
 
+**Catching up with the disk** (#358). Before it looks anything up, `workspaceFile` has the
+window read the named file from disk (`app.catchUpWithDisk`), so `send`, `response` and
+`open <file>…` don't depend on the watcher having caught up with an agent's write. A
+document without unsaved edits (text typed a moment ago is read first) whose disk text
+differs from what it was loaded or saved as is reloaded through the watcher's own path
+(`reload`: tabs stay on their requests, the tab shows the new text). A document with
+unsaved edits is left alone, and nothing is flagged, so no reload-or-keep banner comes
+up on the user's behalf: `send` refuses it as `unsaved-edits`, `response` and `open` use
+the window's copy. A file that reads from disk exists even when the Explorer's tree
+doesn't list it yet (just created, or past a truncated tree's cap), so `not-found` means
+only that there is no such file or request. `problems` and `status` don't catch up:
+`problems` is what the window shows, which can lag the disk briefly; `check` reads it.
+
 **`open`** shows the user something and closes nothing: `{ file, request }` focuses the
 request's tab, or opens it as the Preview tab (`openRequest` with `preview`, so a kept
 tab stays kept); `{ file, line }` does the same with the file view at that line

@@ -334,7 +334,7 @@ export function fileText(page: Page, path: string): Promise<string> {
   return page.evaluate((p) => (window as unknown as { __mock: { fileText: (p: string) => string } }).__mock.fileText(p), path);
 }
 
-/** Puts `text` in the `.http` file at `path` "on disk" (it's there after a reload too). */
+/** Puts `text` in the `.http` file at `path` "on disk" (it's there after a reload too), new or not, without telling the page: no watcher event. */
 export function writeFileText(page: Page, path: string, text: string): Promise<void> {
   return page.evaluate(([p, t]) => (window as unknown as { __mock: { writeText: (p: string, t: string) => void } }).__mock.writeText(p, t), [path, text]);
 }
