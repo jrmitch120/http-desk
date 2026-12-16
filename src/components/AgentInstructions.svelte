@@ -22,9 +22,9 @@
     .catch((e) => (failure = errorMessage(e)));
 
   const CHANGES: Record<AgentInstructionsFile["change"], string> = {
-    create: "Created, holding:",
-    add: "Added at the end:",
-    replace: "Its HttpDesk block replaced with:",
+    create: "New file",
+    add: "Added at the end",
+    replace: "Replaces the HttpDesk block",
   };
 
   const ready = $derived(!!plan?.files.length && !writing);

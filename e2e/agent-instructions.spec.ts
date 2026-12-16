@@ -27,9 +27,9 @@ test("the dialog says what the instructions are for, lists each file of the plan
   const form = dialog(page, "Add Agent Instructions");
   const files = form.getByRole("list", { name: "Files" }).getByRole("listitem");
   await expect(files).toHaveCount(2);
-  await expect(files.nth(0)).toContainText("AGENTS.md Added at the end:");
+  await expect(files.nth(0)).toHaveText(/^AGENTS\.md · Added at the end/);
   await expect(files.nth(0).locator("pre")).toHaveText(BLOCK.trimEnd());
-  await expect(files.nth(1)).toContainText("CLAUDE.md Created, holding:");
+  await expect(files.nth(1)).toHaveText(/^CLAUDE\.md · New file/);
   await expect(files.nth(1).locator("pre")).toHaveText("@AGENTS.md");
   await expect(form).toContainText("Teaches AI coding agents (Claude Code, Codex, Cursor and others) to work with HttpDesk in this folder");
   // The Gemini caveat is a footnote to the files, under them.
@@ -51,6 +51,14 @@ test("the files' texts are drawn without ligatures", async ({ page }) => {
   });
   expect(style.ligatures).toBe("none");
   expect(style.features).toMatch(/"calt" 0/);
+});
+
+test("a file whose older block is replaced says so", async ({ page }) => {
+  await openApp(page);
+  await setPlan(page, { files: [{ ...PLAN.files[0], change: "replace" }] });
+  await menuClick(page, "add-agent-instructions");
+  const file = dialog(page, "Add Agent Instructions").getByRole("list", { name: "Files" }).getByRole("listitem");
+  await expect(file).toHaveText(/^AGENTS\.md · Replaces the HttpDesk block/);
 });
 
 test("Cancel writes nothing", async ({ page }) => {

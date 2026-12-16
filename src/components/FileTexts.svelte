@@ -17,7 +17,7 @@
 <ul class="file-texts" aria-label={label}>
   {#each files as file (file.path)}
     <li>
-      <div class="file"><span class="mono name">{workspaceLabel(app.root, file.path)}</span> <span class="detail">{file.detail}</span></div>
+      <div class="file"><span class="mono name">{workspaceLabel(app.root, file.path)}</span> <span class="detail" aria-hidden="true">·</span> <span class="detail">{file.detail}</span></div>
       <pre class="selectable mono">{file.text}</pre>
     </li>
   {/each}

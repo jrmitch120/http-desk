@@ -798,8 +798,8 @@ Paths are shown relative to the workspace.
 
 ### FileTexts
 
-`FileTexts.svelte`. A list of files, each with a muted note of what happens to it
-("Created, holding:", "Added at the end:") and, under it, the exact text it gets in a
+`FileTexts.svelte`. A list of files, each named with a muted note of what will happen to
+it after a dot ("AGENTS.md · New file", "· Added at the end") and, under it, the exact text it gets in a
 bordered, selectable monospace block (scrolling past 30% of the window's height). For an
 action that writes a few files whose words matter, shown before anything is written: Add
 Agent Instructions. Paths are shown relative to the workspace.
