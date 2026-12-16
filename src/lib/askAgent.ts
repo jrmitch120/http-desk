@@ -66,8 +66,21 @@ export interface SendFailedContext {
   environment: string | null;
 }
 
+/** A problem the user asks about: an entry of the Problems panel. */
+export interface ProblemContext {
+  place: "problem";
+  /** The Request file as `httpdesk` is given it in a Terminal: its path in the workspace folder. */
+  file: string;
+  /** 1-based, in the file's text. */
+  line: number;
+  /** What it is, as `httpdesk check` names it (`missing-file`). Never its message. */
+  code: string;
+  /** Whether the file has unsaved edits: only the window has that text, so the agent reads it with `httpdesk problems`. */
+  unsaved: boolean;
+}
+
 /** What the user was looking at when they picked Ask agent: one shape for each place it is offered. */
-export type AskContext = ResponseContext | SendFailedContext;
+export type AskContext = ResponseContext | SendFailedContext | ProblemContext;
 
 /** `<file>#<request>`: how every `httpdesk` command names a request. */
 const address = (c: { file: string; request: string }) => `${c.file}#${c.request}`;
@@ -87,13 +100,36 @@ const testsFailed = (c: ResponseContext) => (c.failedTests ? ` and ${c.failedTes
 
 const withEnvironment = (environment: string | null) => (environment ? `with environment \`${environment}\`` : "with no environment");
 
+/** What of the window the prompt depends on, beside the place. */
+export interface AskWindow {
+  /** Programs in Terminals can use the app: "Let programs in Terminals use HttpDesk" is on and
+   *  the shell opened its socket. Without it `httpdesk response` fails, so the agent is pointed
+   *  at the file; `httpdesk check` works on files alone, so it stays. */
+  terminalAccess: boolean;
+  /** The Agent instructions text, while the workspace folder's AGENTS.md doesn't hold the
+   *  block: the prompt starts with it. Null while it does (or it isn't known). */
+  agentInstructions: string | null;
+}
+
+/** A window with Terminal access whose workspace has the Agent instructions: the prompt adds nothing. */
+const PLAIN: AskWindow = { terminalAccess: true, agentInstructions: null };
+
 /** What the agent is told about `c`, before the user's own ask: the popover shows it read-only. A case for each place. */
-export function askContext(c: AskContext): string {
+export function askContext(c: AskContext, w: AskWindow = PLAIN): string {
   switch (c.place) {
-    case "response":
-      return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}${testsFailed(c)}. Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.`;
-    case "send-failed":
-      return `In HttpDesk, sending \`${address(c)}\` failed ${withEnvironment(c.environment)}. Run \`httpdesk response ${quoted(address(c))}\` to see why.`;
+    case "response": {
+      const look = w.terminalAccess ? `Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.` : `Read it in \`${c.file}\`.`;
+      return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}${testsFailed(c)}. ${look}`;
+    }
+    case "send-failed": {
+      const look = w.terminalAccess ? `Run \`httpdesk response ${quoted(address(c))}\` to see why.` : `Read it in \`${c.file}\`.`;
+      return `In HttpDesk, sending \`${address(c)}\` failed ${withEnvironment(c.environment)}. ${look}`;
+    }
+    case "problem": {
+      // `httpdesk problems` needs the window; `check` works on the saved file alone.
+      const run = c.unsaved && w.terminalAccess ? "httpdesk problems" : `httpdesk check ${quoted(c.file)}`;
+      return `In HttpDesk, \`${c.file}\` line ${c.line} has a problem, \`${c.code}\`. Run \`${run}\` to see it.`;
+    }
   }
 }
 
@@ -103,6 +139,7 @@ export function wentWrong(c: AskContext): boolean {
     case "response":
       return c.status >= 400 || !!c.failedTests;
     case "send-failed":
+    case "problem":
       return true;
   }
 }
@@ -113,10 +150,13 @@ export function defaultAsk(c: AskContext): string {
     case "response":
     case "send-failed":
       return wentWrong(c) ? "Find out why and suggest a fix." : "";
+    case "problem":
+      return "Fix this.";
   }
 }
 
-/** The prompt the agent is started with: what it is told about `c`, then the user's `ask`. */
-export function agentPrompt(c: AskContext, ask: string): string {
-  return [askContext(c), ask.trim()].filter(Boolean).join(" ");
+/** The prompt the agent is started with: the Agent instructions while the workspace lacks them,
+ *  what it is told about `c`, then the user's `ask`. */
+export function agentPrompt(c: AskContext, ask: string, w: AskWindow = PLAIN): string {
+  return [w.agentInstructions?.trim(), askContext(c, w), ask.trim()].filter(Boolean).join(" ");
 }

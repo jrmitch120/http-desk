@@ -34,3 +34,14 @@ export async function askAgentAboutResponse(page: Page): Promise<void> {
   await page.getByRole("menuitem", { name: "Ask agent…" }).click();
   await expect(askAgent(page)).toBeVisible();
 }
+
+/** The Agent instructions text (`agent_instructions::TEXT`): what a prompt starts with in a workspace without the block. */
+export const AGENT_INSTRUCTIONS =
+  "This folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.";
+
+/** The workspace folder's AGENTS.md holds the Agent instructions block from now on (the mock's plan has nothing to write). */
+export function hasAgentInstructions(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    (window as unknown as { __mock: { agentInstructionsPlan: unknown } }).__mock.agentInstructionsPlan = { files: [] };
+  });
+}

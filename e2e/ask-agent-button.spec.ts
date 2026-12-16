@@ -3,7 +3,7 @@
 // the response menu's Ask agent…, told what went wrong and asked to find out why.
 import { expect, test, type Page } from "@playwright/test";
 import { openApp, openRequest, userSends } from "./helpers";
-import { agentStarts, ask, askAgent, askAgentAboutResponse, PETS_RESPONSE_500, told } from "./askAgent";
+import { agentStarts, ask, askAgent, askAgentAboutResponse, hasAgentInstructions, PETS_RESPONSE_500, told } from "./askAgent";
 
 /** The response view's Ask agent button. */
 const askButton = (page: Page) => page.locator(".statusbar").getByRole("button", { name: "Ask agent" });
@@ -11,6 +11,7 @@ const askButton = (page: Page) => page.locator(".statusbar").getByRole("button",
 /** Opens `path`'s `request` in the demo workspace under `query`, sends it and waits for the send to end. */
 async function sent(page: Page, query: string, path = ["api", "pets.http"], request = "List pets"): Promise<void> {
   await openApp(page, query);
+  await hasAgentInstructions(page);
   await openRequest(page, path, request);
   await userSends(page);
   await expect(page.getByRole("button", { name: "Response actions" })).toBeVisible();
