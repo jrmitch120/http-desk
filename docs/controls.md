@@ -803,6 +803,7 @@ Paths are shown relative to the workspace.
 bordered, selectable monospace block (scrolling past 30% of the window's height). For an
 action that writes a few files whose words matter, shown before anything is written: Add
 Agent Instructions. Paths are shown relative to the workspace.
+The text is drawn without ligatures, so it reads character for character as written.
 
 - Props: `files` (`{ path, detail, text }[]`, absolute paths), `label` (the list's
   accessible name, "Files").

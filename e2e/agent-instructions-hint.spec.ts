@@ -83,7 +83,7 @@ test("once the user has added the instructions, the hint goes and doesn't come b
   await startTerminal(page);
   await hint(page).getByRole("button", { name: "Add Agent Instructions…" }).click();
   const form = dialog(page, "Add Agent Instructions");
-  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await form.getByRole("button", { name: /^Write \d+ files?$/ }).click();
   await expect(form).toBeHidden();
 
   await expect(hint(page)).toBeHidden();
