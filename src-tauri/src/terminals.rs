@@ -186,25 +186,40 @@ impl Exited {
     }
 }
 
+/// How to start a Terminal: every Terminal, an Ask agent one too, starts from one of these.
+pub struct Launch<'a, Cli, Access>
+where
+    Cli: FnOnce() -> Option<PathBuf>,
+    Access: FnOnce() -> live::Access,
+{
+    /// The folder the shell starts in.
+    pub cwd: &'a Path,
+    /// The PTY's size.
+    pub cols: u16,
+    pub rows: u16,
+    /// Finds the `httpdesk` CLI (`cli::locate`), which the shell then finds on its PATH.
+    pub cli: Cli,
+    /// Finds how programs in the Terminal reach the app (`live::Server::access`).
+    pub access: Access,
+    /// Where the Terminal's output goes.
+    pub sink: Sink,
+}
+
 impl Terminals {
-    /// Starts a shell in `cwd` in a PTY of `cols` by `rows`, its output going to
+    /// Starts a shell in `launch.cwd` in a PTY of `cols` by `rows`, its output going to
     /// `sink`, and returns the new Terminal's id and its shell's name. The shell is the user's login
     /// shell (`$SHELL -l`); on Windows `pwsh.exe` if it's on PATH, else `powershell.exe`.
-    /// `cli` finds the `httpdesk` CLI (`cli::locate`), which the shell then finds on its PATH.
-    /// `access` finds how programs in the Terminal reach the app (`live::Server::access`):
+    /// `cli` finds the `httpdesk` CLI, which the shell then finds on its PATH.
+    /// `access` finds how programs in the Terminal reach the app:
     /// with a socket, the shell gets its address with a token of its own; without one,
     /// while access is on, why not. If access is turned off while the Terminal starts,
     /// its token is dead once it is listed, as every other Terminal's is, also when
     /// access is turned back on meanwhile.
     pub fn start(
         &self,
-        cwd: &Path,
-        cols: u16,
-        rows: u16,
-        cli: impl FnOnce() -> Option<PathBuf>,
-        access: impl FnOnce() -> live::Access,
-        sink: Sink,
+        launch: Launch<impl FnOnce() -> Option<PathBuf>, impl FnOnce() -> live::Access>,
     ) -> Result<Started, String> {
+        let Launch { cwd, cols, rows, cli, access, sink } = launch;
         if !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
@@ -327,15 +342,9 @@ impl Terminals {
     /// then been quiet for [`AGENT_QUIET`], or after [`AGENT_WAIT`] if it never is; never if
     /// anything was typed into the Terminal first. Returns as `start` does, before the line
     /// is typed.
-    #[allow(clippy::too_many_arguments)]
     pub fn start_agent(
         &self,
-        cwd: &Path,
-        cols: u16,
-        rows: u16,
-        cli: impl FnOnce() -> Option<PathBuf>,
-        access: impl FnOnce() -> live::Access,
-        sink: Sink,
+        launch: Launch<impl FnOnce() -> Option<PathBuf>, impl FnOnce() -> live::Access>,
         template: &str,
         prompt: &str,
     ) -> Result<Started, String> {
@@ -343,13 +352,14 @@ impl Terminals {
             return Err("No Agent command is set".to_string());
         }
         let (wrote, output) = mpsc::channel::<()>();
+        let sink = launch.sink;
         let sink: Sink = Arc::new(move |written: Output| {
             if matches!(written, Output::Data(_)) {
                 let _ = wrote.send(());
             }
             sink(written);
         });
-        let started = self.start(cwd, cols, rows, cli, access, sink)?;
+        let started = self.start(Launch { sink, ..launch })?;
         let mut line = agent::line(template, prompt, agent::Quoting::of(&started.shell)).into_bytes();
         // Enter, as the emulator sends it.
         line.push(b'\r');
@@ -706,7 +716,15 @@ pub async fn terminal_start<R: tauri::Runtime>(
     let sink = page_sink(on_output);
     let locating = app.clone();
     off_main(app, move |state| {
-        state.terminals.start(&cwd, cols, rows, || crate::cli::locate(&locating), || state.live.access(), sink)
+        let launch = Launch {
+            cwd: &cwd,
+            cols,
+            rows,
+            cli: || crate::cli::locate(&locating),
+            access: || state.live.access(),
+            sink,
+        };
+        state.terminals.start(launch)
     })
     .await
 }
@@ -727,16 +745,15 @@ pub async fn terminal_start_agent<R: tauri::Runtime>(
     let sink = page_sink(on_output);
     let locating = app.clone();
     off_main(app, move |state| {
-        state.terminals.start_agent(
-            &cwd,
+        let launch = Launch {
+            cwd: &cwd,
             cols,
             rows,
-            || crate::cli::locate(&locating),
-            || state.live.access(),
+            cli: || crate::cli::locate(&locating),
+            access: || state.live.access(),
             sink,
-            &command,
-            &prompt,
-        )
+        };
+        state.terminals.start_agent(launch, &command, &prompt)
     })
     .await
 }
