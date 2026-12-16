@@ -150,7 +150,7 @@ async function askAgentAboutProblem(page: Page, entry: Locator): Promise<void> {
   await expect(askAgent(page)).toBeVisible();
 }
 
-test("with Terminal access off, a problem in a file with unsaved edits is pointed at `httpdesk check`, as `problems` needs the window", async ({ page }) => {
+test("with Terminal access off, a problem in a file with unsaved edits is pointed at `httpdesk check`, as `problems` needs the window, and the file left alone", async ({ page }) => {
   await openApp(page);
   await hasAgentInstructions(page);
   await turnAccessOff(page);
@@ -165,7 +165,9 @@ test("with Terminal access off, a problem in a file with unsaved edits is pointe
   await askAgentAboutProblem(page, entry);
 
   await expect(warning(page)).toBeVisible();
-  await expect(told(page)).toHaveText("In HttpDesk, `api/pets.http` line 15 has a problem, `undefined-variable`. Run `httpdesk check 'api/pets.http'` to see it.");
+  await expect(told(page)).toHaveText(
+    "In HttpDesk, `api/pets.http` line 15 has a problem, `undefined-variable`. Run `httpdesk check 'api/pets.http'` to see it. The user has unsaved edits to this file in HttpDesk; don't edit it until they save.",
+  );
 });
 
 test("with Terminal access off, a problem in a saved file is still pointed at `httpdesk check`", async ({ page }) => {
