@@ -2654,11 +2654,14 @@ The window's way to an agent: it opens a new Terminal and has the user's **Agent
 command** typed into its shell with a prompt about what they were looking at. HttpDesk
 never calls a model. *The page.* Every place Ask agent is offered builds an `AskContext`
 (`src/lib/askAgent.ts`; a response's so far: the file and request as `httpdesk` names
-them, the environment's name, the status) and calls `app.askAgentAbout(context)`, which
+them, the environment's name, the status, how many tests failed; or a failed send's,
+without its error) and calls `app.askAgentAbout(context)`, which
 opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
 `app.askingAgent` is set). The response view's menu ("Response actions", the "…" in the
-response status bar of a request tab's own response) calls
-`app.askAgentAboutResponse(tab)`. The popover shows `askContext(context)` read-only, an
+response status bar of a request tab's own response or failed send) calls
+`app.askAgentAboutResponse(tab)`; its *Ask agent* button, shown when `wentWrong(context)`
+(4xx or 5xx, a failed test, a failed send), opens the same context
+(`app.responseAskContext(tab)`). The popover shows `askContext(context)` read-only, an
 ask starting as `defaultAsk(context)`, and `app.agent.name`; nothing starts before the
 user confirms. On Enter, `app.startAgent(agentPrompt(context, ask))` adds a Terminal
 with an `AgentStart` (`Terminals.add(cwd, agent)`), shows it in the Terminal panel and

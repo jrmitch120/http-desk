@@ -1980,19 +1980,33 @@ class AppStore {
     this.askingAgent = context;
   }
 
-  /** Ask agent about the response `tab` shows (the response view's menu). Nothing to ask about while it has none. */
-  askAgentAboutResponse(tab: RequestTab) {
+  /** What Ask agent is told about the response `tab` shows, or about its send that failed; null while it has neither. */
+  responseAskContext(tab: RequestTab): AskContext | null {
     const request = this.requestFor(tab);
-    const response = this.runs[tab.id]?.response;
-    if (!request || !response) return;
-    this.askAgentAbout({
+    const run = this.runs[tab.id];
+    if (!request || !run) return null;
+    const file = workspaceLabel(this.root, tab.path);
+    // The response view shows a failed send's error over an earlier response.
+    if (run.error) return { place: "send-failed", file, request: displayName(request), environment: this.envName };
+    const response = run.response;
+    if (!response) return null;
+    const tests = response.tests ?? [];
+    const failed = tests.filter((t) => !t.passed).length;
+    return {
       place: "response",
-      file: workspaceLabel(this.root, tab.path),
+      file,
       request: displayName(request),
       environment: this.envName,
       status: response.status,
       statusText: response.statusText,
-    });
+      ...(failed ? { failedTests: { failed, total: tests.length } } : {}),
+    };
+  }
+
+  /** Ask agent about the response `tab` shows (the response view's menu and button). Nothing to ask about while it has none. */
+  askAgentAboutResponse(tab: RequestTab) {
+    const context = this.responseAskContext(tab);
+    if (context) this.askAgentAbout(context);
   }
 
   /** The agent Ask agent starts: the Agent command chosen in Settings → General (Claude Code's until one is). */

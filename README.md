@@ -158,10 +158,13 @@ the command once; *Dismiss* hides that hint for good in that workspace.
 **Ask agent** starts your agent from the window, pointed at what you are looking at. In
 the response view's menu (the "…" at its right end), *Ask agent…* shows what HttpDesk
 will tell the agent, a field for what you want done ("Find out why and suggest a fix."
-is filled in when the status is 4xx or 5xx) and which agent it starts. Enter opens a new
+is filled in when the status is 4xx or 5xx, a test failed or the send failed) and which
+agent it starts. When something went wrong like that, an *Ask agent* button beside the
+menu opens the same. Enter opens a new
 Terminal with your login shell and types your Agent command into it with that prompt,
 for example `claude '<prompt>'`; Esc starts nothing. The prompt names the file, the
-request, the environment and the status line, and tells the agent to run `httpdesk
+request, the environment, the status line and how many tests failed (or that the send
+failed, without its error), and tells the agent to run `httpdesk
 response` to read the exchange itself: it never holds a response body, a header value, a
 variable's value or a resolved URL, because a typed command lands in your shell's
 history. HttpDesk never calls a model itself and holds no API key. The command is typed

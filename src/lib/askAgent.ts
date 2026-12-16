@@ -52,10 +52,22 @@ export interface ResponseContext {
   status: number;
   /** The status's reason phrase as the server sent it; may be empty. */
   statusText: string;
+  /** How many of the response's tests failed, of how many: set only when some did. */
+  failedTests?: { failed: number; total: number };
+}
+
+/** A request's latest send that failed, so it has no response: what went wrong isn't part of it,
+ *  as the error can hold the resolved URL; the agent reads it with `httpdesk response`, masked. */
+export interface SendFailedContext {
+  place: "send-failed";
+  /** As in `ResponseContext`. */
+  file: string;
+  request: string;
+  environment: string | null;
 }
 
 /** What the user was looking at when they picked Ask agent: one shape for each place it is offered. */
-export type AskContext = ResponseContext;
+export type AskContext = ResponseContext | SendFailedContext;
 
 /** `<file>#<request>`: how every `httpdesk` command names a request. */
 const address = (c: { file: string; request: string }) => `${c.file}#${c.request}`;
@@ -70,13 +82,28 @@ function statusLine(c: ResponseContext): string {
   return phrase ? `${c.status} ${phrase}` : String(c.status);
 }
 
+/** " and N of M tests failed" when some of the response's tests did. */
+const testsFailed = (c: ResponseContext) => (c.failedTests ? ` and ${c.failedTests.failed} of ${c.failedTests.total} tests failed` : "");
+
 const withEnvironment = (environment: string | null) => (environment ? `with environment \`${environment}\`` : "with no environment");
 
 /** What the agent is told about `c`, before the user's own ask: the popover shows it read-only. A case for each place. */
 export function askContext(c: AskContext): string {
   switch (c.place) {
     case "response":
-      return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}. Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.`;
+      return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}${testsFailed(c)}. Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.`;
+    case "send-failed":
+      return `In HttpDesk, sending \`${address(c)}\` failed ${withEnvironment(c.environment)}. Run \`httpdesk response ${quoted(address(c))}\` to see why.`;
+  }
+}
+
+/** Whether `c` is about something that went wrong: what the response view's Ask agent button is shown for. */
+export function wentWrong(c: AskContext): boolean {
+  switch (c.place) {
+    case "response":
+      return c.status >= 400 || !!c.failedTests;
+    case "send-failed":
+      return true;
   }
 }
 
@@ -84,7 +111,8 @@ export function askContext(c: AskContext): string {
 export function defaultAsk(c: AskContext): string {
   switch (c.place) {
     case "response":
-      return c.status >= 400 ? "Find out why and suggest a fix." : "";
+    case "send-failed":
+      return wentWrong(c) ? "Find out why and suggest a fix." : "";
   }
 }
 

@@ -32,6 +32,7 @@
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import { menu, type MenuItem } from "../lib/menu.svelte";
+  import { wentWrong } from "../lib/askAgent";
   import { runCommand, shortcutHint } from "../lib/commands";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import RequestHistory from "./RequestHistory.svelte";
@@ -158,10 +159,14 @@
   /** Copy and Save: a response with a body kept, once its send is done. */
   const bodyActions = $derived(!!res && !run?.loading && !noBody);
   /**
-   * The response's menu (the "…" button): for a request tab's own response, once its send is
-   * done. Not for a Runner result or a History entry, which Ask agent doesn't reach (ADR-0018).
+   * The response's menu (the "…" button): for a request tab's own response or failed send, once
+   * its send is done. Not for a Runner result or a History entry, which Ask agent doesn't reach (ADR-0018).
    */
-  const responseMenu = $derived(!!historyTab && !showingHistory && !!res && !run?.loading);
+  const responseMenu = $derived(!!historyTab && !showingHistory && (!!res || !!run?.error) && !run?.loading);
+  /** What Ask agent is told about this response, while the response menu is there. */
+  const askAbout = $derived(historyTab && responseMenu ? app.responseAskContext(historyTab) : null);
+  /** The Ask agent button: when something went wrong (#369). */
+  const askButton = $derived(!!askAbout && wentWrong(askAbout));
   let menuButton = $state<HTMLButtonElement>();
   const menuItems = (t: RequestTab): MenuItem[] => [{ label: "Ask agent…", icon: "terminal", action: () => app.askAgentAboutResponse(t) }];
   function toggleMenu(e: MouseEvent) {
@@ -232,6 +237,10 @@
           {#if bodyActions}
             <button class="icon-btn" aria-label="Copy body" use:tooltip={filtered ? "Copy the filter's matches" : isBinary ? "Copy body as base64" : "Copy body"} onclick={copyBody}><Icon name="copy" /></button>
             <button class="icon-btn" aria-label="Save body to file" use:tooltip={filtered ? "Save the full body to a file" : "Save body to file"} onclick={saveBody}><Icon name="download" /></button>
+          {/if}
+          {#if askButton}
+            <!-- Something went wrong: hand it to the user's agent (the menu's Ask agent…, one click closer). -->
+            <button class="btn small" use:tooltip={"Ask your agent to find out why"} onclick={() => app.askAgentAbout(askAbout!)}><Icon name="terminal" />Ask agent</button>
           {/if}
           {#if responseMenu}
             <!-- The response's own menu: what can be done with it beyond its body. -->
