@@ -987,10 +987,9 @@ response, or its request while it has none (`e2e/ask-agent-request.spec.ts`,
 `e2e/ask-agent-problem.spec.ts`).
 
 `AgentCommandChoice.svelte` chooses the Agent command in *Settings → General*: a [Select](#select) named "Agent command" whose options are the
-known agents, each with its command line as the option's note, and Custom; under it the
-chosen agent's command line in muted monospace (none while nothing is chosen: the Select
-shows "Choose…"), or for Custom a text field ("Custom
-Agent command") that starts from the command line in effect and applies on blur or
+known agents, each with its program as the option's note (`claude`, `gemini -i`: the
+`{prompt}` every one ends in left out), and Custom (the Select shows "Choose…" while
+nothing is chosen); for Custom, under it a text field ("Custom Agent command") that starts from the command line in effect and applies on blur or
 Enter. Props: `value` (the saved command, or none), `onchange(command)`.
 
 ### SizedLabel

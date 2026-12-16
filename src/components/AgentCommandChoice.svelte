@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Choosing the Agent command (ADR-0018; GLOSSARY "Agent command"): a known agent, shown
-  // with the command line that starts it, or Custom, a command line of the user's own in
+  // Choosing the Agent command (ADR-0018; GLOSSARY "Agent command"): a known agent, its
+  // program as the option's note, or Custom, a command line of the user's own in
   // which `{prompt}` marks where the prompt goes (left out, the prompt goes at its end).
   // Controlled: `value` is the saved command (none yet: nothing is picked), `onchange` is
   // called with the one chosen.
@@ -11,7 +11,11 @@
   let { value, onchange }: { value: string | null | undefined; onchange: (command: string) => void } = $props();
 
   const CUSTOM = "custom";
-  const OPTIONS: SelectOption[] = [...AGENT_PRESETS.map((p) => ({ value: p.id, label: p.name, note: p.command })), { value: CUSTOM, label: "Custom" }];
+  // Each known agent's program as its note (`claude`), without the `{prompt}` every one ends in.
+  const OPTIONS: SelectOption[] = [
+    ...AGENT_PRESETS.map((p) => ({ value: p.id, label: p.name, note: p.command.replace(/\s*\{prompt\}$/, "") })),
+    { value: CUSTOM, label: "Custom" },
+  ];
 
   const agent = $derived(chosenAgent(value));
   // Custom once picked, also while its field still holds a known agent's command line, to change.
@@ -47,8 +51,6 @@
       onblur={commit}
       onkeydown={(e) => e.key === "Enter" && commit()}
     />
-  {:else if agent}
-    <code class="line" data-testid="agent-command-line">{agent.command}</code>
   {/if}
 </div>
 
@@ -60,11 +62,6 @@
     gap: var(--space-1);
     width: 260px;
     flex: none;
-  }
-  .line {
-    color: var(--muted);
-    font-size: 11.5px;
-    overflow-wrap: anywhere;
   }
   .input {
     width: 100%;

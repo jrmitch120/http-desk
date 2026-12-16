@@ -119,13 +119,12 @@ test("Settings → General offers the four agents with their command lines, and 
   // None is chosen until the user picks one, here or at the first Ask agent.
   const choice = general.getByRole("combobox", { name: "Agent command" });
   await expect(choice).toHaveText("Choose…");
-  await expect(general.getByTestId("agent-command-line")).toHaveCount(0);
   await choice.click();
   await expect(page.getByRole("listbox", { name: "Agent command" }).getByRole("option")).toHaveText([
-    "Claude Codeclaude {prompt}",
-    "Codexcodex {prompt}",
-    "Gemini CLIgemini -i {prompt}",
-    "GitHub Copilot CLIcopilot -i {prompt}",
+    "Claude Codeclaude",
+    "Codexcodex",
+    "Gemini CLIgemini -i",
+    "GitHub Copilot CLIcopilot -i",
     "Custom",
   ]);
 });
@@ -136,7 +135,7 @@ test("Ask agent starts the agent chosen in Settings", async ({ page }) => {
   const general = await showSettingsPage(page, "General");
   await general.getByRole("combobox", { name: "Agent command" }).click();
   await page.getByRole("option", { name: "Gemini CLI" }).click();
-  await expect(general.getByTestId("agent-command-line")).toHaveText("gemini -i {prompt}");
+  await expect(general.getByRole("combobox", { name: "Agent command" })).toHaveText("Gemini CLI");
   await expect.poll(async () => (await mockState(page, "settings")).agentCommand).toBe("gemini -i {prompt}");
   await page.keyboard.press("Escape");
   await expect(dialog(page, "Settings")).toHaveCount(0);

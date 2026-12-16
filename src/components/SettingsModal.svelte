@@ -175,7 +175,7 @@
             <Banner severity="warning" inline class="terminal-access-problem">Terminal access isn't available: {app.terminalAccessProblem}. Programs in Terminals can't use HttpDesk; httpdesk status in a Terminal says why.</Banner>
           {/if}
           <div class="setting" bind:this={agentSetting}>
-            <div class="label"><span>Agent command</span><small class="muted">What Ask agent types into a new Terminal to start your agent, with a prompt about what you were looking at in place of {"{prompt}"}</small></div>
+            <div class="label"><span>Agent command</span><small class="muted">What Ask agent starts in a new Terminal</small></div>
             <AgentCommandChoice value={settings.agentCommand} onchange={(command) => void app.setAgentCommand(command)} />
           </div>
           <div class="setting">
