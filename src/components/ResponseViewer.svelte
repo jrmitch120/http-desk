@@ -31,6 +31,7 @@
   import RequestPanel from "./RequestPanel.svelte";
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import { menu, type MenuItem } from "../lib/menu.svelte";
   import { runCommand, shortcutHint } from "../lib/commands";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import RequestHistory from "./RequestHistory.svelte";
@@ -156,6 +157,17 @@
   });
   /** Copy and Save: a response with a body kept, once its send is done. */
   const bodyActions = $derived(!!res && !run?.loading && !noBody);
+  /**
+   * The response's menu (the "…" button): for a request tab's own response, once its send is
+   * done. Not for a Runner result or a History entry, which Ask agent doesn't reach (ADR-0018).
+   */
+  const responseMenu = $derived(!!historyTab && !showingHistory && !!res && !run?.loading);
+  let menuButton = $state<HTMLButtonElement>();
+  const menuItems = (t: RequestTab): MenuItem[] => [{ label: "Ask agent…", icon: "terminal", action: () => app.askAgentAboutResponse(t) }];
+  function toggleMenu(e: MouseEvent) {
+    if (menu.isOpenFrom(menuButton)) return menu.close(false);
+    if (historyTab) menu.show(e, menuItems(historyTab), { anchor: menuButton, align: "end", label: "Response actions" });
+  }
   /** Where a click moves the response: the other position. */
   const moveTo = $derived(responsePosition(otherResponsePosition(app.responsePosition)));
   /** Where the response is now, what a click does, and the shortcut. */
@@ -220,6 +232,20 @@
           {#if bodyActions}
             <button class="icon-btn" aria-label="Copy body" use:tooltip={filtered ? "Copy the filter's matches" : isBinary ? "Copy body as base64" : "Copy body"} onclick={copyBody}><Icon name="copy" /></button>
             <button class="icon-btn" aria-label="Save body to file" use:tooltip={filtered ? "Save the full body to a file" : "Save body to file"} onclick={saveBody}><Icon name="download" /></button>
+          {/if}
+          {#if responseMenu}
+            <!-- The response's own menu: what can be done with it beyond its body. -->
+            <button
+              bind:this={menuButton}
+              class="icon-btn"
+              aria-label="Response actions"
+              aria-haspopup="menu"
+              aria-expanded={menu.isOpenFrom(menuButton)}
+              use:tooltip={"Response actions"}
+              onclick={toggleMenu}
+            >
+              <Icon name="more" />
+            </button>
           {/if}
           {#if historyTab}
             <!-- Only a request tab's pane has the split it moves. An action, not a toggle:

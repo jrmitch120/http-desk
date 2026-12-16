@@ -768,6 +768,8 @@ let settings = {
   showDescriptions: true,
   previewTabs: true,
   terminalAccess: true,
+  // The Agent command (ADR-0018): unset until chosen.
+  agentCommand: null as string | null,
   // `?allFiles=1` starts with Show all files on, as if the user had turned it on.
   showAllFiles: new URLSearchParams(location.search).get("allFiles") === "1",
   newRequestsTakeShared: true,
@@ -1053,6 +1055,13 @@ let terminalFails = new URLSearchParams(location.search).get("terminal") === "fa
 let terminalAccessProblem: string | null = null;
 /** The id each `terminal_foreground` asked about, in order. */
 const terminalForegroundAsked: number[] = [];
+/** Each Terminal `terminal_start_agent` was asked to start (Ask agent, ADR-0018), in order: where, the Agent command and the prompt. */
+const agentStarts: { cwd: string; command: string; prompt: string }[] = [];
+/** The line the shell types for Ask agent, as `agent::line` in src-tauri/src/terminals/agent.rs builds it for zsh. */
+function agentLine(command: string, prompt: string): string {
+  const quoted = `'${prompt.replace(/\r?\n/g, " ").replaceAll("'", "'\\''")}'`;
+  return command.includes("{prompt}") ? command.replaceAll("{prompt}", quoted) : `${command} ${quoted}`;
+}
 const fakeTerminal = (id: number) => fakeTerminals.find((t) => t.id === id);
 /** Sends `bytes` on the Terminal's channel, as one message. */
 function terminalOutput(id: number, bytes: number[] | Uint8Array) {
@@ -1094,6 +1103,10 @@ function letGoOfTerminalCommand(id: number): void {
   /** The fake Terminals running now, with everything written to each. */
   get terminals() {
     return fakeTerminals.map(({ id, cwd, cols, rows, bytes, written, acked, program }) => ({ id, cwd, cols, rows, bytes: [...bytes], written, acked, program }));
+  },
+  /** Each Terminal the shell was asked to start for an agent (`terminal_start_agent`), in order. */
+  get agentStarts() {
+    return clone(agentStarts);
   },
   /** Whether a Terminal started from now on fails to start. */
   get terminalFails() {
@@ -2336,11 +2349,15 @@ mockIPC(
         agentInstructionsAdded.push(clone(args.plan));
         agentInstructionsPlan = { files: [] };
         return null;
-      case "terminal_start": {
+      case "terminal_start":
+      case "terminal_start_agent": {
         if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
         const terminal: FakeTerminal = { id: otherWindowTerminals + ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };
         fakeTerminals.push(terminal);
-        queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode("$ ")));
+        // Ask agent (ADR-0018): the shell types the Agent command with the prompt, quoted for zsh. Here it is only shown.
+        const typed = cmd === "terminal_start_agent" ? agentLine(args.command, args.prompt) : "";
+        if (cmd === "terminal_start_agent") agentStarts.push({ cwd: args.cwd, command: args.command, prompt: args.prompt });
+        queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode(`$ ${typed}`)));
         return { id: terminal.id, shell: "zsh" };
       }
       case "terminal_foreground": {

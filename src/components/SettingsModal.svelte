@@ -9,6 +9,7 @@
   import { updates } from "../lib/updates.svelte";
   import { app, type SettingsCategory } from "../lib/store.svelte";
   import type { AppSettings, ExecSettings } from "../lib/types";
+  import AgentCommandChoice from "./AgentCommandChoice.svelte";
   import Banner from "./Banner.svelte";
   import HistorySettings from "./HistorySettings.svelte";
   import Icon from "./Icon.svelte";
@@ -162,6 +163,10 @@
           {#if app.terminalAccess && app.terminalAccessProblem}
             <Banner severity="warning" inline class="terminal-access-problem">Terminal access isn't available: {app.terminalAccessProblem}. Programs in Terminals can't use HttpDesk; httpdesk status in a Terminal says why.</Banner>
           {/if}
+          <div class="setting">
+            <div class="label"><span>Agent command</span><small class="muted">What Ask agent types into a new Terminal to start your agent, with a prompt about what you were looking at in place of {"{prompt}"}</small></div>
+            <AgentCommandChoice value={settings.agentCommand} onchange={(command) => void app.setAgentCommand(command)} />
+          </div>
           <div class="setting">
             <div class="label"><span>Show parameter descriptions</span><small class="muted">Under each query param and header; click one to edit it</small></div>
             <Toggle ariaLabel="Show parameter descriptions" checked={settings.showDescriptions} onchange={(v) => set({ showDescriptions: v })} />

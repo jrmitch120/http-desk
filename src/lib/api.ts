@@ -95,6 +95,11 @@ export const api = {
    *  shell's name (`zsh`). Its output arrives on `onOutput`. */
   terminalStart: (cwd: string, cols: number, rows: number, onOutput: Channel<TerminalOutput>) =>
     invoke<{ id: number; shell: string }>("terminal_start", { cwd, cols, rows, onOutput }),
+  /** Ask agent (ADR-0018): starts a Terminal as `terminalStart` does, and has the shell type the Agent
+   *  command `command` into it with `prompt` (quoted for that shell, in place of `{prompt}` or at the
+   *  end), once the shell has settled and unless something was typed there first. */
+  terminalStartAgent: (cwd: string, cols: number, rows: number, command: string, prompt: string, onOutput: Channel<TerminalOutput>) =>
+    invoke<{ id: number; shell: string }>("terminal_start_agent", { cwd, cols, rows, command, prompt, onOutput }),
   /** Sends the bytes `data` to Terminal `id`, as typed. */
   terminalWrite: (id: number, data: number[]) => invoke<void>("terminal_write", { id, data }),
   /** The page has drawn `bytes` more of Terminal `id`'s output: the shell sends no more than it can keep up with. */

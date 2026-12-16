@@ -1,0 +1,36 @@
+// Shared helpers for the Ask agent tests (ADR-0018; ask-agent.spec.ts and the specs of
+// each place Ask agent is offered). The mock backend (src/dev/mock.ts) records every
+// Terminal it was asked to start for an agent: `agentStarts`.
+import { expect, type Locator, type Page } from "@playwright/test";
+import { dialog, mockState } from "./helpers";
+
+/** What Ask agent tells the agent about List pets' response under `?status=500`, in the demo workspace's `local` environment. */
+export const PETS_RESPONSE_500 =
+  "In HttpDesk, `api/pets.http#List pets` got `500 Internal Server Error` with environment `local`. Run `httpdesk response 'api/pets.http#List pets'` to see the exchange.";
+
+/** The Ask agent popover. */
+export function askAgent(page: Page): Locator {
+  return dialog(page, "Ask agent");
+}
+
+/** What the popover says the agent will be told, read-only. */
+export function told(page: Page): Locator {
+  return askAgent(page).getByRole("group", { name: "What the agent is told" });
+}
+
+/** The popover's editable ask. */
+export function ask(page: Page): Locator {
+  return askAgent(page).getByRole("textbox", { name: "What do you want done?" });
+}
+
+/** Each Terminal the shell was asked to start for an agent (`terminal_start_agent`), in order: where, the Agent command and the prompt. */
+export function agentStarts(page: Page): Promise<{ cwd: string; command: string; prompt: string }[]> {
+  return mockState(page, "agentStarts");
+}
+
+/** Picks Ask agent… in the menu of the response the active tab shows, and waits for the popover. */
+export async function askAgentAboutResponse(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Response actions" }).click();
+  await page.getByRole("menuitem", { name: "Ask agent…" }).click();
+  await expect(askAgent(page)).toBeVisible();
+}

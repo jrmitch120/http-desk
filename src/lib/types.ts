@@ -885,6 +885,9 @@ export interface AppSettings {
   /** The workspace roots whose Terminal panel hint about Agent instructions was dismissed
    *  (#364): kept here, never in the workspace. None unless saved. */
   agentHintDismissed?: string[];
+  /** The Agent command (Settings → General, ADR-0018): the command line Ask agent types into a
+   *  new Terminal's shell, `{prompt}` where the prompt goes. Unset until chosen. */
+  agentCommand?: string | null;
   /** History's settings (Settings → History), for every workspace. */
   history: HistorySettings;
 }

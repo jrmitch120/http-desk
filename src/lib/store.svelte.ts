@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
-import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf } from "./http";
+import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf, workspaceLabel } from "./http";
 import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
@@ -35,6 +35,7 @@ import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
+import { chosenAgent, type AskContext } from "./askAgent";
 import { AgentHint } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
@@ -813,6 +814,7 @@ class AppStore {
       // The shell ended the last workspace's Terminals (ADR-0012). This one starts none
       // until the user shows the Terminal panel.
       this.terminals.reset();
+      this.askingAgent = null;
       this.agentHint.reset();
       if (this.panel === "terminal") this.panel = null;
       this.activeTabId = null;
@@ -1964,6 +1966,54 @@ class AppStore {
    */
   newTerminal(cwd?: string) {
     if (this.terminals.add(cwd)) this.showTerminal();
+  }
+
+  /**
+   * Ask agent (ADR-0018): what the user picked Ask agent about, while its popover
+   * (AskAgent.svelte) is open. Every place Ask agent is offered opens it with
+   * `askAgentAbout`; nothing starts until the user confirms there.
+   */
+  askingAgent = $state.raw<AskContext | null>(null);
+
+  /** Opens the Ask agent popover about `context`. */
+  askAgentAbout(context: AskContext) {
+    this.askingAgent = context;
+  }
+
+  /** Ask agent about the response `tab` shows (the response view's menu). Nothing to ask about while it has none. */
+  askAgentAboutResponse(tab: RequestTab) {
+    const request = this.requestFor(tab);
+    const response = this.runs[tab.id]?.response;
+    if (!request || !response) return;
+    this.askAgentAbout({
+      place: "response",
+      file: workspaceLabel(this.root, tab.path),
+      request: displayName(request),
+      environment: this.envName,
+      status: response.status,
+      statusText: response.statusText,
+    });
+  }
+
+  /** The agent Ask agent starts: the Agent command chosen in Settings → General (Claude Code's until one is). */
+  agent = $derived(chosenAgent(this.settings?.agentCommand));
+
+  /** Chooses the Agent command, for every workspace, and keeps it in settings. */
+  setAgentCommand(command: string): Promise<boolean> {
+    return this.updateSettings({ agentCommand: command });
+  }
+
+  /**
+   * The user confirmed the Ask agent popover: closes it, starts a new Terminal in the
+   * workspace folder whose shell types the Agent command with `prompt`, and shows it in
+   * the Terminal panel with focus in it. A Terminal like any other: it has no Terminal
+   * name, and isn't gated by Trusted workspaces (what the agent sends is).
+   */
+  startAgent(prompt: string) {
+    this.askingAgent = null;
+    const terminal = this.terminals.add(this.root, { command: this.agent.command, prompt });
+    // After the popover has gone and given focus back to where it was opened from.
+    if (terminal) void tick().then(() => this.showTerminal(terminal));
   }
 
   /** Shows `terminal` (the active one if not given) in the Terminal panel and puts focus in it. */

@@ -879,7 +879,7 @@ request/response split.
 ### Modal and Dialog
 
 `Modal.svelte` is the window for Settings, Environments, OpenAPI import, Add Agent
-Instructions, About and Keyboard Shortcuts: props `title` (also its accessible name), `target?`, `heading?` (a
+Instructions, Ask agent, About and Keyboard Shortcuts: props `title` (also its accessible name), `target?`, `heading?` (a
 snippet the header shows in place of `title`, which still names the dialog: Keyboard
 Shortcuts' title with its key caps), `onclose`, `width?`, `size?`, `height?`, `children`,
 `footer?`, `note?`, `anchor?`, `onsubmit?`. `target` is what the form acts on, shown
@@ -947,6 +947,26 @@ never opens on a choice that already applies something destructive: Set authoriz
 opens with no type chosen (its Type list reads "Choose…"), so No Auth's removal is only
 ever planned once picked. Its label is a [SizedLabel](#sizedlabel), so the buttons don't move
 as it changes.
+
+**The Ask agent popover** (`AskAgent.svelte`, ADR-0018) is a small Modal named "Ask
+agent", anchored at the top, and the only way anything in the window starts an agent:
+every place that offers Ask agent calls `app.askAgentAbout(context)` and builds nothing
+of its own. From top to bottom: what the agent is told, read-only, in a bordered
+monospace block (a group named "What the agent is told"); the field "What do you want
+done?", focused with its text selected, prefilled for the place ("Find out why and
+suggest a fix." for a failed response, empty otherwise); and a muted line "Starts:
+<agent>, in a new Terminal". Enter in the field, or the primary button *Ask agent*,
+starts it; Escape or Cancel starts nothing. A menu item that opens it ends in "…" (*Ask
+agent…*). The response view's menu is the "…" button named "Response actions" in the
+[response status bar](#bottom-bar), after Copy and Save, shown once a request tab has a
+response (`e2e/ask-agent.spec.ts`).
+
+`AgentCommandChoice.svelte` chooses the Agent command wherever it is asked for
+(*Settings → General*): a [Select](#select) named "Agent command" whose options are the
+known agents, each with its command line as the option's note, and Custom; under it the
+chosen agent's command line in muted monospace, or for Custom a text field ("Custom
+Agent command") that starts from the command line in effect and applies on blur or
+Enter. Props: `value` (the saved command), `onchange(command)`.
 
 ### SizedLabel
 
