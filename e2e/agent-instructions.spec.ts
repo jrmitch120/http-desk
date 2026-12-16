@@ -77,6 +77,29 @@ test("Write 2 files writes the plan the dialog showed", async ({ page }) => {
   await expect(page.locator(".toast")).toContainText("Agent instructions added");
 });
 
+test("the success message's Open AGENTS.md opens the file it wrote in the default app", async ({ page }) => {
+  await openApp(page);
+  await setPlan(page, PLAN);
+  await menuClick(page, "add-agent-instructions");
+  await dialog(page, "Add Agent Instructions").getByRole("button", { name: "Write 2 files", exact: true }).click();
+
+  const toast = page.locator(".toast").filter({ hasText: "Agent instructions added" });
+  await toast.getByRole("button", { name: "Open AGENTS.md" }).click();
+  expect(await mockState(page, "openedInDefaultApp")).toEqual(["/demo/AGENTS.md"]);
+  await expect(toast).toBeHidden();
+});
+
+test("with AGENTS.md already holding the block, the success message has nothing to open", async ({ page }) => {
+  await openApp(page);
+  await setPlan(page, { files: [PLAN.files[1]] });
+  await menuClick(page, "add-agent-instructions");
+  await dialog(page, "Add Agent Instructions").getByRole("button", { name: "Write 1 file", exact: true }).click();
+
+  const toast = page.locator(".toast").filter({ hasText: "Agent instructions added" });
+  await expect(toast).toBeVisible();
+  await expect(toast.getByRole("button", { name: "Open AGENTS.md" })).toHaveCount(0);
+});
+
 test("a write that fails is said in the dialog, which stays open", async ({ page }) => {
   await openApp(page);
   await page.evaluate(() => ((window as unknown as { __mock: { agentInstructionsFail: string } }).__mock.agentInstructionsFail = "Could not write /demo/CLAUDE.md: it is read-only"));

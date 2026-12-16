@@ -150,7 +150,8 @@ it if needed) telling agents to run `httpdesk guide` before editing Request file
 above it, Claude Code reads that instead, so the workspace folder's `CLAUDE.md` gets an
 `@AGENTS.md` import too. A dialog shows every file it creates or changes, and the text
 it adds, before anything is written; nothing outside the workspace folder is touched,
-and running it again replaces the block rather than adding a second. Gemini CLI reads
+and running it again replaces the block rather than adding a second; once it is written,
+*Open AGENTS.md* on the message opens the file in your default app. Gemini CLI reads
 `AGENTS.md` only when its `context.fileName` setting names it.
 The first time a Terminal starts in a workspace without them, the Terminal panel offers
 the command once; *Dismiss* hides that hint for good in that workspace.
