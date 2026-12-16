@@ -48,6 +48,11 @@ An environment the user has marked as production: sending anything but GET, HEAD
 The mark is an app setting, not part of the env files.
 _Avoid_: live environment, protected environment
 
+**Environment order**:
+The order the user has put a workspace's environments in, by name, which every list of environments follows; the shared variables always come first and aren't part of it.
+Like the Production mark, it is an app setting kept per workspace, not part of the env files; an environment it doesn't place yet comes after those it does.
+_Avoid_: environment sort, environment position
+
 ### Authentication
 
 **Auth configuration**:
