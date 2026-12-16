@@ -4,13 +4,14 @@
 // unsaved edits it also tells the agent to leave the file alone until they are saved.
 import { expect, test } from "@playwright/test";
 import { activeTab, menuClick, menuItem, openApp, openRequest, treeItem, treeMenu, urlBar, userSends } from "./helpers";
-import { agentStarts, ask, askAgent, PETS_RESPONSE_500, told } from "./askAgent";
+import { agentStarts, ask, askAgent, hasAgentInstructions, PETS_RESPONSE_500, told } from "./askAgent";
 
 /** What Ask agent tells the agent about List pets, in the demo workspace's `local` environment. */
 const PETS_REQUEST = "In HttpDesk, I'm looking at `api/pets.http#List pets` with environment `local`.";
 
 test("Ask agent about this request… in the Explorer's request menu tells the agent the request and environment, with an empty ask", async ({ page }) => {
   await openApp(page);
+  await hasAgentInstructions(page);
   await treeItem(page, "api").click();
   await treeItem(page, "pets.http").click();
 
@@ -36,6 +37,7 @@ test("Ask agent about this request… in the tab's menu asks about the tab's req
 
 test("with unsaved edits, the popover suggests saving first and the agent is told not to edit the file until then", async ({ page }) => {
   await openApp(page);
+  await hasAgentInstructions(page);
   await openRequest(page, ["api", "pets.http"], "List pets");
   await urlBar(page).click();
   await page.keyboard.press("End");

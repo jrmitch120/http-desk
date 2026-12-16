@@ -4,7 +4,7 @@
 // window has that text). The problem's message is never in it.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { menuClick, openApp, openRequest, urlBar } from "./helpers";
-import { agentStarts, ask, askAgent, told } from "./askAgent";
+import { agentStarts, ask, askAgent, hasAgentInstructions, told } from "./askAgent";
 import { tabs as terminalTabs } from "./terminalTabs";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Problems" });
@@ -19,6 +19,7 @@ async function askAgentAboutProblem(page: Page, problem: Locator): Promise<void>
 
 test("Ask agent in a problem's menu names the file, line and code and `httpdesk check`, not the message", async ({ page }) => {
   await openApp(page, "?problems=1");
+  await hasAgentInstructions(page);
   await menuClick(page, "toggle-problems");
   const missing = entry(page, "problems/upload.http", "Line 5");
   await expect(missing).toContainText("./missing.json");
