@@ -2,7 +2,7 @@
 // a 4xx or 5xx status, a send that failed, or a failed test. It opens the same popover as
 // the response menu's Ask agent…, told what went wrong and asked to find out why.
 import { expect, test, type Page } from "@playwright/test";
-import { openApp, openRequest, userSends } from "./helpers";
+import { menuClick, openApp, openRequest, userSends } from "./helpers";
 import { agentStarts, ask, askAgent, askAgentAboutResponse, hasAgentInstructions, PETS_RESPONSE_500, told } from "./askAgent";
 
 /** The response view's Ask agent button. */
@@ -80,4 +80,15 @@ test("a failed send's menu offers Ask agent… too, about the same", async ({ pa
   await expect(told(page)).toHaveText(
     "In HttpDesk, sending `api/pets.http#List pets` failed with environment `local`. Run `httpdesk response 'api/pets.http#List pets'` to see why.",
   );
+});
+
+test("Request → Ask Agent… asks about a failed send, as the button does", async ({ page }) => {
+  await sent(page, "?sendError=refused");
+
+  await menuClick(page, "ask-agent");
+
+  await expect(told(page)).toHaveText(
+    "In HttpDesk, sending `api/pets.http#List pets` failed with environment `local`. Run `httpdesk response 'api/pets.http#List pets'` to see why.",
+  );
+  await expect(ask(page)).toHaveValue("Find out why and suggest a fix.");
 });

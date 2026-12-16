@@ -34,7 +34,7 @@ describe("the menu layout", () => {
       "File: open-folder, Open Recent ▸ [[recent]], -, new-request, new-file, new-folder, -, import-openapi, add-agent-instructions, -, save, save-all, -, keep-tab, close-tab, reopen-tab, close-window",
       "Edit: (undo), (redo), -, (cut), (copy), (paste), (selectAll)",
       "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, new-terminal, close-terminal, next-terminal, previous-terminal, clear-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
-      "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, clear-session",
+      "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, ask-agent, -, clear-session",
       "Window: (minimize), (zoom), -, (bringAllToFront)",
       "Help: keyboard-shortcuts, -, documentation, release-notes, -, report-issue",
     ]);
@@ -45,7 +45,7 @@ describe("the menu layout", () => {
       "File: open-folder, Open Recent ▸ [[recent]], -, new-request, new-file, new-folder, -, import-openapi, add-agent-instructions, -, save, save-all, -, settings, -, keep-tab, close-tab, reopen-tab, close-window, -, quit",
       "Edit: (undo), (redo), -, (cut), (copy), (paste), (selectAll)",
       "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, new-terminal, close-terminal, next-terminal, previous-terminal, clear-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
-      "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, clear-session",
+      "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, ask-agent, -, clear-session",
       "Help: keyboard-shortcuts, -, documentation, release-notes, -, report-issue, -, check-updates, -, about",
     ]);
   });
@@ -55,7 +55,7 @@ describe("the menu layout", () => {
       "File: open-folder, Open Recent ▸ [[recent]], -, new-request, new-file, new-folder, -, import-openapi, add-agent-instructions, -, save, save-all, -, settings, -, keep-tab, close-tab, reopen-tab, close-window, -, quit",
       "Edit: undo, redo, -, cut, copy, paste, select-all",
       "View: toggle-sidebar, focus-explorer, focus-history, -, toggle-session, toggle-runner, toggle-problems, toggle-terminal, new-terminal, close-terminal, next-terminal, previous-terminal, clear-terminal, -, zoom-in, zoom-out, zoom-reset, -, toggle-response-position, Response Position ▸ [response-right, response-below], Theme ▸ [theme-system, theme-light, theme-dark]",
-      "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, clear-session",
+      "Request: send, cancel, -, run-file, stop-run, -, save, duplicate-request, rename-request, -, show-source, view-file-as-text, -, ask-agent, -, clear-session",
       "Help: keyboard-shortcuts, -, documentation, release-notes, -, report-issue, -, check-updates, -, about",
     ]);
   });

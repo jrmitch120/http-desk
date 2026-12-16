@@ -3,7 +3,7 @@
 // setting, and the prompt points at the file instead. In a workspace whose AGENTS.md doesn't
 // hold the Agent instructions block, the prompt starts with the Agent instructions text.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, menuClick, openApp, openRequest, showSettingsPage, urlBar, userSends } from "./helpers";
+import { dialog, menuClick, openApp, openRequest, showSettingsPage, treeItem, treeMenu, urlBar, userSends } from "./helpers";
 import { tabs as terminalTabs } from "./terminalTabs";
 import { AGENT_INSTRUCTIONS, agentStarts, ask, askAgent, askAgentAboutResponse, hasAgentInstructions, told } from "./askAgent";
 
@@ -125,7 +125,21 @@ const PLACES: [string, (page: Page, before?: (page: Page) => Promise<void>) => P
       await askAgentAboutProblem(page, problem(page, "problems/upload.http", "Line 5"));
     },
   ],
+  [
+    "a request",
+    async (page, before) => {
+      await openApp(page);
+      await before?.(page);
+      await treeItem(page, "api").click();
+      await treeItem(page, "pets.http").click();
+      await treeMenu(page, "List pets", "Ask agent about this request…");
+      await expect(askAgent(page)).toBeVisible();
+    },
+  ],
 ];
+
+/** The PLACES entry named `name`: opens the app there and the popover about it. */
+const askAboutPlace = (name: string) => PLACES.find(([place]) => place === name)![1];
 
 const problem = (page: Page, file: string, text: string) =>
   page.getByRole("region", { name: "Problems" }).getByRole("group", { name: file }).getByRole("listitem").filter({ hasText: text });
@@ -155,13 +169,22 @@ test("with Terminal access off, a problem in a file with unsaved edits is pointe
 });
 
 test("with Terminal access off, a problem in a saved file is still pointed at `httpdesk check`", async ({ page }) => {
-  await PLACES[3][1](page, async (page) => {
+  await askAboutPlace("a problem")(page, async (page) => {
     await hasAgentInstructions(page);
     await turnAccessOff(page);
   });
 
   await expect(warning(page)).toBeVisible();
   await expect(told(page)).toHaveText("In HttpDesk, `problems/upload.http` line 5 has a problem, `missing-file`. Run `httpdesk check 'problems/upload.http'` to see it.");
+});
+
+test("with Terminal access off, a request is asked about as with it on: its prompt needs nothing of the window", async ({ page }) => {
+  await askAboutPlace("a request")(page, async (page) => {
+    await hasAgentInstructions(page);
+    await turnAccessOff(page);
+  });
+
+  await expect(told(page)).toHaveText("In HttpDesk, I'm looking at `api/pets.http#List pets` with environment `local`.");
 });
 
 for (const [place, askAbout] of PLACES) {
@@ -192,7 +215,7 @@ for (const [place, askAbout] of PLACES) {
 }
 
 test("the prompt about a response in a workspace without the block, as typed", async ({ page }) => {
-  await PLACES[0][1](page);
+  await askAboutPlace("a response")(page);
   await page.keyboard.press("Enter");
 
   await expect(terminalTabs(page)).toHaveCount(1);
@@ -203,7 +226,7 @@ test("the prompt about a response in a workspace without the block, as typed", a
 });
 
 test("with Terminal access off, a failed send points the agent at the file, without the error", async ({ page }) => {
-  await PLACES[1][1](page, async (page) => {
+  await askAboutPlace("a failed send")(page, async (page) => {
     await hasAgentInstructions(page);
     await turnAccessOff(page);
   });
@@ -213,7 +236,7 @@ test("with Terminal access off, a failed send points the agent at the file, with
 });
 
 test("with Terminal access off, failed tests are still counted", async ({ page }) => {
-  await PLACES[2][1](page, async (page) => {
+  await askAboutPlace("a response with a failed test")(page, async (page) => {
     await hasAgentInstructions(page);
     await turnAccessOff(page);
   });

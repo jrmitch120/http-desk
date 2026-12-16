@@ -40,6 +40,7 @@ export type CommandId =
   | "rename-request"
   | "show-source"
   | "view-file-as-text"
+  | "ask-agent"
   | "toggle-sidebar"
   | "focus-explorer"
   | "focus-history"
@@ -301,6 +302,15 @@ const COMMANDS: Command[] = [
     enabled: () => app.activeTab?.kind === "request",
     // At the request it's asked from, as the request tab's File button opens it.
     run: () => isRequestTab(app.activeTab) && void app.openFileView(app.activeTab.path, { key: app.activeTab.key }, { preview: true }),
+  },
+  {
+    // Ask agent (ADR-0018) about what the active tab shows: its response once it has
+    // one, else its request. No shortcut until the user assigns one.
+    id: "ask-agent",
+    label: "Ask Agent…",
+    // With a tab active: a request's (a file view has no request to ask about).
+    enabled: () => isRequestTab(app.activeTab),
+    run: () => isRequestTab(app.activeTab) && app.askAgentAboutTab(app.activeTab),
   },
   {
     // Switches between open and the rail (on the view the rail marks). Collapsing never

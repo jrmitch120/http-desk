@@ -67,6 +67,17 @@ export interface SendFailedContext {
   environment: string | null;
 }
 
+/** A request the user asks about, from its menu or Request → Ask Agent… with no response. */
+export interface RequestContext {
+  place: "request";
+  /** As in `ResponseContext`. */
+  file: string;
+  request: string;
+  environment: string | null;
+  /** Its file has edits not saved yet: the agent is told to leave the file alone until they are. */
+  unsaved: boolean;
+}
+
 /** A problem the user asks about: an entry of the Problems panel. */
 export interface ProblemContext {
   place: "problem";
@@ -81,7 +92,7 @@ export interface ProblemContext {
 }
 
 /** What the user was looking at when they picked Ask agent: one shape for each place it is offered. */
-export type AskContext = ResponseContext | SendFailedContext | ProblemContext;
+export type AskContext = ResponseContext | SendFailedContext | RequestContext | ProblemContext;
 
 /** `<file>#<request>`: how every `httpdesk` command names a request. */
 const address = (c: { file: string; request: string }) => `${c.file}#${c.request}`;
@@ -100,6 +111,9 @@ function statusLine(c: ResponseContext): string {
 const testsFailed = (c: ResponseContext) => (c.failedTests ? ` and ${c.failedTests.failed} of ${c.failedTests.total} tests failed` : "");
 
 const withEnvironment = (environment: string | null) => (environment ? `with environment \`${environment}\`` : "with no environment");
+
+/** What the agent is told when the file it is pointed at has edits the user hasn't saved. */
+const UNSAVED_EDITS = "The user has unsaved edits to this file in HttpDesk; don't edit it until they save.";
 
 /** What of the window the prompt depends on, beside the place. */
 export interface AskWindow {
@@ -126,6 +140,9 @@ export function askContext(c: AskContext, w: AskWindow = PLAIN): string {
       const look = w.terminalAccess ? `Run \`httpdesk response ${quoted(address(c))}\` to see why.` : `Read it in \`${c.file}\`.`;
       return `In HttpDesk, sending \`${address(c)}\` failed ${withEnvironment(c.environment)}. ${look}`;
     }
+    case "request":
+      // Nothing window-only: the agent reads the file itself.
+      return [`In HttpDesk, I'm looking at \`${address(c)}\` ${withEnvironment(c.environment)}.`, c.unsaved && UNSAVED_EDITS].filter(Boolean).join(" ");
     case "problem": {
       // `httpdesk problems` needs the window; `check` works on the saved file alone.
       const run = c.unsaved && w.terminalAccess ? "httpdesk problems" : `httpdesk check ${quoted(c.file)}`;
@@ -142,6 +159,8 @@ export function wentWrong(c: AskContext): boolean {
     case "send-failed":
     case "problem":
       return true;
+    case "request":
+      return false;
   }
 }
 
@@ -151,6 +170,8 @@ export function defaultAsk(c: AskContext): string {
     case "response":
     case "send-failed":
       return wentWrong(c) ? "Find out why and suggest a fix." : "";
+    case "request":
+      return "";
     case "problem":
       return "Fix this.";
   }

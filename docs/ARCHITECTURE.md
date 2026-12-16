@@ -2661,7 +2661,14 @@ opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
 response status bar of a request tab's own response or failed send) calls
 `app.askAgentAboutResponse(tab)`; its *Ask agent* button, shown when `wentWrong(context)`
 (4xx or 5xx, a failed test, a failed send), opens the same context
-(`app.responseAskContext(tab)`). A Problems panel entry's menu calls
+(`app.responseAskContext(tab)`). A request's menu in the Explorer (`TreeItem.svelte`)
+and on its tab (`TabBar.svelte`) has *Ask agent about this request…*,
+`app.askAgentAboutRequest(path, key)`: a request's context names the file, request and
+environment, and whether its file has unsaved edits (the popover then warns and suggests
+saving first, and the agent is told not to edit the file until the user saves). The menu
+command `ask-agent` (*Request → Ask Agent…*, no default shortcut, dispatched like every
+command, ADR-0005) calls `app.askAgentAboutTab(tab)`: the active tab's response or failed send once it
+has one, else its request. A Problems panel entry's menu calls
 `app.askAgentAboutProblem(path, line, code)`: the context is the file, line and code
 (never the message), and whether the file has unsaved edits, which makes the prompt name
 `httpdesk problems` in place of `httpdesk check <file>`. The popover shows `askContext(context)` read-only, an

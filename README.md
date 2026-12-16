@@ -174,6 +174,13 @@ popover says the agent can read files but not responses, with a link to the sett
 the prompt points at the file instead of `httpdesk response`. In a workspace whose
 `AGENTS.md` doesn't hold the Agent instructions, the prompt starts with them.
 
+To ask about a request, pick *Ask agent about this request…* in its menu in the Explorer
+or on its tab: the prompt names the file, the request and the environment, and the ask
+starts empty ("add pagination params"). *Request → Ask Agent…* asks about the active
+tab's response once it has one, and about its request otherwise; it has no shortcut of
+its own. If the request's file has unsaved edits, the popover suggests saving first, and
+the agent is told not to edit the file until you save.
+
 A problem's menu in the Problems panel (right-click, or Shift+F10) has *Ask agent…* too,
 with "Fix this." filled in. Its prompt names the file, the line and the problem's code,
 and tells the agent to run `httpdesk check <file>`, or `httpdesk problems` when the file

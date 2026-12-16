@@ -2011,6 +2011,26 @@ class AppStore {
     if (context) this.askAgentAbout(context);
   }
 
+  /** Ask agent about the request `key` of the Request file `path` (its menu in the Explorer and on its tab). */
+  askAgentAboutRequest(path: string, key: string) {
+    const request = this.findRequest(path, key);
+    if (!request) return;
+    this.askAgentAbout({
+      place: "request",
+      file: workspaceLabel(this.root, path),
+      request: displayName(request),
+      environment: this.envName,
+      unsaved: this.isDocDirty(path),
+    });
+  }
+
+  /** Ask agent about what `tab` shows (Request → Ask Agent…): its response or failed send once it has one, else its request. */
+  askAgentAboutTab(tab: RequestTab) {
+    const context = this.responseAskContext(tab);
+    if (context) this.askAgentAbout(context);
+    else this.askAgentAboutRequest(tab.path, tab.key);
+  }
+
   /** Ask agent about the problem at `line` of the file at `path`, whose code is `code` (a Problems panel entry's menu). */
   askAgentAboutProblem(path: string, line: number, code: string) {
     this.askAgentAbout({ place: "problem", file: workspaceLabel(this.root, path), line, code, unsaved: this.isDocDirty(path) });
