@@ -43,10 +43,7 @@
       await api.addAgentInstructions(plan);
       close();
       app.agentHint.added();
-      // The block is in AGENTS.md; HttpDesk doesn't edit Markdown, so it opens in the OS's app.
-      const agents = plan.files.find((f) => /(^|[\\/])AGENTS\.md$/.test(f.path))?.path;
-      const open = agents ? { label: "Open AGENTS.md", run: () => void api.openInDefaultApp(agents).catch((e) => app.toast("error", errorMessage(e))) } : undefined;
-      app.toast("success", "Agent instructions added", open);
+      app.toast("success", "Agent instructions added");
       void app.refreshTree();
     } catch (e) {
       failure = errorMessage(e);
