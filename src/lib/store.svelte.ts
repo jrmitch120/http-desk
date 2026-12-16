@@ -2014,6 +2014,11 @@ class AppStore {
     else this.askAgentAboutRequest(tab.path, tab.key);
   }
 
+  /** Ask agent about the problem at `line` of the file at `path`, whose code is `code` (a Problems panel entry's menu). */
+  askAgentAboutProblem(path: string, line: number, code: string) {
+    this.askAgentAbout({ place: "problem", file: workspaceLabel(this.root, path), line, code, unsaved: this.isDocDirty(path) });
+  }
+
   /** The agent Ask agent starts: the Agent command chosen in Settings → General (Claude Code's until one is). */
   agent = $derived(chosenAgent(this.settings?.agentCommand));
 
