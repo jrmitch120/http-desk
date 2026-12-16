@@ -72,14 +72,20 @@ function statusLine(c: ResponseContext): string {
 
 const withEnvironment = (environment: string | null) => (environment ? `with environment \`${environment}\`` : "with no environment");
 
-/** What the agent is told about `c`, before the user's own ask: the popover shows it read-only. */
+/** What the agent is told about `c`, before the user's own ask: the popover shows it read-only. A case for each place. */
 export function askContext(c: AskContext): string {
-  return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}. Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.`;
+  switch (c.place) {
+    case "response":
+      return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}. Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.`;
+  }
 }
 
-/** The ask the popover starts with for `c`: the usual one where something went wrong, none otherwise. */
+/** The ask the popover starts with for `c`: the usual one where something went wrong, none otherwise. A case for each place. */
 export function defaultAsk(c: AskContext): string {
-  return c.status >= 400 ? "Find out why and suggest a fix." : "";
+  switch (c.place) {
+    case "response":
+      return c.status >= 400 ? "Find out why and suggest a fix." : "";
+  }
 }
 
 /** The prompt the agent is started with: what it is told about `c`, then the user's `ask`. */
