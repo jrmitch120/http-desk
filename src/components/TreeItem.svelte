@@ -172,6 +172,7 @@
       ...runSelection,
       { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) },
       { label: "Duplicate", icon: "copy", action: () => app.duplicateRequest(node.path, key) },
+      { label: "Ask agent about this request…", icon: "terminal", action: () => app.askAgentAboutRequest(node.path, key) },
       { separator: true },
       ...selectionEdits,
       ...copyItems(),

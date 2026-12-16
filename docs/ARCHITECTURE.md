@@ -2658,7 +2658,14 @@ them, the environment's name, the status) and calls `app.askAgentAbout(context)`
 opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
 `app.askingAgent` is set). The response view's menu ("Response actions", the "…" in the
 response status bar of a request tab's own response) calls
-`app.askAgentAboutResponse(tab)`. The popover shows `askContext(context)` read-only, an
+`app.askAgentAboutResponse(tab)`. A request's menu in the Explorer (`TreeItem.svelte`)
+and on its tab (`TabBar.svelte`) has *Ask agent about this request…*,
+`app.askAgentAboutRequest(path, key)`: a request's context names the file, request and
+environment, and whether its file has unsaved edits (the popover then warns and suggests
+saving first, and the agent is told not to edit the file until the user saves). The menu
+command `ask-agent` (*Request → Ask Agent…*, no default shortcut, dispatched like every
+command, ADR-0005) calls `app.askAgentAboutTab(tab)`: the active tab's response once it
+has one, else its request. The popover shows `askContext(context)` read-only, an
 ask starting as `defaultAsk(context)`, and `app.agent.name`; nothing starts before the
 user confirms. On Enter, `app.startAgent(agentPrompt(context, ask))` adds a Terminal
 with an `AgentStart` (`Terminals.add(cwd, agent)`), shows it in the Terminal panel and

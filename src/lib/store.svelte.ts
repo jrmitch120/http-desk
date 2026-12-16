@@ -1995,6 +1995,25 @@ class AppStore {
     });
   }
 
+  /** Ask agent about the request `key` of the Request file `path` (its menu in the Explorer and on its tab). */
+  askAgentAboutRequest(path: string, key: string) {
+    const request = this.findRequest(path, key);
+    if (!request) return;
+    this.askAgentAbout({
+      place: "request",
+      file: workspaceLabel(this.root, path),
+      request: displayName(request),
+      environment: this.envName,
+      unsaved: this.isDocDirty(path),
+    });
+  }
+
+  /** Ask agent about what `tab` shows (Request → Ask Agent…): its response once it has one, else its request. */
+  askAgentAboutTab(tab: RequestTab) {
+    if (this.runs[tab.id]?.response) this.askAgentAboutResponse(tab);
+    else this.askAgentAboutRequest(tab.path, tab.key);
+  }
+
   /** The agent Ask agent starts: the Agent command chosen in Settings → General (Claude Code's until one is). */
   agent = $derived(chosenAgent(this.settings?.agentCommand));
 

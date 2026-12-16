@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { allCommands } from "./commands";
+import { allCommands, command } from "./commands";
 import { EditorState } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { extractExtension } from "./codemirror/extract";
@@ -158,6 +158,19 @@ describe("the Keyboard Shortcuts window's groups", () => {
         expect(b, `${r.label}: ${formatShortcut(k, "linux")}`).toBeDefined();
         expect(!!b!.shift, `${r.label}: ${formatShortcut(k, "linux")} with Shift`).toBe(!!r.shiftReverses);
       }
+    }
+  });
+
+  it("lists Ask Agent… under Request once it is given a shortcut, and not before", () => {
+    const requestRows = () => outline(shortcutGroups("mac"), "mac").filter((line) => line.includes("Ask Agent"));
+    expect(requestRows()).toEqual([]);
+    const askAgent = command("ask-agent");
+    askAgent.shortcut = { mod: true, shift: true, key: "a" };
+    try {
+      const request = shortcutGroups("mac").find((g) => g.title === "Request")!;
+      expect(outline([request], "mac")).toContain("  Ask Agent… ⇧⌘A");
+    } finally {
+      delete askAgent.shortcut;
     }
   });
 

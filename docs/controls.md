@@ -959,7 +959,11 @@ suggest a fix." for a failed response, empty otherwise); and a muted line "Start
 starts it; Escape or Cancel starts nothing. A menu item that opens it ends in "…" (*Ask
 agent…*). The response view's menu is the "…" button named "Response actions" in the
 [response status bar](#bottom-bar), after Copy and Save, shown once a request tab has a
-response (`e2e/ask-agent.spec.ts`).
+response (`e2e/ask-agent.spec.ts`). A request's menu in the Explorer and on its tab has
+*Ask agent about this request…*, and *Request → Ask Agent…* asks about the active tab's
+response, or its request while it has none; when the request's file has unsaved edits,
+an inline warning [Banner](#banner) above the context says so and suggests saving first
+(`e2e/ask-agent-request.spec.ts`).
 
 `AgentCommandChoice.svelte` chooses the Agent command wherever it is asked for
 (*Settings → General*): a [Select](#select) named "Agent command" whose options are the

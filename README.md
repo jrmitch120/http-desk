@@ -167,6 +167,13 @@ variable's value or a resolved URL, because a typed command lands in your shell'
 history. HttpDesk never calls a model itself and holds no API key. The command is typed
 once the shell has settled at its prompt, and not at all if you type there first.
 
+To ask about a request, pick *Ask agent about this request…* in its menu in the Explorer
+or on its tab: the prompt names the file, the request and the environment, and the ask
+starts empty ("add pagination params"). *Request → Ask Agent…* asks about the active
+tab's response once it has one, and about its request otherwise; it has no shortcut of
+its own. If the request's file has unsaved edits, the popover suggests saving first, and
+the agent is told not to edit the file until you save.
+
 Choose the agent in *Settings → General → Agent command*: Claude Code (`claude {prompt}`,
 the default), Codex (`codex {prompt}`), Gemini CLI (`gemini -i {prompt}`), GitHub Copilot
 CLI (`copilot -i {prompt}`), or *Custom*, a command line of your own in which `{prompt}`

@@ -7,6 +7,7 @@
   import { app } from "../lib/store.svelte";
   import { agentPrompt, askContext, defaultAsk, type AskContext } from "../lib/askAgent";
   import { textFieldAttrs } from "../lib/textField";
+  import Banner from "./Banner.svelte";
   import Modal from "./Modal.svelte";
 
   let { context }: { context: AskContext } = $props();
@@ -28,6 +29,9 @@
 
 <Modal title="Ask agent" width="520px" anchor="top" onclose={cancel} onsubmit={start}>
   <div class="body">
+    {#if "unsaved" in context && context.unsaved}
+      <Banner severity="warning" inline>{context.file} has unsaved edits. Save it first so the agent sees them.</Banner>
+    {/if}
     <div class="told" role="group" aria-label="What the agent is told">{askContext(context)}</div>
     <div class="field">
       <label for="{uid}-ask">What do you want done?</label>

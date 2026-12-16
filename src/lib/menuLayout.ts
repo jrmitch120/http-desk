@@ -106,7 +106,7 @@ export function menuLayout(os: OS): TopMenu[] {
     { kind: "submenu", label: "Theme", items: [cmd("theme-system"), cmd("theme-light"), cmd("theme-dark")] },
   ];
   const help: MenuEntry[] = [cmd("keyboard-shortcuts"), SEP, cmd("documentation"), cmd("release-notes"), SEP, cmd("report-issue")];
-  const request: MenuEntry[] = [cmd("send"), cmd("cancel"), SEP, cmd("run-file"), cmd("stop-run"), SEP, cmd("save"), cmd("duplicate-request"), cmd("rename-request"), SEP, cmd("show-source"), cmd("view-file-as-text"), SEP, cmd("clear-session")];
+  const request: MenuEntry[] = [cmd("send"), cmd("cancel"), SEP, cmd("run-file"), cmd("stop-run"), SEP, cmd("save"), cmd("duplicate-request"), cmd("rename-request"), SEP, cmd("show-source"), cmd("view-file-as-text"), SEP, cmd("ask-agent"), SEP, cmd("clear-session")];
 
   if (mac) {
     return [

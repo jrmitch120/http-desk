@@ -54,8 +54,19 @@ export interface ResponseContext {
   statusText: string;
 }
 
+/** A request the user asks about, from its menu or Request → Ask Agent… with no response. */
+export interface RequestContext {
+  place: "request";
+  /** As in `ResponseContext`. */
+  file: string;
+  request: string;
+  environment: string | null;
+  /** Its file has edits not saved yet: the agent is told to leave the file alone until they are. */
+  unsaved: boolean;
+}
+
 /** What the user was looking at when they picked Ask agent: one shape for each place it is offered. */
-export type AskContext = ResponseContext;
+export type AskContext = ResponseContext | RequestContext;
 
 /** `<file>#<request>`: how every `httpdesk` command names a request. */
 const address = (c: { file: string; request: string }) => `${c.file}#${c.request}`;
@@ -72,11 +83,16 @@ function statusLine(c: ResponseContext): string {
 
 const withEnvironment = (environment: string | null) => (environment ? `with environment \`${environment}\`` : "with no environment");
 
+/** What the agent is told when the file it is pointed at has edits the user hasn't saved. */
+const UNSAVED_EDITS = "The user has unsaved edits to this file in HttpDesk; don't edit it until they save.";
+
 /** What the agent is told about `c`, before the user's own ask: the popover shows it read-only. A case for each place. */
 export function askContext(c: AskContext): string {
   switch (c.place) {
     case "response":
       return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}. Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.`;
+    case "request":
+      return [`In HttpDesk, I'm looking at \`${address(c)}\` ${withEnvironment(c.environment)}.`, c.unsaved && UNSAVED_EDITS].filter(Boolean).join(" ");
   }
 }
 
@@ -85,6 +101,8 @@ export function defaultAsk(c: AskContext): string {
   switch (c.place) {
     case "response":
       return c.status >= 400 ? "Find out why and suggest a fix." : "";
+    case "request":
+      return "";
   }
 }
 
