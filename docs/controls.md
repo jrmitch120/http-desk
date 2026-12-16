@@ -194,7 +194,9 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
     `skipTab` takes it out of the Tab order where the field beside it opens the same
     items with Shift+F10 (a List row's name).
   - Choice items: give every item a `checked` boolean. They become `menuitemradio`s with a
-    check on the current one, and the menu opens focused on it.
+    check on the current one, and the menu opens focused on it. The check sits at the
+    item's end; in a menu whose items carry a `note`, it sits in the icon column
+    instead, so labels and notes line up whichever item is checked.
   - `danger` for destructive commands.
 - Use a menu when picking an item does something now. For a value in a form, use a
   Select.
