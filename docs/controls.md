@@ -1000,6 +1000,8 @@ nothing ([stable layout](#stable-layout)); `e2e/agent-instructions-hint.spec.ts`
 
 - Props: `severity` (`warning`, `error`, `info`), `inline?`, `heading?` (a bold first
   line), `actions?` (a snippet of `.btn.small` buttons at the end), `class?`, `children`.
+- Beside `actions`, the message's first line is as tall as a small button, so a one-line
+  message and its icon sit centred on the buttons (`e2e/banner.spec.ts`).
 - Default is a full-width strip under a toolbar; `inline` is a boxed banner inside
   content (modals, panels). Margins belong to the caller (`class` plus `:global`).
 - Errors are `role="alert"`; warnings and info are `role="status"`.
