@@ -54,8 +54,21 @@ export interface ResponseContext {
   statusText: string;
 }
 
+/** A problem the user asks about: an entry of the Problems panel. */
+export interface ProblemContext {
+  place: "problem";
+  /** The Request file as `httpdesk` is given it in a Terminal: its path in the workspace folder. */
+  file: string;
+  /** 1-based, in the file's text. */
+  line: number;
+  /** What it is, as `httpdesk check` names it (`missing-file`). Never its message. */
+  code: string;
+  /** Whether the file has unsaved edits: only the window has that text, so the agent reads it with `httpdesk problems`. */
+  unsaved: boolean;
+}
+
 /** What the user was looking at when they picked Ask agent: one shape for each place it is offered. */
-export type AskContext = ResponseContext;
+export type AskContext = ResponseContext | ProblemContext;
 
 /** `<file>#<request>`: how every `httpdesk` command names a request. */
 const address = (c: { file: string; request: string }) => `${c.file}#${c.request}`;
@@ -93,6 +106,11 @@ export function askContext(c: AskContext, w: AskWindow = PLAIN): string {
       const look = w.terminalAccess ? `Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.` : `Read it in \`${c.file}\`.`;
       return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}. ${look}`;
     }
+    case "problem": {
+      // `httpdesk problems` needs the window; `check` works on the saved file alone.
+      const run = c.unsaved && w.terminalAccess ? "httpdesk problems" : `httpdesk check ${quoted(c.file)}`;
+      return `In HttpDesk, \`${c.file}\` line ${c.line} has a problem, \`${c.code}\`. Run \`${run}\` to see it.`;
+    }
   }
 }
 
@@ -101,6 +119,8 @@ export function defaultAsk(c: AskContext): string {
   switch (c.place) {
     case "response":
       return c.status >= 400 ? "Find out why and suggest a fix." : "";
+    case "problem":
+      return "Fix this.";
   }
 }
 

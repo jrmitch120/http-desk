@@ -2658,12 +2658,16 @@ them, the environment's name, the status) and calls `app.askAgentAbout(context)`
 opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
 `app.askingAgent` is set). The response view's menu ("Response actions", the "…" in the
 response status bar of a request tab's own response) calls
-`app.askAgentAboutResponse(tab)`. The popover shows `askContext(context)` read-only, an
+`app.askAgentAboutResponse(tab)`. A Problems panel entry's menu calls
+`app.askAgentAboutProblem(path, line, code)`: the context is the file, line and code
+(never the message), and whether the file has unsaved edits, which makes the prompt name
+`httpdesk problems` in place of `httpdesk check <file>`. The popover shows `askContext(context)` read-only, an
 ask starting as `defaultAsk(context)`, and `app.agent.name`; nothing starts before the
 user confirms. What of the window the prompt depends on is an `AskWindow`
 (`app.askWindow()`, asked as the popover opens; Enter waits for it): whether Terminal
 access works (the switch on and no `terminalAccessProblem`; without it the prompt says
-"Read it in `<file>`." in place of `httpdesk response`, and the popover warns, linking to
+"Read it in `<file>`." in place of `httpdesk response`, and `httpdesk check <file>` in
+place of `httpdesk problems`, and the popover warns, linking to
 the setting) and the Agent instructions text while the workspace lacks the block
 (`missingAgentInstructions`, from the Add Agent Instructions plan, so the shell keeps the
 one copy; the prompt starts with it). On Enter, `app.startAgent(agentPrompt(context, ask, window))` adds a Terminal

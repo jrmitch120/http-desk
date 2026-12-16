@@ -1995,6 +1995,11 @@ class AppStore {
     });
   }
 
+  /** Ask agent about the problem at `line` of the file at `path`, whose code is `code` (a Problems panel entry's menu). */
+  askAgentAboutProblem(path: string, line: number, code: string) {
+    this.askAgentAbout({ place: "problem", file: workspaceLabel(this.root, path), line, code, unsaved: this.isDocDirty(path) });
+  }
+
   /** What of the window the Ask agent prompt depends on, as it is now: whether Terminal access
    *  works (asking the shell again) and the Agent instructions text while the workspace lacks them. */
   async askWindow(): Promise<AskWindow> {
