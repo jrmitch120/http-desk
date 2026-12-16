@@ -5,9 +5,13 @@
   // While no Agent command is chosen, it asks for one there first; Enter saves the one
   // chosen and starts it in a new Terminal (`app.startAgent`); Escape starts and saves
   // nothing. Remounted for each context.
+  // The prompt adapts to the window (`app.askWindow`): with Terminal access off or
+  // unavailable it points at the file, and says so; in a workspace without the Agent
+  // instructions it starts with them.
   import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
-  import { agentPrompt, askContext, DEFAULT_AGENT_COMMAND, defaultAsk, type AskContext } from "../lib/askAgent";
+  import { agentPrompt, askContext, DEFAULT_AGENT_COMMAND, defaultAsk, type AskContext, type AskWindow } from "../lib/askAgent";
+  import Banner from "./Banner.svelte";
   import { textFieldAttrs } from "../lib/textField";
   import AgentCommandChoice from "./AgentCommandChoice.svelte";
   import Modal from "./Modal.svelte";
@@ -21,6 +25,9 @@
   // First use: the Agent command being chosen here, saved only when the user starts it.
   const choosing = app.agent === null;
   let chosen = $state(DEFAULT_AGENT_COMMAND);
+  // Until the shell answers, as with access and the Agent instructions; Enter waits for it.
+  let shown = $state<AskWindow>({ terminalAccess: true, agentInstructions: null });
+  const known = app.askWindow().then((w) => (shown = w));
 
   // The usual ask is selected: typing replaces it, Enter sends it as it is.
   onMount(() => {
@@ -29,10 +36,16 @@
   });
 
   const cancel = () => (app.askingAgent = null);
-  function start() {
+  const start = async () => {
+    const w = await known;
+    if (app.askingAgent !== context) return;
     if (choosing) void app.setAgentCommand(chosen);
-    app.startAgent(agentPrompt(context, ask));
-  }
+    app.startAgent(agentPrompt(context, ask, w));
+  };
+  const openAccessSetting = () => {
+    app.askingAgent = null;
+    app.openSettings("general");
+  };
   /** "Starts: …": the Agent command's setting, in Settings → General. */
   function openSetting() {
     cancel();
@@ -43,7 +56,17 @@
 
 <Modal title="Ask agent" width="520px" anchor="top" onclose={cancel} onsubmit={start}>
   <div class="body">
-    <div class="told" role="group" aria-label="What the agent is told">{askContext(context)}</div>
+    {#if !shown.terminalAccess}
+      <Banner severity="warning" inline>
+        The agent can read files but not responses: programs in Terminals can't use HttpDesk.
+        <button class="link" onclick={openAccessSetting}>Let programs in Terminals use HttpDesk</button>
+      </Banner>
+    {/if}
+    {#if shown.agentInstructions}
+      <p class="note muted">This workspace has no Agent instructions, so the agent is told them first:</p>
+      <div class="told" role="group" aria-label="Agent instructions">{shown.agentInstructions}</div>
+    {/if}
+    <div class="told" role="group" aria-label="What the agent is told">{askContext(context, shown)}</div>
     <div class="field">
       <label for="{uid}-ask">What do you want done?</label>
       <input {...textFieldAttrs} id="{uid}-ask" class="input" bind:this={field} bind:value={ask} placeholder="Leave empty to start the agent with the above alone" />
@@ -91,6 +114,10 @@
   }
   .input {
     width: 100%;
+  }
+  .note {
+    margin: 0 0 calc(-1 * var(--space-2));
+    font-size: 12px;
   }
   .starts {
     margin: 0;
