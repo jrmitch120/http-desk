@@ -166,6 +166,10 @@ response` to read the exchange itself: it never holds a response body, a header 
 variable's value or a resolved URL, because a typed command lands in your shell's
 history. HttpDesk never calls a model itself and holds no API key. The command is typed
 once the shell has settled at its prompt, and not at all if you type there first.
+With *Let programs in Terminals use HttpDesk* off (or Terminal access unavailable), the
+popover says the agent can read files but not responses, with a link to the setting, and
+the prompt points at the file instead of `httpdesk response`. In a workspace whose
+`AGENTS.md` doesn't hold the Agent instructions, the prompt starts with them.
 
 Choose the agent in *Settings → General → Agent command*: Claude Code (`claude {prompt}`,
 the default), Codex (`codex {prompt}`), Gemini CLI (`gemini -i {prompt}`), GitHub Copilot

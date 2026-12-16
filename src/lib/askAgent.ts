@@ -72,11 +72,27 @@ function statusLine(c: ResponseContext): string {
 
 const withEnvironment = (environment: string | null) => (environment ? `with environment \`${environment}\`` : "with no environment");
 
+/** What of the window the prompt depends on, beside the place. */
+export interface AskWindow {
+  /** Programs in Terminals can use the app: "Let programs in Terminals use HttpDesk" is on and
+   *  the shell opened its socket. Without it `httpdesk response` fails, so the agent is pointed
+   *  at the file; `httpdesk check` works on files alone, so it stays. */
+  terminalAccess: boolean;
+  /** The Agent instructions text, while the workspace folder's AGENTS.md doesn't hold the
+   *  block: the prompt starts with it. Null while it does (or it isn't known). */
+  agentInstructions: string | null;
+}
+
+/** A window with Terminal access whose workspace has the Agent instructions: the prompt adds nothing. */
+const PLAIN: AskWindow = { terminalAccess: true, agentInstructions: null };
+
 /** What the agent is told about `c`, before the user's own ask: the popover shows it read-only. A case for each place. */
-export function askContext(c: AskContext): string {
+export function askContext(c: AskContext, w: AskWindow = PLAIN): string {
   switch (c.place) {
-    case "response":
-      return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}. Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.`;
+    case "response": {
+      const look = w.terminalAccess ? `Run \`httpdesk response ${quoted(address(c))}\` to see the exchange.` : `Read it in \`${c.file}\`.`;
+      return `In HttpDesk, \`${address(c)}\` got \`${statusLine(c)}\` ${withEnvironment(c.environment)}. ${look}`;
+    }
   }
 }
 
@@ -88,7 +104,8 @@ export function defaultAsk(c: AskContext): string {
   }
 }
 
-/** The prompt the agent is started with: what it is told about `c`, then the user's `ask`. */
-export function agentPrompt(c: AskContext, ask: string): string {
-  return [askContext(c), ask.trim()].filter(Boolean).join(" ");
+/** The prompt the agent is started with: the Agent instructions while the workspace lacks them,
+ *  what it is told about `c`, then the user's `ask`. */
+export function agentPrompt(c: AskContext, ask: string, w: AskWindow = PLAIN): string {
+  return [w.agentInstructions?.trim(), askContext(c, w), ask.trim()].filter(Boolean).join(" ");
 }

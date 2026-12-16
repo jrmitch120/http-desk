@@ -5,11 +5,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { dialog, mockState, openApp, openRequest, showSettingsPage, userSends } from "./helpers";
 import { input as terminalInput, panel as terminalPanel, tabs as terminalTabs } from "./terminalTabs";
-import { agentStarts, ask, askAgent, askAgentAboutResponse, PETS_RESPONSE_500, told } from "./askAgent";
+import { agentStarts, ask, askAgent, askAgentAboutResponse, hasAgentInstructions, PETS_RESPONSE_500, told } from "./askAgent";
 
-/** List pets, sent, with the response the mock gives it (`?status=500`: a 500). */
+/** List pets, sent, with the response the mock gives it (`?status=500`: a 500), in a workspace
+ *  with the Agent instructions (without them the prompt starts with them: ask-agent-window.spec.ts). */
 async function sent(page: Page, query = ""): Promise<void> {
   await openApp(page, query);
+  await hasAgentInstructions(page);
   await openRequest(page, ["api", "pets.http"], "List pets");
   await userSends(page);
   await expect(page.locator(".statusbar")).toContainText(query.includes("status=500") ? "500" : "200");

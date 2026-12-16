@@ -2660,7 +2660,13 @@ opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
 response status bar of a request tab's own response) calls
 `app.askAgentAboutResponse(tab)`. The popover shows `askContext(context)` read-only, an
 ask starting as `defaultAsk(context)`, and `app.agent.name`; nothing starts before the
-user confirms. On Enter, `app.startAgent(agentPrompt(context, ask))` adds a Terminal
+user confirms. What of the window the prompt depends on is an `AskWindow`
+(`app.askWindow()`, asked as the popover opens; Enter waits for it): whether Terminal
+access works (the switch on and no `terminalAccessProblem`; without it the prompt says
+"Read it in `<file>`." in place of `httpdesk response`, and the popover warns, linking to
+the setting) and the Agent instructions text while the workspace lacks the block
+(`missingAgentInstructions`, from the Add Agent Instructions plan, so the shell keeps the
+one copy; the prompt starts with it). On Enter, `app.startAgent(agentPrompt(context, ask, window))` adds a Terminal
 with an `AgentStart` (`Terminals.add(cwd, agent)`), shows it in the Terminal panel and
 focuses it; it has no Terminal name and isn't gated by Trusted workspaces. The prompt
 holds references only (file, request, environment, status line; the reason phrase is

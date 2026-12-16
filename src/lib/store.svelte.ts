@@ -35,8 +35,8 @@ import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
-import { chosenAgent, type AskContext } from "./askAgent";
-import { AgentHint } from "./agentHint.svelte";
+import { chosenAgent, type AskContext, type AskWindow } from "./askAgent";
+import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
@@ -1993,6 +1993,16 @@ class AppStore {
       status: response.status,
       statusText: response.statusText,
     });
+  }
+
+  /** What of the window the Ask agent prompt depends on, as it is now: whether Terminal access
+   *  works (asking the shell again) and the Agent instructions text while the workspace lacks them. */
+  async askWindow(): Promise<AskWindow> {
+    const [, agentInstructions] = await Promise.all([
+      this.refreshTerminalAccessProblem(),
+      api.agentInstructionsPlan().then(missingAgentInstructions, () => null),
+    ]);
+    return { terminalAccess: this.terminalAccess && !this.terminalAccessProblem, agentInstructions };
   }
 
   /** The agent Ask agent starts: the Agent command chosen in Settings → General (Claude Code's until one is). */

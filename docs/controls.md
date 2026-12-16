@@ -951,7 +951,11 @@ as it changes.
 **The Ask agent popover** (`AskAgent.svelte`, ADR-0018) is a small Modal named "Ask
 agent", anchored at the top, and the only way anything in the window starts an agent:
 every place that offers Ask agent calls `app.askAgentAbout(context)` and builds nothing
-of its own. From top to bottom: what the agent is told, read-only, in a bordered
+of its own. From top to bottom: with Terminal access off or unavailable, an inline
+warning Banner that the agent can read files but not responses, with a link button
+*Let programs in Terminals use HttpDesk* (closes the popover, opens Settings → General);
+in a workspace without the Agent instructions, a muted line and the instructions in a
+bordered block (a group named "Agent instructions"); what the agent is told, read-only, in a bordered
 monospace block (a group named "What the agent is told"); the field "What do you want
 done?", focused with its text selected, prefilled for the place ("Find out why and
 suggest a fix." for a failed response, empty otherwise); and a muted line "Starts:
