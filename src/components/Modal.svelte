@@ -164,9 +164,11 @@
     overflow: hidden;
     animation: pop 0.14s ease-out;
   }
+  /* The ✕ stays in the top corner, centred on the title's first line, however many lines a
+     heading takes (the Ask agent popover's wrapping request name). */
   header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     padding: 12px 14px 12px 18px;
     border-bottom: 1px solid var(--border);
     flex: none;
@@ -174,6 +176,7 @@
   h2 {
     font-size: 14px;
     font-weight: 600;
+    line-height: var(--control-h-icon);
     margin: 0;
     flex: 1;
     min-width: 0;

@@ -177,12 +177,15 @@
 </Modal>
 
 <style>
+  /* Its first line centred in the header's line, as the ✕ is (Modal: one line is as tall as an icon button). */
   .heading {
     display: flex;
     align-items: flex-start;
     gap: var(--space-2);
     min-width: 0;
     white-space: normal;
+    line-height: 20px;
+    padding-top: 3px;
   }
   .bot {
     display: inline-flex;
