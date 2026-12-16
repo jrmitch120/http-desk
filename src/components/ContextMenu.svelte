@@ -66,6 +66,7 @@
         >
           <span class="ico">{#if item.icon}<Icon name={item.icon} size={14} />{/if}</span>
           {item.label}
+          {#if item.note}<span class="note">{item.note}</span>{/if}
           {#if item.checked}<span class="check"><Icon name="check" size={14} /></span>{/if}
         </button>
       {/if}
@@ -105,6 +106,16 @@
   }
   .item.danger {
     color: var(--danger);
+  }
+  .note {
+    margin-left: auto;
+    padding-left: 16px;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .note + .check {
+    margin-left: 0;
   }
   .ico {
     width: 16px;

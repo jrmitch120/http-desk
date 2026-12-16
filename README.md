@@ -156,10 +156,11 @@ The first time a Terminal starts in a workspace without them, the Terminal panel
 the command once; *Dismiss* hides that hint for good in that workspace.
 
 **Ask agent** starts your agent from the window, pointed at what you are looking at. The
-response view's *Ask agent* button (the robot icon at its right end) shows what HttpDesk
-will tell the agent, a field for what you want done ("Find out why and suggest a fix."
-is filled in when the status is 4xx or 5xx, a test failed or the send failed) and which
-agent it starts. Enter opens a new
+response view's *Ask agent* button (the robot icon at its right end) opens a small popover
+naming what it's about, with a field for what you want done ("Find out why and suggest a
+fix." is filled in when the status is 4xx or 5xx, a test failed or the send failed).
+*See what it's told* shows the exact prompt; the button says which agent it starts
+("Ask Claude Code"), and its ▾ picks another. Enter opens a new
 Terminal with your login shell and types your Agent command into it with that prompt,
 for example `claude '<prompt>'`; Esc starts nothing. The prompt names the file, the
 request, the environment, the status line and how many tests failed (or that the send
@@ -187,8 +188,9 @@ has unsaved edits, since only the window has that text; then, as for a request, 
 popover suggests saving first and the agent is told not to edit the file until you save.
 The problem's message isn't in it.
 
-The first Ask agent asks you to choose the agent, and remembers it; change it later in
-*Settings → General → Agent command* ("Starts: …" in the popover takes you there):
+Ask agent starts Claude Code until you pick another with the button's ▾; the one you
+start with is remembered. Change it there or in *Settings → General → Agent command*
+(*Agent settings…* in the ▾ menu takes you there):
 Claude Code (`claude {prompt}`), Codex (`codex {prompt}`), Gemini CLI (`gemini -i {prompt}`), GitHub Copilot
 CLI (`copilot -i {prompt}`), or *Custom*, a command line of your own in which `{prompt}`
 marks where the prompt goes (leave it out and the prompt goes at the end).

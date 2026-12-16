@@ -2062,14 +2062,13 @@ class AppStore {
 
   /**
    * The user confirmed the Ask agent popover: closes it, starts a new Terminal in the
-   * workspace folder whose shell types the Agent command with `prompt`, and shows it in
+   * workspace folder whose shell types the Agent command `command` with `prompt`, and shows it in
    * the Terminal panel with focus in it. A Terminal like any other: it has no Terminal
    * name, and isn't gated by Trusted workspaces (what the agent sends is).
    */
-  startAgent(prompt: string) {
+  startAgent(prompt: string, command: string) {
     this.askingAgent = null;
-    if (!this.agent) return;
-    const terminal = this.terminals.add(this.root, { command: this.agent.command, prompt });
+    const terminal = this.terminals.add(this.root, { command, prompt });
     // After the popover has gone and given focus back to where it was opened from.
     if (terminal) void tick().then(() => this.showTerminal(terminal));
   }

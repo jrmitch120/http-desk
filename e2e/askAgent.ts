@@ -16,9 +16,22 @@ export function askAgent(page: Page): Locator {
   return dialog(page, "Ask agent");
 }
 
-/** What the popover says the agent will be told, read-only. */
-export function told(page: Page): Locator {
+/** What the popover says the agent will be told, read-only: shown first with "See what it's told". */
+export async function told(page: Page): Promise<Locator> {
+  const see = askAgent(page).getByRole("button", { name: "See what it's told" });
+  if (await see.isVisible()) await see.click();
   return askAgent(page).getByRole("group", { name: "What the agent is told" });
+}
+
+/** The popover's primary button, named for the agent it starts ("Ask Claude Code"; "Ask agent" for a Custom one). */
+export function startButton(page: Page): Locator {
+  return askAgent(page).getByRole("button", { name: /^Ask (agent|Claude Code|Codex|Gemini CLI|GitHub Copilot CLI)$/ });
+}
+
+/** Picks `item` ("Codex", "Custom…", "Agent settings…") in the menu of the popover's ▾. */
+export async function pickInAgentMenu(page: Page, item: string): Promise<void> {
+  await askAgent(page).getByRole("button", { name: "Choose the agent" }).click();
+  await page.getByRole("menu", { name: "Agent" }).getByRole("menuitem", { name: item }).or(page.getByRole("menu", { name: "Agent" }).getByRole("menuitemradio", { name: item })).click();
 }
 
 /** The popover's editable ask. */

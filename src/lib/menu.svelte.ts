@@ -10,6 +10,8 @@ export interface MenuItem {
   disabled?: boolean;
   /** Makes the item one of a set of choices (`menuitemradio`); true marks the current one. */
   checked?: boolean;
+  /** A short muted note at the item's end, in the monospace font (an agent's command). */
+  note?: string;
 }
 
 export interface MenuOptions {

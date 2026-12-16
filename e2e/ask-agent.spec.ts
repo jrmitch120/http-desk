@@ -1,11 +1,11 @@
-// #367 (ADR-0018): Ask agent, from the response view's menu. A popover shows what the
-// agent will be told, an editable ask and the agent it starts; Enter opens a new Terminal
+// #367 (ADR-0018): Ask agent, from the response view. A popover shows what it's about, an
+// editable ask, what the agent is told (on request) and, on its button, the agent it starts; Enter opens a new Terminal
 // and has the shell type the Agent command into it with the prompt, which names where to
 // look and never holds values. The mock backend records what it was asked to start.
 import { expect, test, type Page } from "@playwright/test";
 import { dialog, mockState, openApp, openRequest, showSettingsPage, userSends } from "./helpers";
 import { input as terminalInput, panel as terminalPanel, tabs as terminalTabs } from "./terminalTabs";
-import { agentStarts, ask, askAgent, askAgentAboutResponse, askAgentButton, CLAUDE_CHOSEN, hasAgentInstructions, PETS_RESPONSE_500, selectEnvironment, told } from "./askAgent";
+import { agentStarts, ask, askAgent, askAgentAboutResponse, askAgentButton, CLAUDE_CHOSEN, hasAgentInstructions, pickInAgentMenu, PETS_RESPONSE_500, selectEnvironment, startButton, told } from "./askAgent";
 
 /** List pets, sent, with the response the mock gives it (`?status=500`: a 500), in a workspace
  *  with the Agent instructions (without them the prompt starts with them: ask-agent-window.spec.ts). */
@@ -17,17 +17,22 @@ async function sent(page: Page, query = ""): Promise<void> {
   await expect(page.locator(".statusbar")).toContainText(query.includes("status=500") ? "500" : "200");
 }
 
-test("Ask agent on a response shows what the agent will be told, an empty ask and the agent it starts", async ({ page }) => {
+test("Ask agent on a response shows what it's about, an empty ask, the agent it starts and, on request, what the agent is told", async ({ page }) => {
   await sent(page, CLAUDE_CHOSEN);
 
   await askAgentAboutResponse(page);
 
-  await expect(told(page)).toHaveText(
+  await expect(askAgent(page).getByRole("heading")).toHaveText("Ask about pets.http#List pets · local");
+  await expect(startButton(page)).toHaveText("Ask Claude Code");
+  // What it's told is folded away until asked for.
+  await expect(askAgent(page).getByRole("group", { name: "What the agent is told" })).toHaveCount(0);
+
+  await expect(await told(page)).toHaveText(
     "In HttpDesk, `api/pets.http#List pets` got `200 OK` with environment `local`. Run `httpdesk response 'api/pets.http#List pets'` to see the exchange.",
   );
   await expect(ask(page)).toHaveValue("");
+  // Showing it leaves focus in the ask, so Enter still starts the agent.
   await expect(ask(page)).toBeFocused();
-  await expect(askAgent(page).getByText("Starts: Claude Code")).toBeVisible();
 });
 
 test("a response that failed is asked about with the usual question, ready to send or change", async ({ page }) => {
@@ -35,7 +40,7 @@ test("a response that failed is asked about with the usual question, ready to se
 
   await askAgentAboutResponse(page);
 
-  await expect(told(page)).toHaveText(PETS_RESPONSE_500);
+  await expect(await told(page)).toHaveText(PETS_RESPONSE_500);
   await expect(ask(page)).toHaveValue("Find out why and suggest a fix.");
 });
 
@@ -83,7 +88,7 @@ test("with no ask, the prompt is what the agent is told and nothing more", async
   await sent(page);
   await askAgentAboutResponse(page);
 
-  await askAgent(page).getByRole("button", { name: "Ask agent" }).click();
+  await startButton(page).click();
 
   await expect(terminalTabs(page)).toHaveCount(1);
   expect((await agentStarts(page))[0].prompt).toBe(
@@ -137,7 +142,7 @@ test("Ask agent starts the agent chosen in Settings", async ({ page }) => {
   await expect(dialog(page, "Settings")).toHaveCount(0);
 
   await askAgentAboutResponse(page);
-  await expect(askAgent(page).getByText("Starts: Gemini CLI")).toBeVisible();
+  await expect(startButton(page)).toHaveText("Ask Gemini CLI");
   await page.keyboard.press("Enter");
 
   await expect(terminalTabs(page)).toHaveCount(1);
@@ -159,7 +164,7 @@ test("a Custom Agent command is typed as the user wrote it", async ({ page }) =>
   await page.keyboard.press("Escape");
 
   await askAgentAboutResponse(page);
-  await expect(askAgent(page).getByText("Starts: aider --message {prompt} --yes")).toBeVisible();
+  await expect(startButton(page)).toHaveText("Ask agent");
   await page.keyboard.press("Enter");
 
   await expect(terminalTabs(page)).toHaveCount(1);
@@ -180,45 +185,60 @@ test("the response's Ask agent button is there once the tab has a response", asy
   await expect(askAgentButton(page)).toBeVisible();
 });
 
-test("with no Agent command chosen, the popover asks for one first, and the launch uses and saves the one chosen", async ({ page }) => {
+test("with no Agent command chosen, the popover starts Claude Code; another picked with ▾ is used and saved on launch", async ({ page }) => {
   await sent(page, "?status=500");
   expect((await mockState(page, "settings")).agentCommand).toBeNull();
 
   await askAgentAboutResponse(page);
-  const choice = askAgent(page).getByRole("combobox", { name: "Agent command" });
-  await expect(choice).toBeVisible();
-  await expect(askAgent(page).getByText(/^Starts:/)).toHaveCount(0);
-  await choice.click();
-  await page.getByRole("option", { name: "Codex" }).click();
-  await expect(askAgent(page).getByTestId("agent-command-line")).toHaveText("codex {prompt}");
+  await expect(startButton(page)).toHaveText("Ask Claude Code");
+  await pickInAgentMenu(page, "Codex");
+  await expect(startButton(page)).toHaveText("Ask Codex");
   // Nothing is saved until the user asks.
   expect((await mockState(page, "settings")).agentCommand).toBeNull();
-  await askAgent(page).getByRole("button", { name: "Ask agent" }).click();
+  await expect(ask(page)).toBeFocused();
+  await page.keyboard.press("Enter");
 
   await expect(terminalTabs(page)).toHaveCount(1);
   expect((await agentStarts(page))[0].command).toBe("codex {prompt}");
   await expect.poll(async () => (await mockState(page, "settings")).agentCommand).toBe("codex {prompt}");
+  // The next Ask agent starts it again.
+  await askAgentAboutResponse(page);
+  await expect(startButton(page)).toHaveText("Ask Codex");
 });
 
-test("once an agent is chosen, the next Ask agent goes straight to the usual popover", async ({ page }) => {
-  await sent(page, "?status=500");
+test("the ▾ menu lists the four agents with their commands, ticks the one in use, and offers Custom… and the setting", async ({ page }) => {
+  await sent(page, CLAUDE_CHOSEN);
   await askAgentAboutResponse(page);
-  await page.keyboard.press("Enter");
+
+  await askAgent(page).getByRole("button", { name: "Choose the agent" }).click();
+
+  const menu = page.getByRole("menu", { name: "Agent" });
+  await expect(menu.getByRole("menuitemradio")).toHaveText(["Claude Code claude", "Codex codex", "Gemini CLI gemini -i", "GitHub Copilot CLI copilot -i", "Custom…"]);
+  await expect(menu.getByRole("menuitemradio", { name: "Claude Code" })).toHaveAttribute("aria-checked", "true");
+  await expect(menu.getByRole("menuitem", { name: "Agent settings…" })).toBeVisible();
+});
+
+test("Custom… in the popover starts a command of the user's own, and saves it", async ({ page }) => {
+  await sent(page, `${CLAUDE_CHOSEN}&status=500`);
+  await askAgentAboutResponse(page);
+
+  await pickInAgentMenu(page, "Custom…");
+  const custom = askAgent(page).getByRole("textbox", { name: "Custom Agent command" });
+  await expect(custom).toBeFocused();
+  await expect(custom).toHaveValue("claude {prompt}");
+  await custom.fill("aider --message {prompt} --yes");
+  await expect(startButton(page)).toHaveText("Ask agent");
+  await custom.press("Enter");
+
   await expect(terminalTabs(page)).toHaveCount(1);
-  expect((await agentStarts(page))[0].command).toBe("claude {prompt}");
-
-  await askAgentAboutResponse(page);
-
-  await expect(askAgent(page).getByRole("combobox", { name: "Agent command" })).toHaveCount(0);
-  await expect(askAgent(page).getByText("Starts: Claude Code")).toBeVisible();
-  await expect(ask(page)).toBeFocused();
+  expect((await agentStarts(page))[0].command).toBe("aider --message {prompt} --yes");
+  await expect.poll(async () => (await mockState(page, "settings")).agentCommand).toBe("aider --message {prompt} --yes");
 });
 
-test("cancelling the choice of agent starts nothing and saves nothing", async ({ page }) => {
+test("cancelling after picking another agent starts nothing and saves nothing", async ({ page }) => {
   await sent(page, "?status=500");
   await askAgentAboutResponse(page);
-  await askAgent(page).getByRole("combobox", { name: "Agent command" }).click();
-  await page.getByRole("option", { name: "Gemini CLI" }).click();
+  await pickInAgentMenu(page, "Gemini CLI");
 
   await askAgent(page).getByRole("button", { name: "Cancel" }).click();
 
@@ -226,16 +246,15 @@ test("cancelling the choice of agent starts nothing and saves nothing", async ({
   expect(await agentStarts(page)).toEqual([]);
   expect(await mockState(page, "terminals")).toEqual([]);
   expect((await mockState(page, "settings")).agentCommand).toBeNull();
-  // The next Ask agent asks again.
   await askAgentAboutResponse(page);
-  await expect(askAgent(page).getByRole("combobox", { name: "Agent command" })).toBeVisible();
+  await expect(startButton(page)).toHaveText("Ask Claude Code");
 });
 
-test("\"Starts: …\" opens Settings → General at the Agent command", async ({ page }) => {
+test("Agent settings… in the ▾ menu opens Settings → General at the Agent command", async ({ page }) => {
   await sent(page, CLAUDE_CHOSEN);
   await askAgentAboutResponse(page);
 
-  await askAgent(page).getByRole("button", { name: "Starts: Claude Code" }).click();
+  await pickInAgentMenu(page, "Agent settings…");
 
   await expect(askAgent(page)).toHaveCount(0);
   await expect(dialog(page, "Settings").getByRole("tab", { name: "General", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -254,7 +273,7 @@ test("a response is asked about with the environment it was sent with: none wher
 
   await askAgentAboutResponse(page);
 
-  await expect(told(page)).toHaveText(
+  await expect(await told(page)).toHaveText(
     "In HttpDesk, `samples/jetbrains.http#Get request with a header` got `500 Internal Server Error` with no environment. Run `httpdesk response 'samples/jetbrains.http#Get request with a header'` to see the exchange.",
   );
 });
@@ -265,5 +284,5 @@ test("a response is asked about with the environment it was sent with, after ano
 
   await askAgentAboutResponse(page);
 
-  await expect(told(page)).toHaveText(PETS_RESPONSE_500);
+  await expect(await told(page)).toHaveText(PETS_RESPONSE_500);
 });

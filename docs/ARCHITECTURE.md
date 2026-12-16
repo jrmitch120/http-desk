@@ -107,7 +107,7 @@ src/                    Svelte 5 frontend
   lib/terminalTab.ts       what a Terminal's tab says and its tooltip: its Terminal name, else its Terminal title, else its program, else its shell; cleaning a title
   lib/terminalLinks.ts  links in Terminal output: ⌘/Ctrl-click opens an http(s) URL through the shell
   components/TerminalTabs.svelte  the Terminal panel's tabs in the panel area's header: one per Terminal (`terminalTab`), renamed in place, with a context menu (Rename…, Close), and New Terminal
-  components/AskAgent.svelte  the Ask agent popover (ADR-0018), the one every entry point opens (`app.askAgentAbout`): what the agent is told, the editable ask, "Starts: …"; Enter starts, Esc cancels
+  components/AskAgent.svelte  the Ask agent popover (ADR-0018), the one every entry point opens (`app.askAgentAbout`): what the agent is told, the editable ask, "See what it's told", the split "Ask <agent> ▾" button; Enter starts, Esc cancels
   components/AgentCommandChoice.svelte  choosing the Agent command: a known agent with its command line, or Custom (Settings → General)
   components/TerminalPanel.svelte  the Terminal panel: shows the active Terminal; showing it with none starts one; the Terminal's context menu
   lib/history.svelte.ts History as the page sees it: each History view (`HistoryViewId`: a tab's, the sidebar's) and the entry it opened, what Compare compares an entry with (`compareTarget`), comparisons, a restored tab's last response, deleting and clearing (Restore request is `app.restoreRequest`)
@@ -2690,11 +2690,13 @@ the server's, so it is cut short and can't close its backticks), never a body, a
 value, a variable's value, a resolved URL or an error message: it is typed into the
 user's shell, so it lands in their shell history. The **Agent command** is the
 `agentCommand` setting (the command line itself, `{prompt}` where the prompt goes;
-unset until chosen: `chosenAgent` is then null, and the popover asks for one first,
-saving it only as the agent starts): `chosenAgent` names it by the preset whose command
-line it is (`AGENT_PRESETS`), else as Custom, and the popover and *Settings → General*
-choose it with `AgentCommandChoice.svelte`; the popover's "Starts: …" opens that
-setting (`agentCommandWanted`). *The shell.* A Terminal with an `AgentStart`
+unset until chosen: `chosenAgent` is then null, and the popover starts Claude Code):
+`chosenAgent` names it by the preset whose command line it is (`AGENT_PRESETS`), else as
+Custom. *Settings → General* chooses it with `AgentCommandChoice.svelte`; the popover's
+split button names it ("Ask Claude Code") and its ▾ menu picks a preset, Custom… (a field
+in the popover) or *Agent settings…* (`agentCommandWanted`). The popover saves the
+command it starts, when it differs, only as the agent starts (`app.startAgent(prompt,
+command)`). *The shell.* A Terminal with an `AgentStart`
 starts with `terminal_start_agent(cwd, cols, rows, command, prompt, onOutput)` in place
 of `terminal_start`: `Terminals::start_agent` starts the shell exactly as `start` does
 (same login shell, environment, CLI on PATH, token) and returns the Terminal the same

@@ -50,7 +50,7 @@ for (const [why, setUp] of [
     await askAgentAboutResponse(page);
 
     await expect(warning(page)).toBeVisible();
-    await expect(told(page)).toHaveText(FILE_ONLY);
+    await expect(await told(page)).toHaveText(FILE_ONLY);
     await page.keyboard.press("Enter");
     await expect(terminalTabs(page)).toHaveCount(1);
     const [{ prompt }] = await agentStarts(page);
@@ -80,7 +80,7 @@ test("with Terminal access on, there's no warning and the prompt names `httpdesk
   await askAgentAboutResponse(page);
 
   await expect(warning(page)).toHaveCount(0);
-  await expect(told(page)).toContainText("Run `httpdesk response 'api/pets.http#List pets'` to see the exchange.");
+  await expect(await told(page)).toContainText("Run `httpdesk response 'api/pets.http#List pets'` to see the exchange.");
 });
 
 /** Each place Ask agent is offered: opens the app there and the popover about it. */
@@ -165,7 +165,7 @@ test("with Terminal access off, a problem in a file with unsaved edits is pointe
   await askAgentAboutProblem(page, entry);
 
   await expect(warning(page)).toBeVisible();
-  await expect(told(page)).toHaveText(
+  await expect(await told(page)).toHaveText(
     "In HttpDesk, `api/pets.http` line 15 has a problem, `undefined-variable`. Run `httpdesk check 'api/pets.http'` to see it. The user has unsaved edits to this file in HttpDesk; don't edit it until they save.",
   );
 });
@@ -177,7 +177,7 @@ test("with Terminal access off, a problem in a saved file is still pointed at `h
   });
 
   await expect(warning(page)).toBeVisible();
-  await expect(told(page)).toHaveText("In HttpDesk, `problems/upload.http` line 5 has a problem, `missing-file`. Run `httpdesk check 'problems/upload.http'` to see it.");
+  await expect(await told(page)).toHaveText("In HttpDesk, `problems/upload.http` line 5 has a problem, `missing-file`. Run `httpdesk check 'problems/upload.http'` to see it.");
 });
 
 test("with Terminal access off, a request is asked about as with it on: its prompt needs nothing of the window", async ({ page }) => {
@@ -186,20 +186,20 @@ test("with Terminal access off, a request is asked about as with it on: its prom
     await turnAccessOff(page);
   });
 
-  await expect(told(page)).toHaveText("In HttpDesk, I'm looking at `api/pets.http#List pets` with environment `local`.");
+  await expect(await told(page)).toHaveText("In HttpDesk, I'm looking at `api/pets.http#List pets` with environment `local`.");
 });
 
 for (const [place, askAbout] of PLACES) {
   test(`asked about ${place} in a workspace without the Agent instructions block, the prompt starts with the Agent instructions text`, async ({ page }) => {
     await askAbout(page);
 
-    // Folded away at first: they're the same text every time.
+    const context = await (await told(page)).textContent();
+    // Folded away at first, inside what it's told: they're the same text every time.
     const fold = askAgent(page).getByRole("button", { name: /Agent instructions/ });
     await expect(fold).toHaveAttribute("aria-expanded", "false");
     await expect(askAgent(page).getByRole("group", { name: "Agent instructions" })).toHaveCount(0);
     await fold.click();
     await expect(askAgent(page).getByRole("group", { name: "Agent instructions" })).toHaveText(AGENT_INSTRUCTIONS);
-    const context = await told(page).textContent();
     const theAsk = await ask(page).inputValue();
     await ask(page).press("Enter");
 
@@ -211,6 +211,7 @@ for (const [place, askAbout] of PLACES) {
   test(`asked about ${place} in a workspace with the block, the Agent instructions are left out`, async ({ page }) => {
     await askAbout(page, hasAgentInstructions);
 
+    await told(page);
     await expect(askAgent(page).getByRole("button", { name: /Agent instructions/ })).toHaveCount(0);
     await page.keyboard.press("Enter");
 
@@ -239,7 +240,7 @@ test("with Terminal access off, a failed send points the agent at the file, with
   });
 
   await expect(warning(page)).toBeVisible();
-  await expect(told(page)).toHaveText("In HttpDesk, sending `api/pets.http#List pets` failed with environment `local`. Read it in `api/pets.http`.");
+  await expect(await told(page)).toHaveText("In HttpDesk, sending `api/pets.http#List pets` failed with environment `local`. Read it in `api/pets.http`.");
 });
 
 test("with Terminal access off, failed tests are still counted", async ({ page }) => {
@@ -248,7 +249,7 @@ test("with Terminal access off, failed tests are still counted", async ({ page }
     await turnAccessOff(page);
   });
 
-  await expect(told(page)).toHaveText(
+  await expect(await told(page)).toHaveText(
     "In HttpDesk, `samples/jetbrains.http#Post with JSON body` got `201 Created` with environment `local` and 1 of 1 tests failed. Read it in `samples/jetbrains.http`.",
   );
 });

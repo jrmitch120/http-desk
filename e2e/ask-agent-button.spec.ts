@@ -21,7 +21,7 @@ test("a 5xx response's Ask agent button opens the popover, asking to find out wh
   await askButton(page).click();
 
   await expect(askAgent(page)).toBeVisible();
-  await expect(told(page)).toHaveText(PETS_RESPONSE_500);
+  await expect(await told(page)).toHaveText(PETS_RESPONSE_500);
   await expect(ask(page)).toHaveValue("Find out why and suggest a fix.");
 });
 
@@ -48,7 +48,7 @@ test("a 2xx response with a failed test has the button, and the agent is told ho
 
   const sentence =
     "In HttpDesk, `samples/jetbrains.http#Post with JSON body` got `201 Created` with environment `local` and 1 of 1 tests failed. Run `httpdesk response 'samples/jetbrains.http#Post with JSON body'` to see the exchange.";
-  await expect(told(page)).toHaveText(sentence);
+  await expect(await told(page)).toHaveText(sentence);
   await expect(ask(page)).toHaveValue("Find out why and suggest a fix.");
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await agentStarts(page)).map((s) => s.prompt)).toEqual([`${sentence} Find out why and suggest a fix.`]);
@@ -62,7 +62,7 @@ test("a send that failed has the button; the agent is told it failed and how to 
 
   const sentence =
     "In HttpDesk, sending `api/pets.http#List pets` failed with environment `local`. Run `httpdesk response 'api/pets.http#List pets'` to see why.";
-  await expect(told(page)).toHaveText(sentence);
+  await expect(await told(page)).toHaveText(sentence);
   await expect(ask(page)).toHaveValue("Find out why and suggest a fix.");
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await agentStarts(page)).length).toBe(1);
@@ -77,7 +77,7 @@ test("Request → Ask Agent… asks about a failed send, as the button does", as
 
   await menuClick(page, "ask-agent");
 
-  await expect(told(page)).toHaveText(
+  await expect(await told(page)).toHaveText(
     "In HttpDesk, sending `api/pets.http#List pets` failed with environment `local`. Run `httpdesk response 'api/pets.http#List pets'` to see why.",
   );
   await expect(ask(page)).toHaveValue("Find out why and suggest a fix.");

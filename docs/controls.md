@@ -174,7 +174,7 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
 `menuitem`s for commands; it is mounted once in `App.svelte`.
 
 - `menu.show(event, items, options?)`. `MenuItem` is `{ label, icon?, action, danger?,
-  disabled?, separator?, checked? }`. `options.onclose` runs when the menu closes,
+  disabled?, separator?, checked?, note? }` (`note`: a short muted monospace note at the item's end, an agent's command). `options.onclose` runs when the menu closes,
   before a picked item's action.
 - Variants:
   - Context menu: call `menu.show(e, items)` from `oncontextmenu` (a tree row, a
@@ -952,34 +952,39 @@ as it changes.
 **The Ask agent popover** (`AskAgent.svelte`, ADR-0018) is a small Modal named "Ask
 agent", anchored at the top, and the only way anything in the window starts an agent:
 every place that offers Ask agent calls `app.askAgentAbout(context)` and builds nothing
-of its own. From top to bottom: with Terminal access off or unavailable, an inline
-warning Banner that the agent can read files but not responses, with a link button
-*Let programs in Terminals use HttpDesk* (closes the popover, opens Settings → General);
-under the label "The agent is told": in a workspace without the Agent instructions, a
-muted fold line "First, the Agent instructions, since this workspace has none" (a button
-with `aria-expanded`, folded at first, since the text is always the same) that shows them
-in a bordered block (a group named "Agent instructions"), then what the agent is told,
-read-only, in a bordered monospace block (a group named "What the agent is told"); the
-field "What do you want done?", focused with its text selected, prefilled for the place
-("Find out why and suggest a fix." for a failed response, empty otherwise); while no
-Agent command is chosen, "Agent": the choice and its command line on one row
-(`AgentCommandChoice row`, on Claude Code) and a muted hint that it starts in a new
-Terminal and is saved for next time. Once one is chosen, the footer's left holds a muted
-line "Starts: <agent>, in a new Terminal", where "Starts: <agent>" is a `.link` button
-([Buttons, inputs and links](#buttons-inputs-and-links)) that closes the popover and
-opens *Settings → General* with focus on the Agent command. The choice is saved only when the agent starts; Cancel saves nothing. Enter in the field, or the primary button *Ask agent*,
-starts it; Escape or Cancel starts nothing. A menu item that opens it ends in "…" (*Ask
+of its own. Its header names what it's about, after the robot icon: "Ask about
+<file>#<request> · <environment>" (a problem: "<file>:<line> · <code>"; the file's name
+alone, its path in the tooltip). From top to bottom: when the request's or problem's file
+has unsaved edits, an inline warning [Banner](#banner) that suggests saving first; with
+Terminal access off or unavailable, an inline warning Banner that the agent can read
+files but not responses, with a link button *Let programs in Terminals use HttpDesk*
+(closes the popover, opens Settings → General); the ask, one text field named "What do
+you want done?" by its placeholder "What do you want done? (optional)", focused with its
+text selected, prefilled for the place ("Find out why and suggest a fix." for a failed
+response, "Fix this." for a problem, empty otherwise); with Custom… picked, a monospace
+field "Custom Agent command" starting from the command in effect; and, while shown, what
+the agent is told: one bordered monospace block holding the group "What the agent is
+told", and in a workspace without the Agent instructions, a dashed-ruled line at its foot
+"Preceded by the Agent instructions (this workspace has none) · show" whose `.link`
+button unfolds them (muted, a group named "Agent instructions") above the sentence. The
+footer: at its left the `.link` button "See what it's told" / "Hide what it's told"
+(neither link takes focus, so Enter still starts); Cancel; and a split primary button,
+"Ask <agent>" ("Ask Claude Code"; "Ask agent" for a Custom command) and a ▾ named
+"Choose the agent" that opens a menu named "Agent": the four known agents as
+`menuitemradio`s with their command as the item's note, the one in use ticked, then
+Custom… and *Agent settings…* (closes the popover, opens Settings → General with focus
+on the Agent command). With none saved it starts Claude Code; a pick puts focus back in
+the ask; the agent is saved only when it starts, so Cancel saves nothing. Enter in the
+ask, or the primary button, starts it; Escape or Cancel starts nothing. A menu item that opens it ends in "…" (*Ask
 agent…*). The response view's *Ask agent* is an icon button (robot icon) in the
 [response status bar](#bottom-bar), after Copy and Save, shown once a request tab has a
 response, muted like its neighbours (`e2e/ask-agent.spec.ts`,
 `e2e/ask-agent-button.spec.ts`). A request's menu in the Explorer and on its tab has
 *Ask agent about this request…*, and *Request → Ask Agent…* asks about the active tab's
-response, or its request while it has none; when the request's or problem's file has unsaved edits,
-an inline warning [Banner](#banner) above the context says so and suggests saving first
-(`e2e/ask-agent-request.spec.ts`, `e2e/ask-agent-problem.spec.ts`).
+response, or its request while it has none (`e2e/ask-agent-request.spec.ts`,
+`e2e/ask-agent-problem.spec.ts`).
 
-`AgentCommandChoice.svelte` chooses the Agent command wherever it is asked for
-(*Settings → General*, and the popover at first use): a [Select](#select) named "Agent command" whose options are the
+`AgentCommandChoice.svelte` chooses the Agent command in *Settings → General*: a [Select](#select) named "Agent command" whose options are the
 known agents, each with its command line as the option's note, and Custom; under it the
 chosen agent's command line in muted monospace (none while nothing is chosen: the Select
 shows "Choose…"), or for Custom a text field ("Custom

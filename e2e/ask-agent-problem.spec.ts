@@ -26,7 +26,7 @@ test("Ask agent in a problem's menu names the file, line and code and `httpdesk 
 
   await askAgentAboutProblem(page, missing);
 
-  await expect(told(page)).toHaveText("In HttpDesk, `problems/upload.http` line 5 has a problem, `missing-file`. Run `httpdesk check 'problems/upload.http'` to see it.");
+  await expect(await told(page)).toHaveText("In HttpDesk, `problems/upload.http` line 5 has a problem, `missing-file`. Run `httpdesk check 'problems/upload.http'` to see it.");
   await expect(ask(page)).toHaveValue("Fix this.");
   await page.keyboard.press("Enter");
 
@@ -48,9 +48,9 @@ test("with unsaved edits in the file, the prompt names `httpdesk problems`, whic
 
   await askAgentAboutProblem(page, undefinedVariable);
 
-  await expect(told(page)).toHaveText(
+  await expect(await told(page)).toHaveText(
     "In HttpDesk, `api/pets.http` line 15 has a problem, `undefined-variable`. Run `httpdesk problems` to see it. The user has unsaved edits to this file in HttpDesk; don't edit it until they save.",
   );
-  await expect(told(page)).not.toContainText("nowhere");
+  await expect(await told(page)).not.toContainText("nowhere");
   await expect(askAgent(page).getByRole("status")).toHaveText("api/pets.http has unsaved edits. Save it first so the agent sees them.");
 });
