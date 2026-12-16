@@ -2,17 +2,25 @@
 //! types both sides read and write, and nothing that opens a socket.
 //!
 //! JSON lines, one request and one reply per connection. A request is
-//! `{"version":1,"token":"…","command":"status","args":{…}}`. A reply is
-//! `{"result":…}` or `{"error":{"code":"not-ready","message":"…"}}`. The app
-//! forwards a command to its page and returns the page's reply as it is, so the
-//! page writes replies in this shape too (`src/lib/terminalCommands.svelte.ts`).
+//! `{"version":2,"token":"…","command":"status","args":{…}}`. A reply is
+//! `{"result":…}`, `{"error":{"code":"not-ready","message":"…"}}` or, for a command
+//! the app let go of before it finished (`args.wait` ran out: a Pending send),
+//! `{"pending":{"reason":"waiting-for-user","dialog":"prompt-form","message":"…"}}`.
+//! The app forwards a command to its page and returns the page's reply as it is, so
+//! the page writes replies in this shape too (`src/lib/terminalCommands.svelte.ts`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The protocol's version. A request with another is answered with
-/// [`ErrorCode::UnknownVersion`], whatever else it holds.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// [`ErrorCode::UnknownVersion`], whatever else it holds. (2: the pending reply.)
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The argument a command carries its wait in (`send --wait`): whole seconds, 1 or
+/// more. The app, not the CLI, keeps the time: when it runs out before the page's
+/// reply, the app answers [`Reply::Pending`] and lets go of the command without
+/// cancelling it.
+pub const WAIT_ARGUMENT: &str = "wait";
 
 /// The variable a Terminal's shell has the socket's path in.
 pub const SOCKET_VARIABLE: &str = "HTTPDESK_SOCKET";
@@ -82,6 +90,52 @@ pub enum Reply {
     /// The command was done; what it has to say (each command's own shape).
     Result(Value),
     Error(ReplyError),
+    /// The command wasn't finished when its wait ran out, and carries on in the window.
+    Pending(Pending),
+}
+
+/// Why a command the app let go of hasn't finished (a Pending send).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pending {
+    pub reason: PendingReason,
+    /// The dialog the user hasn't answered, when the reason is them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<PendingDialog>,
+    /// A sentence for the person or agent that ran the command.
+    pub message: String,
+}
+
+/// What a Pending send still waits on. The strings are stable: `--json` shows them
+/// (`pending.reason`), and the page writes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PendingReason {
+    /// The user hasn't answered the send's dialog yet.
+    WaitingForUser,
+    /// The request went out and the server hasn't replied.
+    WaitingForServer,
+    /// A reason this build doesn't know (from a later app on the same protocol). No
+    /// app sends it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The dialog a Pending send waits on the user in (`pending.dialog`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PendingDialog {
+    /// Whether to run the workspace's scripts.
+    Trust,
+    /// Whether to send to a Production environment.
+    ProductionConfirmation,
+    /// The request's Prompt variables.
+    PromptForm,
+    /// Whether an Acquired token may go to a server it hasn't been sent to.
+    NewServerConfirmation,
+    /// A dialog this build doesn't know (from a later app on the same protocol). No
+    /// app sends it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -195,6 +249,9 @@ pub enum Outcome {
     NotConnected = 3,
     /// HttpDesk refused a live command (unsaved edits, the user said no).
     Refused = 4,
+    /// A live command's wait ran out before it finished (`send --wait`): it carries on
+    /// in the window, a Pending send.
+    Pending = 5,
 }
 
 /// A new Terminal's token: 256 random bits, as hex.

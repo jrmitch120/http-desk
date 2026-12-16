@@ -11,6 +11,14 @@
 // the shell says so with a `terminal-command-cancelled` event carrying the command's
 // id, and the command stops: its dialog closes and its send is cancelled.
 //
+// A program can also stop waiting without cancelling (`httpdesk send --wait`, and
+// `httpdesk response --wait` waiting for a send to finish): the
+// shell keeps the time, and when it runs out asks what the command still waits on
+// with a `terminal-command-let-go` event carrying its id. A command that waits on the
+// user or a server says so (`Waited.pending`), and that pending reply is the
+// program's answer. The command carries on (a Pending send); the reply it gives when
+// it finishes goes to the shell as usual, which drops it: no one waits for it.
+//
 // The message, the reply and the error codes are the protocol's
 // (crates/httpdesk-core/src/live.rs); sample messages and replies both sides'
 // tests read are in crates/httpdesk-core/tests/fixtures/forwarded-commands.json.
@@ -21,10 +29,10 @@ import { modalOpen } from "./modal.svelte";
 import { app } from "./store.svelte";
 import { isRequestTab } from "./tabView";
 import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
-import { Refusal, type TerminalErrorCode } from "./terminalRefusal";
+import { Refusal, StillPending, type Pending, type TerminalErrorCode } from "./terminalRefusal";
 import { response, send } from "./terminalSend.svelte";
 
-export { Refusal, type TerminalErrorCode };
+export { Refusal, type Pending, type TerminalErrorCode };
 
 /** A command as the shell forwards it. */
 export interface ForwardedCommand {
@@ -37,14 +45,33 @@ export interface ForwardedCommand {
   args: Record<string, unknown>;
 }
 
-/** What the page answers a forwarded command with. */
-export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string } };
+/** What the page answers a forwarded command with: its result, why it wasn't done, or (let go of before it finished) what it still waits on. */
+export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string } } | { pending: Pending };
+
 
 /**
- * Does one command and returns its result (any JSON), or throws a `Refusal`. `stopped`
- * aborts when the program that ran it no longer waits for the answer.
+ * What a command under way tells its dispatcher. `pending`, once the command sets it,
+ * answers what the command waits on now, or null when it waits on nothing that can
+ * take long (it is about to reply): asked when the shell lets go of the command.
  */
-type TerminalCommand = (args: Record<string, unknown>, from: ForwardedCommand["terminal"], stopped: AbortSignal) => unknown | Promise<unknown>;
+export interface Waited {
+  pending?: () => Pending | null;
+}
+
+/**
+ * What a command is run with beside its arguments: the Terminal it came `from`;
+ * `stopped`, which aborts when the program that ran it no longer waits for the answer
+ * and it is to stop; and `waited`, where it says what it waits on, for when the
+ * program stops waiting and it isn't to stop.
+ */
+export interface CommandRun {
+  from: ForwardedCommand["terminal"];
+  stopped: AbortSignal;
+  waited: Waited;
+}
+
+/** Does one command and returns its result (any JSON), or throws a `Refusal`. */
+type TerminalCommand = (args: Record<string, unknown>, run: CommandRun) => unknown | Promise<unknown>;
 
 /** `httpdesk status`: what the window has open. */
 function status() {
@@ -142,12 +169,21 @@ function notReady(name: string): string | null {
   return "HttpDesk isn't ready: its window is asking the user about a request a Terminal is sending. Try again once that is answered.";
 }
 
-/** The commands under way, by id: what stops each when the shell says its program has gone. */
-const running = new Map<number, AbortController>();
+/** The commands under way, by id: what stops each when the shell says its program has gone, and what each says it waits on. */
+const running = new Map<number, { stop: AbortController; waited: Waited }>();
 
 /** The shell says the program that ran command `id` no longer waits for it: the command stops, if it is still under way. */
 export function cancelTerminalCommand(id: number): void {
-  running.get(id)?.abort();
+  running.get(id)?.stop.abort();
+}
+
+/**
+ * The shell says the wait of command `id` ran out: what the command still waits on,
+ * for the pending reply. Null when it is over, or about to reply (the reply itself
+ * is the answer then). The command isn't stopped.
+ */
+export function letGoOfTerminalCommand(id: number): Pending | null {
+  return running.get(id)?.waited.pending?.() ?? null;
 }
 
 /** Does the forwarded command `message` if it can run now, and returns the reply for the shell. */
@@ -158,11 +194,13 @@ export async function runTerminalCommand(message: ForwardedCommand): Promise<Ter
   const command = COMMANDS.get(message.command);
   if (!command) return refuse("unknown-command", `HttpDesk has no command ${message.command}.`);
   const stop = new AbortController();
-  running.set(message.id, stop);
+  const waited: Waited = {};
+  running.set(message.id, { stop, waited });
   try {
-    return { result: await command(message.args ?? {}, message.terminal, stop.signal) };
+    return { result: await command(message.args ?? {}, { from: message.terminal, stopped: stop.signal, waited }) };
   } catch (e) {
     if (e instanceof Refusal) return refuse(e.code, e.message);
+    if (e instanceof StillPending) return { pending: e.pending };
     throw e;
   } finally {
     running.delete(message.id);
@@ -185,4 +223,8 @@ export async function startTerminalCommands(): Promise<void> {
       .catch((e) => console.warn("terminal_command_reply failed", e));
   });
   await listen<{ id: number }>("terminal-command-cancelled", ({ payload }) => cancelTerminalCommand(payload.id));
+  await listen<{ id: number }>("terminal-command-let-go", ({ payload }) => {
+    const pending = letGoOfTerminalCommand(payload.id);
+    if (pending) api.terminalCommandReply(payload.id, { pending } satisfies TerminalReply).catch((e) => console.warn("terminal_command_reply failed", e));
+  });
 }

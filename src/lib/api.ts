@@ -18,6 +18,7 @@ import type {
   FolderEnvironments,
   GenerateOptions,
   GenerateReport,
+  AgentInstructionsPlan,
   HistoryEntry,
   HistoryQuery,
   HistorySummary,
@@ -105,7 +106,7 @@ export const api = {
   terminalForeground: (id: number) => invoke<string | null>("terminal_foreground", { id }),
   /** Tells the shell the page has taken the forwarded Terminal command `id` (ADR-0016) and will reply to it. */
   terminalCommandAccepted: (id: number) => invoke<void>("terminal_command_accepted", { id }),
-  /** The page's reply to the forwarded Terminal command `id`: `{ result }` or `{ error: { code, message } }`. */
+  /** The page's reply to the forwarded Terminal command `id`: `{ result }`, `{ error: { code, message } }`, or, asked what it still waits on, `{ pending: { reason, … } }`. */
   terminalCommandReply: (id: number, reply: unknown) => invoke<void>("terminal_command_reply", { id, reply }),
   /** Why Terminals can't use the app though "Let programs in Terminals use HttpDesk" is on
    *  (its socket couldn't be opened); null while they can, or while it is off. */
@@ -147,6 +148,10 @@ export const api = {
   /** Unlinks for good. Only call after the user confirmed it. */
   deletePermanently: (path: string) => invoke<void>("delete_permanently", { path }),
   pathExists: (path: string) => invoke<boolean>("path_exists", { path }),
+  /** What Add Agent Instructions… would write in the workspace folder (ADR-0017). */
+  agentInstructionsPlan: () => invoke<AgentInstructionsPlan>("agent_instructions_plan"),
+  /** Writes `plan`, refused if the files no longer give that plan; nothing is written then, or when a file fails. */
+  addAgentInstructions: (plan: AgentInstructionsPlan) => invoke<void>("add_agent_instructions", { plan }),
 
   /** Folder `dir`'s own pair of env files (relative to the root, `/`-separated; the root's by default). */
   loadEnvironments: (dir = "") => invoke<EnvironmentSet>("load_environments", { dir }),

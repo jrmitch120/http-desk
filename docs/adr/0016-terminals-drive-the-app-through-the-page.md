@@ -30,6 +30,8 @@ It doesn't cover a value taken out through a server the user did allow (in a pat
 - **One app setting, on by default, turns it off**: no socket is created and the variables aren't set, and the CLI works on files alone, as it does outside HttpDesk.
 - **Commands are handled one at a time.** When a send needs the user, the app's own dialog says which Terminal asked and the CLI waits with no timeout; interrupting the CLI closes the dialog and cancels.
 
+**Amended: a send can outlive the wait for it.** An agent's harness often stops a command after a minute or two, and a hang-up looks the same as Ctrl+C, so a Production confirmation or a Prompt form could disappear from under the user, along with what they were typing. `send` now takes `--wait <seconds>`. When that time runs out before the send finishes, the CLI exits 5 (pending), saying why: the user hasn't answered a dialog yet, or the server hasn't replied. The send becomes a **Pending send**: it carries on in the window and is the user's to finish or cancel, even after its Terminal closes. `response` reports the request's latest send, so after a Pending send it says pending, declined, cancelled or failed rather than showing an older response, and `response --wait` waits for it. Without `--wait`, `send` still waits until the send finishes, and ending the CLI while it waits still cancels.
+
 ## What a Terminal can't do
 
 - Change trust, settings or environment files.
@@ -50,6 +52,8 @@ It doesn't cover a value taken out through a server the user did allow (in a pat
 - **A localhost TCP port.** Rejected: web pages can reach those (DNS rebinding).
 - **An MCP server.** Rejected for now: every terminal agent can run a CLI, and MCP could wrap it later.
 - **A deep-link handler (`httpdesk://…`).** Rejected: one-way, with no result back.
+- **Cancel the send when `--wait` runs out.** Rejected: the dialog belongs to the user, who may be halfway through answering it; an agent that gives up shouldn't take it away from them.
+- **A default time limit on `send`.** Rejected: `send` keeps finishing with the send unless asked otherwise. The guide tells agents to pass `--wait` shorter than their harness's limit.
 - **Letting a Terminal select the environment.** Rejected: an agent that selects production and stops leaves the user sending to production unawares.
 
 ## Consequences

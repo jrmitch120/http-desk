@@ -92,6 +92,10 @@ It may be an agent's or the user's own command; HttpDesk can't tell them apart a
 It takes a value only the Session holds (a Prompt variable answer, an Acquired token) only to a server that value has already gone to; for a new server the user is asked first, naming the Terminal and the host (ADR-0016).
 _Avoid_: agent send, remote send, CLI send
 
+**Pending send**:
+A Terminal send that its program stopped waiting for before it finished. It carries on in the window, still waiting on the user's answer in a dialog or on the server, and is now the user's to finish or cancel; closing its Terminal doesn't cancel it.
+_Avoid_: detached send, background send, orphaned send
+
 **Body echo**:
 The request body as it is shown: on the Request tab, and to a Terminal's program after a Terminal send. Its text as sent, with each file that isn't text standing as one line naming the file and its size, never its bytes; in History and to a Terminal's program, Secrets and prompt answers masked as History masks them.
 _Avoid_: body preview (the request's first 64 KB as bytes decoded lossily, shown only for a History entry recorded before the echo was kept), echo body, request dump
@@ -192,6 +196,10 @@ _Avoid_: tab name, custom name, label
 What a program running in a Terminal asked its tab to say, shown there unless the Terminal has a Terminal name.
 It counts only while a program other than the shell is running: a shell's own title is ignored, and a program's is dropped when it ends. On Windows, which can't tell what is running, it stays until a program clears it. It is text from the Terminal's output, so it is shown as plain text and nothing more; the bottom bar and the warning about running programs don't use it.
 _Avoid_: window title, tab title, Terminal name (which is the user's)
+
+**Agent instructions**:
+A short block that HttpDesk writes, only when the user asks, into the agent instruction file of a workspace folder (ADR-0017). It tells agents working there to run `httpdesk guide` before editing Request files and `httpdesk check` before finishing, and copies nothing from the guide.
+_Avoid_: agent pointer, AGENTS.md snippet, skill
 
 **Terminal panel**:
 The bottom panel that holds the workspace's Terminals, one tab each.

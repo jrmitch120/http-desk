@@ -65,6 +65,8 @@ struct Access<'h> {
     forwarded: mpsc::Receiver<Value>,
     /// The commands the app told the page are cancelled.
     cancelled: mpsc::Receiver<Value>,
+    /// The commands the app asked the page about, their wait having run out.
+    let_go: mpsc::Receiver<Value>,
     /// The folder the socket is in (on Windows, nothing is).
     #[cfg_attr(windows, allow(dead_code))]
     folder: tempfile::TempDir,
@@ -98,9 +100,13 @@ impl<'h> Access<'h> {
         h.app.listen(crate::live::CANCELLED_EVENT, move |event| {
             let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
         });
+        let (tx, let_go) = mpsc::channel();
+        h.app.listen(crate::live::LET_GO_EVENT, move |event| {
+            let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
+        });
         let (ws, root) = workspace();
         h.ok("open_workspace", json!({ "path": root }));
-        Access { h, t: Tapped::new(h), forwarded, cancelled, folder, root, _ws: ws }
+        Access { h, t: Tapped::new(h), forwarded, cancelled, let_go, folder, root, _ws: ws }
     }
 
     /// Starts a Terminal and reads what its shell was given.
@@ -175,6 +181,16 @@ impl<'h> Access<'h> {
     /// Whether the app cancels nothing for a while.
     fn nothing_cancelled(&self) -> bool {
         self.cancelled.recv_timeout(Duration::from_millis(600)).is_err()
+    }
+
+    /// The next command the app asked the page about because its wait ran out: `{ "id": … }`.
+    fn let_go(&self) -> Value {
+        self.let_go.recv_timeout(WAIT).expect("the app asks the page what a command waits on")
+    }
+
+    /// Whether the app lets go of nothing for `long`.
+    fn nothing_let_go_for(&self, long: Duration) -> bool {
+        self.let_go.recv_timeout(long).is_err()
     }
 
     /// Answers forwarded command `id` as the page does.
@@ -276,7 +292,7 @@ fn ask(vars: &Vars, line: &str) -> Value {
 }
 
 fn request(token: &str) -> String {
-    json!({ "version": 1, "token": token, "command": "status", "args": {} }).to_string()
+    json!({ "version": 2, "token": token, "command": "status", "args": {} }).to_string()
 }
 
 fn error_code(reply: &Value) -> &str {
@@ -362,6 +378,7 @@ fn a_terminal_of_an_app_without_a_socket_has_neither_variable() {
         t,
         forwarded: mpsc::channel().1,
         cancelled: mpsc::channel().1,
+        let_go: mpsc::channel().1,
         folder: tempfile::tempdir().unwrap(),
         root,
         _ws,
@@ -400,10 +417,10 @@ fn a_missing_or_wrong_token_is_refused() {
     assert!(run.stderr.contains("Open a new Terminal"), "{}", run.stderr);
 
     for line in [
-        json!({ "version": 1, "command": "status", "args": {} }),
-        json!({ "version": 1, "token": "", "command": "status", "args": {} }),
-        json!({ "version": 1, "token": null, "command": "status", "args": {} }),
-        json!({ "version": 1, "token": &vars.token[1..], "command": "status", "args": {} }),
+        json!({ "version": 2, "command": "status", "args": {} }),
+        json!({ "version": 2, "token": "", "command": "status", "args": {} }),
+        json!({ "version": 2, "token": null, "command": "status", "args": {} }),
+        json!({ "version": 2, "token": &vars.token[1..], "command": "status", "args": {} }),
     ] {
         assert_eq!(error_code(&ask(&vars, &line.to_string())), "bad-token", "{line}");
     }
@@ -462,7 +479,8 @@ fn a_request_of_another_protocol_version_is_told_to_open_a_new_terminal() {
     let (_, vars) = a.terminal();
 
     for line in [
-        json!({ "version": 2, "token": vars.token, "command": "status", "args": {} }),
+        // An `httpdesk` from before the pending reply, in a Terminal that outlived an update.
+        json!({ "version": 1, "token": vars.token, "command": "status", "args": {} }),
         // A later protocol may share nothing else with this one.
         json!({ "version": 7, "auth": { "kind": "token" }, "do": ["status"] }),
         json!({ "token": vars.token, "command": "status" }),
@@ -737,7 +755,7 @@ fn commands_reach_the_page_one_at_a_time_in_the_order_they_arrived() {
     let h = Harness::new();
     let mut a = Access::new(&h);
     let (_, vars) = a.terminal();
-    let command = |name: &str| json!({ "version": 1, "token": vars.token, "command": name, "args": {} }).to_string();
+    let command = |name: &str| json!({ "version": 2, "token": vars.token, "command": name, "args": {} }).to_string();
 
     let first = send(&vars, &command("first"));
     let taken = a.forwarded();
@@ -843,7 +861,7 @@ fn a_command_whose_program_went_away_before_its_turn_never_reaches_the_page() {
     h.app.state::<crate::AppState>().live.answer_within_for_tests(Duration::from_millis(1500));
     let mut a = Access::new(&h);
     let (_, vars) = a.terminal();
-    let command = |name: &str| json!({ "version": 1, "token": vars.token, "command": name, "args": {} }).to_string();
+    let command = |name: &str| json!({ "version": 2, "token": vars.token, "command": name, "args": {} }).to_string();
 
     // The page is slow to take the first, so the second waits its turn; its program leaves meanwhile.
     let first = send(&vars, &command("first"));
@@ -1062,7 +1080,7 @@ fn a_client_that_doesnt_finish_its_request_is_refused_after_five_seconds_and_oth
     // One says nothing at all; the other starts a request and never ends its line.
     let silent = connect(&vars.socket).expect("the socket takes connections");
     let mut unfinished = connect(&vars.socket).expect("the socket takes connections");
-    write!(unfinished, r#"{{"version":1,"token":"{}""#, vars.token).unwrap();
+    write!(unfinished, r#"{{"version":2,"token":"{}""#, vars.token).unwrap();
 
     // Neither holds up a program that does ask.
     let asking = send(&vars, &request(&vars.token));
@@ -1117,7 +1135,7 @@ fn a_request_line_over_the_limit_is_refused_and_never_reaches_the_page() {
     let mut a = Access::new(&h);
     let (_, vars) = a.terminal();
     let long = "x".repeat(httpdesk_core::live::MAX_REQUEST_BYTES);
-    let line = json!({ "version": 1, "token": vars.token, "command": "status", "args": { "file": long } }).to_string();
+    let line = json!({ "version": 2, "token": vars.token, "command": "status", "args": { "file": long } }).to_string();
 
     assert_eq!(error_code(&ask(&vars, &line)), "bad-request");
     assert!(a.nothing_forwarded());
@@ -1184,6 +1202,7 @@ fn a_socket_path_too_long_is_said_in_settings_and_by_httpdesk_status() {
         t: Tapped::new(&h),
         forwarded: mpsc::channel().1,
         cancelled: mpsc::channel().1,
+        let_go: mpsc::channel().1,
         folder: base,
         root,
         _ws,
@@ -1253,4 +1272,232 @@ fn a_folder_another_user_made_first_doesnt_stop_access_the_socket_goes_in_a_new_
     // Closed, the new folder goes with the socket: nothing else would ever use it.
     switch_access(&h, false);
     assert!(!folder.exists(), "the new folder outlived the socket");
+}
+
+// ------------------------------------------------- a send that outlives the wait for it (#360)
+
+/// What the page answers when asked what a send waits on: the user, in its Prompt form.
+fn pending() -> Value {
+    json!({ "pending": {
+        "reason": "waiting-for-user",
+        "dialog": "prompt-form",
+        "message": "HttpDesk is waiting for the user to answer the Prompt form for x.",
+    } })
+}
+
+/// `command` with `args`, as a program in the Terminal with `vars` asks for it.
+fn command_line(vars: &Vars, command: &str, args: Value) -> String {
+    json!({ "version": 2, "token": vars.token, "command": command, "args": args }).to_string()
+}
+
+#[test]
+fn when_the_wait_runs_out_the_cli_exits_5_saying_why_and_the_command_isnt_cancelled() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let cli = a.httpdesk(&vars, &["send", "--wait", "1", "a.http#x"]);
+    let taken = a.forwarded();
+    assert_eq!(taken["args"]["wait"], 1);
+    a.accept(&taken["id"]);
+    // The page is asked what the send waits on, and says: that is the CLI's answer.
+    assert_eq!(a.let_go(), json!({ "id": taken["id"] }));
+    a.reply(&taken["id"], &pending());
+    let run = finish(cli);
+
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str(), run.code),
+        ("", "httpdesk: pending: HttpDesk is waiting for the user to answer the Prompt form for x.\n", Some(5))
+    );
+    // The send is the page's to carry on with: nothing tells it to stop, though its program has gone.
+    assert!(a.nothing_cancelled(), "a command that was let go of was cancelled");
+    // What it replies when the send does finish goes nowhere, and the next command is answered as usual.
+    a.reply(&taken["id"], &json!({ "result": "sent after all" }));
+    let next = send(&vars, &request(&vars.token));
+    a.reply(&a.forwarded()["id"], &json!({ "result": "next" }));
+    assert_eq!(reply_on(next), json!({ "result": "next" }));
+}
+
+#[test]
+fn with_json_the_cli_prints_the_pages_pending_reply() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let cli = a.httpdesk(&vars, &["send", "--wait", "1", "--json", "a.http#x"]);
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    a.reply(&a.let_go()["id"], &pending());
+    let run = finish(cli);
+
+    assert_eq!((serde_json::from_str::<Value>(&run.stdout).unwrap(), run.code), (pending(), Some(5)));
+}
+
+#[test]
+fn a_program_that_goes_away_before_its_wait_runs_out_cancels_its_command() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let mut cli = a.httpdesk(&vars, &["send", "--wait", "60", "a.http#x"]);
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    assert!(a.nothing_cancelled(), "a command was cancelled while its program waited");
+    // Ctrl+C, or an agent's harness stopping it.
+    cli.kill().unwrap();
+    cli.wait().unwrap();
+
+    assert_eq!(a.cancelled(), json!({ "id": taken["id"] }));
+    assert!(a.nothing_let_go_for(Duration::from_millis(300)), "a cancelled command was let go of");
+}
+
+#[test]
+fn a_command_without_a_wait_is_never_let_go_of() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let mut cli = a.httpdesk(&vars, &["send", "a.http#x"]);
+    let taken = a.forwarded();
+    assert_eq!(taken["args"].get("wait"), None);
+    a.accept(&taken["id"]);
+
+    assert!(a.nothing_let_go_for(Duration::from_millis(1500)), "a send without --wait was let go of");
+    assert!(cli.try_wait().unwrap().is_none(), "the CLI gave up while the page was working");
+    a.reply(&taken["id"], &json!({ "error": { "code": "declined", "message": "No." } }));
+    assert_eq!(finish(cli).code, Some(4));
+}
+
+#[test]
+fn a_command_that_was_let_go_of_isnt_cancelled_when_its_terminal_closes() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (closed, vars) = a.terminal();
+
+    let waiting = send(&vars, &command_line(&vars, "send", json!({ "wait": 1 })));
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    a.reply(&a.let_go()["id"], &pending());
+    assert_eq!(reply_on(waiting), pending());
+
+    h.ok("terminal_close", json!({ "id": closed }));
+
+    assert!(a.nothing_cancelled(), "closing its Terminal cancelled a command that was let go of");
+}
+
+#[test]
+fn a_reply_that_comes_before_the_wait_runs_out_goes_back_as_usual_whatever_the_command() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    // `response --wait` waits on the page the same way: the page's answer ends the wait.
+    let waiting = send(&vars, &command_line(&vars, "response", json!({ "wait": 60 })));
+    let taken = a.forwarded();
+    assert_eq!((&taken["command"], &taken["args"]["wait"]), (&json!("response"), &json!(60)));
+    a.accept(&taken["id"]);
+    a.reply(&taken["id"], &json!({ "result": "the response" }));
+
+    assert_eq!(reply_on(waiting), json!({ "result": "the response" }));
+    assert!(a.nothing_let_go_for(Duration::from_millis(300)), "an answered command was let go of");
+}
+
+#[test]
+fn a_page_that_doesnt_say_what_a_command_waits_on_holds_up_no_other_command_and_its_reply_still_goes_back() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+    let (_, other_vars) = a.terminal();
+
+    let waiting = send(&vars, &command_line(&vars, "send", json!({ "wait": 1 })));
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    // The page has nothing to say yet: the command is about to reply.
+    assert_eq!(a.let_go(), json!({ "id": taken["id"] }));
+
+    // Another Terminal's command reaches the page meanwhile, without waiting on the first.
+    let started = std::time::Instant::now();
+    let other = send(&other_vars, &request(&other_vars.token));
+    let others = a.forwarded();
+    assert!(started.elapsed() < Duration::from_secs(1), "another Terminal's command waited {:?}", started.elapsed());
+    a.reply(&others["id"], &json!({ "result": "other" }));
+    assert_eq!(reply_on(other), json!({ "result": "other" }));
+
+    // The first's own reply is its program's answer: no pending reason is made up for it.
+    a.reply(&taken["id"], &json!({ "result": "sent" }));
+    assert_eq!(reply_on(waiting), json!({ "result": "sent" }));
+    assert!(a.nothing_cancelled(), "a command that was let go of was cancelled");
+}
+
+#[test]
+fn a_wait_too_long_to_keep_is_kept_as_no_wait() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let waiting = send(&vars, &command_line(&vars, "send", json!({ "wait": u64::MAX })));
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    a.reply(&taken["id"], &json!({ "result": "sent" }));
+
+    assert_eq!(reply_on(waiting), json!({ "result": "sent" }));
+}
+
+// ------------------------------------------- `response --wait` collects a Pending send (#363)
+
+#[test]
+fn response_with_wait_prints_the_latest_send_once_the_page_answers() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let cli = a.httpdesk(&vars, &["response", "--wait", "60", "a.http#x"]);
+    let taken = a.forwarded();
+    assert_eq!((&taken["command"], &taken["args"]["wait"]), (&json!("response"), &json!(60)));
+    a.accept(&taken["id"]);
+    // The user is still answering the send's dialog: the CLI waits, and nothing is let go of.
+    assert!(a.nothing_let_go_for(Duration::from_millis(1200)), "a response whose wait hadn't run out was let go of");
+    let response = json!({ "result": {
+        "request": null,
+        "response": { "status": 201, "statusText": "Created", "headers": [], "body": { "text": "", "size": 0, "more": 0 } },
+        "tests": [], "logs": [], "warnings": [], "failed": null,
+    } });
+    a.reply(&taken["id"], &response);
+    let run = finish(cli);
+
+    assert_eq!((run.stdout.as_str(), run.stderr.as_str(), run.code), ("< 201 Created\n", "", Some(0)));
+}
+
+#[test]
+fn response_whose_wait_runs_out_exits_5_saying_why_and_cancels_nothing() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let cli = a.httpdesk(&vars, &["response", "--wait", "1", "--json", "a.http#x"]);
+    let taken = a.forwarded();
+    a.accept(&taken["id"]);
+    assert_eq!(a.let_go(), json!({ "id": taken["id"] }));
+    a.reply(&taken["id"], &pending());
+    let run = finish(cli);
+
+    assert_eq!((serde_json::from_str::<Value>(&run.stdout).unwrap(), run.code), (pending(), Some(5)));
+    assert!(a.nothing_cancelled(), "a response that stopped waiting cancelled its command");
+}
+
+#[test]
+fn response_without_wait_is_never_let_go_of() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let cli = a.httpdesk(&vars, &["response", "a.http#x"]);
+    let taken = a.forwarded();
+    assert_eq!(taken["args"].get("wait"), None);
+    a.accept(&taken["id"]);
+    // The page answers a response at once, a send still going included.
+    a.reply(&taken["id"], &pending());
+
+    assert_eq!(finish(cli).code, Some(5));
+    assert!(a.nothing_let_go_for(Duration::from_millis(300)), "a response without --wait was let go of");
 }

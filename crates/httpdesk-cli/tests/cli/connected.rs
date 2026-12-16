@@ -107,6 +107,23 @@ fn the_live_section_covers_refusals_dialogs_and_the_users_environment() {
     }
 }
 
+#[test]
+fn the_live_section_says_response_reports_the_latest_send() {
+    let guide = Workspace::new().httpdesk_with(&app().env(), &["guide"]).stdout;
+    let section = live_section(&guide).unwrap();
+
+    assert!(section.contains("the request's latest send"), "{section}");
+    assert!(section.contains("never an earlier response"), "{section}");
+}
+
+#[test]
+fn response_help_says_it_reports_the_latest_send() {
+    let help = Workspace::new().httpdesk(&["response", "--help"]).stdout;
+
+    assert!(help.contains("latest send"), "{help}");
+    assert!(help.contains("was declined, cancelled or blocked,"), "{help}");
+}
+
 /// A workspace whose one Request file has an error.
 fn broken_workspace() -> Workspace {
     let ws = Workspace::new();

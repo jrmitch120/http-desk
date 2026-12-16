@@ -882,6 +882,9 @@ export interface AppSettings {
   trustedWorkspaces: string[];
   /** Per workspace root: the Runner's options, as last set in its panel. */
   runnerOptions: Record<string, RunnerOptions>;
+  /** The workspace roots whose Terminal panel hint about Agent instructions was dismissed
+   *  (#364): kept here, never in the workspace. None unless saved. */
+  agentHintDismissed?: string[];
   /** History's settings (Settings → History), for every workspace. */
   history: HistorySettings;
 }
@@ -952,6 +955,20 @@ export interface GenerateOptions {
   paramDescriptions: boolean;
   /** Generate an Auth configuration for each `oauth2` scheme, used as `{{$auth.token("scheme")}}`. Off: output as before the choice existed. */
   authConfigurations: boolean;
+}
+
+/** What File → Add Agent Instructions… would write (`agent_instructions::Plan`): each file of
+ *  the workspace folder it creates or changes, in order. Empty when nothing needs writing. */
+export interface AgentInstructionsPlan {
+  files: AgentInstructionsFile[];
+}
+
+export interface AgentInstructionsFile {
+  path: string;
+  /** `create`: a new file holding only `text`; `add`: `text` added at its end; `replace`: `text` in place of an older block. */
+  change: "create" | "add" | "replace";
+  /** The text added, with `\n` line endings. */
+  text: string;
 }
 
 export interface GenerateReport {

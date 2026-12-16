@@ -19,7 +19,7 @@ import type { BodyFetchView } from "../lib/api";
 import { currentOS, forceOS } from "../lib/platform";
 import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
-import type { AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
+import type { AgentInstructionsPlan, AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
 import type { ForwardedCommand } from "../lib/terminalCommands.svelte";
 
 /** What the shell rejects with for a response id whose body has been released. */
@@ -302,9 +302,12 @@ if (new URLSearchParams(location.search).get("empty") === "1") tree.children.len
 const SAVED_FILES = "httpdesk-mock-files";
 const diskFiles: Record<string, unknown> = JSON.parse(sessionStorage.getItem(SAVED_FILES) ?? "{}");
 Object.assign(files, diskFiles);
+/** Puts a `.http` file model "on disk", telling the page nothing: a file that wasn't there
+ *  is in the tree the next time the page asks for it, as the shell's would be. */
 function writeDiskFile(path: string, file: unknown) {
   files[path] = diskFiles[path] = clone(file);
   sessionStorage.setItem(SAVED_FILES, JSON.stringify(diskFiles));
+  if (!findNode(tree, path)) addNode(path, "file");
 }
 // `?roots=/work/shop`: opening one of these folders opens a workspace of its own there
 // (a copy of the demo one, with its own paths), not the demo workspace again.
@@ -785,6 +788,7 @@ let settings = {
   // `?trusted=/work/a,/work/b`: those workspaces are, instead.
   trustedWorkspaces: trustedQuery(new URLSearchParams(location.search).get("trusted")),
   runnerOptions: {} as Record<string, { delayMs: number; stopOnFailure: boolean }>,
+  agentHintDismissed: [] as string[],
   history: { enabled: true, maxPerRequest: 50, maxAgeDays: 30, maxSizeMb: 200 },
 };
 // Saved settings survive a reload of the page (like the real settings file), so
@@ -906,6 +910,31 @@ const runExports: { format: "junit" | "json"; path: string; requests: RunRequest
 const shapeRequests: string[] = [];
 /** The response ids `release_response` was called with, in order. */
 const releasedResponses: string[] = [];
+// What `agent_instructions_plan` answers (`__mock.agentInstructionsPlan`): by default, as for a
+// workspace folder without AGENTS.md inside a repository with a CLAUDE.md at its root, in
+// whichever workspace is open. Once a plan is written, nothing is left to write.
+let agentInstructionsPlan: AgentInstructionsPlan | null = null;
+const defaultAgentInstructionsPlan = (): AgentInstructionsPlan => ({
+  files: [
+    {
+      path: `${openRoot}/AGENTS.md`,
+      change: "create",
+      text: "<!-- httpdesk -->\nThis folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.\n<!-- /httpdesk -->\n",
+    },
+    { path: `${openRoot}/CLAUDE.md`, change: "create", text: "@AGENTS.md\n" },
+  ],
+});
+/** How many times `agent_instructions_plan` was asked. */
+let agentInstructionsPlanned = 0;
+/** Each plan `add_agent_instructions` was asked to write, in order. */
+const agentInstructionsAdded: AgentInstructionsPlan[] = [];
+/** Why `add_agent_instructions` fails, if it does (`__mock.agentInstructionsFail`). */
+let agentInstructionsFail: string | null = null;
+/** While set, `agent_instructions_plan` waits for it to resolve (`__mock.holdAgentInstructionsPlan()`). */
+let agentInstructionsPlanHeld: Promise<void> | null = null;
+let releaseAgentInstructionsPlan = () => {};
+// `?gone=/demo,/work/api`: recent workspaces whose folders are gone (`path_exists` is false).
+const goneFolders = new URLSearchParams(location.search).get("gone")?.split(",") ?? [];
 /** The response ids `copy_response_body` copied to the clipboard, in order. */
 const bodyCopies: string[] = [];
 let settingsServed = false;
@@ -1048,11 +1077,16 @@ function terminalCommand(message: ForwardedCommand): Promise<unknown> {
 function cancelTerminalCommand(id: number): void {
   void emit("terminal-command-cancelled", { id });
 }
+/** The shell's word that the wait of forwarded command `id` ran out (`send --wait`): the page is to say what it waits on. */
+function letGoOfTerminalCommand(id: number): void {
+  void emit("terminal-command-let-go", { id });
+}
 
 (window as unknown as { __mock: unknown }).__mock = {
-  /** Forwards `message` to the page as the shell does a Terminal's command; resolves with the page's reply. */
+  /** Forwards `message` to the page as the shell does a Terminal's command; resolves with the page's reply (its first: like the shell, the mock drops any later one). */
   terminalCommand,
   cancelTerminalCommand,
+  letGoOfTerminalCommand,
   /** The id of each forwarded command the page said it took (`terminal_command_accepted`), in order. */
   get terminalCommandsAccepted() {
     return [...terminalCommandsAccepted];
@@ -1124,6 +1158,30 @@ function cancelTerminalCommand(id: number): void {
   },
   /** A click on the native menu item `id`: sends the `menu` event the shell would. */
   menuClick,
+  /** What `agent_instructions_plan` answers from now on. */
+  set agentInstructionsPlan(plan: AgentInstructionsPlan) {
+    agentInstructionsPlan = plan;
+  },
+  /** How many times `agent_instructions_plan` was asked. */
+  get agentInstructionsPlanned() {
+    return agentInstructionsPlanned;
+  },
+  /** Each plan `add_agent_instructions` was asked to write, in order. */
+  get agentInstructionsAdded() {
+    return clone(agentInstructionsAdded);
+  },
+  /** Why `add_agent_instructions` fails from now on; null: it writes. */
+  set agentInstructionsFail(why: string | null) {
+    agentInstructionsFail = why;
+  },
+  /** `agent_instructions_plan` answers only once `releaseAgentInstructionsPlan()` is called. */
+  holdAgentInstructionsPlan() {
+    agentInstructionsPlanHeld = new Promise<void>((r) => (releaseAgentInstructionsPlan = r));
+  },
+  releaseAgentInstructionsPlan() {
+    agentInstructionsPlanHeld = null;
+    releaseAgentInstructionsPlan();
+  },
   /** Every token request the mock's identity provider got, in order (see mockAuth.ts). */
   get tokenRequests() {
     return clone(tokenRequests);
@@ -1217,6 +1275,12 @@ function cancelTerminalCommand(id: number): void {
   /** Lets held bodies through (`?body=hold`). */
   releaseBody: () => releaseBody(),
   releaseReads: () => releaseReads(),
+  /** Lets held `new_server` checks through (`?newServer=hold`). */
+  releaseNewServer: () => releaseNewServer(),
+  /** How many times `new_server` was asked. */
+  get newServerAsked() {
+    return newServerAsked;
+  },
   /** Builds the perf test's large bodies (`jsonBytes` sets the JSON body's size, 50 MB by default); from then on sends answer with them (e2e/perf). */
   preparePerf: (jsonBytes?: number) => preparePerf(jsonBytes),
   /** Makes api/pets.http a file of `requests` requests (`largeHttpFile`), for the large-file perf test (e2e/perf). Before it's opened. */
@@ -1230,10 +1294,17 @@ function cancelTerminalCommand(id: number): void {
   get files() {
     return clone(files);
   },
-  /** Writes a `.http` file model "on disk", as another editor would; it survives a reload. */
+  /** Writes a `.http` file model "on disk", as another editor would, without telling the
+   *  page (no watcher event: `changeFile` sends one); it survives a reload. */
   writeFile: writeDiskFile,
   /** `writeFile` with the file's text, read as the shell reads it from disk. */
   writeText: (path: string, text: string) => writeDiskFile(path, invokeCore<HttpFile>("parse_file", { text })),
+  /** Deletes the file at `path` "on disk" without telling the page: no watcher event. */
+  deleteFile: (path: string) => {
+    removeNode(path);
+    delete diskFiles[path];
+    sessionStorage.setItem(SAVED_FILES, JSON.stringify(diskFiles));
+  },
   /** Writes a `.http` file model "on disk" while the app runs, then tells it like the watcher does (`workspace-changed`). */
   async changeFile(path: string, file: unknown) {
     writeDiskFile(path, file);
@@ -1777,6 +1848,12 @@ const prettyReleased = prettyHeld ? new Promise<void>((r) => (releasePretty = r)
 const bodyHeld = new URLSearchParams(location.search).get("body") === "hold";
 let releaseBody: () => void = () => {};
 const bodyReleased = bodyHeld ? new Promise<void>((r) => (releaseBody = r)) : Promise.resolve();
+// `?newServer=hold`: every `new_server` (the check a Terminal send makes before its
+// dialogs) waits until a test calls `__mock.releaseNewServer()`; `newServerAsked` counts them.
+const newServerHeld = new URLSearchParams(location.search).get("newServer") === "hold";
+let releaseNewServer: () => void = () => {};
+const newServerReleased = newServerHeld ? new Promise<void>((r) => (releaseNewServer = r)) : Promise.resolve();
+let newServerAsked = 0;
 // `?reads=hold`: every `read_http_file` waits until a test calls `__mock.releaseReads()`.
 const readsHeld = new URLSearchParams(location.search).get("reads") === "hold";
 let releaseReads: () => void = () => {};
@@ -2249,7 +2326,16 @@ mockIPC(
         sessionStorage.setItem(SAVED_SETTINGS, JSON.stringify(settings));
         return clone(settings.trustedWorkspaces);
       case "path_exists":
-        return true;
+        return !goneFolders.includes(args.path);
+      case "agent_instructions_plan":
+        agentInstructionsPlanned++;
+        if (agentInstructionsPlanHeld) await agentInstructionsPlanHeld;
+        return clone(agentInstructionsPlan ?? defaultAgentInstructionsPlan());
+      case "add_agent_instructions":
+        if (agentInstructionsFail) throw agentInstructionsFail;
+        agentInstructionsAdded.push(clone(args.plan));
+        agentInstructionsPlan = { files: [] };
+        return null;
       case "terminal_start": {
         if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
         const terminal: FakeTerminal = { id: otherWindowTerminals + ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };
@@ -2537,6 +2623,8 @@ mockIPC(
         openedInDefaultApp.push(args.path);
         return null;
       case "new_server":
+        newServerAsked++;
+        await newServerReleased;
         return newServer(args);
       case "send_request": {
         // Like the core: a Terminal send stops before a server its answers haven't gone to; any send notes where they went.

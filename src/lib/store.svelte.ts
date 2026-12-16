@@ -22,8 +22,8 @@ import type { MatrixSort } from "./envMatrix";
 import type { PortabilitySettings } from "./checks";
 import { SHARED } from "./vars";
 import { wording } from "./platform";
-import { CANCEL, type DialogAnswer, type DialogAsker, type DialogButton, type DialogState } from "./dialog";
-import { SessionStore, type SessionHost, type TestMark } from "./session.svelte";
+import { CANCEL, type DialogAnswer, type DialogAsker, type DialogButton, type DialogState, type SendAsker, type SendDialog } from "./dialog";
+import { SessionStore, type EndedSend, type SessionHost, type TestMark } from "./session.svelte";
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
 import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
@@ -35,6 +35,7 @@ import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
+import { AgentHint } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
@@ -286,7 +287,7 @@ class PendingForm<S, C> {
   }
 }
 
-export type ModalKind = "env" | "openapi" | "settings" | "about" | "shortcuts" | null;
+export type ModalKind = "env" | "openapi" | "agent-instructions" | "settings" | "about" | "shortcuts" | null;
 /** A panel in the panel area below the requests (`PanelArea.svelte`). */
 export type PanelId = "session" | "runner" | "problems" | "terminal";
 /** What the sidebar shows (`Sidebar.svelte`): the Explorer, or the workspace's History. */
@@ -812,6 +813,7 @@ class AppStore {
       // The shell ended the last workspace's Terminals (ADR-0012). This one starts none
       // until the user shows the Terminal panel.
       this.terminals.reset();
+      this.agentHint.reset();
       if (this.panel === "terminal") this.panel = null;
       this.activeTabId = null;
       this.expanded = { [info.root]: true };
@@ -1089,14 +1091,15 @@ class AppStore {
 
   private reloadTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** Whether `file`, fresh from disk, is still what the document was last loaded or saved as. */
+  /**
+   * Whether `file`, fresh from disk, is still what the document was last loaded or saved
+   * as: every part of the model, which holds the text whole (a byte order mark included).
+   */
   private matchesSaved(doc: Doc, file: HttpFile): boolean {
     const keys = doc.savedOrder ? doc.savedOrder.split(",") : [];
     return (
       JSON.stringify(file.header) === doc.savedHeader &&
-      file.trailing === doc.file.trailing &&
-      file.lineEnding === doc.file.lineEnding &&
-      !file.mixedEndings === !doc.file.mixedEndings &&
+      restShot(file) === doc.savedRest &&
       file.requests.length === keys.length &&
       file.requests.every((r, i) => snapshot(r) === doc.saved[keys[i]])
     );
@@ -1118,6 +1121,27 @@ class AppStore {
       { label: "Overwrite", value: "overwrite", role: "primary", danger: true },
     ]);
     return r.button === "overwrite";
+  }
+
+  /**
+   * Brings the window's copy of Request file `path` up to date with the disk before a
+   * Terminal command looks a request up in it (ADR-0016), so a file an agent changed or
+   * created a moment ago is used as it is on disk, before the watcher says so. Reads the
+   * file: a document without unsaved edits whose text differs is reloaded as the
+   * watcher's reload would; one with unsaved edits (text typed a moment ago included) is
+   * left alone, and isn't asked about. False when the file can't be read from disk (a
+   * document without unsaved edits is then marked missing).
+   */
+  async catchUpWithDisk(path: string): Promise<boolean> {
+    if (this.texts.waiting(path)) await this.texts.readNow(path);
+    const disk = await api.readHttpFile(path).catch(() => null);
+    const doc = this.docs[path];
+    if (doc && !this.isDocDirty(path)) {
+      // As the watcher would: a file gone from disk is marked so, one changed is reloaded.
+      if (!disk) this.markMissing(path);
+      else if (doc.missing || !this.matchesSaved(doc, disk)) await this.reload(path);
+    }
+    return !!disk;
   }
 
   /** Handles a `workspace-changed` event from the watcher. */
@@ -1965,7 +1989,7 @@ class AppStore {
    * Asks for the request's Prompt variables that the Session has no value for, all in
    * one form, and has the Session remember the answers. False if the user cancelled.
    */
-  private async askPrompts(tab: RequestTab, req: Request, asker?: DialogAsker): Promise<boolean> {
+  private async askPrompts(tab: RequestTab, req: Request, asker?: SendAsker): Promise<boolean> {
     const remembered = await this.promptAnswers(tab);
     const asked = requestPrompts(req).filter((p) => !Object.hasOwn(remembered, p.name));
     if (!asked.length) return true;
@@ -1977,7 +2001,7 @@ class AppStore {
         CANCEL,
         { label: "Send", value: "send", role: "primary" },
       ],
-    }, asker);
+    }, asker?.("prompt-form"));
     if (r.button !== "send") return false;
     await api.answerPrompts(tab.key, Object.fromEntries(asked.map((p, i) => [p.name, r.values[i] ?? ""])));
     this.sessionVersion++;
@@ -1991,7 +2015,7 @@ class AppStore {
    * is confirmed. Resolves with the server's origin the user allowed, null when there
    * was nothing to ask, or false if they cancelled.
    */
-  private async askNewServer(tab: RequestTab, req: Request, doc: Doc, asker?: DialogAsker): Promise<string | null | false> {
+  private async askNewServer(tab: RequestTab, req: Request, doc: Doc, asker?: SendAsker): Promise<string | null | false> {
     const server = await api.newServer(this.requestArgs(tab, req, doc)).catch(() => null);
     if (!server) return null;
     if (server.prompts && !(await this.askPromptsAgain(tab, req, server.host, asker))) return false;
@@ -2000,7 +2024,7 @@ class AppStore {
   }
 
   /** The Prompt form again, for the request's remembered answers, as they would go to new server `host`. False if the user cancelled. */
-  private async askPromptsAgain(tab: RequestTab, req: Request, host: string, asker?: DialogAsker): Promise<boolean> {
+  private async askPromptsAgain(tab: RequestTab, req: Request, host: string, asker?: SendAsker): Promise<boolean> {
     const remembered = await this.promptAnswers(tab);
     const asked = requestPrompts(req).filter((p) => Object.hasOwn(remembered, p.name));
     if (!asked.length) return true;
@@ -2012,7 +2036,7 @@ class AppStore {
         CANCEL,
         { label: "Send", value: "send", role: "primary" },
       ],
-    }, asker);
+    }, asker?.("prompt-form"));
     if (r.button !== "send") return false;
     await api.answerPrompts(tab.key, Object.fromEntries(asked.map((p, i) => [p.name, r.values[i] ?? ""])));
     this.sessionVersion++;
@@ -2020,7 +2044,7 @@ class AppStore {
   }
 
   /** Asks before an Acquired token goes to new server `server.host`. True to go ahead. */
-  private async confirmTokenServer(server: NewServer, asker?: DialogAsker): Promise<boolean> {
+  private async confirmTokenServer(server: NewServer, asker?: SendAsker): Promise<boolean> {
     const names = server.tokens.map((n) => `"${n}"`);
     const which = names.length === 1 ? `the token of Auth configuration ${names[0]}` : `the tokens of Auth configurations ${joinAnd(names)}`;
     const r = await this.choose(
@@ -2030,7 +2054,7 @@ class AppStore {
         { ...CANCEL, focus: true },
         { label: "Send", value: "send", role: "primary", danger: true },
       ],
-      asker,
+      asker?.("new-server-confirmation"),
     );
     return r.button === "send";
   }
@@ -2074,8 +2098,25 @@ class AppStore {
       this.toast("error", `The source of "${displayName(req)}" doesn't parse. Fix the text to send it.`);
       return { kind: "invalidSource" };
     }
+    // From here it is the request's latest send, the user's or a Terminal's (`httpdesk response` reports it).
+    const ended = this.session.startSend(tab.path, tab.key);
+    const outcome = await this.sendStarted(tabId, tab, req, doc, origin, signal);
+    // A Terminal send's request as sent, masked, which the shell keeps until it is taken
+    // (taken however the send ended): kept with its response before the send counts as
+    // ended, so `httpdesk response` collecting it echoes it as `httpdesk send` would.
+    if (origin && "runId" in outcome && outcome.runId) {
+      const sent = await api.maskedSentRequest(outcome.runId).catch(() => null);
+      if (sent && outcome.kind === "sent") this.keepSentRequest(outcome.runId, sent);
+    }
+    ended(outcome);
+    return outcome;
+  }
+
+  /** `sendTab` once the send has started: its dialogs, then sending it. */
+  private async sendStarted(tabId: string, tab: RequestTab, req: Request, doc: Doc, origin?: SendOrigin, signal?: AbortSignal): Promise<EndedSend> {
     // Only awaited for a request with prompts, so an ordinary send starts loading at once.
-    const asker = origin && { line: askerLine(origin), signal };
+    // Each dialog says which Terminal asked, and which of the send's dialogs it is.
+    const asker: SendAsker | undefined = origin && ((dialog) => ({ line: askerLine(origin), signal, send: { tab: tabId, dialog } }));
     if (requestPrompts(req).length && !(await this.confirming(tabId, () => this.askPrompts(tab, req, asker)))) return { kind: "declined", asked: "prompts" };
     // A Terminal send takes the Session's values only to servers they have gone to (ADR-0016).
     let allowedServer: string | undefined;
@@ -2183,6 +2224,16 @@ class AppStore {
     return this.dialog?.asker !== undefined;
   }
 
+  /**
+   * The dialog the Terminal send of tab `tabId` waits on the user in (on screen, or
+   * behind the one that is), or null when it waits on none: what a Pending send says
+   * it is waiting on.
+   */
+  sendWaitsOn(tabId: string): SendDialog | null {
+    const asked = [this.dialog, ...this.dialogQueue].find((d) => d?.send?.tab === tabId);
+    return asked?.send?.dialog ?? null;
+  }
+
   /** Tabs whose send is waiting on the prompt form, the production confirmation or the trust question. */
   private confirmingSend = new Set<string>();
 
@@ -2212,7 +2263,7 @@ class AppStore {
   }
 
   /** Asks before sending with production environment `env`. True to go ahead. */
-  private async confirmProductionSend(env: string, method: string, asker?: DialogAsker): Promise<boolean> {
+  private async confirmProductionSend(env: string, method: string, asker?: SendAsker): Promise<boolean> {
     const verb = verbOf(method);
     const r = await this.choose(
       "Send to production?",
@@ -2221,7 +2272,7 @@ class AppStore {
         { ...CANCEL, focus: true },
         { label: `Send ${verb}`, value: "send", role: "primary", danger: true },
       ],
-      asker,
+      asker?.("production-confirmation"),
     );
     return r.button === "send";
   }
@@ -2416,6 +2467,14 @@ class AppStore {
     root: () => this.root,
     emptied: () => this.hidePanel("terminal"),
     failed: (message) => this.toast("error", message),
+    started: () => void this.agentHint.terminalStarted(),
+  });
+  /** The Terminal panel's hint about Agent instructions (agentHint.svelte.ts). */
+  readonly agentHint: AgentHint = new AgentHint({
+    root: () => this.root,
+    dismissed: () => this.settings?.agentHintDismissed ?? [],
+    saveDismissed: (roots) => this.updateSettings({ agentHintDismissed: roots }),
+    plan: () => api.agentInstructionsPlan(),
   });
   /** Text typed in each document's views, its Source views and file view (textViews.svelte.ts). */
   readonly texts: TextViews = new TextViews(this.textViewsHost());
@@ -3307,7 +3366,7 @@ class AppStore {
     return new Promise((resolve) => {
       const cancel = d.buttons.find((b) => b.role === "cancel")?.value ?? "cancel";
       if (asker?.signal?.aborted) return resolve({ button: cancel, value: "", values: [] });
-      const next: DialogState = { ...d, asker: asker?.line, resolve };
+      const next: DialogState = { ...d, asker: asker?.line, send: asker?.send, resolve };
       asker?.signal?.addEventListener("abort", () => this.dismissDialog(resolve, cancel), { once: true });
       if (this.dialog) this.dialogQueue.push(next);
       else this.dialog = next;

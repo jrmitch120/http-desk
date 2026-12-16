@@ -36,13 +36,32 @@ export interface DialogAsker {
   line: string;
   /** Aborted when the asker no longer waits (its program went away): the dialog closes, answered as Cancel. */
   signal?: AbortSignal;
+  /** Which send's dialog this is: what a Pending send says it waits on. */
+  send: SendAsked;
 }
+
+/** A Terminal send's dialog: the request tab whose send asks, and which of its dialogs it is. */
+export interface SendAsked {
+  tab: string;
+  dialog: SendDialog;
+}
+
+/** A Terminal send's asker for each of its dialogs, named by `dialog`. */
+export type SendAsker = (dialog: SendDialog) => DialogAsker;
+
+/**
+ * The dialogs a send can wait on the user in, as a Pending send names them
+ * (`pending.dialog`; `PendingDialog` in crates/httpdesk-core/src/live.rs).
+ */
+export type SendDialog = "trust" | "production-confirmation" | "prompt-form" | "new-server-confirmation";
 
 export interface DialogState {
   title: string;
   message?: string;
   /** Who asked, when it wasn't the user (`DialogAsker.line`). */
   asker?: string;
+  /** For a Terminal send's dialog: the tab whose send asks, and which of its dialogs this is (`DialogAsker.send`). */
+  send?: SendAsked;
   input?: { value: string; placeholder?: string; selectStem?: boolean };
   /** A form of several fields; their values come back in `values`, in order. */
   fields?: DialogField[];

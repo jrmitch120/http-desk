@@ -346,7 +346,9 @@ fn send_has_help_and_the_programs_help_names_it() {
     let help = ws.httpdesk(&["send", "--help"]);
     assert_eq!(help.code, 0);
     assert!(
-        help.stdout.starts_with("Usage: httpdesk send [--env <name>] [--full] [--json] <file>#<request>\n"),
+        help.stdout.starts_with(
+            "Usage: httpdesk send [--env <name>] [--wait <seconds>] [--full] [--json] [selector…] <file>#<request>\n"
+        ),
         "{}",
         help.stdout
     );

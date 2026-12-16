@@ -218,7 +218,7 @@ test("while a Terminal send waits on the user, commands that only read are answe
 
   expect(await terminalCommand(page, forwarded("status", {}, 4))).toMatchObject({ result: { workspace: "/demo", environment: "local", production: true } });
   expect(await terminalCommand(page, forwarded("response", { file: "/demo/api/pets.http", request: "Create pet", full: false }, 4))).toMatchObject({
-    error: { code: "not-sent-yet" },
+    pending: { reason: "waiting-for-user", dialog: "production-confirmation" },
   });
   // Nothing that sends or changes what the window shows, while the user is being asked.
   expect(await terminalReply(page, sendCommand("api/pets.http", "Create pet", { terminal: 4 }))).toMatchObject({ error: { code: "not-ready" } });

@@ -3,14 +3,19 @@
 //! happened: the request as sent (masked as History masks it), the response, the
 //! test results and the log.
 
+use std::io::Write;
+
+use httpdesk_core::live::WAIT_ARGUMENT;
 use serde_json::{json, Value};
 
 use crate::address::RequestAddress;
 use crate::report::Format;
+use crate::select::{self, Selector};
 use crate::{live, Outcome};
 
-const HELP: &str = "\
-Usage: httpdesk send [--env <name>] [--full] [--json] <file>#<request>
+const HELP: &str = concat!(
+    "\
+Usage: httpdesk send [--env <name>] [--wait <seconds>] [--full] [--json] [selector…] <file>#<request>
 
 Sends a request from the HttpDesk window this Terminal is in, as if Send had been
 pressed there: with the selected environment and the window's Session (its Global
@@ -31,47 +36,86 @@ request to send first, a body file that isn't there, a pre-request script that
 fails, the request's text in its tab not parsing). Nothing is sent then. The
 reason a send failed or was blocked has Secrets and prompt answers masked too.
 
+A send can wait on the user (a dialog in the window) or on a slow server, with no
+time limit. Interrupting `httpdesk send` cancels the send and closes its dialog. To
+stop waiting without cancelling, pass `--wait <seconds>`: when the time runs out
+the send carries on in the window as a Pending send, the user's to finish or
+cancel, and this exits 5, its last line saying what the send waits on.
+
 Options:
   --env <name>  Send only if <name> is the environment selected in the window.
                 Nothing here changes the selection: ask the user to switch
+  --wait <seconds>
+                Stop waiting after <seconds> (a whole number from 1 to
+                86400, a day) without
+                cancelling the send. Pass less than the time limit of whatever runs
+                this command (an agent's harness), so it is never killed mid-send
   --full        Print the whole body, and the whole body of the request as sent
   --json        Print one JSON object: request (method, url, headers, body: as
                 printed, bodySize: bytes sent, bodyMore: bytes of it not printed),
                 response (status, statusText, headers, body: text, size, more),
-                tests, logs, warnings, failed.
+                tests, logs, warnings, failed; with selectors, `selected` too.
                 A refusal is an `error` with a `code` and a `message`, its code one of
                 unsaved-edits, wrong-environment, already-sending, blocked,
-                declined, cancelled
-
+                declined, cancelled, no-match.
+                A Pending send is a `pending` with a `reason` (waiting-for-user, with
+                the `dialog`: trust, production-confirmation, prompt-form or
+                new-server-confirmation; or waiting-for-server) and a `message`
+",
+    crate::selectors_help!(),
+    "
 Exit status: 0 sent (an error status alone is still 0), 1 the send failed (a network
-error, a response handler error, a failed test), 2 a bad command line, 3 HttpDesk
-isn't connected or isn't ready, 4 HttpDesk refused it or it was cancelled.
-";
+error, a response handler error, a failed test, a selector matching nothing), 2 a bad command line, 3 HttpDesk
+isn't connected or isn't ready, 4 HttpDesk refused it or it was cancelled, 5 the wait
+ran out (`--wait`) and the send carries on in the window.
+"
+);
+
+/// The longest `--wait`: a day. Longer is surely a mistake, and the app must be able
+/// to keep the time.
+const LONGEST_WAIT: u64 = 24 * 60 * 60;
+
+/// The seconds `--wait` was given: what the app waits before it lets go of the send.
+fn seconds(written: Option<&str>) -> Result<u64, String> {
+    match written.map(str::parse::<u64>) {
+        Some(Ok(seconds)) if (1..=LONGEST_WAIT).contains(&seconds) => Ok(seconds),
+        _ => Err(format!("--wait needs a whole number of seconds, from 1 to {LONGEST_WAIT}")),
+    }
+}
 
 pub fn run(args: &[String]) -> Outcome {
     call("send", HELP, args)
 }
 
 /// Runs live command `command` (`send`, or `response`, which answers in `send`'s
-/// shape) on the request `args` name: its options are `--full` and `--json`, and
-/// for `send` alone `--env`; its result is printed as `print` prints it, and a
+/// shape) on the request `args` name: its options are `--full`, `--json` and
+/// `--wait`, and for `send` alone `--env`; its result is printed as `print` prints it, and a
 /// `failed` result exits 1.
 pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
     let mut full = false;
     let mut environment = None;
+    let mut wait = None;
+    let mut selectors = Vec::new();
     let needs_name = || "--env needs the name of an environment".to_string();
     let line = live::command_line(command, help, args, |flag, rest| {
-        match flag {
-            "--full" => full = true,
+        if let Some(selector) = Selector::read(flag, rest) {
+            selectors.push(selector?);
+            return Ok(true);
+        }
+        // An option's value follows it, or is written in it (`--wait=30`).
+        let (name, inline) = match flag.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (flag, None),
+        };
+        let mut value = || inline.or_else(|| rest.next().map(String::as_str));
+        match name {
+            "--full" if inline.is_none() => full = true,
             // `--env` asserts what a send goes out with; `response` sends nothing, so it has none.
-            "--env" if command == "send" => match rest.next() {
-                Some(name) if !name.is_empty() => environment = Some(name.clone()),
+            "--env" if command == "send" => match value() {
+                Some(name) if !name.is_empty() => environment = Some(name.to_string()),
                 _ => return Err(needs_name()),
             },
-            flag if command == "send" && flag.starts_with("--env=") => match &flag["--env=".len()..] {
-                "" => return Err(needs_name()),
-                name => environment = Some(name.to_string()),
-            },
+            "--wait" => wait = Some(seconds(value())?),
             _ => return Ok(false),
         }
         Ok(true)
@@ -90,12 +134,20 @@ pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
         [_, more, ..] => return crate::usage_error(&format!("{command}: takes one request, got {more} too")),
     };
     let mut args = address.args();
-    args["full"] = json!(full);
+    // Selectors read the whole body, wherever in it their value is.
+    args["full"] = json!(full || !selectors.is_empty());
     // An assertion, not a choice: the app refuses unless this environment is the selected one.
     if let Some(environment) = environment {
         args["env"] = json!(environment);
     }
+    // The app keeps the time, and lets go of the command without cancelling the send.
+    if let Some(wait) = wait {
+        args[WAIT_ARGUMENT] = json!(wait);
+    }
     let sent = live::call(command, args);
+    if !selectors.is_empty() {
+        return selected(&selectors, sent, format);
+    }
     // The send went out and failed (a failed test, a script error): what came back is
     // still printed, then the reason.
     let failed = sent.as_ref().ok().and_then(|sent| sent["failed"].as_str().map(str::to_string));
@@ -107,6 +159,53 @@ pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
             Outcome::Errors
         }
         (outcome, _) => outcome,
+    }
+}
+
+/// Ends a send or response run with `selectors`: only the values they select on
+/// standard output, one line each in their order (`--json`: the reply with them as
+/// `selected`), the rest of the report on standard error, and the exit it would have
+/// had. A selector that selects nothing prints none of them and exits 1, `no-match`.
+fn selected(selectors: &[Selector], sent: Result<Value, live::Failure>, format: Format) -> Outcome {
+    let sent = match sent {
+        Ok(sent) => sent,
+        Err(failure) => return live::finish(Err(failure), format, |_| {}),
+    };
+    let failed = sent["failed"].as_str();
+    let (lines, selected) = match select::apply(selectors, &sent) {
+        Ok(selected) => selected,
+        Err(missing) => {
+            match format {
+                Format::Json => {
+                    let refusal = json!({ "error": { "code": "no-match", "message": missing.join(" ") } });
+                    live::finish(Ok(refusal), format, |_| {});
+                }
+                Format::Lines => {
+                    report(&sent, &mut std::io::stderr().lock());
+                    missing.iter().for_each(|why| eprintln!("httpdesk: {why}"));
+                }
+            }
+            return Outcome::Errors;
+        }
+    };
+    match format {
+        Format::Json => {
+            let mut sent = sent.clone();
+            sent["selected"] = selected;
+            live::finish(Ok(sent), format, |_| {});
+        }
+        Format::Lines => {
+            lines.iter().for_each(|line| println!("{line}"));
+            report(&sent, &mut std::io::stderr().lock());
+            if let Some(reason) = failed {
+                eprintln!("httpdesk: {reason}");
+            }
+        }
+    }
+    if failed.is_some() {
+        Outcome::Errors
+    } else {
+        Outcome::Clean
     }
 }
 
@@ -124,28 +223,36 @@ fn print(command: &str, sent: &Value) {
     println!("< {} {}", response["status"], text(&response["statusText"]));
     headers("<", &response["headers"]);
     body(command, &response["body"]);
+    report(sent, &mut std::io::stdout().lock());
+}
 
+/// A send's test results, what its scripts logged and its warnings, as lines to `out`:
+/// standard output after the response, standard error after selected values.
+fn report(sent: &Value, out: &mut impl Write) {
+    let mut line = |line: String| {
+        let _ = writeln!(out, "{line}");
+    };
     let tests = sent["tests"].as_array().map(Vec::as_slice).unwrap_or_default();
     if !tests.is_empty() {
         let passed = tests.iter().filter(|test| test["passed"] == true).count();
-        println!("tests: {passed} passed, {} failed", tests.len() - passed);
+        line(format!("tests: {passed} passed, {} failed", tests.len() - passed));
         for test in tests {
-            match (test["passed"] == true, test["message"].as_str()) {
-                (true, _) => println!("  passed: {}", text(&test["name"])),
-                (false, Some(why)) => println!("  FAILED: {}: {why}", text(&test["name"])),
-                (false, None) => println!("  FAILED: {}", text(&test["name"])),
-            }
+            line(match (test["passed"] == true, test["message"].as_str()) {
+                (true, _) => format!("  passed: {}", text(&test["name"])),
+                (false, Some(why)) => format!("  FAILED: {}: {why}", text(&test["name"])),
+                (false, None) => format!("  FAILED: {}", text(&test["name"])),
+            });
         }
     }
     let logs = sent["logs"].as_array().map(Vec::as_slice).unwrap_or_default();
     if !logs.is_empty() {
-        println!("log:");
-        for line in logs.iter().flat_map(|entry| text(entry).lines()) {
-            println!("  {line}");
+        line("log:".to_string());
+        for entry in logs.iter().flat_map(|entry| text(entry).lines()) {
+            line(format!("  {entry}"));
         }
     }
     for warning in sent["warnings"].as_array().map(Vec::as_slice).unwrap_or_default() {
-        println!("warning: {}", text(warning));
+        line(format!("warning: {}", text(warning)));
     }
 }
 

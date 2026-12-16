@@ -210,14 +210,112 @@ test("a request is addressed as for open and send, with the same refusals", asyn
   await expect(tabs(page)).toHaveCount(1);
 });
 
-test("while its send is going out, the response isn't in yet: refused, and the send goes on", async ({ page }) => {
+test("while its send is going out, response answers at once that it waits on the server, and the send goes on", async ({ page }) => {
   await openApp(page, "?download=slow");
   await openRequest(page, ["api", "pets.http"], "List pets");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator("button.send.cancel")).toBeVisible();
 
-  const error = await refused(page, "api/pets.http", "List pets");
-
-  expect(error).toEqual({ code: "not-sent-yet", message: "List pets is being sent now, and its response isn't in yet. Ask again once it is." });
+  expect(await reply(page, requestCommand("response", "api/pets.http", "List pets"))).toEqual({
+    pending: { reason: "waiting-for-server", message: "List pets was sent and the server hasn't replied yet. The send carries on in the window, where the user can cancel it." },
+  });
   await expect(page.locator("button.send.cancel")).toBeVisible();
+});
+
+// #361: `response` reports the request's latest send, whoever made it, never an older response.
+
+const production = (page: Page) => dialog(page, "Send to production?");
+/** Marks the selected environment (`local`) a Production environment. */
+async function localIsProduction(page: Page) {
+  await page.getByRole("button", { name: "Manage environments" }).click();
+  await dialog(page, "Environments").getByRole("checkbox", { name: "Production" }).click();
+  await dialog(page, "Environments").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog(page, "Environments")).toBeHidden();
+}
+
+test("after a Terminal send the user declines, response says declined, though the tab still shows an earlier response", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await openRequest(page, ["api", "pets.http"], "Create pet");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await production(page).getByRole("button", { name: "Send POST" }).click();
+  await expect(status(page)).toContainText("201");
+
+  const waiting = terminalSend(page, "api/pets.http", "Create pet").catch((e: Error) => e);
+  await production(page).getByRole("button", { name: "Cancel" }).click();
+  await waiting;
+
+  expect(await refused(page, "api/pets.http", "Create pet")).toEqual({
+    code: "declined",
+    message: "The user chose not to send this request to a production environment, so nothing was sent.",
+  });
+  // The window still shows the response before it.
+  await expect(status(page)).toContainText("201");
+});
+
+test("after a Terminal send the user cancels in the window, response says cancelled, not the response before it", async ({ page }) => {
+  await openApp(page, "?download=slow");
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  // The slow download takes a few seconds.
+  await expect(status(page)).toContainText("200", { timeout: 15_000 });
+
+  const waiting = refusal(page, sendCommand("api/pets.http", "List pets"));
+  await page.locator("button.send.cancel").click();
+  expect((await waiting).code).toBe("cancelled");
+
+  expect(await refused(page, "api/pets.http", "List pets")).toEqual({ code: "cancelled", message: "The send was cancelled in HttpDesk." });
+  // The window still shows the response before it, marked as such.
+  await expect(page.locator(".statusbar").first()).toContainText("Cancelled");
+  await expect(page.locator(".statusbar").first()).toContainText("200");
+});
+
+test("the user's own send after a declined one is the latest: response answers with its response", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  const waiting = refusal(page, sendCommand("api/pets.http", "Create pet"));
+  await production(page).getByRole("button", { name: "Cancel" }).click();
+  expect((await waiting).code).toBe("declined");
+
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await production(page).getByRole("button", { name: "Send POST" }).click();
+  await expect(status(page)).toContainText("201");
+
+  expect((await held(page, "api/pets.http", "Create pet")).response.status).toBe(201);
+});
+
+test("the user's own declined send is the latest too", async ({ page }) => {
+  await openApp(page, "?prompts=otp");
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await dialog(page, 'Value for "otp"').getByRole("button", { name: "Cancel" }).click();
+
+  expect(await refused(page, "api/pets.http", "List pets")).toEqual({
+    code: "declined",
+    message: "The user cancelled the form asking for the request's Prompt variables, so nothing was sent.",
+  });
+});
+
+test("a send blocked before anything went out is reported with why", async ({ page }) => {
+  await openApp(page, "?chain=1");
+  await refusal(page, sendCommand("api/pets.http", "Get pet image"));
+
+  const error = await refused(page, "api/pets.http", "Get pet image");
+
+  expect(error.code).toBe("blocked");
+  expect(error.message).toContain("Send `createPet` first.");
+});
+
+test("Clear session forgets each request's latest send, as its question says: response then says not sent yet", async ({ page }) => {
+  await openApp(page);
+  await terminalSend(page, "api/pets.http", "List pets");
+
+  await page.keyboard.press("Meta+j");
+  await page.getByRole("region", { name: "Session" }).getByRole("button", { name: "Clear session" }).click();
+  const question = dialog(page, "Clear the session?");
+  await expect(question).toContainText("how each request's latest send went");
+  await question.getByRole("button", { name: "Clear session" }).click();
+  await expect(question).toBeHidden();
+
+  expect((await refused(page, "api/pets.http", "List pets")).code).toBe("not-sent-yet");
 });

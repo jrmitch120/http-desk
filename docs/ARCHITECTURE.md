@@ -63,6 +63,7 @@ crates/httpdesk-cli/    the `httpdesk` command-line program (Cargo binary `httpd
   address.rs            how a live command names a request (`<file>#<request>`) and a path: absolute to the app, from the working directory when printed
   problems.rs           `httpdesk problems [--json]`: the Problems panel's list, printed as `check` prints findings
   send.rs               `httpdesk send [--full] [--json] <file>#<request>`: asks for a Terminal send, prints its result
+  select.rs             `send`'s and `response`'s selectors (`--jsonpath`, `--header`, `--status`): the values to print in place of the whole result
   guide.rs              `httpdesk guide`: prints the guide built from `guide.md`
   guide.md              the guide's prose, with a `<!-- generated: … -->` line where each table goes
   build.rs              makes the guide's tables from their single sources and fills them into `guide.md`; writes the guide with and without the live commands' section
@@ -2612,6 +2613,36 @@ HttpDesk's syntax (a skill, an `AGENTS.md` pointer, a prompt) says to run `httpd
 guide` and never copies it, and the guide doesn't copy other docs: a fact it needs from
 the code is a generated table, not prose.
 
+**Agent instructions** (`src-tauri/src/agent_instructions.rs`, #362, ADR-0017) are how
+an agent learns the guide exists: *File → Add Agent Instructions…* (the
+`add-agent-instructions` menu command, disabled with no workspace) writes a block
+telling agents to run `httpdesk guide` and `httpdesk check` (`agent_instructions::TEXT`,
+the one copy of that text) into the workspace folder's `AGENTS.md`, between
+`<!-- httpdesk -->` and `<!-- /httpdesk -->` lines. Two shell commands do it, so the
+dialog and the write can't disagree: `agent_instructions_plan` reads the workspace folder
+and returns each file it would create or change, how (`create`, `add` at the end after
+one blank line, or `replace` the text between the markers of an older block) and the
+text it adds; `add_agent_instructions(plan)` makes the plan again from the disk, refuses
+if it isn't the one the user confirmed, and writes it. When a `CLAUDE.md`,
+`.claude/CLAUDE.md` or `CLAUDE.local.md` is in the workspace folder or any folder above
+it, Claude Code reads that instead of `AGENTS.md`, so the workspace folder's `CLAUDE.md`
+must import it: created holding only `@AGENTS.md`, left alone when a line `@AGENTS.md`
+or `@./AGENTS.md` is already there (or when it is a link to `AGENTS.md`), otherwise the
+import added in its own marked block. Every other byte of a file is kept; a block added
+to a file takes the file's line ending (CRLF if it has any). Nothing is written above
+the workspace folder: a file that links outside it is refused. A folder of that name, a
+file that isn't UTF-8 or a read-only file is refused while planning, naming the file;
+the write then puts each file's new text beside it first and renames them into place
+only once all are written, so a file that fails to be written leaves every file as it
+was. The page's `AgentInstructions.svelte` shows the plan and calls the write on Add.
+The Terminal panel's hint (`src/lib/agentHint.svelte.ts`, #364) offers the command:
+when the workspace's first Terminal starts, unless the hint was dismissed there, the page
+asks for the plan, and shows the hint if the plan would create `AGENTS.md` or add the
+block to it (a plan that only replaces an older block, or writes only `CLAUDE.md`, means
+the workspace has the Agent instructions). Adding them hides it; *Dismiss* adds the
+workspace root to the `agentHintDismissed` setting, kept with the other settings and
+never in the workspace.
+
 **Where Terminals find it** (`src-tauri/src/cli.rs`, #328). The app carries the program
 named `httpdesk` in a folder of its own, `cli/`, holding nothing else. Not beside the
 app's own program: on PATH that folder would bring the app's program and anything else
@@ -2761,13 +2792,14 @@ protects").
 build on). JSON lines, one request and one reply per connection:
 
 ```json
-{"version":1,"token":"9f2c…","command":"status","args":{}}
+{"version":2,"token":"9f2c…","command":"status","args":{}}
 {"result":{"workspace":"/work/shop","environment":"dev","production":false,"tab":{"file":"/work/shop/api/pets.http","request":"List pets"},"trusted":true}}
 {"error":{"code":"not-ready","message":"HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed."}}
+{"pending":{"reason":"waiting-for-user","dialog":"production-confirmation","message":"HttpDesk is waiting for the user to answer the Production confirmation for Create pet. …"}}
 ```
 
 The shell reads at most 64 KB, within 5 seconds of the connection. It checks the
-version first and alone (`Request::parse`): any line whose `version` isn't 1 is
+version first and alone (`Request::parse`): any line whose `version` isn't 2 (1 had no pending reply) is
 answered `unknown-version` with a message that says to open a new Terminal, whatever
 else it holds, so an old `httpdesk` in a Terminal that outlived an update fails
 plainly. Then the token: missing, wrong or ended is `bad-token`. Only then is the
@@ -2779,7 +2811,8 @@ has its exit code (`ErrorCode::outcome`, an `Outcome`: core owns the exit codes,
 `ambiguous`, `outside-workspace`), 3 not connected or not ready (`not-connected`,
 which only the CLI says, `bad-token`, `unknown-version`, `bad-request`, `not-ready`),
 4 refused (`unsaved-edits`, `wrong-environment`, `already-sending`, `declined`,
-`blocked`, `cancelled`, `not-sent-yet`, and any code a CLI doesn't know).
+`blocked`, `cancelled`, `not-sent-yet`, and any code a CLI doesn't know). A pending
+reply is no error and has no code: it exits 5 (`Outcome::Pending`).
 
 **The forwarded-command message.** The shell emits the event `terminal-command`:
 
@@ -2825,6 +2858,35 @@ it. A `Connection` that can't tell (the default `hung_up`) is cancelled only by 
 Terminal closing. Closing the socket (`Server::stop`: access turned off, or the app
 quitting) cancels every waiting command the same way, answered `cancelled`. A reload
 doesn't: its commands are answered `not-ready` and the page, which is gone, isn't told.
+
+**A command that is let go of: a Pending send** (#360, ADR-0016 amended). A program
+can stop waiting without cancelling: `httpdesk send --wait <seconds>` puts the wait in
+the request's arguments (`"wait"`, `WAIT_ARGUMENT`), and the shell keeps the time, so
+the CLI's one request and one reply stay as they are. The connection's thread notes
+when the wait ends (from when the request arrived, as the program's own clock runs) and,
+looking as above, sends `ToPage::LetGo(id)` once it has: the forwarding thread emits
+the event `terminal-command-let-go` with `{ "id": 7 }`, after the command itself. The
+page (`letGoOfTerminalCommand`) asks the command what it waits on (`Waited.pending`,
+which `send` sets to `pendingSend`): the user, in the dialog of that tab's send
+(`app.sendWaitsOn(tabId)`, read from the `send` a `DialogAsker` now carries: `trust`,
+`production-confirmation`, `prompt-form` or `new-server-confirmation`), or the server
+(anything else while the send is under way: going out, or about to). It answers with `terminal_command_reply` and a
+`{"pending":{"reason","dialog"?,"message"}}` reply, which reaches the CLI like any
+reply and ends the waiting. Nothing is cancelled and the command isn't stopped: with
+its reply given, no connection watches for a hang-up or a closed Terminal on its
+behalf, so neither cancels it, and `sendTab` runs to its end as for any Terminal send
+(the dialog keeps its line, History its mark: both were made from the `origin` when the
+send began). The reply the page gives when the send finishes is dropped by the shell.
+A command that has nothing to say (its result already in, or not yet at its send)
+says nothing, and its real reply follows; the shell asks once, waits for nothing on
+the forwarding thread and makes up no reason, so other Terminals' commands go on
+reaching the page. The CLI refuses a `--wait` over a day, and a wait too long for the
+shell's clock is kept as none. A hang-up or a
+closed Terminal before the wait runs out still cancels, and a command without `wait` is
+never let go of. The timer is the server's and looks at no command name, so any
+command can carry `wait` (`response --wait`, #363, below, uses it as `send` does). The
+CLI prints `httpdesk: pending: <message>` on standard error, or the reply itself with
+`--json`, and exits 5.
 
 **The page** (`src/lib/terminalCommands.svelte.ts`, started beside the native menu in
 `App.svelte`). `runTerminalCommand(message)` is the one entry: it refuses with
@@ -2878,6 +2940,23 @@ isn't a Request file with `bad-arguments`, a missing file or request with `not-f
 saying which, and a name more than one request answers to with `ambiguous`, listing
 each by its place in the file, method and URL.
 
+**Catching up with the disk** (#358). Before it looks anything up, `workspaceFile` has the
+window read the named file from disk (`app.catchUpWithDisk`), so `send`, `response` and
+`open <file>…` don't depend on the watcher having caught up with an agent's write. A
+document without unsaved edits (text typed a moment ago is read first) whose disk text
+differs from what it was loaded or saved as (every part of the model, which holds the
+text whole, a byte order mark included: `matchesSaved`) is reloaded through the watcher's own path
+(`reload`: tabs stay on their requests, the tab shows the new text). A document with
+unsaved edits is left alone, and nothing is flagged, so no reload-or-keep banner comes
+up on the user's behalf: `send` refuses it as `unsaved-edits`, `response` and `open` use
+the window's copy. Whether a file exists is the disk's say: one that reads exists even
+when the Explorer's tree doesn't list it yet (just created, or past a truncated tree's
+cap), and one that doesn't is `not-found` even while the tree or a tab still shows it
+(its document, without unsaved edits, is marked missing as the watcher would), so
+`not-found` means only that there is no such file or request. A file gone from disk
+whose tab holds unsaved edits is still the window's to address. `problems` and `status` don't catch up:
+`problems` is what the window shows, which can lag the disk briefly; `check` reads it.
+
 **`open`** shows the user something and closes nothing: `{ file, request }` focuses the
 request's tab, or opens it as the Preview tab (`openRequest` with `preview`, so a kept
 tab stays kept); `{ file, line }` does the same with the file view at that line
@@ -2905,7 +2984,7 @@ error. Tests: `e2e/terminal-problems.spec.ts` (the panel's order, unsaved edits)
 `tests/cli/problems.rs`.
 
 **`send`** (#335; `src/lib/terminalSend.svelte.ts`, `crates/httpdesk-cli/src/send.rs`).
-`httpdesk send [--env <name>] [--full] [--json] <file>#<request>` makes a **Terminal send**. The CLI
+`httpdesk send [--env <name>] [--wait <seconds>] [--full] [--json] <file>#<request>` makes a **Terminal send**. The CLI
 names the request as every live command does (`address.rs`) and sends
 `{ "file", "request", "full" }`, and `"env"` with `--env`. The page finds the request
 (`addressedRequest` in `terminalAddress.svelte.ts`, with its refusals), and refuses
@@ -2972,11 +3051,12 @@ drawn by `Dialog.svelte`): "A program in Terminal 3 asked to send this request."
 `the Terminal "agent"` when the Terminal has a Terminal name (the `origin` `send` fills from
 `Terminals.origin`; the number is the one on the Terminal's tab, not the shell's id). `sendTab` makes the
 line from its `origin` (`askerLine`, `src/lib/sendOrigin.ts`) and passes it with the command's `AbortSignal` as a
-`DialogAsker` to `askPrompts`, `confirmProductionSend` and `Trust.scriptsAllowed`;
+`SendAsker` to `askPrompts`, `askNewServer`, `confirmProductionSend` and `Trust.scriptsAllowed`, each of
+which asks it for the `DialogAsker` of its own dialog (naming the tab and the dialog, for a Pending send);
 `openDialog` closes such a dialog as cancelled when the signal aborts, on screen or
 still queued, and `sendTab` cancels the send itself if it is already going out (only
 that run: a later send in the tab is the user's). Nothing is sent and no script runs
-until the user answers, and the CLI waits with no time limit. Saying no is `declined`
+until the user answers, and the CLI waits with no time limit unless it was given one (`--wait`, a Pending send, above). Saying no is `declined`
 (exit 4) with a message naming what was declined. "Send without scripts" sends, and
 the result's `warnings` carry the shell's "Sent without scripts: …" line, as they do
 for every later Terminal send while that choice holds; "Trust and run" trusts the
@@ -3026,23 +3106,65 @@ or that it isn't text), then `tests:`, `log:` and `warning:` lines; a failure's 
 goes to standard error.
 
 **`response`** (#339; `response` in `src/lib/terminalSend.svelte.ts`,
-`crates/httpdesk-cli/src/response.rs`). `httpdesk response [--full] [--json]
-<file>#<request>` reads the latest response the window holds for a request without
+`crates/httpdesk-cli/src/response.rs`). `httpdesk response [--wait <seconds>] [--full] [--json]
+<file>#<request>` reads how a request's latest send went, its response if the window holds it, without
 sending it or opening or changing a tab. It is addressed as `send` is and sends the same
 `{ "file", "request", "full" }`; the CLI shares `send`'s option loop and printing
 (`send::call`, whose `--full` hint names the command). The page finds the request's tab
 and answers from its `RunState` with `sendResult`, so the result is `send`'s shape.
 Responses live only on a tab's run (ADR-0006: closing the tab releases the body), so a
 request with no tab has none. `request` is the masked request a Terminal send took from
-the shell, kept on the run as `RunState.sentRequest` (`AppStore.keepSentRequest`) and
+the shell, kept on the run as `RunState.sentRequest` (`AppStore.keepSentRequest`, which
+`sendTab` calls before it records the send as ended, so `response --wait` collecting a
+Pending send echoes it too) and
 carried over a later cancelled send as the response is; after the user's own send it is
 null (the shell keeps a masked request only for sends with an origin), and the CLI
-prints no `>` lines. Refusals: `not-sent-yet` (exit 4) when the request has no tab, its
-tab has no response, its tab shows a response from History (not from this run of the
-window), or its send is still going out; and, when the tab's last send got no response,
-the error `send` gave for it (`send-failed`, exit 1). A failed test is `failed` as in
-`send` (exit 1). Tests: `e2e/terminal-response.spec.ts`, `tests/cli/response.rs`, and
-the fixture's "the response of a request not sent yet".
+prints no `>` lines. **It reports the latest send** (#361), never an earlier response:
+the Session keeps, per request (`exchangeKey` of its file and request key), how its
+latest send went (`SessionStore.startSend` / `latestSend`, a `LatestSend`: `sending`, or
+`sendTab`'s `SendOutcome`), recorded by `AppStore.sendTab` for every send that gets past
+its own refusals, the user's and a Terminal's alike, and forgotten with the Session
+(Clear Session…, another workspace). A latest send that ended without a response is
+refused as `send` refused it (`endedRefusal`, shared with `send`): `declined` or
+`cancelled` (exit 4) even when the tab still shows the response before it, `blocked`
+(exit 4) or `send-failed` (exit 1) with its masked reason. Otherwise `not-sent-yet`
+(exit 4): the request has no latest send in this Session, or the tab's run isn't the one
+the latest send left (the tab closed, or shows a response from History, not from this
+run of the window). A failed test is `failed` as in `send` (exit 1).
+**A latest send still under way** (#363; a Pending send, or any send going out, the
+user's included) is answered at once with a pending reply (exit 5), the same one a
+let-go `send` gives (`pendingSend`: its tab's dialog, or the server), or reason `other`
+between the two. The command throws `StillPending` (`terminalRefusal.ts`) and the
+dispatcher replies `{ "pending": … }`. With `wait` in its arguments (`response --wait
+<seconds>`), it instead sets `waited.pending` and waits for the send to end (the
+`LatestSend` of kind `sending` carries an `ended` promise, resolved however the send
+ends), then reports the new latest send; when the server's timer runs out first, the
+shell lets go of it as of a `send`, and the CLI exits 5 again. A hang-up stops only the
+waiting (the reply is `cancelled`, going nowhere): the send isn't the response's to
+cancel. Tests: `e2e/terminal-response.spec.ts`, the `response` tests of
+`e2e/terminal-pending.spec.ts`, `tests/cli/response.rs`, the `response --wait` tests in
+`terminal_access.rs`, and the fixture's "the response of …" samples, one per
+latest-send state.
+
+**Selectors** (#359; `crates/httpdesk-cli/src/select.rs`). `send` and `response` take
+`--jsonpath <path>`, `--header <name>` and `--status`, repeatable and mixable. The CLI
+applies them; the page is unchanged. With any selector the CLI asks for `"full": true`,
+so a value past the first 4 KB is found, and evaluates JSONPath with core's
+`JsonDocument::matches`, the RFC 9535 evaluation Request variables use (`first`),
+copying each match from the body's own text minified (`9007199254740993`, `10.50` as
+sent). It prints one line per selector in order: a single string match unquoted,
+anything else compact JSON, several matches one JSON array; `--header` matches in any
+case and joins a repeated header's values with `, `, as Request variables do. The `>`
+and `<` lines aren't printed, the tests, log and warnings go to standard error and the
+exit is unchanged (a `failed` result still exits 1, after the values). A selector that
+selects nothing (no such header, no match, a body that isn't JSON or isn't text) prints
+no value, names it on standard error and exits 1; with `--json` that is
+`{"error":{"code":"no-match",…}}`, said by the CLI, not the page. Otherwise `--json` is
+the page's reply plus `selected`: `{"selector":"jsonpath","path":…,"value":…}`,
+`{"selector":"header","name":…,"value":…}`, `{"selector":"status","value":…}`. A
+`--jsonpath` that isn't one (no leading `$`, not parsing) is a bad command line, before
+anything is asked. Tests: `tests/cli/selectors.rs`, and the fixture's "send with
+selectors".
 
 **The guide and the hint** (#340). Connected (`Connection::open` succeeds; nothing is
 sent), `httpdesk guide` prints a second build of the guide: `guide.md`'s lines between

@@ -114,6 +114,8 @@ export const LOCAL_SECURITY = {
 
 /** What the mocked backend exposes to tests as `window.__mock` (see src/dev/mock.ts). */
 export interface MockState {
+  /** How many times the shell was asked whether a send goes to a new server (`new_server`). */
+  newServerAsked: number;
   /** The id of each forwarded Terminal command the page said it took, in order. */
   terminalCommandsAccepted: number[];
   sent: { method: string; url: string }[];
@@ -129,6 +131,10 @@ export interface MockState {
   runOptions: { skipScripts?: boolean; delayMs?: number; stopOnFailure?: boolean }[];
   /** The options each OpenAPI generation got, dry runs included, in order. */
   openapiOptions: { authConfigurations?: boolean; paramDescriptions?: boolean; grouping?: string }[];
+  /** How many times the page asked what Add Agent Instructions… would write (`agent_instructions_plan`). */
+  agentInstructionsPlanned: number;
+  /** Each plan Add Agent Instructions… wrote (`add_agent_instructions`), in order. */
+  agentInstructionsAdded: { files: { path: string; change: string; text: string }[] }[];
   /** The settings it last saved. */
   settings: {
     theme: string;
@@ -150,6 +156,8 @@ export interface MockState {
     environmentSettings: Record<string, Record<string, { production?: boolean; color?: string | null }>>;
     trustedWorkspaces: string[];
     runnerOptions: Record<string, { delayMs: number; stopOnFailure: boolean }>;
+    /** The workspaces whose Terminal panel hint about Agent instructions was dismissed. */
+    agentHintDismissed?: string[];
     history: { enabled: boolean; maxPerRequest: number; maxAgeDays: number; maxSizeMb: number };
   };
   /** `.http` file models by path, as last saved. */
@@ -255,7 +263,11 @@ export function terminalCommand(page: Page, message: ForwardedCommand): Promise<
 }
 
 /** The page's reply to a forwarded command: its result, or why it wasn't done. */
-export type TerminalReply<T = unknown> = { result: T } | { error: { code: string; message: string } };
+export type TerminalReply<T = unknown> =
+  | { result: T }
+  | { error: { code: string; message: string } }
+  /** The command was let go of before it finished (a Pending send). */
+  | { pending: { reason: string; dialog?: string; message: string } };
 
 /** What a forwarded command names a request with, and the options of `send` and `response`. */
 export interface Addressed {
@@ -263,6 +275,8 @@ export interface Addressed {
   full?: boolean;
   /** `--env <env>` (send only). */
   env?: string;
+  /** `--wait <seconds>`. */
+  wait?: number;
   /** The shell's id of the Terminal it ran in (1 unless given). */
   terminal?: number;
 }
@@ -277,6 +291,7 @@ export function forwarded(command: string, args: Record<string, unknown> = {}, t
 export function requestCommand(command: string, file: string, request: string, more: Addressed = {}): ForwardedCommand {
   const args: Record<string, unknown> = { file: `/demo/${file}`, request, full: more.full ?? false };
   if (more.env !== undefined) args.env = more.env;
+  if (more.wait !== undefined) args.wait = more.wait;
   return forwarded(command, args, more.terminal);
 }
 
@@ -294,6 +309,7 @@ export function terminalReply(page: Page, message: ForwardedCommand): Promise<Te
 export async function answered(page: Page, message: ForwardedCommand): Promise<SendResult> {
   const answer = await terminalReply(page, message);
   if ("error" in answer) throw new Error(`refused: ${answer.error.code}: ${answer.error.message}`);
+  if ("pending" in answer) throw new Error(`pending: ${answer.pending.message}`);
   return answer.result;
 }
 
@@ -301,6 +317,7 @@ export async function answered(page: Page, message: ForwardedCommand): Promise<S
 export async function refusal(page: Page, message: ForwardedCommand): Promise<{ code: string; message: string }> {
   const answer = await terminalReply(page, message);
   if ("result" in answer) throw new Error(`${message.command} was done`);
+  if ("pending" in answer) throw new Error(`pending: ${answer.pending.message}`);
   return answer.error;
 }
 
@@ -324,6 +341,14 @@ export function cancelTerminalCommand(page: Page, id: number): Promise<void> {
   return page.evaluate((i) => (window as unknown as { __mock: { cancelTerminalCommand: (id: number) => void } }).__mock.cancelTerminalCommand(i), id);
 }
 
+/**
+ * Tells the page, as the shell does, that the wait of forwarded command `id` ran out (`send --wait`): the page says what
+ * the command still waits on, which answers it (a pending reply), and the command carries on.
+ */
+export function letGoOfTerminalCommand(page: Page, id: number): Promise<void> {
+  return page.evaluate((i) => (window as unknown as { __mock: { letGoOfTerminalCommand: (id: number) => void } }).__mock.letGoOfTerminalCommand(i), id);
+}
+
 /** One value of the mock's test-facing state, read from the page. */
 export function mockState<K extends keyof MockState>(page: Page, key: K): Promise<MockState[K]> {
   return page.evaluate((k) => (window as unknown as { __mock: MockState }).__mock[k], key) as Promise<MockState[K]>;
@@ -334,9 +359,14 @@ export function fileText(page: Page, path: string): Promise<string> {
   return page.evaluate((p) => (window as unknown as { __mock: { fileText: (p: string) => string } }).__mock.fileText(p), path);
 }
 
-/** Puts `text` in the `.http` file at `path` "on disk" (it's there after a reload too). */
+/** Puts `text` in the `.http` file at `path` "on disk" (it's there after a reload too), new or not, without telling the page: no watcher event. */
 export function writeFileText(page: Page, path: string, text: string): Promise<void> {
   return page.evaluate(([p, t]) => (window as unknown as { __mock: { writeText: (p: string, t: string) => void } }).__mock.writeText(p, t), [path, text]);
+}
+
+/** Deletes the file at `path` "on disk" without telling the page: no watcher event. */
+export function deleteFile(page: Page, path: string): Promise<void> {
+  return page.evaluate((p) => (window as unknown as { __mock: { deleteFile: (p: string) => void } }).__mock.deleteFile(p), path);
 }
 
 /** The OS clipboard's text, as the clipboard plugin (src/lib/clipboard.ts) reads and writes it. */
