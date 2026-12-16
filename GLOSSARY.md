@@ -203,7 +203,7 @@ _Avoid_: agent pointer, AGENTS.md snippet, skill
 
 **Ask agent**:
 Starting the user's own agent from the window, in a new Terminal, with a prompt about what the user was looking at (a response, a problem, a request) and what they want done.
-The prompt names where to look and never holds values; the agent reads the details through `httpdesk`. HttpDesk itself never calls a model (ADR-0017).
+The prompt names where to look and never holds values; the agent reads the details through `httpdesk`. HttpDesk itself never calls a model (ADR-0018).
 _Avoid_: AI assistant, chat, copilot, ask AI
 
 **Agent command**:
