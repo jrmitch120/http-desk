@@ -5,7 +5,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, menuClick, openApp, openRequest, showSettingsPage, treeItem, treeMenu, urlBar, userSends } from "./helpers";
 import { tabs as terminalTabs } from "./terminalTabs";
-import { AGENT_INSTRUCTIONS, agentStarts, ask, askAgent, askAgentAboutResponse, hasAgentInstructions, told } from "./askAgent";
+import { AGENT_INSTRUCTIONS, agentStarts, ask, askAgent, askAgentAboutResponse, askAgentButton, hasAgentInstructions, told } from "./askAgent";
 
 const ACCESS = "Let programs in Terminals use HttpDesk";
 
@@ -101,7 +101,7 @@ const PLACES: [string, (page: Page, before?: (page: Page) => Promise<void>) => P
       await before?.(page);
       await openRequest(page, ["api", "pets.http"], "List pets");
       await userSends(page);
-      await page.locator(".statusbar").getByRole("button", { name: "Ask agent" }).click();
+      await askAgentButton(page).click();
       await expect(askAgent(page)).toBeVisible();
     },
   ],
@@ -112,7 +112,7 @@ const PLACES: [string, (page: Page, before?: (page: Page) => Promise<void>) => P
       await before?.(page);
       await openRequest(page, ["samples", "jetbrains.http"], "Post with JSON body");
       await userSends(page);
-      await page.locator(".statusbar").getByRole("button", { name: "Ask agent" }).click();
+      await askAgentButton(page).click();
       await expect(askAgent(page)).toBeVisible();
     },
   ],

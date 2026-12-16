@@ -31,7 +31,6 @@
   import RequestPanel from "./RequestPanel.svelte";
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
-  import { menu, type MenuItem } from "../lib/menu.svelte";
   import { wentWrong } from "../lib/askAgent";
   import { runCommand, shortcutHint } from "../lib/commands";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
@@ -159,20 +158,14 @@
   /** Copy and Save: a response with a body kept, once its send is done. */
   const bodyActions = $derived(!!res && !run?.loading && !noBody);
   /**
-   * The response's menu (the "…" button): for a request tab's own response or failed send, once
-   * its send is done. Not for a Runner result or a History entry, which Ask agent doesn't reach (ADR-0018).
+   * Ask agent (ADR-0018): one icon button, for a request tab's own response or failed send, once
+   * its send is done. Not for a Runner result or a History entry, which Ask agent doesn't reach.
+   * In the accent colour when something went wrong (4xx or 5xx, a failed test, a failed send, #369).
    */
-  const responseMenu = $derived(!!historyTab && !showingHistory && (!!res || !!run?.error) && !run?.loading);
-  /** What Ask agent is told about this response, while the response menu is there. */
-  const askAbout = $derived(historyTab && responseMenu ? app.responseAskContext(historyTab) : null);
-  /** The Ask agent button: when something went wrong (#369). */
-  const askButton = $derived(!!askAbout && wentWrong(askAbout));
-  let menuButton = $state<HTMLButtonElement>();
-  const menuItems = (t: RequestTab): MenuItem[] => [{ label: "Ask agent…", icon: "terminal", action: () => app.askAgentAboutResponse(t) }];
-  function toggleMenu(e: MouseEvent) {
-    if (menu.isOpenFrom(menuButton)) return menu.close(false);
-    if (historyTab) menu.show(e, menuItems(historyTab), { anchor: menuButton, align: "end", label: "Response actions" });
-  }
+  const askAbout = $derived(
+    historyTab && !showingHistory && (!!res || !!run?.error) && !run?.loading ? app.responseAskContext(historyTab) : null,
+  );
+  const askAttention = $derived(!!askAbout && wentWrong(askAbout));
   /** Where a click moves the response: the other position. */
   const moveTo = $derived(responsePosition(otherResponsePosition(app.responsePosition)));
   /** Where the response is now, what a click does, and the shortcut. */
@@ -238,22 +231,16 @@
             <button class="icon-btn" aria-label="Copy body" use:tooltip={filtered ? "Copy the filter's matches" : isBinary ? "Copy body as base64" : "Copy body"} onclick={copyBody}><Icon name="copy" /></button>
             <button class="icon-btn" aria-label="Save body to file" use:tooltip={filtered ? "Save the full body to a file" : "Save body to file"} onclick={saveBody}><Icon name="download" /></button>
           {/if}
-          {#if askButton}
-            <!-- Something went wrong: hand it to the user's agent (the menu's Ask agent…, one click closer). -->
-            <button class="btn small" use:tooltip={"Ask your agent to find out why"} onclick={() => app.askAgentAbout(askAbout!)}><Icon name="terminal" />Ask agent</button>
-          {/if}
-          {#if responseMenu}
-            <!-- The response's own menu: what can be done with it beyond its body. -->
+          {#if askAbout}
+            <!-- Hand this response to the user's agent; accent when something went wrong. -->
             <button
-              bind:this={menuButton}
               class="icon-btn"
-              aria-label="Response actions"
-              aria-haspopup="menu"
-              aria-expanded={menu.isOpenFrom(menuButton)}
-              use:tooltip={"Response actions"}
-              onclick={toggleMenu}
+              class:attention={askAttention}
+              aria-label="Ask agent"
+              use:tooltip={askAttention ? "Ask your agent to find out why" : "Ask your agent about this response"}
+              onclick={() => app.askAgentAbout(askAbout!)}
             >
-              <Icon name="more" />
+              <Icon name="terminal" />
             </button>
           {/if}
           {#if historyTab}
@@ -371,6 +358,10 @@
     display: flex;
     gap: 2px;
     margin-left: auto;
+  }
+  /* Ask agent when something went wrong: the accent draws the eye without a bigger button. */
+  .icon-btn.attention {
+    color: var(--accent);
   }
   /* Its options side by side, never squeezed onto two rows. */
   .pane-switch {

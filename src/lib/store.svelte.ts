@@ -2011,7 +2011,7 @@ class AppStore {
     };
   }
 
-  /** Ask agent about the response `tab` shows (the response view's menu and button). Nothing to ask about while it has none. */
+  /** Ask agent about the response `tab` shows (the response view's Ask agent button). Nothing to ask about while it has none. */
   askAgentAboutResponse(tab: RequestTab) {
     const context = this.responseAskContext(tab);
     if (context) this.askAgentAbout(context);

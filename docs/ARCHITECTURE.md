@@ -2659,11 +2659,10 @@ recorded at send time: none where the request's folders don't define the selecte
 ADR-0004; for a response from History, `sentEnvironment` now), the status, how many tests failed; or a failed send's,
 without its error) and calls `app.askAgentAbout(context)`, which
 opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
-`app.askingAgent` is set). The response view's menu ("Response actions", the "…" in the
-response status bar of a request tab's own response or failed send) calls
-`app.askAgentAboutResponse(tab)`; its *Ask agent* button, shown when `wentWrong(context)`
-(4xx or 5xx, a failed test, a failed send), opens the same context
-(`app.responseAskContext(tab)`). A request's menu in the Explorer (`TreeItem.svelte`)
+`app.askingAgent` is set). The response view's *Ask agent* icon button (in the
+response status bar of a request tab's own response or failed send) opens
+`app.responseAskContext(tab)`, in the accent colour when `wentWrong(context)`
+(4xx or 5xx, a failed test, a failed send). A request's menu in the Explorer (`TreeItem.svelte`)
 and on its tab (`TabBar.svelte`) has *Ask agent about this request…*,
 `app.askAgentAboutRequest(path, key)`: a request's context names the file, request and
 environment it would be sent with (`sentEnvironment`), and whether its file has unsaved edits (the popover then warns and suggests

@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { dialog, mockState, openApp, openRequest, showSettingsPage, userSends } from "./helpers";
 import { input as terminalInput, panel as terminalPanel, tabs as terminalTabs } from "./terminalTabs";
-import { agentStarts, ask, askAgent, askAgentAboutResponse, CLAUDE_CHOSEN, hasAgentInstructions, PETS_RESPONSE_500, selectEnvironment, told } from "./askAgent";
+import { agentStarts, ask, askAgent, askAgentAboutResponse, askAgentButton, CLAUDE_CHOSEN, hasAgentInstructions, PETS_RESPONSE_500, selectEnvironment, told } from "./askAgent";
 
 /** List pets, sent, with the response the mock gives it (`?status=500`: a 500), in a workspace
  *  with the Agent instructions (without them the prompt starts with them: ask-agent-window.spec.ts). */
@@ -17,7 +17,7 @@ async function sent(page: Page, query = ""): Promise<void> {
   await expect(page.locator(".statusbar")).toContainText(query.includes("status=500") ? "500" : "200");
 }
 
-test("Ask agent in the response's menu shows what the agent will be told, an empty ask and the agent it starts", async ({ page }) => {
+test("Ask agent on a response shows what the agent will be told, an empty ask and the agent it starts", async ({ page }) => {
   await sent(page, CLAUDE_CHOSEN);
 
   await askAgentAboutResponse(page);
@@ -171,13 +171,13 @@ test("a Custom Agent command is typed as the user wrote it", async ({ page }) =>
   await expect(general.getByRole("textbox", { name: "Custom Agent command" })).toHaveValue("aider --message {prompt} --yes");
 });
 
-test("the response's menu is there once the tab has a response", async ({ page }) => {
+test("the response's Ask agent button is there once the tab has a response", async ({ page }) => {
   await openApp(page);
   await openRequest(page, ["api", "pets.http"], "List pets");
 
-  await expect(page.getByRole("button", { name: "Response actions" })).toHaveCount(0);
+  await expect(askAgentButton(page)).toHaveCount(0);
   await userSends(page);
-  await expect(page.getByRole("button", { name: "Response actions" })).toBeVisible();
+  await expect(askAgentButton(page)).toBeVisible();
 });
 
 test("with no Agent command chosen, the popover asks for one first, and the launch uses and saves the one chosen", async ({ page }) => {

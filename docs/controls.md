@@ -965,9 +965,10 @@ the popover and opens *Settings → General* with focus on the Agent command. Wh
 Agent command is chosen, that line is the choice instead (`AgentCommandChoice`, on Claude
 Code), saved only when the agent starts; Cancel saves nothing. Enter in the field, or the primary button *Ask agent*,
 starts it; Escape or Cancel starts nothing. A menu item that opens it ends in "…" (*Ask
-agent…*). The response view's menu is the "…" button named "Response actions" in the
+agent…*). The response view's *Ask agent* is an icon button (Terminal icon) in the
 [response status bar](#bottom-bar), after Copy and Save, shown once a request tab has a
-response (`e2e/ask-agent.spec.ts`). A request's menu in the Explorer and on its tab has
+response, in the accent colour when something went wrong (`e2e/ask-agent.spec.ts`,
+`e2e/ask-agent-button.spec.ts`). A request's menu in the Explorer and on its tab has
 *Ask agent about this request…*, and *Request → Ask Agent…* asks about the active tab's
 response, or its request while it has none; when the request's or problem's file has unsaved edits,
 an inline warning [Banner](#banner) above the context says so and suggests saving first

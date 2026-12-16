@@ -31,10 +31,12 @@ export function agentStarts(page: Page): Promise<{ cwd: string; command: string;
   return mockState(page, "agentStarts");
 }
 
-/** Picks Ask agent… in the menu of the response the active tab shows, and waits for the popover. */
+/** The response view's Ask agent button. */
+export const askAgentButton = (page: Page) => page.locator(".statusbar").getByRole("button", { name: "Ask agent" });
+
+/** Clicks the Ask agent button of the response the active tab shows, and waits for the popover. */
 export async function askAgentAboutResponse(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Response actions" }).click();
-  await page.getByRole("menuitem", { name: "Ask agent…" }).click();
+  await askAgentButton(page).click();
   await expect(askAgent(page)).toBeVisible();
 }
 
