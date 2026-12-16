@@ -798,11 +798,12 @@ Paths are shown relative to the workspace.
 
 ### FileTexts
 
-`FileTexts.svelte`. A list of files, each with a muted note of what happens to it
-("Created, holding:", "Added at the end:") and, under it, the exact text it gets in a
+`FileTexts.svelte`. A list of files, each named with a muted note of what will happen to
+it after a dot ("AGENTS.md · New file", "· Added at the end") and, under it, the exact text it gets in a
 bordered, selectable monospace block (scrolling past 30% of the window's height). For an
 action that writes a few files whose words matter, shown before anything is written: Add
 Agent Instructions. Paths are shown relative to the workspace.
+The text is drawn without ligatures, so it reads character for character as written.
 
 - Props: `files` (`{ path, detail, text }[]`, absolute paths), `label` (the list's
   accessible name, "Files").
@@ -1032,6 +1033,8 @@ nothing ([stable layout](#stable-layout)); `e2e/agent-instructions-hint.spec.ts`
 
 - Props: `severity` (`warning`, `error`, `info`), `inline?`, `heading?` (a bold first
   line), `actions?` (a snippet of `.btn.small` buttons at the end), `class?`, `children`.
+- Beside `actions`, the message's first line is as tall as a small button, so a one-line
+  message and its icon sit centred on the buttons (`e2e/banner.spec.ts`).
 - Default is a full-width strip under a toolbar; `inline` is a boxed banner inside
   content (modals, panels). Margins belong to the caller (`class` plus `:global`).
 - Errors are `role="alert"`; warnings and info are `role="status"`.

@@ -20,7 +20,7 @@
   let { severity, inline = false, heading, class: className = "", children, actions }: Props = $props();
 </script>
 
-<div class="banner {severity} {className}" class:inline role={severity === "error" ? "alert" : "status"}>
+<div class="banner {severity} {className}" class:inline class:with-actions={!!actions} role={severity === "error" ? "alert" : "status"}>
   <span class="icon"><Icon name={severity === "info" ? "info" : "alert"} /></span>
   <div class="message">
     {#if heading}<div class="heading">{heading}</div>{/if}
@@ -61,6 +61,14 @@
   .message {
     flex: 1;
     min-width: 0;
+  }
+  /* Beside buttons, the first line is as tall as a button, so a one-line message and its
+     icon sit centred on them, and a longer one still starts level with its icon. */
+  .with-actions > .icon {
+    height: var(--control-h-sm);
+  }
+  .with-actions > .message {
+    padding-block: calc((var(--control-h-sm) - 1.45em) / 2);
   }
   .heading {
     font-weight: 600;

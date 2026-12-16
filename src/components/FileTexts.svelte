@@ -17,7 +17,7 @@
 <ul class="file-texts" aria-label={label}>
   {#each files as file (file.path)}
     <li>
-      <div class="file"><span class="mono name">{workspaceLabel(app.root, file.path)}</span> <span class="detail">{file.detail}</span></div>
+      <div class="file"><span class="mono name">{workspaceLabel(app.root, file.path)}</span> <span class="detail" aria-hidden="true">·</span> <span class="detail">{file.detail}</span></div>
       <pre class="selectable mono">{file.text}</pre>
     </li>
   {/each}
@@ -51,5 +51,9 @@
     font-size: 12px;
     max-height: 30vh;
     overflow: auto;
+    /* The file's own characters: JetBrains Mono's ligatures would draw `<!--` and `-->`
+       as arrows. As in the code editor (src/lib/codemirror/setup.ts). */
+    font-variant-ligatures: none;
+    font-feature-settings: "calt" 0, "liga" 0;
   }
 </style>

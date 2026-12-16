@@ -1,8 +1,9 @@
 <script lang="ts">
   // File → Add Agent Instructions… (ADR-0017): every file the shell's plan creates or
   // changes in the workspace folder, with the text it adds, before anything is written.
-  // Add writes that same plan; Cancel writes nothing. Anchored at the top, with what
-  // never changes first: the files, once read, and a failure grow it downward.
+  // Write N files writes that same plan; Cancel writes nothing. Anchored at the top, with
+  // what never changes first: the files, once read, their Gemini footnote and a failure
+  // grow it downward.
   import { app } from "../lib/store.svelte";
   import { api, errorMessage } from "../lib/api";
   import type { AgentInstructionsFile, AgentInstructionsPlan } from "../lib/types";
@@ -21,14 +22,16 @@
     .catch((e) => (failure = errorMessage(e)));
 
   const CHANGES: Record<AgentInstructionsFile["change"], string> = {
-    create: "Created, holding:",
-    add: "Added at the end:",
-    replace: "Its HttpDesk block replaced with:",
+    create: "New file",
+    add: "Added at the end",
+    replace: "Replaces the HttpDesk block",
   };
 
   const ready = $derived(!!plan?.files.length && !writing);
-  // Before the plan is read the button says so; with nothing to write, it says that.
-  const label = $derived(!plan ? (failure ? "Add" : "Reading the files…") : !plan.files.length ? "Nothing to change" : "Add");
+  // The button says what it writes. Before the plan is read it says so; with nothing to
+  // write, it says that. The plan writes AGENTS.md and, for Claude Code, CLAUDE.md.
+  const writes = (n: number) => `Write ${n} ${n === 1 ? "file" : "files"}`;
+  const label = $derived(!plan ? (failure ? "Write files" : "Reading the files…") : !plan.files.length ? "Nothing to change" : writes(plan.files.length));
 
   const close = () => (app.modal = null);
 
@@ -52,10 +55,10 @@
 
 <Modal title="Add Agent Instructions" size="form" anchor="top" onclose={close} onsubmit={add}>
   <div class="body">
-    <p>Tells agents working in this folder to run <code>httpdesk guide</code> before editing Request files and <code>httpdesk check</code> before they finish.</p>
-    <p class="muted">Gemini CLI reads <code>AGENTS.md</code> only when <code>context.fileName</code> is set to include it in its settings.</p>
+    <p>Teaches AI coding agents (Claude Code, Codex, Cursor and others) to work with HttpDesk in this folder: they read <code>httpdesk guide</code> before editing Request files and run <code>httpdesk check</code> before they finish.</p>
     {#if plan && plan.files.length}
       <FileTexts files={plan.files.map((f) => ({ path: f.path, detail: CHANGES[f.change], text: f.text }))} label="Files" />
+      <p class="muted">Gemini CLI reads <code>AGENTS.md</code> only if its settings list it in <code>context.fileName</code>.</p>
     {:else if plan}
       <p>This folder already has the Agent instructions. Nothing needs writing.</p>
     {/if}
@@ -64,7 +67,7 @@
   {#snippet footer()}
     <div class="spacer"></div>
     <button class="btn" onclick={close}>Cancel</button>
-    <button class="btn primary" onclick={add} disabled={!ready}><SizedLabel text={label} widest={["Add", "Reading the files…", "Nothing to change"]} /></button>
+    <button class="btn primary" onclick={add} disabled={!ready}><SizedLabel text={label} widest={[writes(1), writes(2), "Write files", "Reading the files…", "Nothing to change"]} /></button>
   {/snippet}
 </Modal>
 
