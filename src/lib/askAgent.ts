@@ -88,7 +88,8 @@ export interface ProblemContext {
   line: number;
   /** What it is, as `httpdesk check` names it (`missing-file`). Never its message. */
   code: string;
-  /** Whether the file has unsaved edits: only the window has that text, so the agent reads it with `httpdesk problems`. */
+  /** Whether the file has unsaved edits: only the window has that text, so the agent reads it with
+   *  `httpdesk problems`, and is told to leave the file alone until they are saved. */
   unsaved: boolean;
 }
 
@@ -147,7 +148,7 @@ export function askContext(c: AskContext, w: AskWindow = PLAIN): string {
     case "problem": {
       // `httpdesk problems` needs the window; `check` works on the saved file alone.
       const run = c.unsaved && w.terminalAccess ? "httpdesk problems" : `httpdesk check ${quoted(c.file)}`;
-      return `In HttpDesk, \`${c.file}\` line ${c.line} has a problem, \`${c.code}\`. Run \`${run}\` to see it.`;
+      return [`In HttpDesk, \`${c.file}\` line ${c.line} has a problem, \`${c.code}\`. Run \`${run}\` to see it.`, c.unsaved && UNSAVED_EDITS].filter(Boolean).join(" ");
     }
   }
 }

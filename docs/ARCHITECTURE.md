@@ -2654,7 +2654,9 @@ The window's way to an agent: it opens a new Terminal and has the user's **Agent
 command** typed into its shell with a prompt about what they were looking at. HttpDesk
 never calls a model. *The page.* Every place Ask agent is offered builds an `AskContext`
 (`src/lib/askAgent.ts`; a response's so far: the file and request as `httpdesk` names
-them, the environment's name, the status, how many tests failed; or a failed send's,
+them, the name of the environment the send went out with (`RunState.environment`,
+recorded at send time: none where the request's folders don't define the selected one,
+ADR-0004; for a response from History, `sentEnvironment` now), the status, how many tests failed; or a failed send's,
 without its error) and calls `app.askAgentAbout(context)`, which
 opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
 `app.askingAgent` is set). The response view's menu ("Response actions", the "…" in the
@@ -2664,14 +2666,15 @@ response status bar of a request tab's own response or failed send) calls
 (`app.responseAskContext(tab)`). A request's menu in the Explorer (`TreeItem.svelte`)
 and on its tab (`TabBar.svelte`) has *Ask agent about this request…*,
 `app.askAgentAboutRequest(path, key)`: a request's context names the file, request and
-environment, and whether its file has unsaved edits (the popover then warns and suggests
+environment it would be sent with (`sentEnvironment`), and whether its file has unsaved edits (the popover then warns and suggests
 saving first, and the agent is told not to edit the file until the user saves). The menu
 command `ask-agent` (*Request → Ask Agent…*, no default shortcut, dispatched like every
 command, ADR-0005) calls `app.askAgentAboutTab(tab)`: the active tab's response or failed send once it
 has one, else its request. A Problems panel entry's menu calls
 `app.askAgentAboutProblem(path, line, code)`: the context is the file, line and code
 (never the message), and whether the file has unsaved edits, which makes the prompt name
-`httpdesk problems` in place of `httpdesk check <file>`. The popover shows `askContext(context)` read-only, an
+`httpdesk problems` in place of `httpdesk check <file>`, and warns and tells the agent
+not to edit the file as for a request. The popover shows `askContext(context)` read-only, an
 ask starting as `defaultAsk(context)`, and `app.agent.name`; nothing starts before the
 user confirms. What of the window the prompt depends on is an `AskWindow`
 (`app.askWindow()`, asked as the popover opens; Enter waits for it): whether Terminal

@@ -184,7 +184,9 @@ the agent is told not to edit the file until you save.
 A problem's menu in the Problems panel (right-click, or Shift+F10) has *Ask agent…* too,
 with "Fix this." filled in. Its prompt names the file, the line and the problem's code,
 and tells the agent to run `httpdesk check <file>`, or `httpdesk problems` when the file
-has unsaved edits, since only the window has that text. The problem's message isn't in it.
+has unsaved edits, since only the window has that text; then, as for a request, the
+popover suggests saving first and the agent is told not to edit the file until you save.
+The problem's message isn't in it.
 
 The first Ask agent asks you to choose the agent, and remembers it; change it later in
 *Settings → General → Agent command* ("Starts: …" in the popover takes you there):

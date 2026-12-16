@@ -56,7 +56,7 @@
 
 <Modal title="Ask agent" width="520px" anchor="top" onclose={cancel} onsubmit={start}>
   <div class="body">
-    {#if context.place === "request" && context.unsaved}
+    {#if (context.place === "request" || context.place === "problem") && context.unsaved}
       <Banner severity="warning" inline>{context.file} has unsaved edits. Save it first so the agent sees them.</Banner>
     {/if}
     {#if !shown.terminalAccess}
