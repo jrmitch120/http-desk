@@ -240,7 +240,7 @@
               use:tooltip={askAttention ? "Ask your agent to find out why" : "Ask your agent about this response"}
               onclick={() => app.askAgentAbout(askAbout!)}
             >
-              <Icon name="terminal" />
+              <Icon name="bot" />
             </button>
           {/if}
           {#if historyTab}
