@@ -22,7 +22,8 @@ test("Ask agent on a response shows what it's about, an empty ask, the agent it 
 
   await askAgentAboutResponse(page);
 
-  await expect(askAgent(page).getByRole("heading")).toHaveText("Ask about pets.http#List pets · local");
+  // The request's name as the title; its file and environment under it.
+  await expect(askAgent(page).getByRole("heading")).toHaveText("List pets pets.http · local");
   await expect(startButton(page)).toHaveText("Ask Claude Code");
   // What it's told is folded away until asked for.
   await expect(askAgent(page).getByRole("group", { name: "What the agent is told" })).toHaveCount(0);

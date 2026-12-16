@@ -1,6 +1,6 @@
 <script lang="ts">
   // The Ask agent popover (ADR-0018), the one every place Ask agent is offered opens
-  // (`app.askAgentAbout`). A heading line names what it's about; the user's own ask,
+  // (`app.askAgentAbout`). The heading names what it's about; the user's own ask,
   // prefilled for the place, is the one field; "See what it's told" shows the prompt's
   // context, read-only, with the Agent instructions folded inside when the workspace has
   // none. The primary button names the agent it starts ("Ask Claude Code"), and its ▾
@@ -46,11 +46,13 @@
     field?.select();
   });
 
-  /** What the heading line names: the request, or the problem's file and line. */
+  // The heading: what it's about as its title (the request's name, or the problem's file and
+  // line), wrapping to two lines at most; under it, muted, the file and the environment (a
+  // problem: its code), the file's path in the tooltip.
   const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-  const subject = $derived(context.place === "problem" ? `${base(context.file)}:${context.line}` : `${base(context.file)}#${context.request}`);
-  const fullSubject = $derived(context.place === "problem" ? `${context.file}:${context.line}` : `${context.file}#${context.request}`);
-  const detail = $derived(context.place === "problem" ? context.code : (context.environment ?? "no environment"));
+  const title = $derived(context.place === "problem" ? `${base(context.file)}, line ${context.line}` : context.request);
+  const where = $derived(context.place === "problem" ? context.code : base(context.file));
+  const detail = $derived(context.place === "problem" ? null : (context.environment ?? "no environment"));
 
   const cancel = () => (app.askingAgent = null);
   const start = async () => {
@@ -97,9 +99,12 @@
 
 <Modal title="Ask agent" width="480px" anchor="top" onclose={cancel} onsubmit={start}>
   {#snippet heading()}
-    <span class="heading" use:tooltip={fullSubject}>
-      <Icon name="bot" />
-      <span>Ask about <code>{subject}</code> <span class="muted">· {detail}</span></span>
+    <span class="heading">
+      <span class="bot"><Icon name="bot" /></span>
+      <span class="titles">
+        <span class="title">{title}</span>
+        <span class="sub muted"><code use:tooltip={context.file}>{where}</code>{#if detail}{" "}· {detail}{/if}</span>
+      </span>
     </span>
   {/snippet}
   <div class="body">
@@ -173,15 +178,42 @@
 
 <style>
   .heading {
-    display: inline-flex;
-    align-items: center;
+    display: flex;
+    align-items: flex-start;
     gap: var(--space-2);
     min-width: 0;
-    font-weight: 400;
+    white-space: normal;
+  }
+  .bot {
+    display: inline-flex;
+    padding-top: 2px;
     color: var(--text-2);
   }
-  .heading code {
-    color: var(--text);
+  .titles {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  /* A long request name wraps, to two lines at most. */
+  .title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .sub {
+    font-size: 12px;
+    font-weight: 400;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sub code {
+    font-size: 11.5px;
+    color: inherit;
   }
   .body {
     padding: var(--space-4);

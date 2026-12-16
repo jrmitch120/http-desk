@@ -954,9 +954,10 @@ as it changes.
 **The Ask agent popover** (`AskAgent.svelte`, ADR-0018) is a small Modal named "Ask
 agent", anchored at the top, and the only way anything in the window starts an agent:
 every place that offers Ask agent calls `app.askAgentAbout(context)` and builds nothing
-of its own. Its header names what it's about, after the robot icon: "Ask about
-<file>#<request> · <environment>" (a problem: "<file>:<line> · <code>"; the file's name
-alone, its path in the tooltip). From top to bottom: when the request's or problem's file
+of its own. Its header names what it's about, after the robot icon: the request's name as the
+title, wrapping to two lines at most before an ellipsis, and under it, muted and on one
+line, the file's name and the environment ("pets.http · local"; the file's path in its
+tooltip). A problem's title is "<file>, line <N>", with its code under it. From top to bottom: when the request's or problem's file
 has unsaved edits, an inline warning [Banner](#banner) that suggests saving first; with
 Terminal access off or unavailable, an inline warning Banner that the agent can read
 files but not responses, with a link button *Let programs in Terminals use HttpDesk*
