@@ -27,7 +27,7 @@
     });
   /** An entry's menu (right-click, Shift+F10): Ask agent about it. */
   const entryMenu = (e: MouseEvent, path: string, entry: ProblemEntry) =>
-    menu.show(e, [{ label: "Ask agent…", icon: "terminal", action: () => app.askAgentAboutProblem(path, entry.line, entry.code) }], {
+    menu.show(e, [{ label: "Ask agent…", icon: "bot", action: () => app.askAgentAboutProblem(path, entry.line, entry.code) }], {
       label: `${label(path)} line ${entry.line}`,
     });
 </script>
