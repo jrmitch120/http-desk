@@ -964,6 +964,8 @@ export interface GenerateOptions {
  *  the workspace folder it creates or changes, in order. Empty when nothing needs writing. */
 export interface AgentInstructionsPlan {
   files: AgentInstructionsFile[];
+  /** The Agent instructions text (`agent_instructions::TEXT`), whatever there is to write. */
+  instructions: string;
 }
 
 export interface AgentInstructionsFile {

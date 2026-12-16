@@ -4,6 +4,7 @@
 // mock answers with a plan (`agentInstructionsPlan`) and records what was written.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, dialogSettled, menuClick, menuItem, mockState, openApp } from "./helpers";
+import { AGENT_INSTRUCTIONS } from "./askAgent";
 
 const BLOCK =
   "<!-- httpdesk -->\nThis folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.\n<!-- /httpdesk -->\n";
@@ -54,7 +55,8 @@ test("Add writes the plan the dialog showed", async ({ page }) => {
 
   await form.getByRole("button", { name: "Add", exact: true }).click();
   await expect(form).toBeHidden();
-  expect(await mockState(page, "agentInstructionsAdded")).toEqual([PLAN]);
+  // The plan as the dialog had it: the shell's plan also carries the Agent instructions text.
+  expect(await mockState(page, "agentInstructionsAdded")).toEqual([{ ...PLAN, instructions: AGENT_INSTRUCTIONS }]);
   await expect(page.locator(".toast")).toContainText("Agent instructions added");
 });
 

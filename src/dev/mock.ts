@@ -915,14 +915,13 @@ const releasedResponses: string[] = [];
 // What `agent_instructions_plan` answers (`__mock.agentInstructionsPlan`): by default, as for a
 // workspace folder without AGENTS.md inside a repository with a CLAUDE.md at its root, in
 // whichever workspace is open. Once a plan is written, nothing is left to write.
-let agentInstructionsPlan: AgentInstructionsPlan | null = null;
-const defaultAgentInstructionsPlan = (): AgentInstructionsPlan => ({
+let agentInstructionsPlan: Omit<AgentInstructionsPlan, "instructions"> | null = null;
+// Every plan carries the Agent instructions text, as the shell's does (`agent_instructions::TEXT`).
+const AGENT_INSTRUCTIONS_TEXT =
+  "This folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.";
+const defaultAgentInstructionsPlan = (): Omit<AgentInstructionsPlan, "instructions"> => ({
   files: [
-    {
-      path: `${openRoot}/AGENTS.md`,
-      change: "create",
-      text: "<!-- httpdesk -->\nThis folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.\n<!-- /httpdesk -->\n",
-    },
+    { path: `${openRoot}/AGENTS.md`, change: "create", text: `<!-- httpdesk -->\n${AGENT_INSTRUCTIONS_TEXT}\n<!-- /httpdesk -->\n` },
     { path: `${openRoot}/CLAUDE.md`, change: "create", text: "@AGENTS.md\n" },
   ],
 });
@@ -1171,8 +1170,8 @@ function letGoOfTerminalCommand(id: number): void {
   },
   /** A click on the native menu item `id`: sends the `menu` event the shell would. */
   menuClick,
-  /** What `agent_instructions_plan` answers from now on. */
-  set agentInstructionsPlan(plan: AgentInstructionsPlan) {
+  /** What `agent_instructions_plan` answers from now on (with the Agent instructions text added, as the shell's plan has it). */
+  set agentInstructionsPlan(plan: Omit<AgentInstructionsPlan, "instructions">) {
     agentInstructionsPlan = plan;
   },
   /** How many times `agent_instructions_plan` was asked. */
@@ -2343,7 +2342,7 @@ mockIPC(
       case "agent_instructions_plan":
         agentInstructionsPlanned++;
         if (agentInstructionsPlanHeld) await agentInstructionsPlanHeld;
-        return clone(agentInstructionsPlan ?? defaultAgentInstructionsPlan());
+        return clone({ ...(agentInstructionsPlan ?? defaultAgentInstructionsPlan()), instructions: AGENT_INSTRUCTIONS_TEXT });
       case "add_agent_instructions":
         if (agentInstructionsFail) throw agentInstructionsFail;
         agentInstructionsAdded.push(clone(args.plan));

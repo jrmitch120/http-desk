@@ -27,14 +27,11 @@ export function hasAgentInstructions(plan: AgentInstructionsPlan): boolean {
 }
 
 /**
- * The Agent instructions text, while the workspace doesn't have them: the block the plan
- * would put in AGENTS.md holds it (the shell keeps the one copy). Null while it has them.
+ * The Agent instructions text, while the workspace doesn't have them: the plan carries it
+ * (the shell keeps the one copy). Null while it has them.
  */
 export function missingAgentInstructions(plan: AgentInstructionsPlan): string | null {
-  if (hasAgentInstructions(plan)) return null;
-  const agents = plan.files.find((f) => /(^|[\\/])AGENTS\.md$/.test(f.path));
-  const inner = agents?.text.match(/<!-- httpdesk -->\r?\n([\s\S]*?)\r?\n<!-- \/httpdesk -->/);
-  return inner?.[1].trim() || null;
+  return hasAgentInstructions(plan) ? null : plan.instructions.trim() || null;
 }
 
 export class AgentHint {
