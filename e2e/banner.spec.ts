@@ -70,3 +70,26 @@ test("warning banners look the same in the request editor, the Environments edit
   expect(body).toEqual(settings);
   expect(sectionOff).toEqual(settings);
 });
+
+test("a one-line banner's text and icon are centred on its buttons", async ({ page }) => {
+  await openApp(page);
+  await page.keyboard.press("Control+`");
+  const hint = page.getByRole("region", { name: "Terminal" }).getByRole("status").filter({ hasText: "know about httpdesk" });
+  await expect(hint).toBeVisible();
+
+  const middle = (el: Locator) => el.evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return r.top + r.height / 2;
+  });
+  // The text's own line, not the box around it: a Range is as tall as the glyphs' line.
+  const text = await hint.locator(".message").evaluate((e) => {
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    const rects = [...range.getClientRects()];
+    return (Math.min(...rects.map((r) => r.top)) + Math.max(...rects.map((r) => r.bottom))) / 2;
+  });
+  const button = await middle(hint.getByRole("button", { name: "Dismiss" }));
+  const icon = await middle(hint.locator(".icon svg"));
+  expect(Math.abs(text - button)).toBeLessThanOrEqual(1);
+  expect(Math.abs(icon - button)).toBeLessThanOrEqual(1);
+});
