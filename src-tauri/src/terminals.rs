@@ -1,5 +1,6 @@
 //! Terminals (ADR-0012): the user's login shell in a real PTY, started only when
-//! the user opens one. This module owns every live Terminal, by id.
+//! the user opens one, or confirms Ask agent (ADR-0018), which then types their Agent
+//! command into it. This module owns every live Terminal, by id.
 //!
 //! Each Terminal has three threads. A reader takes what the PTY writes, a batcher
 //! joins those reads into batches (so a noisy program costs the page a message
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -29,6 +30,7 @@ use tauri::AppHandle;
 
 use crate::{live, off_main, CmdResult};
 
+mod agent;
 #[cfg(unix)]
 mod naming;
 
@@ -48,6 +50,11 @@ const UNDRAWN: usize = 1024 * 1024;
 const LAST_OUTPUT: Duration = Duration::from_millis(250);
 /// How long a closed Terminal's shell gets to end by itself before it's killed outright.
 const GRACE: Duration = Duration::from_secs(1);
+/// Ask agent types its line once the shell has written something and then nothing for this
+/// long: it has settled at its prompt, not at a question its startup files ask.
+const AGENT_QUIET: Duration = Duration::from_millis(300);
+/// How long Ask agent waits for the shell to settle before it types anyway.
+const AGENT_WAIT: Duration = Duration::from_secs(5);
 
 /// What a Terminal sends to its output sink, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +113,9 @@ type Tap = Arc<dyn Fn(u32, Output) + Send + Sync>;
 
 struct Terminal {
     writer: Mutex<Box<dyn Write + Send>>,
+    /// Whether anything was typed into it (`write`), the emulator's own answers apart.
+    /// Changed and read with `writer` locked: Ask agent types nothing after the user has.
+    typed: AtomicBool,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// The shell's process id.
@@ -226,6 +236,7 @@ impl Terminals {
         let undrawn = Arc::new(Undrawn::default());
         let terminal = Arc::new(Terminal {
             writer: Mutex::new(writer),
+            typed: AtomicBool::new(false),
             master: Mutex::new(pair.master),
             killer: Mutex::new(child.clone_killer()),
             pid: child.process_id(),
@@ -310,6 +321,53 @@ impl Terminals {
         Ok(Started { id, shell })
     }
 
+    /// Ask agent (ADR-0018): starts a Terminal exactly as [`Terminals::start`] does, then types
+    /// one line into its shell, the Agent command `template` with `prompt` quoted for that
+    /// shell (`agent::line`), and Enter. It is typed once the shell has written output and
+    /// then been quiet for [`AGENT_QUIET`], or after [`AGENT_WAIT`] if it never is; never if
+    /// anything was typed into the Terminal first. Returns as `start` does, before the line
+    /// is typed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_agent(
+        &self,
+        cwd: &Path,
+        cols: u16,
+        rows: u16,
+        cli: impl FnOnce() -> Option<PathBuf>,
+        access: impl FnOnce() -> live::Access,
+        sink: Sink,
+        template: &str,
+        prompt: &str,
+    ) -> Result<Started, String> {
+        if template.trim().is_empty() {
+            return Err("No Agent command is set".to_string());
+        }
+        let (wrote, output) = mpsc::channel::<()>();
+        let sink: Sink = Arc::new(move |written: Output| {
+            if matches!(written, Output::Data(_)) {
+                let _ = wrote.send(());
+            }
+            sink(written);
+        });
+        let started = self.start(cwd, cols, rows, cli, access, sink)?;
+        let mut line = agent::line(template, prompt, agent::Quoting::of(&started.shell)).into_bytes();
+        // Enter, as the emulator sends it.
+        line.push(b'\r');
+        // Not kept alive by the wait: a Terminal that ends meanwhile lets go of its PTY as ever.
+        let terminal = self.get(started.id).ok().map(|t| Arc::downgrade(&t));
+        std::thread::spawn(move || {
+            if !settled(&output) {
+                return;
+            }
+            let Some(terminal) = terminal.and_then(|t| t.upgrade()) else { return };
+            let mut writer = terminal.writer.lock().unwrap();
+            if !terminal.typed.load(Ordering::SeqCst) {
+                let _ = writer.write_all(&line).and_then(|()| writer.flush());
+            }
+        });
+        Ok(started)
+    }
+
     /// The program running in Terminal `id`'s foreground (`sleep`, `claude`), or
     /// none while only its shell is. Always none on Windows, which can't tell.
     /// Takes no lock a write holds, so it answers while a write waits on a full PTY.
@@ -321,6 +379,9 @@ impl Terminals {
     pub fn write(&self, id: u32, data: &[u8]) -> Result<(), String> {
         let terminal = self.get(id)?;
         let mut writer = terminal.writer.lock().unwrap();
+        if !agent::is_report(data) {
+            terminal.typed.store(true, Ordering::SeqCst);
+        }
         writer
             .write_all(data)
             .and_then(|()| writer.flush())
@@ -544,6 +605,25 @@ fn signal(to: libc::pid_t, sig: libc::c_int) {
     }
 }
 
+/// Waits for a shell to settle: until it has written output (each a message on `output`)
+/// and then nothing for [`AGENT_QUIET`], or until [`AGENT_WAIT`] is over. False if its
+/// Terminal ended meanwhile.
+fn settled(output: &mpsc::Receiver<()>) -> bool {
+    let until = Instant::now() + AGENT_WAIT;
+    let mut wrote = false;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        match output.recv_timeout(if wrote { left.min(AGENT_QUIET) } else { left }) {
+            Ok(()) => wrote = true,
+            Err(RecvTimeoutError::Timeout) => return true,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
 fn size(cols: u16, rows: u16) -> PtySize {
     PtySize { cols: cols.max(1), rows: rows.max(1), pixel_width: 0, pixel_height: 0 }
 }
@@ -623,17 +703,52 @@ pub async fn terminal_start<R: tauri::Runtime>(
     rows: u16,
     on_output: Channel<InvokeResponseBody>,
 ) -> CmdResult<Started> {
-    let sink: Sink = Arc::new(move |output| {
-        let _ = on_output.send(match output {
-            Output::Data(bytes) => InvokeResponseBody::Raw(bytes),
-            Output::Exit(code) => InvokeResponseBody::Json(serde_json::json!({ "exit": code }).to_string()),
-        });
-    });
+    let sink = page_sink(on_output);
     let locating = app.clone();
     off_main(app, move |state| {
         state.terminals.start(&cwd, cols, rows, || crate::cli::locate(&locating), || state.live.access(), sink)
     })
     .await
+}
+
+/// Ask agent (ADR-0018): starts a Terminal as `terminal_start` does and types the Agent
+/// command `command` into its shell with `prompt`, once the shell has settled
+/// ([`Terminals::start_agent`]). Like any Terminal, not gated by Trusted workspaces.
+#[tauri::command]
+pub async fn terminal_start_agent<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    cwd: std::path::PathBuf,
+    cols: u16,
+    rows: u16,
+    command: String,
+    prompt: String,
+    on_output: Channel<InvokeResponseBody>,
+) -> CmdResult<Started> {
+    let sink = page_sink(on_output);
+    let locating = app.clone();
+    off_main(app, move |state| {
+        state.terminals.start_agent(
+            &cwd,
+            cols,
+            rows,
+            || crate::cli::locate(&locating),
+            || state.live.access(),
+            sink,
+            &command,
+            &prompt,
+        )
+    })
+    .await
+}
+
+/// A Terminal's output on the page's channel: raw bytes, then `{ "exit": code | null }`.
+fn page_sink(on_output: Channel<InvokeResponseBody>) -> Sink {
+    Arc::new(move |output| {
+        let _ = on_output.send(match output {
+            Output::Data(bytes) => InvokeResponseBody::Raw(bytes),
+            Output::Exit(code) => InvokeResponseBody::Json(serde_json::json!({ "exit": code }).to_string()),
+        });
+    })
 }
 
 /// Sends `data` to Terminal `id` as typed. Off the main thread: a full PTY blocks the write.

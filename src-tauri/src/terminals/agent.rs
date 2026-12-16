@@ -1,0 +1,111 @@
+//! Ask agent (ADR-0018): the one line typed into a new Terminal's shell, the user's
+//! Agent command with the prompt quoted for that shell, and what counts as the user
+//! having typed there first.
+
+/// How a shell takes a word that is exactly the prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Quoting {
+    /// bash, zsh, sh and any shell not known: single quotes, a single quote as `'\''`.
+    Posix,
+    /// fish: single quotes, in which a backslash escapes a single quote or another backslash.
+    Fish,
+    /// `pwsh` and `powershell`: single quotes, a single quote doubled.
+    PowerShell,
+}
+
+impl Quoting {
+    /// The quoting of the shell named `shell` (its program's name without folder or `.exe`).
+    pub(super) fn of(shell: &str) -> Self {
+        match shell.to_ascii_lowercase().as_str() {
+            "pwsh" | "powershell" => Quoting::PowerShell,
+            "fish" => Quoting::Fish,
+            _ => Quoting::Posix,
+        }
+    }
+
+    /// `text` as one word the shell reads back unchanged.
+    fn quote(self, text: &str) -> String {
+        let mut quoted = String::with_capacity(text.len() + 2);
+        quoted.push('\'');
+        for c in text.chars() {
+            match (self, c) {
+                (Quoting::Posix, '\'') => quoted.push_str(r"'\''"),
+                (Quoting::Fish, '\'' | '\\') => {
+                    quoted.push('\\');
+                    quoted.push(c);
+                }
+                // PowerShell ends a single-quoted string at any of these, and reads two as one.
+                (Quoting::PowerShell, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') => {
+                    quoted.push(c);
+                    quoted.push(c);
+                }
+                _ => quoted.push(c),
+            }
+        }
+        quoted.push('\'');
+        quoted
+    }
+}
+
+/// The line to type: `template` as the user wrote it, with the quoted `prompt` in place of
+/// each `{prompt}`, or after a space at its end when it has none. One line whatever the
+/// prompt holds: a line break in it becomes a space, and so does any other control
+/// character, which a shell would take as a key pressed (Tab completes) rather than as text.
+pub(super) fn line(template: &str, prompt: &str, quoting: Quoting) -> String {
+    const PLACE: &str = "{prompt}";
+    let flat: String = prompt.replace("\r\n", " ").chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let quoted = quoting.quote(&flat);
+    let template = template.trim();
+    if template.contains(PLACE) {
+        template.replace(PLACE, &quoted)
+    } else {
+        format!("{template} {quoted}")
+    }
+}
+
+/// Whether `data`, written to a Terminal, is only the emulator answering what a program
+/// asked it (where the cursor is, what it is, its colours, whether it has focus), not
+/// something the user typed. The page sends both the same way, and a shell that asks as
+/// it starts (ConPTY, fish) would otherwise always count as typed into.
+pub(super) fn is_report(data: &[u8]) -> bool {
+    let mut rest = data;
+    if rest.is_empty() {
+        return false;
+    }
+    while !rest.is_empty() {
+        match report_len(rest) {
+            Some(len) => rest = &rest[len..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// The length of the report `data` starts with, if it starts with one.
+fn report_len(data: &[u8]) -> Option<usize> {
+    const ESC: u8 = 0x1b;
+    match data {
+        // CSI: parameters, intermediates, then what kind it is. A cursor position (R), device
+        // attributes (c), a status (n), a mode (y), a window size (t), focus in and out (I, O).
+        [ESC, b'[', body @ ..] => {
+            let params = body.iter().take_while(|b| (0x30..=0x3f).contains(*b)).count();
+            let inter = body[params..].iter().take_while(|b| (0x20..=0x2f).contains(*b)).count();
+            let kind = *body.get(params + inter)?;
+            matches!(kind, b'R' | b'c' | b'n' | b'y' | b't' | b'I' | b'O').then_some(2 + params + inter + 1)
+        }
+        // OSC (a colour) and DCS (a setting, the emulator's version): up to BEL or ESC \.
+        [ESC, b']' | b'P', body @ ..] => {
+            let mut at = 0;
+            while at < body.len() {
+                match body[at] {
+                    0x07 => return Some(2 + at + 1),
+                    ESC if body.get(at + 1) == Some(&b'\\') => return Some(2 + at + 2),
+                    ESC => return None,
+                    _ => at += 1,
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
