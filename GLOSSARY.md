@@ -201,6 +201,15 @@ _Avoid_: window title, tab title, Terminal name (which is the user's)
 A short block that HttpDesk writes, only when the user asks, into the agent instruction file of a workspace folder (ADR-0017). It tells agents working there to run `httpdesk guide` before editing Request files and `httpdesk check` before finishing, and copies nothing from the guide.
 _Avoid_: agent pointer, AGENTS.md snippet, skill
 
+**Ask agent**:
+Starting the user's own agent from the window, in a new Terminal, with a prompt about what the user was looking at (a response, a problem, a request) and what they want done.
+The prompt names where to look and never holds values; the agent reads the details through `httpdesk`. HttpDesk itself never calls a model (ADR-0017).
+_Avoid_: AI assistant, chat, copilot, ask AI
+
+**Agent command**:
+The command line, chosen once by the user, that Ask agent types into a new Terminal's shell to start their agent with a prompt: a preset for a known agent, or one of their own.
+_Avoid_: agent path, agent binary, AI provider
+
 **Terminal panel**:
 The bottom panel that holds the workspace's Terminals, one tab each.
 Hiding it leaves its Terminals running.
