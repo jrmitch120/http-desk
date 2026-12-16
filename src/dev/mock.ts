@@ -1056,9 +1056,10 @@ let terminalAccessProblem: string | null = null;
 const terminalForegroundAsked: number[] = [];
 /** Each Terminal `terminal_start_agent` was asked to start (Ask agent, ADR-0018), in order: where, the Agent command and the prompt. */
 const agentStarts: { cwd: string; command: string; prompt: string }[] = [];
-/** The line the shell types for Ask agent, as `agent::line` in src-tauri/src/terminals/agent.rs builds it for zsh. */
+/** The line the shell types for Ask agent, as `agent::line` in src-tauri/src/terminals/agent.rs builds it for zsh:
+ *  CR LF and every other control character become a space. Only shown: tests read `agentStarts`. */
 function agentLine(command: string, prompt: string): string {
-  const quoted = `'${prompt.replace(/\r?\n/g, " ").replaceAll("'", "'\\''")}'`;
+  const quoted = `'${prompt.replaceAll("\r\n", " ").replace(/\p{Cc}/gu, " ").replaceAll("'", "'\\''")}'`;
   return command.includes("{prompt}") ? command.replaceAll("{prompt}", quoted) : `${command} ${quoted}`;
 }
 const fakeTerminal = (id: number) => fakeTerminals.find((t) => t.id === id);
