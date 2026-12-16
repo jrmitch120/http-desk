@@ -955,15 +955,19 @@ every place that offers Ask agent calls `app.askAgentAbout(context)` and builds 
 of its own. From top to bottom: with Terminal access off or unavailable, an inline
 warning Banner that the agent can read files but not responses, with a link button
 *Let programs in Terminals use HttpDesk* (closes the popover, opens Settings → General);
-in a workspace without the Agent instructions, a muted line and the instructions in a
-bordered block (a group named "Agent instructions"); what the agent is told, read-only, in a bordered
-monospace block (a group named "What the agent is told"); the field "What do you want
-done?", focused with its text selected, prefilled for the place ("Find out why and
-suggest a fix." for a failed response, empty otherwise); and a muted line "Starts:
-<agent>, in a new Terminal", where "Starts: <agent>" is a `.link` button ([Buttons, inputs and links](#buttons-inputs-and-links)) that closes
-the popover and opens *Settings → General* with focus on the Agent command. While no
-Agent command is chosen, that line is the choice instead (`AgentCommandChoice`, on Claude
-Code), saved only when the agent starts; Cancel saves nothing. Enter in the field, or the primary button *Ask agent*,
+under the label "The agent is told": in a workspace without the Agent instructions, a
+muted fold line "First, the Agent instructions, since this workspace has none" (a button
+with `aria-expanded`, folded at first, since the text is always the same) that shows them
+in a bordered block (a group named "Agent instructions"), then what the agent is told,
+read-only, in a bordered monospace block (a group named "What the agent is told"); the
+field "What do you want done?", focused with its text selected, prefilled for the place
+("Find out why and suggest a fix." for a failed response, empty otherwise); while no
+Agent command is chosen, "Agent": the choice and its command line on one row
+(`AgentCommandChoice row`, on Claude Code) and a muted hint that it starts in a new
+Terminal and is saved for next time. Once one is chosen, the footer's left holds a muted
+line "Starts: <agent>, in a new Terminal", where "Starts: <agent>" is a `.link` button
+([Buttons, inputs and links](#buttons-inputs-and-links)) that closes the popover and
+opens *Settings → General* with focus on the Agent command. The choice is saved only when the agent starts; Cancel saves nothing. Enter in the field, or the primary button *Ask agent*,
 starts it; Escape or Cancel starts nothing. A menu item that opens it ends in "…" (*Ask
 agent…*). The response view's *Ask agent* is an icon button (robot icon) in the
 [response status bar](#bottom-bar), after Copy and Save, shown once a request tab has a

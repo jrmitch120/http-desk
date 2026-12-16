@@ -193,10 +193,15 @@ for (const [place, askAbout] of PLACES) {
   test(`asked about ${place} in a workspace without the Agent instructions block, the prompt starts with the Agent instructions text`, async ({ page }) => {
     await askAbout(page);
 
+    // Folded away at first: they're the same text every time.
+    const fold = askAgent(page).getByRole("button", { name: /Agent instructions/ });
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect(askAgent(page).getByRole("group", { name: "Agent instructions" })).toHaveCount(0);
+    await fold.click();
     await expect(askAgent(page).getByRole("group", { name: "Agent instructions" })).toHaveText(AGENT_INSTRUCTIONS);
     const context = await told(page).textContent();
     const theAsk = await ask(page).inputValue();
-    await page.keyboard.press("Enter");
+    await ask(page).press("Enter");
 
     await expect(terminalTabs(page)).toHaveCount(1);
     const [{ prompt }] = await agentStarts(page);
@@ -206,7 +211,7 @@ for (const [place, askAbout] of PLACES) {
   test(`asked about ${place} in a workspace with the block, the Agent instructions are left out`, async ({ page }) => {
     await askAbout(page, hasAgentInstructions);
 
-    await expect(askAgent(page).getByRole("group", { name: "Agent instructions" })).toHaveCount(0);
+    await expect(askAgent(page).getByRole("button", { name: /Agent instructions/ })).toHaveCount(0);
     await page.keyboard.press("Enter");
 
     await expect(terminalTabs(page)).toHaveCount(1);

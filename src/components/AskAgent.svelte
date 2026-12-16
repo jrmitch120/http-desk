@@ -12,6 +12,7 @@
   import { app } from "../lib/store.svelte";
   import { agentPrompt, askContext, DEFAULT_AGENT_COMMAND, defaultAsk, type AskContext, type AskWindow } from "../lib/askAgent";
   import Banner from "./Banner.svelte";
+  import Icon from "./Icon.svelte";
   import { textFieldAttrs } from "../lib/textField";
   import AgentCommandChoice from "./AgentCommandChoice.svelte";
   import Modal from "./Modal.svelte";
@@ -28,6 +29,8 @@
   // Until the shell answers, as with access and the Agent instructions; Enter waits for it.
   let shown = $state<AskWindow>({ terminalAccess: true, agentInstructions: null });
   const known = app.askWindow().then((w) => (shown = w));
+  // The Agent instructions are the same text every time: folded away unless asked for.
+  let instructionsOpen = $state(false);
 
   // The usual ask is selected: typing replaces it, Enter sends it as it is.
   onMount(() => {
@@ -61,25 +64,39 @@
         <button class="link" onclick={() => openSetting(false)}>Let programs in Terminals use HttpDesk</button>
       </Banner>
     {/if}
-    {#if shown.agentInstructions}
-      <p class="note muted">This workspace has no Agent instructions, so the agent is told them first:</p>
-      <div class="told" role="group" aria-label="Agent instructions">{shown.agentInstructions}</div>
-    {/if}
-    <div class="told" role="group" aria-label="What the agent is told">{askContext(context, shown)}</div>
     <div class="field">
-      <label for="{uid}-ask">What do you want done?</label>
+      <span class="label">The agent is told</span>
+      {#if shown.agentInstructions}
+        <!-- No Agent instructions in this workspace: they go first, folded since they're always the same. -->
+        <button
+          class="fold muted"
+          aria-expanded={instructionsOpen}
+          aria-controls="{uid}-instructions"
+          onclick={() => (instructionsOpen = !instructionsOpen)}
+        >
+          <Icon name={instructionsOpen ? "chevron-down" : "chevron-right"} size={12} />
+          First, the Agent instructions, since this workspace has none
+        </button>
+        <div id="{uid}-instructions" class="told" role="group" aria-label="Agent instructions" hidden={!instructionsOpen}>{shown.agentInstructions}</div>
+      {/if}
+      <div class="told" role="group" aria-label="What the agent is told">{askContext(context, shown)}</div>
+    </div>
+    <div class="field">
+      <label class="label" for="{uid}-ask">What do you want done?</label>
       <input {...textFieldAttrs} id="{uid}-ask" class="input" bind:this={field} bind:value={ask} placeholder="Leave empty to start the agent with the above alone" />
     </div>
     {#if choosing}
       <div class="field">
-        <span class="muted">Choose the agent to start, in a new Terminal. You can change it in Settings → General.</span>
-        <AgentCommandChoice value={chosen} onchange={(command) => (chosen = command)} />
+        <span class="label">Agent</span>
+        <AgentCommandChoice row value={chosen} onchange={(command) => (chosen = command)} />
+        <span class="hint muted">Starts in a new Terminal. Saved for next time; change it in Settings → General.</span>
       </div>
-    {:else if app.agent}
-      <p class="starts muted"><button class="link" onclick={() => openSetting(true)}>Starts: {app.agent.name}</button>, in a new Terminal</p>
     {/if}
   </div>
   {#snippet footer()}
+    {#if !choosing && app.agent}
+      <p class="starts muted"><button class="link" onclick={() => openSetting(true)}>Starts: {app.agent.name}</button>, in a new Terminal</p>
+    {/if}
     <div class="spacer"></div>
     <button class="btn" onclick={cancel}>Cancel</button>
     <button class="btn primary" onclick={start}>Ask agent</button>
@@ -114,13 +131,32 @@
   .input {
     width: 100%;
   }
-  .note {
-    margin: 0 0 calc(-1 * var(--space-2));
+  .label {
+    font-weight: 500;
+  }
+  .hint {
     font-size: 12px;
+  }
+  /* The Agent instructions' fold: a quiet line under the context, not a button's box. */
+  .fold {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    align-self: flex-start;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .fold:hover {
+    color: var(--text);
   }
   .starts {
     margin: 0;
     font-size: 12px;
+    min-width: 0;
     overflow-wrap: anywhere;
   }
 </style>

@@ -8,7 +8,16 @@
   import { textFieldAttrs } from "../lib/textField";
   import Select, { type SelectOption } from "./Select.svelte";
 
-  let { value, onchange }: { value: string | null | undefined; onchange: (command: string) => void } = $props();
+  let {
+    value,
+    onchange,
+    row = false,
+  }: {
+    value: string | null | undefined;
+    onchange: (command: string) => void;
+    /** The choice and its command line side by side, filling the width (the Ask agent popover). */
+    row?: boolean;
+  } = $props();
 
   const CUSTOM = "custom";
   const OPTIONS: SelectOption[] = [...AGENT_PRESETS.map((p) => ({ value: p.id, label: p.name, note: p.command })), { value: CUSTOM, label: "Custom" }];
@@ -35,7 +44,7 @@
   }
 </script>
 
-<div class="choice">
+<div class="choice" class:row>
   <Select label="Agent command" options={OPTIONS} value={custom ? CUSTOM : (agent?.preset?.id ?? "")} placeholder="Choose…" onchange={choose} />
   {#if custom}
     <input
@@ -60,6 +69,21 @@
     gap: var(--space-1);
     width: 260px;
     flex: none;
+  }
+  .choice.row {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+  }
+  .choice.row > :global(:first-child) {
+    width: 180px;
+    flex: none;
+  }
+  .choice.row .input,
+  .choice.row .line {
+    flex: 1;
+    min-width: 0;
   }
   .line {
     color: var(--muted);
