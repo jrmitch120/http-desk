@@ -48,7 +48,7 @@ export interface ResponseContext {
   file: string;
   /** The request as `httpdesk` names it: what the window calls it (`displayName`). */
   request: string;
-  /** The selected environment's name; null with none. */
+  /** The environment the request was sent with (ADR-0004: none where its folders don't define the selected one); null with none. */
   environment: string | null;
   status: number;
   /** The status's reason phrase as the server sent it; may be empty. */
@@ -73,6 +73,7 @@ export interface RequestContext {
   /** As in `ResponseContext`. */
   file: string;
   request: string;
+  /** The environment it would be sent with now. */
   environment: string | null;
   /** Its file has edits not saved yet: the agent is told to leave the file alone until they are. */
   unsaved: boolean;

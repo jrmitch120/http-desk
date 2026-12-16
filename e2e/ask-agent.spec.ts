@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { dialog, mockState, openApp, openRequest, showSettingsPage, userSends } from "./helpers";
 import { input as terminalInput, panel as terminalPanel, tabs as terminalTabs } from "./terminalTabs";
-import { agentStarts, ask, askAgent, askAgentAboutResponse, CLAUDE_CHOSEN, hasAgentInstructions, PETS_RESPONSE_500, told } from "./askAgent";
+import { agentStarts, ask, askAgent, askAgentAboutResponse, CLAUDE_CHOSEN, hasAgentInstructions, PETS_RESPONSE_500, selectEnvironment, told } from "./askAgent";
 
 /** List pets, sent, with the response the mock gives it (`?status=500`: a 500), in a workspace
  *  with the Agent instructions (without them the prompt starts with them: ask-agent-window.spec.ts). */
@@ -241,4 +241,29 @@ test("\"Starts: …\" opens Settings → General at the Agent command", async ({
   await expect(dialog(page, "Settings").getByRole("tab", { name: "General", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(dialog(page, "Settings").getByRole("combobox", { name: "Agent command" })).toBeFocused();
   expect(await agentStarts(page)).toEqual([]);
+});
+
+test("a response is asked about with the environment it was sent with: none where the folder doesn't define the selected one", async ({ page }) => {
+  // `?folderEnvs=1`: only api/ defines qa; samples/ gets the root's local and staging.
+  await openApp(page, "?folderEnvs=1&status=500");
+  await hasAgentInstructions(page);
+  await openRequest(page, ["samples", "jetbrains.http"], "Get request with a header");
+  await selectEnvironment(page, "qa");
+  await userSends(page);
+  await expect(page.locator(".statusbar")).toContainText("500");
+
+  await askAgentAboutResponse(page);
+
+  await expect(told(page)).toHaveText(
+    "In HttpDesk, `samples/jetbrains.http#Get request with a header` got `500 Internal Server Error` with no environment. Run `httpdesk response 'samples/jetbrains.http#Get request with a header'` to see the exchange.",
+  );
+});
+
+test("a response is asked about with the environment it was sent with, after another is selected", async ({ page }) => {
+  await sent(page, "?status=500");
+  await selectEnvironment(page, "staging");
+
+  await askAgentAboutResponse(page);
+
+  await expect(told(page)).toHaveText(PETS_RESPONSE_500);
 });

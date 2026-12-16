@@ -4,7 +4,7 @@
 // unsaved edits it also tells the agent to leave the file alone until they are saved.
 import { expect, test } from "@playwright/test";
 import { activeTab, menuClick, menuItem, openApp, openRequest, treeItem, treeMenu, urlBar, userSends } from "./helpers";
-import { agentStarts, ask, askAgent, hasAgentInstructions, PETS_RESPONSE_500, told } from "./askAgent";
+import { agentStarts, ask, askAgent, hasAgentInstructions, PETS_RESPONSE_500, selectEnvironment, told } from "./askAgent";
 
 /** What Ask agent tells the agent about List pets, in the demo workspace's `local` environment. */
 const PETS_REQUEST = "In HttpDesk, I'm looking at `api/pets.http#List pets` with environment `local`.";
@@ -77,4 +77,17 @@ test("Request → Ask Agent… asks about the tab's response once it has one", a
 
   await expect(told(page)).toHaveText(PETS_RESPONSE_500);
   await expect(ask(page)).toHaveValue("Find out why and suggest a fix.");
+});
+
+test("a request in a folder that doesn't define the selected environment is asked about with no environment, as it is sent", async ({ page }) => {
+  // `?folderEnvs=1`: only api/ defines qa; samples/ gets the root's local and staging.
+  await openApp(page, "?folderEnvs=1");
+  await hasAgentInstructions(page);
+  await openRequest(page, ["samples", "jetbrains.http"], "Get request with a header");
+  await selectEnvironment(page, "qa");
+
+  await activeTab(page).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Ask agent about this request…" }).click();
+
+  await expect(told(page)).toHaveText("In HttpDesk, I'm looking at `samples/jetbrains.http#Get request with a header` with no environment.");
 });

@@ -48,3 +48,13 @@ export function hasAgentInstructions(page: Page): Promise<void> {
     (window as unknown as { __mock: { agentInstructionsPlan: unknown } }).__mock.agentInstructionsPlan = { files: [] };
   });
 }
+
+/** Selects environment `env` in the toolbar's picker. */
+export async function selectEnvironment(page: Page, env: string): Promise<void> {
+  await page.getByRole("combobox", { name: "Active environment" }).click();
+  await page
+    .getByRole("listbox", { name: "Active environment" })
+    .getByRole("option")
+    .filter({ hasText: new RegExp(`^${env}`) })
+    .click();
+}

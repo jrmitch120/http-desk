@@ -122,6 +122,9 @@ export interface RunState {
   fromHistory?: string;
   /** The Terminal whose program made this send (a Terminal send, ADR-0016); none for the user's own. */
   origin?: SendOrigin;
+  /** The environment this send went out with (`sentEnvironment` when it started), null for none;
+   *  unknown (undefined) for a response restored from History. Ask agent names it. */
+  environment?: string | null;
   /**
    * The request as `response` went out, masked as History masks it: kept for a
    * Terminal send (`keepSentRequest`) so `httpdesk response` can echo it as `send` did.
@@ -1988,8 +1991,11 @@ class AppStore {
     const run = this.runs[tab.id];
     if (!request || !run) return null;
     const file = workspaceLabel(this.root, tab.path);
+    // The environment the send went out with; for a response from History, which doesn't
+    // record it, the one a send from the tab would go out with now.
+    const environment = run.environment !== undefined ? run.environment : this.sentEnvironment(tab.path);
     // The response view shows a failed send's error over an earlier response.
-    if (run.error) return { place: "send-failed", file, request: displayName(request), environment: this.envName };
+    if (run.error) return { place: "send-failed", file, request: displayName(request), environment };
     const response = run.response;
     if (!response) return null;
     const tests = response.tests ?? [];
@@ -1998,7 +2004,7 @@ class AppStore {
       place: "response",
       file,
       request: displayName(request),
-      environment: this.envName,
+      environment,
       status: response.status,
       statusText: response.statusText,
       ...(failed ? { failedTests: { failed, total: tests.length } } : {}),
@@ -2019,7 +2025,7 @@ class AppStore {
       place: "request",
       file: workspaceLabel(this.root, path),
       request: displayName(request),
-      environment: this.envName,
+      environment: this.sentEnvironment(path),
       unsaved: this.isDocDirty(path),
     });
   }
@@ -2241,7 +2247,10 @@ class AppStore {
     const fromHistory = this.runs[tabId]?.fromHistory;
     const bodyKept = fromHistory && this.runs[tabId]?.bodyKept;
     const previousSent = this.runs[tabId]?.sentRequest;
-    this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous, origin };
+    const previousEnvironment = this.runs[tabId]?.environment;
+    const environment = this.sentEnvironment(tab.path);
+    // While it loads the tab still shows the previous response, sent with its own environment.
+    this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous, origin, environment: previous ? previousEnvironment : environment };
     // Whether the send may acquire a token: a reference the request writes, or one held in
     // the value of a variable it can use, its environment's included.
     const usesAuth = requestAuthReferences(req, [...fileVariables(doc.file), ...this.environmentVariablesFor(tab.path)]).length > 0;
@@ -2263,7 +2272,7 @@ class AppStore {
         this.releaseResponse(response);
         return { kind: "gone", runId };
       }
-      this.runs[tabId] = { runId, loading: false, startedAt: 0, response, origin };
+      this.runs[tabId] = { runId, loading: false, startedAt: 0, response, origin, environment };
       if (previous?.id !== response.id) this.releaseResponse(previous);
       this.markTests(tab.key, response.tests);
       return { kind: "sent", runId, response };
@@ -2285,11 +2294,12 @@ class AppStore {
           fromHistory: previous && fromHistory,
           bodyKept: (previous && bodyKept) || undefined,
           sentRequest: (previous && previousSent) || undefined,
+          environment: previous ? previousEnvironment : undefined,
         };
         return { kind: "cancelled", runId };
       }
       const error = toSendError(e);
-      this.runs[tabId] = { runId, loading: false, startedAt: 0, error, origin };
+      this.runs[tabId] = { runId, loading: false, startedAt: 0, error, origin, environment };
       this.releaseResponse(previous);
       this.clearTestMark(tab.key);
       // The shell knows best: trust revoked elsewhere asks again on the next send.
