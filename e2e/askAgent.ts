@@ -8,6 +8,9 @@ import { dialog, mockState } from "./helpers";
 export const PETS_RESPONSE_500 =
   "In HttpDesk, `api/pets.http#List pets` got `500 Internal Server Error` with environment `local`. Run `httpdesk response 'api/pets.http#List pets'` to see the exchange.";
 
+/** The mock's query for a user who has chosen Claude Code as their Agent command (`openApp(page, CLAUDE_CHOSEN)`). */
+export const CLAUDE_CHOSEN = `?agent=${encodeURIComponent("claude {prompt}")}`;
+
 /** The Ask agent popover. */
 export function askAgent(page: Page): Locator {
   return dialog(page, "Ask agent");

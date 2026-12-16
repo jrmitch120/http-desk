@@ -955,18 +955,22 @@ of its own. From top to bottom: what the agent is told, read-only, in a bordered
 monospace block (a group named "What the agent is told"); the field "What do you want
 done?", focused with its text selected, prefilled for the place ("Find out why and
 suggest a fix." for a failed response, empty otherwise); and a muted line "Starts:
-<agent>, in a new Terminal". Enter in the field, or the primary button *Ask agent*,
+<agent>, in a new Terminal", where "Starts: <agent>" is a `.link` button ([Buttons, inputs and links](#buttons-inputs-and-links)) that closes
+the popover and opens *Settings → General* with focus on the Agent command. While no
+Agent command is chosen, that line is the choice instead (`AgentCommandChoice`, on Claude
+Code), saved only when the agent starts; Cancel saves nothing. Enter in the field, or the primary button *Ask agent*,
 starts it; Escape or Cancel starts nothing. A menu item that opens it ends in "…" (*Ask
 agent…*). The response view's menu is the "…" button named "Response actions" in the
 [response status bar](#bottom-bar), after Copy and Save, shown once a request tab has a
 response (`e2e/ask-agent.spec.ts`).
 
 `AgentCommandChoice.svelte` chooses the Agent command wherever it is asked for
-(*Settings → General*): a [Select](#select) named "Agent command" whose options are the
+(*Settings → General*, and the popover at first use): a [Select](#select) named "Agent command" whose options are the
 known agents, each with its command line as the option's note, and Custom; under it the
-chosen agent's command line in muted monospace, or for Custom a text field ("Custom
+chosen agent's command line in muted monospace (none while nothing is chosen: the Select
+shows "Choose…"), or for Custom a text field ("Custom
 Agent command") that starts from the command line in effect and applies on blur or
-Enter. Props: `value` (the saved command), `onchange(command)`.
+Enter. Props: `value` (the saved command, or none), `onchange(command)`.
 
 ### SizedLabel
 

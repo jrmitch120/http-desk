@@ -21,7 +21,7 @@ export const AGENT_PRESETS: readonly AgentPreset[] = [
   { id: "copilot", name: "GitHub Copilot CLI", command: "copilot -i {prompt}" },
 ];
 
-/** The Agent command while none is chosen. */
+/** The Agent command the first-use choice starts on, until the user picks another (nothing is saved until they confirm). */
 export const DEFAULT_AGENT_COMMAND = AGENT_PRESETS[0].command;
 
 /** The agent an Agent command starts. */
@@ -33,9 +33,10 @@ export interface ChosenAgent {
   preset: AgentPreset | null;
 }
 
-/** The agent the saved Agent command `saved` starts (unset or blank: the default's). */
-export function chosenAgent(saved: string | null | undefined): ChosenAgent {
-  const command = saved?.trim() || DEFAULT_AGENT_COMMAND;
+/** The agent the saved Agent command `saved` starts; null while none is chosen (unset or blank). */
+export function chosenAgent(saved: string | null | undefined): ChosenAgent | null {
+  const command = saved?.trim();
+  if (!command) return null;
   const preset = AGENT_PRESETS.find((p) => p.command === command) ?? null;
   return { name: preset?.name ?? command, command, preset };
 }

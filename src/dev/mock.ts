@@ -768,8 +768,8 @@ let settings = {
   showDescriptions: true,
   previewTabs: true,
   terminalAccess: true,
-  // The Agent command (ADR-0018): unset until chosen.
-  agentCommand: null as string | null,
+  // The Agent command (ADR-0018): unset until chosen. `?agent=claude%20{prompt}` starts with one chosen.
+  agentCommand: new URLSearchParams(location.search).get("agent"),
   // `?allFiles=1` starts with Show all files on, as if the user had turned it on.
   showAllFiles: new URLSearchParams(location.search).get("allFiles") === "1",
   newRequestsTakeShared: true,
