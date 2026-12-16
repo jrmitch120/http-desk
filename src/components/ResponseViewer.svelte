@@ -160,12 +160,12 @@
   /**
    * Ask agent (ADR-0018): one icon button, for a request tab's own response or failed send, once
    * its send is done. Not for a Runner result or a History entry, which Ask agent doesn't reach.
-   * In the accent colour when something went wrong (4xx or 5xx, a failed test, a failed send, #369).
+   * Its tooltip says to find out why when something went wrong (4xx or 5xx, a failed test, a failed send).
    */
   const askAbout = $derived(
     historyTab && !showingHistory && (!!res || !!run?.error) && !run?.loading ? app.responseAskContext(historyTab) : null,
   );
-  const askAttention = $derived(!!askAbout && wentWrong(askAbout));
+  const wrong = $derived(!!askAbout && wentWrong(askAbout));
   /** Where a click moves the response: the other position. */
   const moveTo = $derived(responsePosition(otherResponsePosition(app.responsePosition)));
   /** Where the response is now, what a click does, and the shortcut. */
@@ -232,12 +232,11 @@
             <button class="icon-btn" aria-label="Save body to file" use:tooltip={filtered ? "Save the full body to a file" : "Save body to file"} onclick={saveBody}><Icon name="download" /></button>
           {/if}
           {#if askAbout}
-            <!-- Hand this response to the user's agent; accent when something went wrong. -->
+            <!-- Hand this response to the user's agent. -->
             <button
               class="icon-btn"
-              class:attention={askAttention}
               aria-label="Ask agent"
-              use:tooltip={askAttention ? "Ask your agent to find out why" : "Ask your agent about this response"}
+              use:tooltip={wrong ? "Ask your agent to find out why" : "Ask your agent about this response"}
               onclick={() => app.askAgentAbout(askAbout!)}
             >
               <Icon name="bot" />
@@ -358,10 +357,6 @@
     display: flex;
     gap: 2px;
     margin-left: auto;
-  }
-  /* Ask agent when something went wrong: the accent draws the eye without a bigger button. */
-  .icon-btn.attention {
-    color: var(--accent);
   }
   /* Its options side by side, never squeezed onto two rows. */
   .pane-switch {

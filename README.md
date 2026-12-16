@@ -156,11 +156,10 @@ The first time a Terminal starts in a workspace without them, the Terminal panel
 the command once; *Dismiss* hides that hint for good in that workspace.
 
 **Ask agent** starts your agent from the window, pointed at what you are looking at. The
-response view's *Ask agent* button (the Terminal icon at its right end) shows what HttpDesk
+response view's *Ask agent* button (the robot icon at its right end) shows what HttpDesk
 will tell the agent, a field for what you want done ("Find out why and suggest a fix."
 is filled in when the status is 4xx or 5xx, a test failed or the send failed) and which
-agent it starts. When something went wrong like that, the button is in the accent
-colour. Enter opens a new
+agent it starts. Enter opens a new
 Terminal with your login shell and types your Agent command into it with that prompt,
 for example `claude '<prompt>'`; Esc starts nothing. The prompt names the file, the
 request, the environment, the status line and how many tests failed (or that the send

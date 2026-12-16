@@ -1,6 +1,6 @@
-// #369 (ADR-0018): the response view's Ask agent button stands out (accent) when something
-// went wrong: a 4xx or 5xx status, a send that failed, or a failed test. It opens the
-// popover told what went wrong and asked to find out why.
+// #369 (ADR-0018): the response view's Ask agent button, when something went wrong (a 4xx
+// or 5xx status, a send that failed, or a failed test), opens the popover told what went
+// wrong and asked to find out why.
 import { expect, test, type Page } from "@playwright/test";
 import { menuClick, openApp, openRequest, userSends } from "./helpers";
 import { agentStarts, ask, askAgent, askAgentButton, hasAgentInstructions, PETS_RESPONSE_500, told } from "./askAgent";
@@ -16,10 +16,8 @@ async function sent(page: Page, query: string, path = ["api", "pets.http"], requ
   await expect(askButton(page)).toBeVisible();
 }
 
-test("a 5xx response's Ask agent button stands out and opens the popover", async ({ page }) => {
+test("a 5xx response's Ask agent button opens the popover, asking to find out why", async ({ page }) => {
   await sent(page, "?status=500");
-  await expect(askButton(page)).toHaveClass(/attention/);
-
   await askButton(page).click();
 
   await expect(askAgent(page)).toBeVisible();
@@ -27,18 +25,19 @@ test("a 5xx response's Ask agent button stands out and opens the popover", async
   await expect(ask(page)).toHaveValue("Find out why and suggest a fix.");
 });
 
-test("a 4xx response's button stands out too", async ({ page }) => {
+test("a 4xx response's button asks to find out why too", async ({ page }) => {
   await sent(page, "?status=422");
 
-  await expect(askButton(page)).toHaveClass(/attention/);
+  await askButton(page).click();
+  await expect(ask(page)).toHaveValue("Find out why and suggest a fix.");
 });
 
-test("a 2xx response whose tests all pass has the button, not standing out", async ({ page }) => {
+test("a 2xx response whose tests all pass has the button, with an empty ask", async ({ page }) => {
   await sent(page, "?trusted=1&scriptFiles=1&status=200");
   await expect(page.getByRole("radio", { name: /^Tests\b/ })).toBeVisible();
 
-  await expect(askButton(page)).toBeVisible();
-  await expect(askButton(page)).not.toHaveClass(/attention/);
+  await askButton(page).click();
+  await expect(ask(page)).toHaveValue("");
 });
 
 test("a 2xx response with a failed test has the button, and the agent is told how many tests failed", async ({ page }) => {

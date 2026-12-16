@@ -2661,8 +2661,8 @@ without its error) and calls `app.askAgentAbout(context)`, which
 opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
 `app.askingAgent` is set). The response view's *Ask agent* icon button (in the
 response status bar of a request tab's own response or failed send) opens
-`app.responseAskContext(tab)`, in the accent colour when `wentWrong(context)`
-(4xx or 5xx, a failed test, a failed send). A request's menu in the Explorer (`TreeItem.svelte`)
+`app.responseAskContext(tab)`; `wentWrong(context)` (4xx or 5xx, a failed test, a failed
+send) prefills the ask and the tooltip says to find out why. A request's menu in the Explorer (`TreeItem.svelte`)
 and on its tab (`TabBar.svelte`) has *Ask agent about this request…*,
 `app.askAgentAboutRequest(path, key)`: a request's context names the file, request and
 environment it would be sent with (`sentEnvironment`), and whether its file has unsaved edits (the popover then warns and suggests
