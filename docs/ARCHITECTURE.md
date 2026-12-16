@@ -2715,7 +2715,7 @@ PowerShell reads as quotes. A line break in the prompt becomes a space, and so d
 other control character, which a shell would take as a key (Tab completes). Tests:
 `e2e/ask-agent.spec.ts` (helpers in `e2e/askAgent.ts`; the mock backend records each
 start as `__mock.agentStarts`), `src-tauri/src/ipc_tests/ask_agent.rs` (real `sh` and
-`bash`; `pwsh` on Windows).
+`bash`; `pwsh` on Windows), and `agent.rs`'s own tests (fish's quoting, no fish needed).
 
 **Where Terminals find it** (`src-tauri/src/cli.rs`, #328). The app carries the program
 named `httpdesk` in a folder of its own, `cli/`, holding nothing else. Not beside the

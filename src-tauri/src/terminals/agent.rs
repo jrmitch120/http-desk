@@ -87,6 +87,8 @@ fn report_len(data: &[u8]) -> Option<usize> {
     match data {
         // CSI: parameters, intermediates, then what kind it is. A cursor position (R), device
         // attributes (c), a status (n), a mode (y), a window size (t), focus in and out (I, O).
+        // Shift or Ctrl with F3 (`ESC [ 1 ; N R`) has a cursor position's shape, so that key
+        // alone in the first moments isn't counted as typing: rare enough to leave.
         [ESC, b'[', body @ ..] => {
             let params = body.iter().take_while(|b| (0x30..=0x3f).contains(*b)).count();
             let inter = body[params..].iter().take_while(|b| (0x20..=0x2f).contains(*b)).count();
@@ -107,5 +109,24 @@ fn report_len(data: &[u8]) -> Option<usize> {
             None
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // fish reads `\'` and `\\` inside single quotes as a quote and a backslash, so POSIX
+    // quoting would give back a prompt's `\\` as one backslash. Real shells: ipc_tests/ask_agent.rs.
+    #[test]
+    fn fish_gets_a_quote_and_a_backslash_escaped_with_a_backslash() {
+        let typed = line("claude {prompt}", r"it's C:\temp\x $HOME `id`", Quoting::of("fish"));
+        assert_eq!(typed, r"claude 'it\'s C:\\temp\\x $HOME `id`'");
+    }
+
+    #[test]
+    fn fish_gets_the_prompt_flattened_to_one_line_and_appended_without_a_place() {
+        let typed = line("agent --go", "first\nsecond\tthird", Quoting::of("fish"));
+        assert_eq!(typed, "agent --go 'first second third'");
     }
 }
