@@ -2658,7 +2658,10 @@ them, the environment's name, the status) and calls `app.askAgentAbout(context)`
 opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
 `app.askingAgent` is set). The response view's menu ("Response actions", the "…" in the
 response status bar of a request tab's own response) calls
-`app.askAgentAboutResponse(tab)`. The popover shows `askContext(context)` read-only, an
+`app.askAgentAboutResponse(tab)`. A Problems panel entry's menu calls
+`app.askAgentAboutProblem(path, line, code)`: the context is the file, line and code
+(never the message), and whether the file has unsaved edits, which makes the prompt name
+`httpdesk problems` in place of `httpdesk check <file>`. The popover shows `askContext(context)` read-only, an
 ask starting as `defaultAsk(context)`, and `app.agent.name`; nothing starts before the
 user confirms. On Enter, `app.startAgent(agentPrompt(context, ask))` adds a Terminal
 with an `AgentStart` (`Terminals.add(cwd, agent)`), shows it in the Terminal panel and
