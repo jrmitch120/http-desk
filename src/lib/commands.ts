@@ -305,7 +305,8 @@ const COMMANDS: Command[] = [
   },
   {
     // Ask agent (ADR-0018) about what the active tab shows: its response once it has
-    // one, else its request. No shortcut until the user assigns one.
+    // one, else its request. No default shortcut (the app has no way yet for the user to
+    // give it one; the Keyboard Shortcuts window lists it once a command has one).
     id: "ask-agent",
     label: "Ask Agent…",
     // With a tab active: a request's (a file view has no request to ask about).

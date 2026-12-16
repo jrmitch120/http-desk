@@ -153,17 +153,9 @@ export function askContext(c: AskContext, w: AskWindow = PLAIN): string {
   }
 }
 
-/** Whether `c` is about something that went wrong: what the response view's Ask agent button is shown for. */
-export function wentWrong(c: AskContext): boolean {
-  switch (c.place) {
-    case "response":
-      return c.status >= 400 || !!c.failedTests;
-    case "send-failed":
-    case "problem":
-      return true;
-    case "request":
-      return false;
-  }
+/** Whether the response or failed send `c` is about went wrong: what the response view's Ask agent button is shown for. */
+export function wentWrong(c: ResponseContext | SendFailedContext): boolean {
+  return c.place === "send-failed" || c.status >= 400 || !!c.failedTests;
 }
 
 /** The ask the popover starts with for `c`: the usual one where something went wrong, none otherwise. A case for each place. */

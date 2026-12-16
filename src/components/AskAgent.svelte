@@ -42,15 +42,11 @@
     if (choosing) void app.setAgentCommand(chosen);
     app.startAgent(agentPrompt(context, ask, w));
   };
-  const openAccessSetting = () => {
-    app.askingAgent = null;
-    app.openSettings("general");
-  };
-  /** "Starts: …": the Agent command's setting, in Settings → General. */
-  function openSetting() {
+  /** Closes the popover and opens Settings → General: at the Agent command for "Starts: …", else as it opens (the access switch). */
+  function openSetting(agentCommand: boolean) {
     cancel();
     app.openSettings("general");
-    app.agentCommandWanted = true;
+    if (agentCommand) app.agentCommandWanted = true;
   }
 </script>
 
@@ -62,7 +58,7 @@
     {#if !shown.terminalAccess}
       <Banner severity="warning" inline>
         The agent can read files but not responses: programs in Terminals can't use HttpDesk.
-        <button class="link" onclick={openAccessSetting}>Let programs in Terminals use HttpDesk</button>
+        <button class="link" onclick={() => openSetting(false)}>Let programs in Terminals use HttpDesk</button>
       </Banner>
     {/if}
     {#if shown.agentInstructions}
@@ -80,7 +76,7 @@
         <AgentCommandChoice value={chosen} onchange={(command) => (chosen = command)} />
       </div>
     {:else if app.agent}
-      <p class="starts muted"><button class="link" onclick={openSetting}>Starts: {app.agent.name}</button>, in a new Terminal</p>
+      <p class="starts muted"><button class="link" onclick={() => openSetting(true)}>Starts: {app.agent.name}</button>, in a new Terminal</p>
     {/if}
   </div>
   {#snippet footer()}

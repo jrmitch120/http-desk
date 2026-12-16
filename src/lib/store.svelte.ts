@@ -35,7 +35,7 @@ import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
-import { chosenAgent, type AskContext, type AskWindow } from "./askAgent";
+import { chosenAgent, type AskContext, type AskWindow, type ResponseContext, type SendFailedContext } from "./askAgent";
 import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
@@ -1986,7 +1986,7 @@ class AppStore {
   }
 
   /** What Ask agent is told about the response `tab` shows, or about its send that failed; null while it has neither. */
-  responseAskContext(tab: RequestTab): AskContext | null {
+  responseAskContext(tab: RequestTab): ResponseContext | SendFailedContext | null {
     const request = this.requestFor(tab);
     const run = this.runs[tab.id];
     if (!request || !run) return null;
