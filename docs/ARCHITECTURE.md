@@ -2681,9 +2681,11 @@ the server's, so it is cut short and can't close its backticks), never a body, a
 value, a variable's value, a resolved URL or an error message: it is typed into the
 user's shell, so it lands in their shell history. The **Agent command** is the
 `agentCommand` setting (the command line itself, `{prompt}` where the prompt goes;
-unset until chosen, when it is Claude Code's): `chosenAgent` names it by the preset
-whose command line it is (`AGENT_PRESETS`), else as Custom, and *Settings → General*
-edits it with `AgentCommandChoice.svelte`. *The shell.* A Terminal with an `AgentStart`
+unset until chosen: `chosenAgent` is then null, and the popover asks for one first,
+saving it only as the agent starts): `chosenAgent` names it by the preset whose command
+line it is (`AGENT_PRESETS`), else as Custom, and the popover and *Settings → General*
+choose it with `AgentCommandChoice.svelte`; the popover's "Starts: …" opens that
+setting (`agentCommandWanted`). *The shell.* A Terminal with an `AgentStart`
 starts with `terminal_start_agent(cwd, cols, rows, command, prompt, onOutput)` in place
 of `terminal_start`: `Terminals::start_agent` starts the shell exactly as `start` does
 (same login shell, environment, CLI on PATH, token) and returns the Terminal the same
