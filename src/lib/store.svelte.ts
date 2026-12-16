@@ -468,6 +468,8 @@ class AppStore {
    *  the modal, so Settings reopens where it was left, but only for this run: it is
    *  never saved in app settings or on disk. */
   settingsCategory = $state<SettingsCategory>("general");
+  /** Set to ask Settings → General to put focus on the Agent command (Ask agent's "Starts: …"); it clears this. */
+  agentCommandWanted = $state(false);
   /** Fix-it requests from the error panel, each cleared by the component that
    *  acts on it: the tab whose request editor should show its Settings, and the
    *  environment picker. */
@@ -2029,7 +2031,7 @@ class AppStore {
     return { terminalAccess: this.terminalAccess && !this.terminalAccessProblem, agentInstructions };
   }
 
-  /** The agent Ask agent starts: the Agent command chosen in Settings → General (Claude Code's until one is). */
+  /** The agent Ask agent starts: the Agent command chosen in Settings → General, or at first use in the popover; null until one is. */
   agent = $derived(chosenAgent(this.settings?.agentCommand));
 
   /** Chooses the Agent command, for every workspace, and keeps it in settings. */
@@ -2045,6 +2047,7 @@ class AppStore {
    */
   startAgent(prompt: string) {
     this.askingAgent = null;
+    if (!this.agent) return;
     const terminal = this.terminals.add(this.root, { command: this.agent.command, prompt });
     // After the popover has gone and given focus back to where it was opened from.
     if (terminal) void tick().then(() => this.showTerminal(terminal));

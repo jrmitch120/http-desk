@@ -183,8 +183,9 @@ with "Fix this." filled in. Its prompt names the file, the line and the problem'
 and tells the agent to run `httpdesk check <file>`, or `httpdesk problems` when the file
 has unsaved edits, since only the window has that text. The problem's message isn't in it.
 
-Choose the agent in *Settings → General → Agent command*: Claude Code (`claude {prompt}`,
-the default), Codex (`codex {prompt}`), Gemini CLI (`gemini -i {prompt}`), GitHub Copilot
+The first Ask agent asks you to choose the agent, and remembers it; change it later in
+*Settings → General → Agent command* ("Starts: …" in the popover takes you there):
+Claude Code (`claude {prompt}`), Codex (`codex {prompt}`), Gemini CLI (`gemini -i {prompt}`), GitHub Copilot
 CLI (`copilot -i {prompt}`), or *Custom*, a command line of your own in which `{prompt}`
 marks where the prompt goes (leave it out and the prompt goes at the end).
 
