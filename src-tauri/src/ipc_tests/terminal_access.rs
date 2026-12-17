@@ -368,6 +368,30 @@ fn a_started_terminal_has_the_socket_and_a_token_of_its_own() {
     assert_ne!(first.token, second.token);
 }
 
+/// Ask agent's Terminal (ADR-0018) is started as any other: its shell gets the socket and a
+/// token of its own, which names it.
+#[test]
+fn a_terminal_started_by_ask_agent_has_the_socket_and_a_token_of_its_own() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, other) = a.terminal();
+    // A line that does nothing in either shell: a comment in `sh`, `rem` in `cmd`.
+    let command = if cfg!(windows) { "rem {prompt}" } else { ": {prompt}" };
+
+    let started = h.ok(
+        "terminal_start_agent",
+        json!({ "cwd": a.root, "cols": 200, "rows": 24, "command": command, "prompt": "hi", "onOutput": "__CHANNEL__:7" }),
+    );
+    let id = started["id"].as_u64().unwrap() as u32;
+    a.t.expect(id, "'hi'");
+    let vars = a.vars(id);
+
+    assert_eq!(vars.socket, other.socket);
+    assert!(vars.token.len() >= 32, "{:?}", vars.token);
+    assert_ne!(vars.token, other.token);
+    assert_eq!(h.app.state::<crate::AppState>().terminals.holding(&vars.token), Some(id));
+}
+
 #[test]
 fn a_terminal_of_an_app_without_a_socket_has_neither_variable() {
     let h = Harness::new();

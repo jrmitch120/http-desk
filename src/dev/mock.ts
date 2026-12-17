@@ -21,6 +21,7 @@ import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
 import type { AgentInstructionsPlan, AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
 import type { ForwardedCommand } from "../lib/terminalCommands.svelte";
+import { withoutPrompt } from "../lib/askAgent";
 
 /** What the shell rejects with for a response id whose body has been released. */
 const RESPONSE_GONE = "Response is no longer available";
@@ -768,6 +769,8 @@ let settings = {
   showDescriptions: true,
   previewTabs: true,
   terminalAccess: true,
+  // The Agent command (ADR-0018): unset until chosen. `?agent=claude%20{prompt}` starts with one chosen.
+  agentCommand: new URLSearchParams(location.search).get("agent"),
   // `?allFiles=1` starts with Show all files on, as if the user had turned it on.
   showAllFiles: new URLSearchParams(location.search).get("allFiles") === "1",
   newRequestsTakeShared: true,
@@ -913,14 +916,13 @@ const releasedResponses: string[] = [];
 // What `agent_instructions_plan` answers (`__mock.agentInstructionsPlan`): by default, as for a
 // workspace folder without AGENTS.md inside a repository with a CLAUDE.md at its root, in
 // whichever workspace is open. Once a plan is written, nothing is left to write.
-let agentInstructionsPlan: AgentInstructionsPlan | null = null;
-const defaultAgentInstructionsPlan = (): AgentInstructionsPlan => ({
+let agentInstructionsPlan: Omit<AgentInstructionsPlan, "instructions"> | null = null;
+// Every plan carries the Agent instructions text, as the shell's does (`agent_instructions::TEXT`).
+const AGENT_INSTRUCTIONS_TEXT =
+  "This folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.";
+const defaultAgentInstructionsPlan = (): Omit<AgentInstructionsPlan, "instructions"> => ({
   files: [
-    {
-      path: `${openRoot}/AGENTS.md`,
-      change: "create",
-      text: "<!-- httpdesk -->\nThis folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.\n<!-- /httpdesk -->\n",
-    },
+    { path: `${openRoot}/AGENTS.md`, change: "create", text: `<!-- httpdesk -->\n${AGENT_INSTRUCTIONS_TEXT}\n<!-- /httpdesk -->\n` },
     { path: `${openRoot}/CLAUDE.md`, change: "create", text: "@AGENTS.md\n" },
   ],
 });
@@ -1053,6 +1055,15 @@ let terminalFails = new URLSearchParams(location.search).get("terminal") === "fa
 let terminalAccessProblem: string | null = null;
 /** The id each `terminal_foreground` asked about, in order. */
 const terminalForegroundAsked: number[] = [];
+/** Each Terminal `terminal_start_agent` was asked to start (Ask agent, ADR-0018), in order: where, the Agent command and the prompt. */
+const agentStarts: { cwd: string; command: string; prompt: string | null }[] = [];
+/** The line the shell types for Ask agent, as `agent::line` in src-tauri/src/terminals/agent.rs builds it for zsh:
+ *  CR LF and every other control character become a space. Only shown: tests read `agentStarts`. */
+function agentLine(command: string, prompt: string | null): string {
+  if (prompt === null) return withoutPrompt(command);
+  const quoted = `'${prompt.replaceAll("\r\n", " ").replace(/\p{Cc}/gu, " ").replaceAll("'", "'\\''")}'`;
+  return command.includes("{prompt}") ? command.replaceAll("{prompt}", quoted) : `${command} ${quoted}`;
+}
 const fakeTerminal = (id: number) => fakeTerminals.find((t) => t.id === id);
 /** Sends `bytes` on the Terminal's channel, as one message. */
 function terminalOutput(id: number, bytes: number[] | Uint8Array) {
@@ -1094,6 +1105,10 @@ function letGoOfTerminalCommand(id: number): void {
   /** The fake Terminals running now, with everything written to each. */
   get terminals() {
     return fakeTerminals.map(({ id, cwd, cols, rows, bytes, written, acked, program }) => ({ id, cwd, cols, rows, bytes: [...bytes], written, acked, program }));
+  },
+  /** Each Terminal the shell was asked to start for an agent (`terminal_start_agent`), in order. */
+  get agentStarts() {
+    return clone(agentStarts);
   },
   /** Whether a Terminal started from now on fails to start. */
   get terminalFails() {
@@ -1158,8 +1173,8 @@ function letGoOfTerminalCommand(id: number): void {
   },
   /** A click on the native menu item `id`: sends the `menu` event the shell would. */
   menuClick,
-  /** What `agent_instructions_plan` answers from now on. */
-  set agentInstructionsPlan(plan: AgentInstructionsPlan) {
+  /** What `agent_instructions_plan` answers from now on (with the Agent instructions text added, as the shell's plan has it). */
+  set agentInstructionsPlan(plan: Omit<AgentInstructionsPlan, "instructions">) {
     agentInstructionsPlan = plan;
   },
   /** How many times `agent_instructions_plan` was asked. */
@@ -2330,17 +2345,21 @@ mockIPC(
       case "agent_instructions_plan":
         agentInstructionsPlanned++;
         if (agentInstructionsPlanHeld) await agentInstructionsPlanHeld;
-        return clone(agentInstructionsPlan ?? defaultAgentInstructionsPlan());
+        return clone({ ...(agentInstructionsPlan ?? defaultAgentInstructionsPlan()), instructions: AGENT_INSTRUCTIONS_TEXT });
       case "add_agent_instructions":
         if (agentInstructionsFail) throw agentInstructionsFail;
         agentInstructionsAdded.push(clone(args.plan));
         agentInstructionsPlan = { files: [] };
         return null;
-      case "terminal_start": {
+      case "terminal_start":
+      case "terminal_start_agent": {
         if (terminalFails) throw "Could not start /bin/zsh: No such file or directory (os error 2)";
         const terminal: FakeTerminal = { id: otherWindowTerminals + ++terminalsStarted, cwd: args.cwd, cols: args.cols, rows: args.rows, bytes: [], written: "", acked: 0, program: null, output: args.onOutput };
         fakeTerminals.push(terminal);
-        queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode("$ ")));
+        // Ask agent (ADR-0018): the shell types the Agent command with the prompt, quoted for zsh. Here it is only shown.
+        const typed = cmd === "terminal_start_agent" ? agentLine(args.command, args.prompt) : "";
+        if (cmd === "terminal_start_agent") agentStarts.push({ cwd: args.cwd, command: args.command, prompt: args.prompt });
+        queueMicrotask(() => terminalOutput(terminal.id, new TextEncoder().encode(`$ ${typed}`)));
         return { id: terminal.id, shell: "zsh" };
       }
       case "terminal_foreground": {

@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
-import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf } from "./http";
+import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf, workspaceLabel } from "./http";
 import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
@@ -35,7 +35,8 @@ import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
-import { AgentHint } from "./agentHint.svelte";
+import { chosenAgent, type AskContext, type AskWindow, type ResponseContext, type SendFailedContext } from "./askAgent";
+import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
@@ -121,6 +122,9 @@ export interface RunState {
   fromHistory?: string;
   /** The Terminal whose program made this send (a Terminal send, ADR-0016); none for the user's own. */
   origin?: SendOrigin;
+  /** The environment this send went out with (`sentEnvironment` when it started), null for none;
+   *  unknown (undefined) for a response restored from History. Ask agent names it. */
+  environment?: string | null;
   /**
    * The request as `response` went out, masked as History masks it: kept for a
    * Terminal send (`keepSentRequest`) so `httpdesk response` can echo it as `send` did.
@@ -467,6 +471,8 @@ class AppStore {
    *  the modal, so Settings reopens where it was left, but only for this run: it is
    *  never saved in app settings or on disk. */
   settingsCategory = $state<SettingsCategory>("general");
+  /** Set to ask Settings → General to put focus on the Agent command (Ask agent's "Starts: …"); it clears this. */
+  agentCommandWanted = $state(false);
   /** Fix-it requests from the error panel, each cleared by the component that
    *  acts on it: the tab whose request editor should show its Settings, and the
    *  environment picker. */
@@ -813,6 +819,7 @@ class AppStore {
       // The shell ended the last workspace's Terminals (ADR-0012). This one starts none
       // until the user shows the Terminal panel.
       this.terminals.reset();
+      this.askingAgent = null;
       this.agentHint.reset();
       if (this.panel === "terminal") this.panel = null;
       this.activeTabId = null;
@@ -1966,6 +1973,124 @@ class AppStore {
     if (this.terminals.add(cwd)) this.showTerminal();
   }
 
+  /**
+   * Ask agent (ADR-0018): what the user picked Ask agent about, while its popover
+   * (AskAgent.svelte) is open. Every place Ask agent is offered opens it with
+   * `askAgentAbout`; nothing starts until the user confirms there.
+   */
+  askingAgent = $state.raw<AskContext | null>(null);
+
+  /** Opens the Ask agent popover about `context`. */
+  askAgentAbout(context: AskContext) {
+    this.askingAgent = context;
+  }
+
+  /** What Ask agent is told about the response `tab` shows, or about its send that failed; null while it has neither. */
+  responseAskContext(tab: RequestTab): ResponseContext | SendFailedContext | null {
+    const request = this.requestFor(tab);
+    const run = this.runs[tab.id];
+    if (!request || !run) return null;
+    const file = workspaceLabel(this.root, tab.path);
+    // The environment the send went out with; for a response from History, which doesn't
+    // record it, the one a send from the tab would go out with now.
+    const environment = run.environment !== undefined ? run.environment : this.sentEnvironment(tab.path);
+    // The response view shows a failed send's error over an earlier response.
+    if (run.error) return { place: "send-failed", file, request: displayName(request), environment };
+    const response = run.response;
+    if (!response) return null;
+    const tests = response.tests ?? [];
+    const failed = tests.filter((t) => !t.passed).length;
+    return {
+      place: "response",
+      file,
+      request: displayName(request),
+      environment,
+      status: response.status,
+      statusText: response.statusText,
+      ...(failed ? { failedTests: { failed, total: tests.length } } : {}),
+    };
+  }
+
+  /** Ask agent about the response `tab` shows (the response view's Ask agent button). Nothing to ask about while it has none. */
+  askAgentAboutResponse(tab: RequestTab) {
+    const context = this.responseAskContext(tab);
+    if (context) this.askAgentAbout(context);
+  }
+
+  /** Ask agent about the request `key` of the Request file `path` (its menu in the Explorer and on its tab). */
+  askAgentAboutRequest(path: string, key: string) {
+    const request = this.findRequest(path, key);
+    if (!request) return;
+    this.askAgentAbout({
+      place: "request",
+      file: workspaceLabel(this.root, path),
+      request: displayName(request),
+      environment: this.sentEnvironment(path),
+      unsaved: this.isDocDirty(path),
+    });
+  }
+
+  /** Ask agent about what `tab` shows (Request → Ask Agent…): its response or failed send once it has one, else its request. */
+  askAgentAboutTab(tab: RequestTab) {
+    const context = this.responseAskContext(tab);
+    if (context) this.askAgentAbout(context);
+    else this.askAgentAboutRequest(tab.path, tab.key);
+  }
+
+  /** Ask agent about the problem at `line` of the file at `path`, whose code is `code` (a Problems panel entry's menu). */
+  askAgentAboutProblem(path: string, line: number, code: string) {
+    this.askAgentAbout({ place: "problem", file: workspaceLabel(this.root, path), line, code, unsaved: this.isDocDirty(path) });
+  }
+
+  /** What of the window the Ask agent prompt depends on, as it is now: whether Terminal access
+   *  works (asking the shell again) and the Agent instructions text while the workspace lacks them. */
+  async askWindow(): Promise<AskWindow> {
+    const [, agentInstructions] = await Promise.all([
+      this.refreshTerminalAccessProblem(),
+      api.agentInstructionsPlan().then(missingAgentInstructions, () => null),
+    ]);
+    return { terminalAccess: this.terminalAccess && !this.terminalAccessProblem, agentInstructions };
+  }
+
+  /** The agent Ask agent starts: the Agent command chosen in Settings → General, or at first use in the popover; null until one is. */
+  agent = $derived(chosenAgent(this.settings?.agentCommand));
+
+  /** Chooses the Agent command, for every workspace, and keeps it in settings. */
+  setAgentCommand(command: string): Promise<boolean> {
+    return this.updateSettings({ agentCommand: command });
+  }
+
+  /**
+   * Starts the user's agent: closes the Ask agent popover if it shows, starts a new Terminal
+   * in the workspace folder whose shell types the Agent command `command` with `prompt` (the
+   * popover's, confirmed; null for Start Agent), and shows it in the Terminal panel with focus
+   * in it. A Terminal like any other: it has no Terminal name, and isn't gated by Trusted
+   * workspaces (what the agent sends is).
+   */
+  startAgent(command: string, prompt: string | null) {
+    this.askingAgent = null;
+    const terminal = this.terminals.add(this.root, { command, prompt });
+    // After the popover has gone and given focus back to where it was opened from.
+    if (terminal) void tick().then(() => this.showTerminal(terminal));
+  }
+
+  /**
+   * Start Agent: the user's agent in a new Terminal with no prompt, its command typed alone
+   * (`claude`). With none chosen yet, it opens Settings → General at the Agent command
+   * instead of guessing one that may not be installed.
+   */
+  startAgentWithoutPrompt() {
+    if (this.agent) this.startAgent(this.agent.command, null);
+    else this.openAgentCommandSetting();
+  }
+
+  /** Opens Settings → General with focus on the Agent command (closing the Ask agent popover if it shows). */
+  openAgentCommandSetting() {
+    this.askingAgent = null;
+    this.openSettings("general");
+    this.agentCommandWanted = true;
+  }
+
   /** Shows `terminal` (the active one if not given) in the Terminal panel and puts focus in it. */
   showTerminal(terminal: Terminal | null = this.terminals.active) {
     if (!terminal) return;
@@ -2139,7 +2264,10 @@ class AppStore {
     const fromHistory = this.runs[tabId]?.fromHistory;
     const bodyKept = fromHistory && this.runs[tabId]?.bodyKept;
     const previousSent = this.runs[tabId]?.sentRequest;
-    this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous, origin };
+    const previousEnvironment = this.runs[tabId]?.environment;
+    const environment = this.sentEnvironment(tab.path);
+    // While it loads the tab still shows the previous response, sent with its own environment.
+    this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous, origin, environment: previous ? previousEnvironment : environment };
     // Whether the send may acquire a token: a reference the request writes, or one held in
     // the value of a variable it can use, its environment's included.
     const usesAuth = requestAuthReferences(req, [...fileVariables(doc.file), ...this.environmentVariablesFor(tab.path)]).length > 0;
@@ -2161,7 +2289,7 @@ class AppStore {
         this.releaseResponse(response);
         return { kind: "gone", runId };
       }
-      this.runs[tabId] = { runId, loading: false, startedAt: 0, response, origin };
+      this.runs[tabId] = { runId, loading: false, startedAt: 0, response, origin, environment };
       if (previous?.id !== response.id) this.releaseResponse(previous);
       this.markTests(tab.key, response.tests);
       return { kind: "sent", runId, response };
@@ -2183,11 +2311,12 @@ class AppStore {
           fromHistory: previous && fromHistory,
           bodyKept: (previous && bodyKept) || undefined,
           sentRequest: (previous && previousSent) || undefined,
+          environment: previous ? previousEnvironment : undefined,
         };
         return { kind: "cancelled", runId };
       }
       const error = toSendError(e);
-      this.runs[tabId] = { runId, loading: false, startedAt: 0, error, origin };
+      this.runs[tabId] = { runId, loading: false, startedAt: 0, error, origin, environment };
       this.releaseResponse(previous);
       this.clearTestMark(tab.key);
       // The shell knows best: trust revoked elsewhere asks again on the next send.

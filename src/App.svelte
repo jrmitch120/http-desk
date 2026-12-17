@@ -18,6 +18,7 @@
   import OpenApiImport from "./components/OpenApiImport.svelte";
   import AgentInstructions from "./components/AgentInstructions.svelte";
   import SettingsModal from "./components/SettingsModal.svelte";
+  import AskAgent from "./components/AskAgent.svelte";
   import AboutModal from "./components/AboutModal.svelte";
   import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal.svelte";
   import RenameVariable from "./components/RenameVariable.svelte";
@@ -183,6 +184,9 @@
 {#if app.extraction}<ExtractVariable />{/if}
 {#if app.settingAuthorization}<SetAuthorization />{/if}
 {#if app.settingHeader}<SetHeader />{/if}
+{#if app.askingAgent}
+  {#key app.askingAgent}<AskAgent context={app.askingAgent} />{/key}
+{/if}
 {#if app.shownExchange}
   {#key app.shownExchange.tab.id}<ExchangeView shown={app.shownExchange} />{/key}
 {/if}

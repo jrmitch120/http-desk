@@ -40,6 +40,7 @@ export type CommandId =
   | "rename-request"
   | "show-source"
   | "view-file-as-text"
+  | "ask-agent"
   | "toggle-sidebar"
   | "focus-explorer"
   | "focus-history"
@@ -48,6 +49,7 @@ export type CommandId =
   | "toggle-problems"
   | "toggle-terminal"
   | "new-terminal"
+  | "start-agent"
   | "close-terminal"
   | "next-terminal"
   | "previous-terminal"
@@ -303,6 +305,16 @@ const COMMANDS: Command[] = [
     run: () => isRequestTab(app.activeTab) && void app.openFileView(app.activeTab.path, { key: app.activeTab.key }, { preview: true }),
   },
   {
+    // Ask agent (ADR-0018) about what the active tab shows: its response once it has
+    // one, else its request. No default shortcut (the app has no way yet for the user to
+    // give it one; the Keyboard Shortcuts window lists it once a command has one).
+    id: "ask-agent",
+    label: "Ask Agent…",
+    // With a tab active: a request's (a file view has no request to ask about).
+    enabled: () => isRequestTab(app.activeTab),
+    run: () => isRequestTab(app.activeTab) && app.askAgentAboutTab(app.activeTab),
+  },
+  {
     // Switches between open and the rail (on the view the rail marks). Collapsing never
     // changes the stored width, so opening again restores it.
     id: "toggle-sidebar",
@@ -387,6 +399,19 @@ const COMMANDS: Command[] = [
     run: () => {
       showFocusMarks();
       app.newTerminal();
+    },
+  },
+  {
+    // Start Agent (ADR-0018): the user's agent in a new Terminal, with no prompt, as if they
+    // had typed its command there. ⌘⇧A / Ctrl+Shift+A ("A" for agent): a Ctrl+Shift chord, so
+    // it is the app's even in a focused Terminal on Windows and Linux (terminalKeyRoute).
+    id: "start-agent",
+    label: "Start Agent",
+    shortcut: { mod: true, shift: true, key: "a" },
+    enabled: inWorkspace,
+    run: () => {
+      showFocusMarks();
+      app.startAgentWithoutPrompt();
     },
   },
   {

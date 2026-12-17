@@ -19,3 +19,7 @@ The backend uses `portable-pty` (ConPTY on Windows). Each Terminal streams its o
 ## Amendment: "only what the user types" becomes "the user's doing"
 
 The reason above, that a Terminal runs only what the user types, stopped being true as soon as an agent such as Claude Code ran in one. The reason that holds is that a Terminal starts only when the user opens one, and what runs in it is the user's doing. Terminals stay outside Trusted workspaces. A program in a Terminal can now ask the app to act ([ADR-0016](0016-terminals-drive-the-app-through-the-page.md)); what it asks for goes through the page, so a Terminal send is gated by trust like any send.
+
+## Amendment: Ask agent opens a Terminal for the user
+
+"A Terminal starts only when the user opens one" now has one more way in: Ask agent opens a new Terminal and types the user's Agent command into its shell ([ADR-0018](0018-ask-agent-launches-the-users-agent.md)). It is still the user's doing: nothing starts until they confirm the popover, which shows what will be started and, on request, what the agent will be told. *Start Agent* (View menu, ⇧⌘A) is one more: it starts the chosen agent with no prompt and no popover, an explicit command like New Terminal. Restoring a workspace still never starts a shell, and such a Terminal is, like any other, outside Trusted workspaces.

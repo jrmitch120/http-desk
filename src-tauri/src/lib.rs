@@ -147,6 +147,10 @@ struct AppSettings {
     /// root as the page names it: kept here, never in the workspace (#364).
     #[serde(deserialize_with = "or_default")]
     agent_hint_dismissed: Vec<String>,
+    /// The Agent command (Settings → General, ADR-0018): the command line Ask agent types
+    /// into a new Terminal's shell, `{prompt}` where the prompt goes. None until chosen.
+    #[serde(deserialize_with = "or_default")]
+    agent_command: Option<String>,
     /// History's settings (Settings → History), for every workspace.
     #[serde(deserialize_with = "or_default")]
     history: HistorySettings,
@@ -319,6 +323,7 @@ impl Default for AppSettings {
             trusted_workspaces: Vec::new(),
             runner_options: HashMap::new(),
             agent_hint_dismissed: Vec::new(),
+            agent_command: None,
             history: HistorySettings::default(),
         }
     }
@@ -1936,6 +1941,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             auth::discard_acquired_token,
             auth::clear_acquired_tokens,
             terminals::terminal_start,
+            terminals::terminal_start_agent,
             terminals::terminal_write,
             terminals::terminal_ack,
             terminals::terminal_resize,

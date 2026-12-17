@@ -1,0 +1,69 @@
+<script lang="ts">
+  // Choosing the Agent command (ADR-0018; GLOSSARY "Agent command"): a known agent, its
+  // program as the option's note, or Custom, a command line of the user's own in
+  // which `{prompt}` marks where the prompt goes (left out, the prompt goes at its end).
+  // Controlled: `value` is the saved command (none yet: nothing is picked), `onchange` is
+  // called with the one chosen.
+  import { AGENT_PRESETS, chosenAgent, withoutPrompt } from "../lib/askAgent";
+  import { textFieldAttrs } from "../lib/textField";
+  import Select, { type SelectOption } from "./Select.svelte";
+
+  let { value, onchange }: { value: string | null | undefined; onchange: (command: string) => void } = $props();
+
+  const CUSTOM = "custom";
+  // Each known agent's program as its note (`claude`), as Start Agent types it.
+  const OPTIONS: SelectOption[] = [
+    ...AGENT_PRESETS.map((p) => ({ value: p.id, label: p.name, note: withoutPrompt(p.command) })),
+    { value: CUSTOM, label: "Custom" },
+  ];
+
+  const agent = $derived(chosenAgent(value));
+  // Custom once picked, also while its field still holds a known agent's command line, to change.
+  // svelte-ignore state_referenced_locally
+  let custom = $state(agent !== null && agent.preset === null);
+  // svelte-ignore state_referenced_locally
+  let draft = $state(agent?.command ?? "");
+
+  function choose(id: string) {
+    custom = id === CUSTOM;
+    draft = agent?.command ?? "";
+    const preset = AGENT_PRESETS.find((p) => p.id === id);
+    if (preset) onchange(preset.command);
+  }
+
+  /** Takes what was typed; a field left empty goes back to the command in effect. */
+  function commit() {
+    const typed = draft.trim();
+    if (!typed) draft = agent?.command ?? "";
+    else if (typed !== agent?.command) onchange(typed);
+  }
+</script>
+
+<div class="choice">
+  <Select label="Agent command" options={OPTIONS} value={custom ? CUSTOM : (agent?.preset?.id ?? "")} placeholder="Choose…" onchange={choose} />
+  {#if custom}
+    <input
+      {...textFieldAttrs}
+      class="input mono"
+      aria-label="Custom Agent command"
+      placeholder={"my-agent {prompt}"}
+      bind:value={draft}
+      onblur={commit}
+      onkeydown={(e) => e.key === "Enter" && commit()}
+    />
+  {/if}
+</div>
+
+<style>
+  .choice {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+    width: 260px;
+    flex: none;
+  }
+  .input {
+    width: 100%;
+  }
+</style>

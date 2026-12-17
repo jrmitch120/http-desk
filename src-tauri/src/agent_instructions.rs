@@ -35,6 +35,9 @@ const CLAUDE_FILES: [&str; 3] = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     files: Vec<FileChange>,
+    /// The Agent instructions text ([`TEXT`]), whatever there is to write: Ask agent
+    /// starts a prompt with it in a workspace without them (ADR-0018).
+    instructions: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +82,7 @@ pub fn apply(root: &Path, expected: &Plan) -> CmdResult<()> {
 }
 
 fn plan_of(prepared: &[Prepared]) -> Plan {
-    Plan { files: prepared.iter().map(|p| p.change.clone()).collect() }
+    Plan { files: prepared.iter().map(|p| p.change.clone()).collect(), instructions: TEXT.to_string() }
 }
 
 fn prepare(root: &Path) -> CmdResult<Vec<Prepared>> {

@@ -174,7 +174,7 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
 `menuitem`s for commands; it is mounted once in `App.svelte`.
 
 - `menu.show(event, items, options?)`. `MenuItem` is `{ label, icon?, action, danger?,
-  disabled?, separator?, checked? }`. `options.onclose` runs when the menu closes,
+  disabled?, separator?, checked?, note? }` (`note`: a short muted monospace note at the item's end, a command line such as an agent's program). `options.onclose` runs when the menu closes,
   before a picked item's action.
 - Variants:
   - Context menu: call `menu.show(e, items)` from `oncontextmenu` (a tree row, a
@@ -194,7 +194,10 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
     `skipTab` takes it out of the Tab order where the field beside it opens the same
     items with Shift+F10 (a List row's name).
   - Choice items: give every item a `checked` boolean. They become `menuitemradio`s with a
-    check on the current one, and the menu opens focused on it.
+    check on the current one, and the menu opens focused on it. The check sits at the
+    item's end; with `options.ticks: "icon"` it sits in the icon column instead, in
+    place of the item's icon, so labels and notes line up whichever item is checked
+    (the Ask agent popover's agents).
   - `danger` for destructive commands.
 - Use a menu when picking an item does something now. For a value in a form, use a
   Select.
@@ -225,7 +228,7 @@ the app's Menu instead:
 - Anything else gets no menu at all.
 - A Terminal is not a text field, though the emulator's input is a `<textarea>`:
   `TerminalPanel.svelte` shows its own context menu (Copy, Paste, Select all, Clear,
-  New Terminal, Close Terminal, Hide panel; `e2e/terminal-keys.spec.ts`).
+  New Terminal, Start Agent, Close Terminal, Hide panel; `e2e/terminal-keys.spec.ts`).
 - Shift+F10 and the Menu key open it at the caret (`openFromKeyboard`); a handler
   can tell with `fromKeyboard(e)`.
 - Paste reads the clipboard through Tauri's clipboard plugin (`src/lib/clipboard.ts`;
@@ -477,7 +480,7 @@ Global classes in `src/app.css`, not components:
 - `.btn`: a text button. Disabled, it dims, except a `.primary` or `.solid` one, which
   takes the plain button's fill and border with muted text at full opacity: it reads as
   "not yet", not as a faded accent. Variants: `.primary` (the main action of a dialog or form; one
-  per footer), `.danger` (red text), `.danger.solid` (confirming something
+  per footer, a [SplitButton](#splitbutton) counting as one), `.danger` (red text), `.danger.solid` (confirming something
   irreversible), `.ghost` (no border or background, for toolbars), `.small`
   (`--control-h-sm`, for rows and banners). A `.btn.small.ghost` with `.on` and
   `aria-pressed` is a view switch in a title row: it changes what the pane shows, not
@@ -880,7 +883,7 @@ request/response split.
 ### Modal and Dialog
 
 `Modal.svelte` is the window for Settings, Environments, OpenAPI import, Add Agent
-Instructions, About and Keyboard Shortcuts: props `title` (also its accessible name), `target?`, `heading?` (a
+Instructions, Ask agent, About and Keyboard Shortcuts: props `title` (also its accessible name), `target?`, `heading?` (a
 snippet the header shows in place of `title`, which still names the dialog: Keyboard
 Shortcuts' title with its key caps), `onclose`, `width?`, `size?`, `height?`, `children`,
 `footer?`, `note?`, `anchor?`, `onsubmit?`. `target` is what the form acts on, shown
@@ -948,6 +951,65 @@ never opens on a choice that already applies something destructive: Set authoriz
 opens with no type chosen (its Type list reads "Choose…"), so No Auth's removal is only
 ever planned once picked. Its label is a [SizedLabel](#sizedlabel), so the buttons don't move
 as it changes.
+
+**The Ask agent popover** (`AskAgent.svelte`, ADR-0018) is a small Modal named "Ask
+agent", anchored at the top, and the only way anything in the window starts an agent:
+every place that offers Ask agent calls `app.askAgentAbout(context)` and builds nothing
+of its own. Its header names what it's about, after the robot icon: the request's name as the
+title, wrapping to two lines at most before an ellipsis, and under it, muted and on one
+line, the file's name and the environment ("pets.http · local"; the file's path in its
+tooltip). A problem's title is "<file>, line <N>", with its code under it. From top to bottom: when the request's or problem's file
+has unsaved edits, an inline warning [Banner](#banner) that suggests saving first; with
+Terminal access off or unavailable, an inline warning Banner that the agent can read
+files but not responses, with a link button *Let programs in Terminals use HttpDesk*
+(closes the popover, opens Settings → General); the ask, one text field named "What do
+you want done?" by its placeholder "What do you want done? (optional)", a plain `.input`, focused with its
+text selected, prefilled for the place ("Find out why and suggest a fix." for a failed
+response, "Fix this." for a problem, empty otherwise); with Custom… picked, a monospace
+field "Custom Agent command" starting from the command in effect; and, while shown, what
+the agent is told: one bordered monospace block holding the group "What the agent is
+told", and in a workspace without the Agent instructions, a dashed-ruled line at its top
+"Preceded by the Agent instructions (this workspace has none) · show" whose `.link`
+button unfolds them (muted, a group named "Agent instructions") under itself, so it
+stays put. The
+footer: at its left the `.link` button "See what it's told" / "Hide what it's told"
+(neither link takes focus, so Enter still starts); Cancel; and a [SplitButton](#splitbutton),
+"Ask <agent>" ("Ask Claude Code"; "Ask agent" for a Custom command, as wide as the widest
+of them) and a ▾ named
+"Choose the agent" that opens a menu named "Agent" (`ticks: "icon"`): the four known agents as
+`menuitemradio`s with their program as the item's note (`withoutPrompt`: `gemini`), the one in use ticked, then
+Custom… and *Agent settings…* (closes the popover, opens Settings → General with focus
+on the Agent command). With none saved it starts Claude Code; a pick puts focus back in
+the ask; the agent is saved only when it starts, so Cancel saves nothing. Enter in the
+ask, or the primary button, starts it; Escape or Cancel starts nothing. A menu item that opens it ends in "…" (*Ask
+agent…*). The response view's *Ask agent* is an icon button (robot icon) in the
+[response status bar](#bottom-bar), after Copy and Save, shown once a request tab has a
+response, muted like its neighbours (`e2e/ask-agent.spec.ts`,
+`e2e/ask-agent-button.spec.ts`). A request's menu in the Explorer and on its tab has
+*Ask agent about this request…*, and *Request → Ask Agent…* asks about the active tab's
+response, or its request while it has none (`e2e/ask-agent-request.spec.ts`,
+`e2e/ask-agent-problem.spec.ts`). Picking an agent, Custom… and "show" move nothing above
+or beside them (`e2e/ask-agent-layout.spec.ts`). *Start Agent* (*View → Start Agent*, ⇧⌘A / Ctrl+Shift+A,
+and the Terminal's right-click menu) opens no popover: there is nothing to confirm, as for
+New Terminal (`e2e/start-agent.spec.ts`).
+
+`AgentCommandChoice.svelte` chooses the Agent command in *Settings → General*: a [Select](#select) named "Agent command" whose options are the
+known agents, each with its program as the option's note (`claude`, `gemini`: what Start
+Agent types, `withoutPrompt`), and Custom (the Select shows "Choose…" while
+nothing is chosen); for Custom, under it a text field ("Custom Agent command") that starts from the command line in effect and applies on blur or
+Enter. Props: `value` (the saved command, or none), `onchange(command)`.
+
+### SplitButton
+
+`SplitButton.svelte`. A dialog's primary action with a ▾ joined to it that opens a
+[Menu](#menu) of how it's done: the Ask agent popover's "Ask Claude Code ▾", whose menu
+picks the agent. One control, and the footer's one primary: both halves are `.primary`,
+divided by a hairline of `--on-accent` on the accent. Props: `text` and `widest` (its
+label is a [SizedLabel](#sizedlabel), so a pick that renames the action moves nothing),
+`onclick`, `menuLabel` (the ▾'s `aria-label` and tooltip) and `onmenu(event, anchor)`,
+which shows the menu anchored on the ▾; the ▾ is a menu button (`aria-haspopup`,
+`aria-expanded`, a second click closes it). Use it only where the action has a few
+alternatives that each do the whole job; otherwise a plain primary button.
 
 ### SizedLabel
 

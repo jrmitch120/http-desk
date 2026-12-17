@@ -150,7 +150,7 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
       Copy and Paste work on the Terminal too. Windows and Linux: Ctrl+Shift+C and
       Ctrl+Shift+V copy and paste, and on Linux so do Edit → Copy, Paste and Select All.
 - [ ] A right-click on a Terminal opens HttpDesk's menu (Copy, Paste, Select all, Clear,
-      New Terminal, Close Terminal, Hide panel), never the webview's, and each item works. Typing accented characters
+      New Terminal, Start Agent, Close Terminal, Hide panel), never the webview's, and each item works. Typing accented characters
       (dead keys, AltGr on Windows and Linux, an IME) still works in a Terminal.
 - [ ] Explorer: Open in Terminal on a folder starts a Terminal whose `pwd` is that
       folder, and on a file one in the file's folder; the Terminal panel shows with

@@ -89,12 +89,14 @@ src-tauri/              thin Tauri shell: commands, app state
   opening.rs            what the shell opens itself: a script file in the default editor, and an http(s) link from Terminal output in the browser
   terminals.rs          Terminals (ADR-0012): each a shell in a PTY (`portable-pty`), its output batched to its own `ipc::Channel` and held back to what the page has drawn; start, write, ack, resize, close (kill and reap), foreground (the program running in it), close all
   terminals/naming.rs   what the program in a Terminal's foreground is called: the word typed to start it, as far as the OS says
+  terminals/agent.rs    Ask agent's typed line (ADR-0018): the Agent command with the prompt quoted for the Terminal's shell, and which writes to a Terminal are the emulator's own answers, not typing
   live.rs               the socket programs in Terminals reach the app by (ADR-0016): checks a request's version and token, forwards the command to the page, returns the page's reply; see "Terminals driving the app"
   live/unix.rs          the Unix domain socket: its folder, the stale ones, the listening thread
   live/windows.rs       the Windows named pipe: its random name, its access list for the user alone, an instance per connection
   cli.rs                where Terminals find the `httpdesk` CLI (its own `cli/` folder under the app's resources, else beside the app's program in development; the Standalone build writes the copy it carries beside its settings) and the PATH and `HTTPDESK_CLI` a Terminal gets for it
 src/                    Svelte 5 frontend
   lib/terminals.svelte.ts  the workspace's Terminals as the page has them: each one's xterm.js emulator and its DOM, kept outside the Terminal panel so hiding it ends nothing; the one place they are asked which program each runs
+  lib/askAgent.ts          Ask agent (ADR-0018): the Agent command presets, and the prompt builder, a pure function from what the user was looking at (`AskContext`) and their ask to the prompt, which never holds values
   lib/terminalCommands.svelte.ts  the commands programs in Terminals run (ADR-0016): takes each one the shell forwards, does it under a menu command's rules, replies
   lib/terminalAddress.svelte.ts   finds the request or Request file a Terminal's command names (`{ file, request }`), refusing one outside the workspace, missing or ambiguous
   lib/terminalRefusal.ts          the error codes a Terminal's command is refused with, and `Refusal`
@@ -105,6 +107,8 @@ src/                    Svelte 5 frontend
   lib/terminalTab.ts       what a Terminal's tab says and its tooltip: its Terminal name, else its Terminal title, else its program, else its shell; cleaning a title
   lib/terminalLinks.ts  links in Terminal output: ⌘/Ctrl-click opens an http(s) URL through the shell
   components/TerminalTabs.svelte  the Terminal panel's tabs in the panel area's header: one per Terminal (`terminalTab`), renamed in place, with a context menu (Rename…, Close), and New Terminal
+  components/AskAgent.svelte  the Ask agent popover (ADR-0018), the one every entry point opens (`app.askAgentAbout`): what the agent is told, the editable ask, "See what it's told", the split "Ask <agent> ▾" button; Enter starts, Esc cancels
+  components/AgentCommandChoice.svelte  choosing the Agent command: a known agent with its command line, or Custom (Settings → General)
   components/TerminalPanel.svelte  the Terminal panel: shows the active Terminal; showing it with none starts one; the Terminal's context menu
   lib/history.svelte.ts History as the page sees it: each History view (`HistoryViewId`: a tab's, the sidebar's) and the entry it opened, what Compare compares an entry with (`compareTarget`), comparisons, a restored tab's last response, deleting and clearing (Restore request is `app.restoreRequest`)
   components/HistoryView.svelte, HistoryList.svelte  a History view, shared by both: filters (status class, text), pages, opening an entry, the row menu (Open, Compare, Delete), Compare selected, and (the sidebar's only) Clear workspace history; and its rows
@@ -1343,7 +1347,9 @@ Decisions made during implementation, beyond the plan above:
   (`Terminals.focusBefore`: the element focus came from when it last went into a
   Terminal). **A shell starts only when the panel is shown with no Terminal**
   (`Terminals.ensure`, called by the panel when it mounts): the open panel isn't in
-  the Layout or settings, so restoring a workspace never starts one.
+  the Layout or settings, so restoring a workspace never starts one. New Terminal starts
+  another, and so does Ask agent once the user confirms its popover (ADR-0018, "Ask
+  agent" below).
   *Shell side* (`src-tauri/src/terminals.rs`): `Terminals` owns the live ones by id.
   `terminal_start(cwd, cols, rows, onOutput)` spawns `$SHELL -l` (else `/bin/zsh` on
   macOS, `/bin/sh` on Linux; on Windows `pwsh.exe` if it's on PATH, else
@@ -1429,7 +1435,7 @@ Decisions made during implementation, beyond the plan above:
   its command): from anywhere else ⌘K is still Search Requests' alias. The menu
   shows a command's shortcut only on the OSes in its `keysOn`.
   *Context menu*: a right-click on the Terminal (`TerminalPanel.svelte`) opens the
-  app's Menu with Copy, Paste, Select all, Clear, New Terminal, Close Terminal and Hide panel, not the edit menu
+  app's Menu with Copy, Paste, Select all, Clear, New Terminal, Start Agent, Close Terminal and Hide panel, not the edit menu
   the emulator's textarea would get as a text field. Shift+F10 and the Menu key
   are the shell's, like every other key. On Linux, where the Edit menu's items are
   app commands, they act on a focused Terminal too (`Terminal.editActions`: Copy,
@@ -2642,6 +2648,85 @@ block to it (a plan that only replaces an older block, or writes only `CLAUDE.md
 the workspace has the Agent instructions). Adding them hides it; *Dismiss* adds the
 workspace root to the `agentHintDismissed` setting, kept with the other settings and
 never in the workspace.
+
+**Ask agent** ([ADR-0018](adr/0018-ask-agent-launches-the-users-agent.md), #366).
+*Start Agent* is its prompt-free sibling: the command `start-agent` (*View → Start Agent*,
+⇧⌘A / Ctrl+Shift+A, app-owned in a focused Terminal as every ⌘ and Ctrl+Shift combo is; also
+the Terminal's right-click menu) calls `app.startAgentWithoutPrompt()`, which starts the saved
+Agent command with no prompt (`AgentStart.prompt` null), or, with none saved, opens Settings
+→ General at the Agent command (`app.openAgentCommandSetting()`). With no prompt
+`terminals::agent::line` types `agent::without_prompt(command)` (`withoutPrompt` in
+`src/lib/askAgent.ts` is the same, for the menus' notes and the mock): each word holding
+`{prompt}` left out, and an option just before it, which would take it as its value
+(`gemini -i {prompt}` types `gemini`), and no Agent instructions.
+The window's way to an agent: it opens a new Terminal and has the user's **Agent
+command** typed into its shell with a prompt about what they were looking at. HttpDesk
+never calls a model. *The page.* Every place Ask agent is offered builds an `AskContext`
+(`src/lib/askAgent.ts`; a response's so far: the file and request as `httpdesk` names
+them, the name of the environment the send went out with (`RunState.environment`,
+recorded at send time: none where the request's folders don't define the selected one,
+ADR-0004; for a response from History, `sentEnvironment` now), the status, how many tests failed; or a failed send's,
+without its error) and calls `app.askAgentAbout(context)`, which
+opens the one popover (`AskAgent.svelte`, mounted by `App.svelte` while
+`app.askingAgent` is set). The response view's *Ask agent* icon button (in the
+response status bar of a request tab's own response or failed send) opens
+`app.responseAskContext(tab)`; `wentWrong(context)` (4xx or 5xx, a failed test, a failed
+send) prefills the ask and the tooltip says to find out why. A request's menu in the Explorer (`TreeItem.svelte`)
+and on its tab (`TabBar.svelte`) has *Ask agent about this request…*,
+`app.askAgentAboutRequest(path, key)`: a request's context names the file, request and
+environment it would be sent with (`sentEnvironment`), and whether its file has unsaved edits (the popover then warns and suggests
+saving first, and the agent is told not to edit the file until the user saves). The menu
+command `ask-agent` (*Request → Ask Agent…*, no default shortcut, dispatched like every
+command, ADR-0005) calls `app.askAgentAboutTab(tab)`: the active tab's response or failed send once it
+has one, else its request. A Problems panel entry's menu calls
+`app.askAgentAboutProblem(path, line, code)`: the context is the file, line and code
+(never the message), and whether the file has unsaved edits, which makes the prompt name
+`httpdesk problems` in place of `httpdesk check <file>`, and warns and tells the agent
+not to edit the file as for a request. The popover shows `askContext(context)` read-only, an
+ask starting as `defaultAsk(context)`, and `app.agent.name`; nothing starts before the
+user confirms. What of the window the prompt depends on is an `AskWindow`
+(`app.askWindow()`, asked as the popover opens; Enter waits for it): whether Terminal
+access works (the switch on and no `terminalAccessProblem`; without it the prompt says
+"Read it in `<file>`." in place of `httpdesk response`, and `httpdesk check <file>` in
+place of `httpdesk problems`, and the popover warns, linking to
+the setting) and the Agent instructions text while the workspace lacks the block
+(`missingAgentInstructions`: the Add Agent Instructions plan carries the text,
+`agent_instructions::TEXT`, as `instructions`, so the shell keeps the one copy; the prompt starts with it). On Enter, `app.startAgent(command, agentPrompt(context, ask, window))` adds a Terminal
+with an `AgentStart` (`Terminals.add(cwd, agent)`), shows it in the Terminal panel and
+focuses it; it has no Terminal name and isn't gated by Trusted workspaces. The prompt
+holds references only (file, request, environment, status line; the reason phrase is
+the server's, so it is cut short and can't close its backticks), never a body, a header
+value, a variable's value, a resolved URL or an error message: it is typed into the
+user's shell, so it lands in their shell history. The **Agent command** is the
+`agentCommand` setting (the command line itself, `{prompt}` where the prompt goes;
+unset until chosen: `chosenAgent` is then null, and the popover starts Claude Code):
+`chosenAgent` names it by the preset whose command line it is (`AGENT_PRESETS`), else as
+Custom. *Settings → General* chooses it with `AgentCommandChoice.svelte`; the popover's
+split button (`SplitButton.svelte`) names it ("Ask Claude Code") and its ▾ menu picks a preset, Custom… (a field
+in the popover) or *Agent settings…* (`app.openAgentCommandSetting()`, `agentCommandWanted`). The popover saves the
+command it starts, when it differs, only as the agent starts (`app.startAgent(command,
+prompt)`). *The shell.* A Terminal with an `AgentStart`
+starts with `terminal_start_agent(cwd, cols, rows, command, prompt, onOutput)` (`prompt`
+null for Start Agent) in place
+of `terminal_start`: `Terminals::start_agent` starts the shell exactly as `start` does
+(same login shell, environment, CLI on PATH, token) and returns the Terminal the same
+way; a thread then waits until the shell has written output and been quiet for 300 ms
+(`AGENT_QUIET`), or 5 s have passed (`AGENT_WAIT`), and writes one line and Enter
+(`\r`), unless anything was typed into the Terminal first. Typing is every
+`terminal_write` that isn't only the emulator answering the shell (`agent::is_report`:
+a cursor position, device attributes, a colour, focus), which the page sends the same
+way and which ConPTY and fish ask for as they start. The line (`agent::line`) is the
+command as the user wrote it with the quoted prompt in place of each `{prompt}`, or
+after a space at its end when it has none. Quoting goes by the shell that was started
+(`agent::Quoting::of`, from `Started.shell`): single quotes with `'\''` for bash, zsh,
+sh and any shell not known; for fish, single quotes with a backslash before a quote or
+a backslash (fish reads `\\` and `\'` inside single quotes); for `pwsh` and
+`powershell`, single quotes with each quote doubled, the curly ones too, which
+PowerShell reads as quotes. A line break in the prompt becomes a space, and so does any
+other control character, which a shell would take as a key (Tab completes). Tests:
+`e2e/ask-agent.spec.ts` (helpers in `e2e/askAgent.ts`; the mock backend records each
+start as `__mock.agentStarts`), `src-tauri/src/ipc_tests/ask_agent.rs` (real `sh` and
+`bash`; `pwsh` on Windows), and `agent.rs`'s own tests (fish's quoting, no fish needed).
 
 **Where Terminals find it** (`src-tauri/src/cli.rs`, #328). The app carries the program
 named `httpdesk` in a folder of its own, `cli/`, holding nothing else. Not beside the

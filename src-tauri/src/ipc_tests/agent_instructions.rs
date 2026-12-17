@@ -121,7 +121,7 @@ fn when_the_block_is_current_there_is_nothing_to_write() {
     let f = Fixture::new();
     f.add(&f.plan()).unwrap();
 
-    assert_eq!(f.plan(), json!({ "files": [] }));
+    assert_eq!(f.plan()["files"], json!([]));
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn a_claude_md_in_the_workspace_folder_without_the_import_gets_it_in_its_own_blo
 
     f.add(&plan).unwrap();
     assert_eq!(f.read("CLAUDE.md"), format!("{mine}\r\n{}", import_block.replace('\n', "\r\n")));
-    assert_eq!(f.plan(), json!({ "files": [] }), "the import is now there");
+    assert_eq!(f.plan()["files"], json!([]), "the import is now there");
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn a_failing_write_names_the_file_and_changes_no_other_file() {
 
     let err = f.h.call("agent_instructions_plan", json!({})).unwrap_err();
     assert!(err.as_str().unwrap().contains(&f.ws.join("CLAUDE.md").display().to_string()), "{err}");
-    let any_plan = json!({ "files": [] });
+    let any_plan = json!({ "files": [], "instructions": INSTRUCTIONS });
     let err = f.add(&any_plan).unwrap_err();
     assert!(err.as_str().unwrap().contains("CLAUDE.md"), "{err}");
 
@@ -294,4 +294,19 @@ fn the_terminal_hint_dismissed_in_a_workspace_stays_dismissed_across_a_restart_a
     let mut names: Vec<_> = std::fs::read_dir(&f.ws).unwrap().map(|e| e.unwrap().file_name()).collect();
     names.sort();
     assert_eq!(names, ["pets.http"], "the workspace folder holds only its own files");
+}
+
+/// The Agent instructions text as the block holds it (Ask agent starts a prompt with it, ADR-0018).
+const INSTRUCTIONS: &str = "This folder is an HttpDesk collection. Before editing `.http`, `.rest` or `http-client*.env.json` files, run `httpdesk guide` and follow it; run `httpdesk check` before you finish. `httpdesk` is on PATH in HttpDesk's Terminals; elsewhere, ask the user where HttpDesk's `httpdesk` program is.";
+
+#[test]
+fn the_plan_carries_the_instructions_text_whether_or_not_it_has_files_to_write() {
+    let f = Fixture::new();
+    let plan = f.plan();
+    assert_eq!(plan["instructions"], INSTRUCTIONS);
+
+    f.add(&plan).unwrap();
+    let after = f.plan();
+    assert_eq!(files(&after, &f.ws), []);
+    assert_eq!(after["instructions"], INSTRUCTIONS);
 }

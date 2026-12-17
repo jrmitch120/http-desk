@@ -31,6 +31,7 @@
   import RequestPanel from "./RequestPanel.svelte";
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import { wentWrong } from "../lib/askAgent";
   import { runCommand, shortcutHint } from "../lib/commands";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import RequestHistory from "./RequestHistory.svelte";
@@ -156,6 +157,15 @@
   });
   /** Copy and Save: a response with a body kept, once its send is done. */
   const bodyActions = $derived(!!res && !run?.loading && !noBody);
+  /**
+   * Ask agent (ADR-0018): one icon button, for a request tab's own response or failed send, once
+   * its send is done. Not for a Runner result or a History entry, which Ask agent doesn't reach.
+   * Its tooltip says to find out why when something went wrong (4xx or 5xx, a failed test, a failed send).
+   */
+  const askAbout = $derived(
+    historyTab && !showingHistory && (!!res || !!run?.error) && !run?.loading ? app.responseAskContext(historyTab) : null,
+  );
+  const wrong = $derived(!!askAbout && wentWrong(askAbout));
   /** Where a click moves the response: the other position. */
   const moveTo = $derived(responsePosition(otherResponsePosition(app.responsePosition)));
   /** Where the response is now, what a click does, and the shortcut. */
@@ -220,6 +230,17 @@
           {#if bodyActions}
             <button class="icon-btn" aria-label="Copy body" use:tooltip={filtered ? "Copy the filter's matches" : isBinary ? "Copy body as base64" : "Copy body"} onclick={copyBody}><Icon name="copy" /></button>
             <button class="icon-btn" aria-label="Save body to file" use:tooltip={filtered ? "Save the full body to a file" : "Save body to file"} onclick={saveBody}><Icon name="download" /></button>
+          {/if}
+          {#if askAbout}
+            <!-- Hand this response to the user's agent. -->
+            <button
+              class="icon-btn"
+              aria-label="Ask agent"
+              use:tooltip={wrong ? "Ask your agent to find out why" : "Ask your agent about this response"}
+              onclick={() => app.askAgentAbout(askAbout!)}
+            >
+              <Icon name="bot" />
+            </button>
           {/if}
           {#if historyTab}
             <!-- Only a request tab's pane has the split it moves. An action, not a toggle:

@@ -5,7 +5,7 @@
   a summary of those lines. Each entry shows its line and message; clicking it opens
   the file's file view at that line. Open documents are listed as they are in the app,
   unsaved edits included. Portability notes show as `app.portability` says: only for
-  the editors turned on, at its level.
+  the editors turned on, at its level. An entry's menu has Ask agent… (ADR-0018).
 -->
 <script lang="ts">
   import { app } from "../lib/store.svelte";
@@ -13,6 +13,8 @@
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import { rovingList } from "../lib/rovingList";
+  import { menu } from "../lib/menu.svelte";
+  import type { ProblemEntry } from "../lib/problemsList";
 
   const files = $derived(app.problems.list);
   const label = (path: string) => workspaceLabel(app.root, path);
@@ -22,6 +24,11 @@
     tooltip(row, () => {
       const el = row.querySelector<HTMLElement>(".message");
       return el && el.scrollWidth > el.clientWidth ? message : null;
+    });
+  /** An entry's menu (right-click, Shift+F10): Ask agent about it. */
+  const entryMenu = (e: MouseEvent, path: string, entry: ProblemEntry) =>
+    menu.show(e, [{ label: "Ask agent…", icon: "bot", action: () => app.askAgentAboutProblem(path, entry.line, entry.code) }], {
+      label: `${label(path)} line ${entry.line}`,
     });
 </script>
 
@@ -39,7 +46,7 @@
             {#each f.entries as e, i (i)}
               <!-- The list's keys are rovingList's: Enter clicks the row. -->
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-              <div role="listitem" tabindex="-1" class="list-row {e.tone}" onclick={() => app.openFileView(f.path, { line: e.line, column: e.column }, { preview: true })} use:clipped={e.message}>
+              <div role="listitem" tabindex="-1" class="list-row {e.tone}" onclick={() => app.openFileView(f.path, { line: e.line, column: e.column }, { preview: true })} oncontextmenu={(ev) => entryMenu(ev, f.path, e)} use:clipped={e.message}>
                 <span class="icon" role="img" aria-label={TONES[e.tone]}><Icon name={e.tone === "note" ? "info" : "alert"} size={12} /></span>
                 <span class="line">Line {e.line}</span>
                 <span class="message">{e.message}</span>

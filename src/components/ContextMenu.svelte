@@ -10,6 +10,10 @@
     if (menu.open && el) (el.querySelector<HTMLButtonElement>('.item[aria-checked="true"]:not(:disabled)') ?? items()[0])?.focus();
   });
 
+  // `ticks: "icon"` (the Ask agent popover's agents): the choice is ticked in the icon column,
+  // so labels and notes each line up whichever item is ticked.
+  const tickAtStart = $derived(menu.open?.ticks === "icon");
+
   const items = () => [...(el?.querySelectorAll<HTMLButtonElement>(".item:not(:disabled)") ?? [])];
 
   /** Up/Down (wrapping), Home/End move between enabled items; Enter/Space click the focused one. */
@@ -64,9 +68,12 @@
             item.action?.();
           }}
         >
-          <span class="ico">{#if item.icon}<Icon name={item.icon} size={14} />{/if}</span>
+          <span class="ico" class:ticked={tickAtStart && item.checked}
+            >{#if tickAtStart && item.checked}<Icon name="check" size={14} />{:else if item.icon}<Icon name={item.icon} size={14} />{/if}</span
+          >
           {item.label}
-          {#if item.checked}<span class="check"><Icon name="check" size={14} /></span>{/if}
+          {#if item.note}<span class="note">{item.note}</span>{/if}
+          {#if item.checked && !tickAtStart}<span class="check"><Icon name="check" size={14} /></span>{/if}
         </button>
       {/if}
     {/each}
@@ -106,10 +113,20 @@
   .item.danger {
     color: var(--danger);
   }
+  .note {
+    margin-left: auto;
+    padding-left: 16px;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
   .ico {
     width: 16px;
     display: inline-flex;
     color: var(--muted);
+  }
+  .ico.ticked {
+    color: var(--accent);
   }
   .danger .ico {
     color: var(--danger);

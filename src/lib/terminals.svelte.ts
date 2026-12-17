@@ -30,6 +30,14 @@ export interface TerminalsHost {
   started(): void;
 }
 
+/** Ask agent and Start Agent (ADR-0018): the Agent command a new Terminal's shell types, and the prompt it types it with. */
+export interface AgentStart {
+  /** The Agent command as the user chose it, `{prompt}` where the prompt goes. */
+  command: string;
+  /** Null for Start Agent: the command is typed without its prompt (`withoutPrompt`). */
+  prompt: string | null;
+}
+
 /** Emulators' Terminals, by the element that holds each: which Terminal an element is in. */
 const terminalsByElement = new WeakMap<Element, Terminal>();
 
@@ -153,6 +161,8 @@ export class Terminal {
     private readonly ended: (terminal: Terminal) => void,
     /** Told when something asked of the Terminal failed. */
     failed: (message: string) => void,
+    /** Ask agent (ADR-0018): what the shell types into it once it has started. None for an ordinary Terminal. */
+    private readonly agent: AgentStart | null = null,
   ) {
     this.element.className = "terminal-emulator";
     terminalsByElement.set(this.element, this);
@@ -363,7 +373,9 @@ export class Terminal {
     this.told = { cols, rows };
     const output = new Channel<TerminalOutput>((message) => this.receive(message));
     try {
-      const { id, shell } = await api.terminalStart(this.cwd, cols, rows, output);
+      const { id, shell } = this.agent
+        ? await api.terminalStartAgent(this.cwd, cols, rows, this.agent.command, this.agent.prompt, output)
+        : await api.terminalStart(this.cwd, cols, rows, output);
       // Ended while its shell was starting.
       if (this.disposed) return void api.terminalClose(id).catch(() => {});
       this.id = id;
@@ -475,12 +487,13 @@ export class Terminals {
   /**
    * A new Terminal in `cwd` (the workspace folder if not given), after the others
    * and the active one. Its shell starts when the Terminal panel first shows it.
-   * Null with no workspace open.
+   * With `agent` (Ask agent, ADR-0018), the shell then types that Agent command into
+   * it; the Terminal is like any other otherwise. Null with no workspace open.
    */
-  add(cwd: string | null = this.host.root()): Terminal | null {
+  add(cwd: string | null = this.host.root(), agent: AgentStart | null = null): Terminal | null {
     if (!cwd) return null;
     // A shell that exits by itself closes its Terminal, whatever its exit code.
-    const terminal = new Terminal(cwd, ++this.numbered, (ended) => this.close(ended), (message) => this.host.failed(message));
+    const terminal = new Terminal(cwd, ++this.numbered, (ended) => this.close(ended), (message) => this.host.failed(message), agent);
     terminal.element.addEventListener("focusin", (e) => {
       const from = e.relatedTarget;
       if (from instanceof HTMLElement && !from.closest("[data-panel-area]")) this.focusBefore = from;

@@ -135,8 +135,14 @@ export interface MockState {
   agentInstructionsPlanned: number;
   /** Each plan Add Agent Instructions… wrote (`add_agent_instructions`), in order. */
   agentInstructionsAdded: { files: { path: string; change: string; text: string }[] }[];
+  /** The fake Terminals running now, with everything written to each. */
+  terminals: { id: number; cwd: string; written: string }[];
+  /** Each Terminal the shell was asked to start for an agent (`terminal_start_agent`, ADR-0018), in order. */
+  agentStarts: { cwd: string; command: string; prompt: string }[];
   /** The settings it last saved. */
   settings: {
+    /** The Agent command (Settings → General); null until chosen. */
+    agentCommand?: string | null;
     theme: string;
     /** The Response position, under its pre-rename key. */
     layout: "horizontal" | "vertical";

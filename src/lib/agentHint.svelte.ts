@@ -26,6 +26,14 @@ export function hasAgentInstructions(plan: AgentInstructionsPlan): boolean {
   return !plan.files.some((f) => /(^|[\\/])AGENTS\.md$/.test(f.path) && f.change !== "replace");
 }
 
+/**
+ * The Agent instructions text, while the workspace doesn't have them: the plan carries it
+ * (the shell keeps the one copy). Null while it has them.
+ */
+export function missingAgentInstructions(plan: AgentInstructionsPlan): string | null {
+  return hasAgentInstructions(plan) ? null : plan.instructions.trim() || null;
+}
+
 export class AgentHint {
   /** The Terminal panel shows the hint. */
   shown = $state(false);

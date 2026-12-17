@@ -68,13 +68,13 @@ impl<'h> Tapped<'h> {
     }
 
     /// Writes `bytes` to Terminal `id`, as the page sends what was typed.
-    fn write(&self, id: u32, bytes: &[u8]) {
+    pub(super) fn write(&self, id: u32, bytes: &[u8]) {
         self.h.ok("terminal_write", json!({ "id": id, "data": bytes }));
     }
 
     /// Takes in what has arrived until nothing more does for `quiet`.
     #[cfg(unix)]
-    fn settle(&mut self, quiet: Duration) {
+    pub(super) fn settle(&mut self, quiet: Duration) {
         while let Ok(event) = self.events.recv_timeout(quiet) {
             self.seen.push(event);
         }
@@ -135,7 +135,7 @@ impl<'h> Tapped<'h> {
     }
 
     /// Waits for Terminal `id` to write `text`.
-    fn expect(&mut self, id: u32, text: &str) {
+    pub(super) fn expect(&mut self, id: u32, text: &str) {
         self.until(id, &format!("output {text:?}"), |t| t.text(id).contains(text));
     }
 }
@@ -431,7 +431,7 @@ fn the_shell_is_told_which_terminal_it_runs_in() {
 /// A stand-in for the bundled `httpdesk` CLI, in its own `cli` folder under `base`:
 /// a script that says it ran and with what. Returns the program's path.
 #[cfg(unix)]
-fn fake_cli(base: &Path) -> std::path::PathBuf {
+pub(super) fn fake_cli(base: &Path) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let program = base.join("cli").join("httpdesk");
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();

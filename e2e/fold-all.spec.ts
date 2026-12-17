@@ -57,7 +57,7 @@ test("on a body over the limit, Fold all is turned off and points to the filter;
   await expect(page.getByRole("tooltip")).toContainText("filter");
   // Reachable from the keyboard too, and read out as the button's description.
   await page.mouse.move(0, 0);
-  await tabTo(page, foldAll(page));
+  await tabTo(page, foldAll(page), 60);
   await expect(page.getByRole("tooltip")).toContainText("filter");
   await expect(foldAll(page)).toHaveAccessibleDescription(/filter/);
 

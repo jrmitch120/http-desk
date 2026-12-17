@@ -155,6 +155,53 @@ and running it again replaces the block rather than adding a second. Gemini CLI 
 The first time a Terminal starts in a workspace without them, the Terminal panel offers
 the command once; *Dismiss* hides that hint for good in that workspace.
 
+**Ask agent** starts your agent from the window, pointed at what you are looking at. The
+response view's *Ask agent* button (the robot icon at its right end) opens a small popover
+naming what it's about, with a field for what you want done ("Find out why and suggest a
+fix." is filled in when the status is 4xx or 5xx, a test failed or the send failed).
+*See what it's told* shows the exact prompt; the button says which agent it starts
+("Ask Claude Code"), and its ▾ picks another. Enter opens a new
+Terminal with your login shell and types your Agent command into it with that prompt,
+for example `claude '<prompt>'`; Esc starts nothing. The prompt names the file, the
+request, the environment, the status line and how many tests failed (or that the send
+failed, without its error), and tells the agent to run `httpdesk
+response` to read the exchange itself: it never holds a response body, a header value, a
+variable's value or a resolved URL, because a typed command lands in your shell's
+history. HttpDesk never calls a model itself and holds no API key. The command is typed
+once the shell has settled at its prompt, and not at all if you type there first.
+With *Let programs in Terminals use HttpDesk* off (or Terminal access unavailable), the
+popover says the agent can read files but not responses, with a link to the setting, and
+the prompt points at the file instead of `httpdesk response`. In a workspace whose
+`AGENTS.md` doesn't hold the Agent instructions, the prompt starts with them.
+
+To ask about a request, pick *Ask agent about this request…* in its menu in the Explorer
+or on its tab: the prompt names the file, the request and the environment, and the ask
+starts empty ("add pagination params"). *Request → Ask Agent…* asks about the active
+tab's response once it has one, and about its request otherwise; it has no shortcut of
+its own. If the request's file has unsaved edits, the popover suggests saving first, and
+the agent is told not to edit the file until you save.
+
+A problem's menu in the Problems panel (right-click, or Shift+F10) has *Ask agent…* too,
+with "Fix this." filled in. Its prompt names the file, the line and the problem's code,
+and tells the agent to run `httpdesk check <file>`, or `httpdesk problems` when the file
+has unsaved edits, since only the window has that text; then, as for a request, the
+popover suggests saving first and the agent is told not to edit the file until you save.
+The problem's message isn't in it.
+
+Ask agent starts Claude Code until you pick another with the button's ▾; the one you
+start with is remembered. Change it there or in *Settings → General → Agent command*
+(*Agent settings…* in the ▾ menu takes you there):
+Claude Code (`claude {prompt}`), Codex (`codex {prompt}`), Gemini CLI (`gemini -i {prompt}`), GitHub Copilot
+CLI (`copilot -i {prompt}`), or *Custom*, a command line of your own in which `{prompt}`
+marks where the prompt goes (leave it out and the prompt goes at the end).
+
+To start your agent with nothing to look at, use *View → Start Agent* (⇧⌘A; Ctrl+Shift+A on
+Windows and Linux), or *Start Agent* in a Terminal's right-click menu: a new Terminal
+with the Agent command typed in and its `{prompt}` left out, with the option before it that
+would take it as its value (`gemini -i {prompt}` starts `gemini`; `aider --message {prompt}
+--yes` starts `aider --yes`). With no agent chosen yet it opens *Settings → General → Agent
+command* instead.
+
 The command comes with the app and nothing is installed system-wide: a Terminal puts
 the app's own `cli` folder first on its PATH, and sets `HTTPDESK_CLI` to the program's
 full path in case your shell's startup files reset PATH (`"$HTTPDESK_CLI" check`).

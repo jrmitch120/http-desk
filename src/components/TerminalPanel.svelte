@@ -49,6 +49,7 @@
         { label: "Clear", icon: "trash", action: () => runCommand("clear-terminal") },
         { separator: true },
         { label: "New Terminal", icon: "plus", action: () => runCommand("new-terminal") },
+        { label: "Start Agent", icon: "bot", action: () => runCommand("start-agent") },
         { label: "Close Terminal", icon: "x", action: () => runCommand("close-terminal") },
         { separator: true },
         { label: "Hide panel", icon: "chevron-down", action: () => app.hidePanel("terminal") },

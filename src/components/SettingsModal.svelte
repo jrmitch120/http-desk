@@ -6,9 +6,11 @@
   // A page can be a component of its own (HistorySettings): the styles below reach into it.
   import { open } from "@tauri-apps/plugin-dialog";
   import { appInfo, settingsVersionLabel } from "../lib/about";
+  import { tick } from "svelte";
   import { updates } from "../lib/updates.svelte";
   import { app, type SettingsCategory } from "../lib/store.svelte";
   import type { AppSettings, ExecSettings } from "../lib/types";
+  import AgentCommandChoice from "./AgentCommandChoice.svelte";
   import Banner from "./Banner.svelte";
   import HistorySettings from "./HistorySettings.svelte";
   import Icon from "./Icon.svelte";
@@ -45,6 +47,16 @@
   let version = $state("");
   appInfo().then((i) => (version = settingsVersionLabel(i))).catch(() => {});
   void app.refreshTerminalAccessProblem();
+
+  // Ask agent's "Starts: …" opens General at the Agent command, with focus on it.
+  let agentSetting = $state<HTMLElement>();
+  $effect(() => {
+    if (!app.agentCommandWanted || !agentSetting) return;
+    app.agentCommandWanted = false;
+    const choice = agentSetting.querySelector<HTMLElement>('[role="combobox"]');
+    // After the popover it was asked from has gone and handed focus back.
+    void tick().then(() => choice?.focus());
+  });
 
   type PathKey = "caCertPath" | "clientCertPath" | "clientKeyPath";
 
@@ -162,6 +174,10 @@
           {#if app.terminalAccess && app.terminalAccessProblem}
             <Banner severity="warning" inline class="terminal-access-problem">Terminal access isn't available: {app.terminalAccessProblem}. Programs in Terminals can't use HttpDesk; httpdesk status in a Terminal says why.</Banner>
           {/if}
+          <div class="setting" bind:this={agentSetting}>
+            <div class="label"><span>Agent command</span><small class="muted">The agent Ask agent and Start Agent open in a new Terminal</small></div>
+            <AgentCommandChoice value={settings.agentCommand} onchange={(command) => void app.setAgentCommand(command)} />
+          </div>
           <div class="setting">
             <div class="label"><span>Show parameter descriptions</span><small class="muted">Under each query param and header; click one to edit it</small></div>
             <Toggle ariaLabel="Show parameter descriptions" checked={settings.showDescriptions} onchange={(v) => set({ showDescriptions: v })} />
