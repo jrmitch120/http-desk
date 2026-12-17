@@ -159,6 +159,8 @@ export interface MockState {
     portabilityWarnings: boolean;
     envView: "matrix" | "list";
     envMatrixWidths?: Record<string, { variable?: number | null; columns: Record<string, number> }>;
+    /** The Environment order, by workspace root. */
+    envOrder?: Record<string, string[]>;
     environmentSettings: Record<string, Record<string, { production?: boolean; color?: string | null }>>;
     trustedWorkspaces: string[];
     runnerOptions: Record<string, { delayMs: number; stopOnFailure: boolean }>;

@@ -29,6 +29,7 @@
   import { environmentsFor, folderLabel, workspaceFolders } from "../lib/envFolders";
   import { textFieldAttrs } from "../lib/textField";
   import InfoTip from "./InfoTip.svelte";
+  import { fullOrder, moveName, orderedNames, placeName, renameName } from "../lib/envOrder";
   import { saveProblems, saveProblemsText, type SaveProblem } from "../lib/authConfiguration";
 
   /** List (one environment at a time) unless the user picked the matrix; remembered in the app settings. */
@@ -134,9 +135,42 @@
   }
   const colorOptions: SelectOption[] = [{ value: "", label: "No colour" }, ...ENV_COLORS.map((c) => ({ value: c.value, label: c.label, color: envColorShade(c.value, app.effectiveTheme) }))];
 
+  /** The Environment order as edited, saved to the app settings, never the env files: the saved
+   *  order (names missing from the files kept in place), then the workspace's names it doesn't
+   *  include yet. It is the workspace's, not a folder's, so showing another folder keeps it. */
+  let order = $state<string[]>([]);
+  let savedOrderJson = $state("");
+  /** The pending order as it was when this folder was shown: discarding the folder's changes
+   *  (on showing another) puts it back, undoing everything done to the order here. */
+  let folderOrder: string[] = [];
+  function resetOrder() {
+    order = fullOrder(metaNames(), app.environmentOrder());
+    savedOrderJson = JSON.stringify(order);
+    folderOrder = $state.snapshot(order) as string[];
+  }
+  resetOrder();
+  const orderDirty = $derived(JSON.stringify(order) !== savedOrderJson);
+  /** Whether another folder's own files (as saved) define an environment `name`: then it keeps its
+   *  place in the order. A sub-folder's set is its requests' (inherited ones included), so it
+   *  defines `name` only where the files supplying it are its own. */
+  const definedInOtherFolder = (name: string) =>
+    (folder !== "" && !!app.envSet?.environments.some((e) => e.name === name)) ||
+    app.envFolders.some((f) => f.dir !== folder && f.set.environments.some((e) => e.name === name && (e.source?.public === f.dir || e.source?.private === f.dir)));
+  /** This folder's environments in the Environment order (pending moves included). */
+  const orderedEnvs = $derived.by(() => {
+    const byName = new Map(set.environments.map((e) => [e.name, e]));
+    return orderedNames([...byName.keys()], order).map((name) => byName.get(name)!);
+  });
+  /** Their names, as the sidebar and the matrix show them. */
+  const shownNames = $derived(orderedEnvs.map((e) => e.name));
+  /** Moves `name` to index `to` among the shown names, in the one workspace order (`moveName`). */
+  function moveShown(name: string, to: number) {
+    order = moveName(fullOrder(shownNames, order), shownNames, name, to);
+  }
+
   /** Unsaved edits to the folder's files or to the environments' settings. */
   const filesDirty = $derived(JSON.stringify(clean($state.snapshot(set) as EnvironmentSet)) !== savedJson || JSON.stringify(cleanMeta()) !== savedMetaJson);
-  const dirty = $derived(filesDirty || activeEnv !== app.envName);
+  const dirty = $derived(filesDirty || orderDirty || activeEnv !== app.envName);
   const hasSecrets = $derived(set.shared.some((v) => v.secret) || set.environments.some((e) => e.variables.some((v) => v.secret)));
 
   /** The filter matches names, and the values of shareable variables (never a Secret's). */
@@ -161,6 +195,8 @@
     if (!name) return;
     if (nameTaken(name)) return app.toast("error", `An environment named "${name}" already exists`);
     set.environments.push({ name, variables: [] });
+    // Last in the Environment order, unless another folder already has it placed.
+    if (!definedInOtherFolder(name)) order = placeName(order, name, null);
     selected = name;
     // In the matrix it's a new column at the end: bring it into view.
     await tick();
@@ -177,6 +213,10 @@
     // Another folder may still have `name`; its settings (and matrix column width) are dropped on save if none does.
     if (meta[name]) meta[next] = { ...meta[name] };
     void app.carryMatrixWidth(name, next);
+    // It keeps its place in the Environment order, unless another folder's `name` keeps that
+    // place (the new name then goes right after it) or another folder's `next` already has one.
+    if (!definedInOtherFolder(next)) order = definedInOtherFolder(name) ? placeName(order, next, name) : renameName(order, name, next);
+    else if (!definedInOtherFolder(name)) order = order.filter((n) => n !== name);
     if (selected === name) selected = next;
     if (activeEnv === name) activeEnv = next;
   }
@@ -193,6 +233,8 @@
     });
     // A copy of production is production too, until the user says otherwise.
     if (meta[name]) meta[copy] = { ...meta[name] };
+    // In the Environment order it goes right after the original (unless another folder has it placed).
+    if (!definedInOtherFolder(copy)) order = placeName(fullOrder([name], order), copy, name);
     selected = copy;
   }
 
@@ -203,6 +245,8 @@
     ]);
     if (r.button !== "delete") return;
     set.environments = set.environments.filter((e) => e.name !== name);
+    // Out of the Environment order too (unless another folder still has it).
+    if (!definedInOtherFolder(name)) order = order.filter((n) => n !== name);
     if (selected === name) selected = set.environments[0]?.name ?? SHARED;
     if (activeEnv === name) activeEnv = null;
   }
@@ -256,6 +300,12 @@
       savedMetaJson = JSON.stringify(settings);
       // So do the matrix's column widths, kept for the environments still in the workspace.
       if (!(await app.keepMatrixWidths(metaNames()))) return false;
+      // And the Environment order, only once it was changed here.
+      if (orderDirty) {
+        const saved = $state.snapshot(order) as string[];
+        if (!(await app.saveEnvironmentOrder(saved))) return false;
+        savedOrderJson = JSON.stringify(saved);
+      }
       app.toast("success", "Environments saved");
       freshAuth.clear();
       attempted = false;
@@ -263,6 +313,65 @@
     } finally {
       saving = false;
     }
+  }
+
+  let envList = $state<HTMLElement>();
+  /**
+   * Moves environment `name` by `delta` rows among the ones the sidebar shows, in the pending
+   * Environment order; nothing happens past the first or last row (Shared variables stay pinned
+   * above). Focus stays on the moved row.
+   */
+  async function moveEnv(name: string, delta: number) {
+    const to = shownNames.indexOf(name) + delta;
+    if (to < 0 || to >= shownNames.length) return;
+    moveShown(name, to);
+    await tick();
+    envList?.querySelector<HTMLElement>(`[data-env="${CSS.escape(name)}"]`)?.focus();
+  }
+
+  /** Alt+↑ / Alt+↓ on an environment row move it, in any folder: a sub-folder's move
+   *  rearranges only the names it shows in the one workspace order (`moveName`). */
+  function envRowKeydown(e: KeyboardEvent, name: string) {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    void moveEnv(name, e.key === "ArrowUp" ? -1 : 1);
+  }
+
+  /** Drag to reorder (#378): the row being dragged, and where it would drop (the drop line). */
+  const ENV_DRAG = "text/x-httpdesk-env";
+  let dragging = $state<string | null>(null);
+  let dropAt = $state<{ name: string; where: "before" | "after" } | null>(null);
+  /** The index `dragging` would move to among the shown rows if dropped at `at`, or -1 for no move. */
+  function dropIndex(at: { name: string; where: "before" | "after" }): number {
+    const from = dragging === null ? -1 : shownNames.indexOf(dragging);
+    if (from < 0) return -1;
+    const gap = shownNames.indexOf(at.name) + (at.where === "after" ? 1 : 0);
+    const to = gap > from ? gap - 1 : gap;
+    return to === from ? -1 : to;
+  }
+  function envDragOver(e: DragEvent, name: string) {
+    if (dragging === null || !e.dataTransfer?.types.includes(ENV_DRAG)) return;
+    e.preventDefault();
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = { name, where: e.clientY < box.top + box.height / 2 ? ("before" as const) : ("after" as const) };
+    dropAt = dropIndex(at) < 0 ? null : at;
+  }
+  function envDragLeave(e: DragEvent, name: string) {
+    // Moving onto a part of the same row (its name, a badge) isn't leaving it.
+    if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return;
+    if (dropAt?.name === name) dropAt = null;
+  }
+  function envDrop(e: DragEvent) {
+    if (dragging === null || !e.dataTransfer?.types.includes(ENV_DRAG)) return;
+    e.preventDefault();
+    const to = dropAt ? dropIndex(dropAt) : -1;
+    if (to >= 0) moveShown(dragging, to);
+    endEnvDrag();
+  }
+  function endEnvDrag() {
+    dragging = null;
+    dropAt = null;
   }
 
   async function save() {
@@ -347,8 +456,9 @@
     ];
   });
 
-  /** Shows folder `dir`'s own pair of files (read from disk; the root's as the app has it). False if it can't be read. */
-  async function openFolder(dir: string): Promise<boolean> {
+  /** Shows folder `dir`'s own pair of files (read from disk; the root's as the app has it), with
+   *  the pending Environment order set to `pendingOrder` if given. False if it can't be read. */
+  async function openFolder(dir: string, pendingOrder?: string[]): Promise<boolean> {
     loading = true;
     try {
       const next = dir === "" ? rootPair() : await api.loadEnvironments(dir);
@@ -361,6 +471,8 @@
       filter = "";
       revealed.clear();
       resetMeta();
+      if (pendingOrder) order = pendingOrder;
+      folderOrder = $state.snapshot(order) as string[];
       return true;
     } catch (e) {
       app.toast("error", `Could not read the environments of ${folderLabel(dir)}: ${errorMessage(e)}`);
@@ -386,6 +498,8 @@
       ]);
       if (r.button === "cancel") return false;
       if (r.button === "save" && !(await persist())) return false;
+      // Discard undoes this folder's changes to the order too (moves made here included).
+      if (r.button === "discard") return openFolder(dir, folderOrder);
     }
     return openFolder(dir);
   }
@@ -556,7 +670,7 @@
       <section class="matrix-pane">
         {@render secretsWarning()}
         <div class="vars">
-          <EnvironmentMatrix bind:this={matrix} {set} {inherited} {filter} {rowActions} {environmentActions} onaddenvironment={addEnv} />
+          <EnvironmentMatrix bind:this={matrix} {set} {inherited} {filter} {rowActions} {environmentActions} environments={shownNames} onaddenvironment={addEnv} />
         </div>
       </section>
     {:else}
@@ -566,17 +680,30 @@
             <span class="muted">Environments</span>
             <button class="icon-btn" aria-label="New environment" use:tooltip onclick={addEnv}><Icon name="plus" /></button>
           </div>
-          <div class="list">
+          <div class="list" bind:this={envList}>
             <button class="env" class:selected={selected === SHARED} onclick={() => (selected = SHARED)}>
               <Icon name="globe" size={14} />
               <span class="ellipsis grow">Shared variables</span>
               <span class="count">{countOf(set.shared)}</span>
             </button>
             <div class="divider"></div>
-            {#each set.environments as env (env.name)}
+            {#each orderedEnvs as env (env.name)}
               {@const color = envColor(meta[env.name]?.color)}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="env" class:selected={selected === env.name} onclick={() => (selected = env.name)} ondblclick={() => renameEnv(env.name)} role="button" tabindex="0">
+              <div class="env" class:selected={selected === env.name} onclick={() => (selected = env.name)} ondblclick={() => renameEnv(env.name)} onkeydown={(e) => envRowKeydown(e, env.name)} data-env={env.name} role="button" tabindex="0"
+                draggable="true"
+                class:drop-before={dropAt?.name === env.name && dropAt.where === "before"}
+                class:drop-after={dropAt?.name === env.name && dropAt.where === "after"}
+                ondragstart={(e) => {
+                  e.dataTransfer?.setData(ENV_DRAG, env.name);
+                  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+                  dragging = env.name;
+                }}
+                ondragenter={(e) => envDragOver(e, env.name)}
+                ondragover={(e) => envDragOver(e, env.name)}
+                ondragleave={(e) => envDragLeave(e, env.name)}
+                ondrop={envDrop}
+                ondragend={endEnvDrag}>
                 <span class="env-icon" style:color={color ? envColorShade(color, app.effectiveTheme) : null}><Icon name="layers" size={14} /></span>
                 <span class="ellipsis grow">{env.name}</span>
                 {#if meta[env.name]?.production}<Badge tone="danger">Prod</Badge>{/if}
@@ -768,6 +895,28 @@
     color: var(--text-2);
     text-align: left;
     cursor: pointer;
+  }
+  /* Drag to reorder: a line where the dragged row will drop, as in the Explorer. */
+  .env.drop-before,
+  .env.drop-after {
+    position: relative;
+  }
+  .env.drop-before::before,
+  .env.drop-after::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  .env.drop-before::before {
+    top: -1px;
+  }
+  .env.drop-after::after {
+    bottom: -1px;
   }
   .env:hover {
     background: var(--hover);

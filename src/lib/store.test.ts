@@ -2404,6 +2404,48 @@ describe("environment settings", () => {
     });
   });
 
+  it("list the workspace's environments in its order, then the ones it doesn't include in first-found order", () => {
+    const env = (name: string) => ({ name, variables: [] });
+    app.envSet = { shared: [], environments: [env("local"), env("staging"), env("prod")], privateFileIgnored: null };
+    app.envFolders = [{ dir: "api", set: { shared: [], environments: [env("qa"), env("local")], privateFileIgnored: null } }];
+    app.settings!.envOrder = { "/other": ["qa", "local"], "/ws": ["prod", "gone", "local"] };
+    expect(app.envNames).toEqual(["prod", "local", "staging", "qa"]);
+    app.settings!.envOrder = {};
+    expect(app.envNames).toEqual(["local", "staging", "prod", "qa"]);
+  });
+
+  it("save the workspace's order, keeping names missing from the files and other workspaces' orders", async () => {
+    app.settings!.envOrder = { "/other": ["qa", "local"], "/ws": ["local"] };
+    expect(await app.saveEnvironmentOrder(["prod", "gone", "local"])).toBe(true);
+    expect(app.environmentOrder()).toEqual(["prod", "gone", "local"]);
+    expect(api.saveSettings.mock.lastCall![0].envOrder).toEqual({ "/other": ["qa", "local"], "/ws": ["prod", "gone", "local"] });
+    // The Production mark and colour are kept apart from it.
+    expect(api.saveSettings.mock.lastCall![0].environmentSettings).toEqual({ "/other": { prod: { production: true } }, "/ws": { gone: { color: "red" } } });
+  });
+
+  it("keep a name missing from the files in its place until an order without it is saved", async () => {
+    const env = (name: string) => ({ name, variables: [] });
+    app.envFolders = [];
+    app.envSet = { shared: [], environments: [env("local"), env("staging")], privateFileIgnored: null };
+    expect(await app.saveEnvironmentOrder(["staging", "qa", "local"])).toBe(true);
+    expect(app.envNames).toEqual(["staging", "local"]);
+    // `qa` reappears in the files (another branch): back in its place.
+    app.envSet = { shared: [], environments: [env("local"), env("staging"), env("qa")], privateFileIgnored: null };
+    expect(app.envNames).toEqual(["staging", "qa", "local"]);
+    // Deleted in the dialog: the saved order drops it, so a `qa` that comes back goes last.
+    expect(await app.saveEnvironmentOrder(["staging", "local"])).toBe(true);
+    expect(api.saveSettings.mock.lastCall![0].envOrder["/ws"]).toEqual(["staging", "local"]);
+    expect(app.envNames).toEqual(["staging", "local", "qa"]);
+  });
+
+  it("start an order for a workspace that has none, and report a failed save", async () => {
+    expect(app.environmentOrder()).toEqual([]);
+    api.saveSettings.mockRejectedValueOnce(new Error("disk full"));
+    expect(await app.saveEnvironmentOrder(["b", "a"])).toBe(false);
+    expect(await app.saveEnvironmentOrder(["b", "a"])).toBe(true);
+    expect(api.saveSettings.mock.lastCall![0].envOrder).toEqual({ "/ws": ["b", "a"] });
+  });
+
   it("give the selected environment's colour, ignoring names outside the palette", () => {
     app.settings!.environmentSettings["/ws"] = { a: { color: "green" }, b: { color: "#123456" } };
     app.envName = "a";

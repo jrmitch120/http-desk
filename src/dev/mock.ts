@@ -374,6 +374,10 @@ let envSet = {
   // `?privateFileIgnored=false` simulates a private env file git doesn't ignore.
   privateFileIgnored: new URLSearchParams(location.search).get("privateFileIgnored") !== "false",
 };
+// `?moreEnvs=1`: the root's files also define `prod`, after `staging` (three environments to reorder).
+if (new URLSearchParams(location.search).get("moreEnvs") === "1") {
+  envSet.environments.push({ name: "prod", variables: [{ name: "baseUrl", value: "https://api.example.com", secret: false }] });
+}
 // `?acquireAutomatically=false`: `api` has `"Acquire Automatically": false`, so a send
 // doesn't acquire its token. `?authInVariable=1`: `local` has a variable `apiToken` whose
 // value is the reference to `api`, for a request that reaches it through `{{apiToken}}`.
@@ -787,6 +791,7 @@ let settings = {
   // `?envView=matrix` opens the Environments modal on the matrix, as if the user had picked it.
   envView: new URLSearchParams(location.search).get("envView") === "matrix" ? "matrix" : "list",
   envMatrixWidths: {},
+  envOrder: {} as Record<string, string[]>,
   // `?trusted=1`: the demo workspace is already a Trusted workspace.
   // `?trusted=/work/a,/work/b`: those workspaces are, instead.
   trustedWorkspaces: trustedQuery(new URLSearchParams(location.search).get("trusted")),

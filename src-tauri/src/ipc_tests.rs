@@ -1003,6 +1003,26 @@ fn the_environments_matrix_column_widths_are_remembered_per_workspace() {
     assert_eq!((json["envMatrixWidths"].clone(), json["theme"].as_str()), (json!({}), Some("light")));
 }
 
+/// #377: the Environment order is remembered per workspace, names missing from the files included.
+#[test]
+fn the_environment_order_is_remembered_per_workspace() {
+    let h = Harness::new();
+    let mut settings = h.ok("get_settings", json!({}));
+    assert_eq!(settings["envOrder"], json!({}));
+    settings["envOrder"] = json!({ "/work": ["staging", "gone", "local"], "/other": ["qa"] });
+    h.ok("save_settings", json!({ "settings": settings }));
+
+    *h.app.state::<super::AppState>().settings.lock().unwrap() = super::AppSettings::default();
+    super::load_settings(h.app.handle());
+    let order = &h.ok("get_settings", json!({}))["envOrder"];
+    assert_eq!(order, &json!({ "/work": ["staging", "gone", "local"], "/other": ["qa"] }));
+
+    // A hand-edited value the app can't read is dropped, keeping the other settings.
+    let odd: super::AppSettings = serde_json::from_str(r#"{"envOrder":{"/work":"local"},"theme":"light"}"#).unwrap();
+    let json = serde_json::to_value(&odd).unwrap();
+    assert_eq!((json["envOrder"].clone(), json["theme"].as_str()), (json!({}), Some("light")));
+}
+
 /// Paths reported by `workspace-changed` until no event has arrived for `quiet`.
 fn changed_paths(rx: &mpsc::Receiver<String>, quiet: std::time::Duration) -> Vec<String> {
     let mut out = Vec::new();
