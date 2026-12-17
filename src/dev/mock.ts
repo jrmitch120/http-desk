@@ -832,6 +832,15 @@ function newServer(args: any, allowed?: string) {
   if (!server || server.origin === allowed || !servers?.size || servers.has(server.origin)) return null;
   return { host: server.host, origin: server.origin, prompts: true, tokens: [] };
 }
+/** The core's `NewServer` error, which stops a Terminal's send of a request whose answers haven't gone to `stopped`'s server. */
+function newServerError(stopped: NonNullable<ReturnType<typeof newServer>>) {
+  return { kind: "newServer", message: `This request would send the answers you typed for its Prompt variables to ${stopped.host}, which they haven't been sent to in this Session. Nothing was sent.`, details: stopped };
+}
+/** Like the core: notes that the Session's answers for `args`' request went to the server it is sent to. */
+function notePromptServer(args: any) {
+  const server = Object.keys(promptAnswers(args.requestKey)).length ? serverOf(args) : null;
+  if (server) promptServers.set(args.requestKey, new Set([...(promptServers.get(args.requestKey) ?? []), server.origin]));
+}
 /** The prompt answers the Session held for each `send_request`'s request, in order. */
 const sentPrompts: Record<string, string>[] = [];
 /** Each send's `skipScripts` ("Send without scripts"). */
@@ -2653,11 +2662,8 @@ mockIPC(
       case "send_request": {
         // Like the core: a Terminal send stops before a server its answers haven't gone to; any send notes where they went.
         const stopped = args.origin ? newServer(args, args.allowedServer) : null;
-        if (stopped) {
-          throw { kind: "newServer", message: `This request would send the answers you typed for its Prompt variables to ${stopped.host}, which they haven't been sent to in this Session. Nothing was sent.`, details: stopped };
-        }
-        const server = Object.keys(promptAnswers(args.requestKey)).length ? serverOf(args) : null;
-        if (server) promptServers.set(args.requestKey, new Set([...(promptServers.get(args.requestKey) ?? []), server.origin]));
+        if (stopped) throw newServerError(stopped);
+        notePromptServer(args);
         // Only a tab's sends are recorded: a Run's go through `mockSend` alone.
         return sendFromTab(args);
       }
@@ -2715,6 +2721,10 @@ mockIPC(
           let failed: boolean;
           try {
             const request = { ...selection.requests[index], environment: selection.environment, skipScripts: options?.skipScripts, runId };
+            // Like the core: a Terminal run's sends are the Terminal's (`origin`), stopped before a new server.
+            const stopped = args.origin ? newServer(request) : null;
+            if (stopped) throw newServerError(stopped);
+            notePromptServer(request);
             const response = (await mockSend(request)) as HttpResponse;
             const tests = response.tests ?? [];
             failed = tests.some((t) => !t.passed);

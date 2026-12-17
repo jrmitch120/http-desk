@@ -16,6 +16,8 @@ import {
   sendCommand,
   sentRequests,
   dialog,
+  forwarded,
+  terminalCommand,
   writeFileText,
   terminalReply as reply,
   treeItem,
@@ -407,4 +409,14 @@ test("once the next Run replaces a Run, its responses are gone: response no long
   await expect(runner(page)).not.toContainText("List pets");
 
   expect((await refused(page, "api/pets.http", "List pets")).code).toBe("not-sent-yet");
+});
+
+test("after a Terminal run, response reports what the Run got for each request, and touches no tab", async ({ page }) => {
+  await openApp(page);
+  expect(await terminalCommand(page, forwarded("run", { targets: [{ path: "/demo/api/pets.http" }] }))).toMatchObject({ result: { stopped: false } });
+
+  const created = await held(page, "api/pets.http", "Create pet");
+  expect(created.response.status).toBe(201);
+  expect(created.request).toBeNull();
+  await expect(tabs(page)).toHaveCount(0);
 });

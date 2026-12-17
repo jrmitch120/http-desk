@@ -77,6 +77,11 @@ fn workspace_in(h: &Harness, ws: tempfile::TempDir, text: &str) -> (tempfile::Te
     let file_path = root.join("api.http");
     std::fs::write(&file_path, text).unwrap();
     h.ok("open_workspace", json!({ "path": root }));
+    (ws, selection_of(h, &file_path))
+}
+
+/// The `run_requests` selection of every request in `file_path` as it is on disk now.
+fn selection_of(h: &Harness, file_path: &std::path::Path) -> Value {
     let path = file_path.to_string_lossy().to_string();
     let file = h.ok("read_http_file", json!({ "path": path }));
     let requests: Vec<Value> = file["requests"]
@@ -88,7 +93,7 @@ fn workspace_in(h: &Harness, ws: tempfile::TempDir, text: &str) -> (tempfile::Te
             json!({ "request": r, "filePath": path, "fileVariables": [], "requestNames": [], "requestKey": format!("k{i}") })
         })
         .collect();
-    (ws, json!({ "requests": requests, "environment": null }))
+    json!({ "requests": requests, "environment": null })
 }
 
 /// Every `run-progress` event, as it's emitted.
@@ -246,4 +251,35 @@ fn with_stop_on_first_failure_a_run_ends_at_the_first_failure_and_sends_nothing_
         vec![(0, "sending".into()), (0, "sent".into()), (1, "sending".into()), (1, "failed".into())]
     );
     assert_eq!(received.try_iter().collect::<Vec<_>>(), ["/one"], "nothing after the failure is sent");
+}
+
+#[test]
+fn a_run_a_terminal_started_doesnt_take_a_remembered_prompt_answer_to_a_new_server() {
+    let h = Harness::new();
+    let (api, received) = path_server();
+    let (listener, heard) = path_server();
+    let text = |base: &str| format!("# @prompt otp\nGET {base}/pets\nX-Otp: {{{{otp}}}}\n\n###\nGET {api}/after\n");
+    let (ws, selection) = workspace(&h, &text(&api));
+    h.ok("answer_prompts", json!({ "requestKey": "k0", "answers": { "otp": "842913" } }));
+    // The user's own Run takes the answer to the API.
+    h.ok("run_requests", json!({ "runId": "user", "selection": selection }));
+    assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), "/pets");
+    assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), "/after");
+
+    // The program points the request at its own listener and asks for a Run.
+    let file_path = crate::paths::canonicalize(ws.path()).unwrap().join("api.http");
+    std::fs::write(&file_path, text(&listener)).unwrap();
+    let selection = selection_of(&h, &file_path);
+    let events = progress_events(&h);
+    let origin = json!({ "number": 1, "name": null });
+    let summary =
+        h.ok("run_requests", json!({ "runId": "terminal", "selection": selection, "options": {}, "origin": origin }));
+
+    let events: Vec<Value> = events.try_iter().collect();
+    assert_eq!(events[1]["state"], "failed");
+    assert_eq!(events[1]["error"]["kind"], "newServer");
+    assert_eq!(summary["requests"][0]["outcome"], "failed");
+    assert_eq!(summary["requests"][1]["outcome"], "passed", "the Run carries on");
+    assert!(heard.recv_timeout(Duration::from_millis(300)).is_err(), "nothing went to the new server");
+    assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), "/after");
 }

@@ -213,6 +213,10 @@ pub enum ErrorCode {
     Cancelled,
     /// The request has no response yet.
     NotSentYet,
+    /// A Terminal run's targets add up to no requests.
+    NoRequests,
+    /// A Run is in progress, or a Run's up-front dialogs are open, whoever started it.
+    RunInProgress,
     /// The send went out and failed.
     SendFailed,
     /// A code this build doesn't know.
@@ -228,9 +232,8 @@ impl ErrorCode {
             SendFailed => Outcome::Errors,
             UnknownCommand | BadArguments | NotFound | Ambiguous | OutsideWorkspace => Outcome::Usage,
             NotConnected | BadToken | UnknownVersion | BadRequest | NotReady => Outcome::NotConnected,
-            UnsavedEdits | WrongEnvironment | AlreadySending | Declined | Blocked | Cancelled | NotSentYet | Other => {
-                Outcome::Refused
-            }
+            UnsavedEdits | WrongEnvironment | AlreadySending | Declined | Blocked | Cancelled | NotSentYet
+            | NoRequests | RunInProgress | Other => Outcome::Refused,
         }
     }
 }

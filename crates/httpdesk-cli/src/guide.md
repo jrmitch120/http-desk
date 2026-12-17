@@ -408,6 +408,23 @@ Every live command takes `--json` and `--help`.
   logged; `--full` prints both bodies whole. An error status (404, 500) is still a
   response: exit 0. A send that fails or is blocked says why, with Secrets and prompt
   answers masked too.
+- `httpdesk run <target>…`: runs requests from the window as one **Terminal run**: a
+  Run in its Runner panel, named after this Terminal, with the Session carried from
+  each request to the next. A target is a file (its requests in file order), a folder
+  (every request under it, in explorer order) or `<file>#<request>`; targets run in
+  the order given, and a request named twice is sent once, at its first place
+  (`httpdesk run api/login.http#Log in api/pets.http`). It opens and changes no tab,
+  and uses the selected environment and the user's Runner options (the delay, stop on
+  failure). It asks up front what the user's own Run asks (Prompt values, Production,
+  trust), each dialog naming this Terminal. It prints one row per request: its state
+  (`passed`, `failed`, `cancelled`, `not run`), status, time, test results and, for
+  one that failed, why in one line; then a summary. No bodies: `httpdesk response
+  <file>#<request>` prints what the Run got for a request. A request whose remembered
+  prompt answer or acquired token would go to a server it hasn't been sent to fails as
+  a blocked send, and nothing goes to that server. Exit 0 when every request passed,
+  1 when any failed (a network error, a script error, a failed test, a blocked send;
+  an error status alone passes), 4 when the user stopped the Run in the window.
+  Interrupting `run` (Ctrl+C) stops the Run, as the Runner panel's Stop button does.
 - `httpdesk response <file>#<request>`: how the request's latest send went, whoever
   made it (you or the user), never an earlier response. Its response is printed as
   `send` prints it (`--full` too); a latest send that was declined, cancelled, failed
@@ -490,6 +507,15 @@ A refused send sends nothing and exits 4, with a reason and a stable code in `--
 - `declined`: the user said no in a dialog. Don't send it again unless they ask.
 - `cancelled`: the send was cancelled in the window.
 - `not-sent-yet`: `response` of a request with no response.
+
+`run` is refused before anything is sent with the same codes (a request in it with
+unsaved edits is `unsaved-edits`, naming each one; a cancelled dialog is `declined`;
+`--env` is `wrong-environment`; a target or request that isn't there is `not-found`,
+exit 2), and also:
+
+- `no-requests`: the targets add up to no requests.
+- `run-in-progress`: a Run is in progress or its dialogs are open, whoever started it.
+  Wait for it to end; don't stop the user's Run.
 
 Exit 1 means the request went out and failed: a network error, an error in the
 response handler, or a failed test; the reason is on the last line. Exit 2 is a bad command line, or no such

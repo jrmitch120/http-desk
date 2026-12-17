@@ -1,0 +1,159 @@
+//! `httpdesk run`: a Terminal run (ADR-0016, GLOSSARY). The HttpDesk window this
+//! Terminal is in runs the requests the targets name as a Run the user started would
+//! go, shown in its Runner panel and never in a tab, and answers with one row per
+//! request. Bodies are left out: `httpdesk response` gives those.
+
+use serde_json::{json, Value};
+
+use crate::address::{absolute, from_here, RequestAddress};
+use crate::report::Format;
+use crate::{live, Outcome};
+
+const HELP: &str = "\
+Usage: httpdesk run [--env <name>] [--json] <target>…
+
+Runs requests from the HttpDesk window this Terminal is in, as one Run: in order,
+with the Session (Global variables, cookies, earlier responses) carried from each
+request to the next, shown in the window's Runner panel, named after this Terminal.
+No tab is opened or changed. The Run uses the environment selected in the window and
+its Runner options (the delay, stop on failure).
+
+Each target is, from this folder:
+  <file>             every request in a Request file, in file order
+  <folder>           every request under a folder, in explorer order
+  <file>#<request>   one request, by its `###` name or `# @name`
+Targets run in the order given; a request named twice is sent once, at its first place.
+  httpdesk run api/login.http#Log in api/pets.http
+
+Before the Run starts the window asks the user what any Run asks (values for Prompt
+variables, whether to run against Production, whether to run the scripts), each
+dialog naming this Terminal. A request whose remembered Prompt answer or held token
+would go to a server it hasn't gone to in this Session fails as a blocked send, and
+nothing is sent to that server.
+
+Prints one row per request: its state (passed, failed, cancelled, not run), status,
+time, test results and, for one that failed, why in one line; then a summary.
+`httpdesk response <file>#<request>` prints a request's response in full.
+
+HttpDesk refuses to run, and says why, when a target or request isn't there, when
+the targets add up to no requests, when a request in the Run has unsaved edits in the
+window, when a Run is in progress or its dialogs are open (whoever started it), when
+the user cancels a dialog and when `--env` names another environment than the
+selected one. Nothing is sent then. Interrupting `httpdesk run` stops the Run, as
+the Runner panel's Stop button does.
+
+Options:
+  --env <name>  Run only if <name> is the environment selected in the window.
+                Nothing here changes the selection: ask the user to switch
+  --json        Print one JSON object: rows (file, name, state: passed, failed,
+                cancelled or not-run; status, timeMs, tests: passed and failed
+                counts, error) and stopped. A refusal is an `error` with a `code`
+                and a `message`, its code one of not-found, no-requests,
+                unsaved-edits, run-in-progress, declined, wrong-environment
+
+Exit status: 0 every request passed (an error status alone is still a pass), 1 a
+request failed (a network error, a script error, a failed test, a blocked send), 2 a
+bad command line or a target that isn't there, 3 HttpDesk isn't connected or isn't
+ready, 4 HttpDesk refused it or the Run was stopped in the window.
+";
+
+pub fn run(args: &[String]) -> Outcome {
+    let mut environment = None;
+    let line = live::command_line("run", HELP, args, |flag, rest| {
+        let (name, inline) = match flag.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (flag, None),
+        };
+        match name {
+            "--env" => match inline.or_else(|| rest.next().map(String::as_str)) {
+                Some(name) if !name.is_empty() => environment = Some(name.to_string()),
+                _ => return Err("--env needs the name of an environment".to_string()),
+            },
+            _ => return Ok(false),
+        }
+        Ok(true)
+    });
+    let line = match line {
+        Ok(line) => line,
+        Err(outcome) => return outcome,
+    };
+    if line.operands.is_empty() {
+        return crate::usage_error("run: name what to run: <file>, <folder> or <file>#<request>");
+    }
+    let mut targets = Vec::new();
+    for written in &line.operands {
+        let target = match written.contains('#') {
+            true => match RequestAddress::parse(written) {
+                Ok(address) => address.args(),
+                Err(why) => return crate::usage_error(&format!("run: {why}")),
+            },
+            false => json!({ "path": absolute(written) }),
+        };
+        crate::add_new(&mut targets, [target]);
+    }
+    let mut args = json!({ "targets": targets });
+    // An assertion, not a choice: the app refuses unless this environment is the selected one.
+    if let Some(environment) = environment {
+        args["env"] = json!(environment);
+    }
+    let result = live::call("run", args);
+    let ended = result.as_ref().ok().map(|result| (failed(result), result["stopped"] == true));
+    let format = line.format;
+    match (live::finish(result, format, print), ended) {
+        (Outcome::Clean, Some((true, _))) => Outcome::Errors,
+        (Outcome::Clean, Some((false, true))) => {
+            if format == Format::Lines {
+                eprintln!("httpdesk: The Run was stopped in HttpDesk before it finished.");
+            }
+            Outcome::Refused
+        }
+        (outcome, _) => outcome,
+    }
+}
+
+fn rows(result: &Value) -> &[Value] {
+    result["rows"].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// Whether a request in the Run failed (GLOSSARY "Run").
+fn failed(result: &Value) -> bool {
+    rows(result).iter().any(|row| row["state"] == "failed")
+}
+
+/// How a row's state is printed.
+fn state(row: &Value) -> &str {
+    match row["state"].as_str().unwrap_or_default() {
+        "not-run" => "not run",
+        state => state,
+    }
+}
+
+/// Each row on a line (its state, status, time, request, tests and error), then how
+/// many requests ended each way.
+fn print(result: &Value) {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for row in rows(result) {
+        let status = row["status"].as_u64().map_or("-".to_string(), |status| status.to_string());
+        let time = row["timeMs"].as_u64().map_or("-".to_string(), |ms| format!("{ms} ms"));
+        let file = from_here(std::path::Path::new(row["file"].as_str().unwrap_or_default()));
+        let mut line =
+            format!("{:<9} {status:>4} {time:>8}  {file}#{}", state(row), row["name"].as_str().unwrap_or(""));
+        let (passed, failed) =
+            (row["tests"]["passed"].as_u64().unwrap_or(0), row["tests"]["failed"].as_u64().unwrap_or(0));
+        if passed + failed > 0 {
+            line.push_str(&format!("  tests: {passed} passed, {failed} failed"));
+        }
+        if let Some(error) = row["error"].as_str() {
+            line.push_str(&format!("  error: {error}"));
+        }
+        println!("{line}");
+        match counts.iter_mut().find(|(said, _)| *said == state(row)) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((state(row), 1)),
+        }
+    }
+    let order = ["passed", "failed", "cancelled", "not run"];
+    counts.sort_by_key(|(said, _)| order.iter().position(|o| o == said).unwrap_or(order.len()));
+    let summary: Vec<String> = counts.iter().map(|(said, count)| format!("{count} {said}")).collect();
+    println!("run: {}", summary.join(", "));
+}

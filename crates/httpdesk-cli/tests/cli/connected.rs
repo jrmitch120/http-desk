@@ -91,9 +91,17 @@ fn the_live_section_covers_refusals_dialogs_and_the_users_environment() {
     let section = live_section(&guide).unwrap();
 
     // Every refusal a live command can answer with, by the code `--json` shows.
-    for code in
-        ["unsaved-edits", "wrong-environment", "already-sending", "blocked", "declined", "cancelled", "not-sent-yet"]
-    {
+    for code in [
+        "unsaved-edits",
+        "wrong-environment",
+        "already-sending",
+        "blocked",
+        "declined",
+        "cancelled",
+        "not-sent-yet",
+        "no-requests",
+        "run-in-progress",
+    ] {
         assert!(section.contains(&format!("`{code}`")), "no {code} in the live section");
     }
     for words in [
