@@ -1575,9 +1575,15 @@ fn run_whose_wait_runs_out_prints_the_rows_so_far_exits_5_and_cancels_nothing() 
     );
     let run = finish(cli);
 
+    // The file as `send` shows one too: from the working directory, with the OS's separator.
+    let file = std::path::Path::new("api").join("pets.http");
     assert_eq!(
-        (run.stdout.as_str(), run.stderr, run.code),
-        ("passed     200    34 ms  api/pets.http#List pets\n", format!("httpdesk: pending: {message}\n"), Some(5))
+        (run.stdout, run.stderr, run.code),
+        (
+            format!("passed     200    34 ms  {}#List pets\n", file.display()),
+            format!("httpdesk: pending: {message}\n"),
+            Some(5)
+        )
     );
     assert!(a.nothing_cancelled(), "a run that stopped waiting cancelled its command");
 }
