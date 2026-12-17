@@ -2073,6 +2073,20 @@ class AppStore {
     if (terminal) void tick().then(() => this.showTerminal(terminal));
   }
 
+  /**
+   * Start Agent: the user's agent in a new Terminal with no prompt, its command typed alone
+   * (`claude`). With none chosen yet, it opens Settings → General at the Agent command
+   * instead of guessing one that may not be installed.
+   */
+  startAgentAlone() {
+    if (!this.agent) {
+      this.openSettings("general");
+      this.agentCommandWanted = true;
+      return;
+    }
+    this.startAgent("", this.agent.command);
+  }
+
   /** Shows `terminal` (the active one if not given) in the Terminal panel and puts focus in it. */
   showTerminal(terminal: Terminal | null = this.terminals.active) {
     if (!terminal) return;

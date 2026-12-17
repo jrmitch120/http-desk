@@ -49,6 +49,7 @@ export type CommandId =
   | "toggle-problems"
   | "toggle-terminal"
   | "new-terminal"
+  | "start-agent"
   | "close-terminal"
   | "next-terminal"
   | "previous-terminal"
@@ -398,6 +399,19 @@ const COMMANDS: Command[] = [
     run: () => {
       showFocusMarks();
       app.newTerminal();
+    },
+  },
+  {
+    // Start Agent (ADR-0018): the user's agent in a new Terminal, with no prompt, as if they
+    // had typed its command there. ⌘⇧A / Ctrl+Shift+A ("A" for agent): a Ctrl+Shift chord, so
+    // it is the app's even in a focused Terminal on Windows and Linux (terminalKeyRoute).
+    id: "start-agent",
+    label: "Start Agent",
+    shortcut: { mod: true, shift: true, key: "a" },
+    enabled: inWorkspace,
+    run: () => {
+      showFocusMarks();
+      app.startAgentAlone();
     },
   },
   {

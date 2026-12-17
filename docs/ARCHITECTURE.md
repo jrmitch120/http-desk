@@ -1435,7 +1435,7 @@ Decisions made during implementation, beyond the plan above:
   its command): from anywhere else ⌘K is still Search Requests' alias. The menu
   shows a command's shortcut only on the OSes in its `keysOn`.
   *Context menu*: a right-click on the Terminal (`TerminalPanel.svelte`) opens the
-  app's Menu with Copy, Paste, Select all, Clear, New Terminal, Close Terminal and Hide panel, not the edit menu
+  app's Menu with Copy, Paste, Select all, Clear, New Terminal, Start Agent, Close Terminal and Hide panel, not the edit menu
   the emulator's textarea would get as a text field. Shift+F10 and the Menu key
   are the shell's, like every other key. On Linux, where the Edit menu's items are
   app commands, they act on a focused Terminal too (`Terminal.editActions`: Copy,
@@ -2650,6 +2650,12 @@ workspace root to the `agentHintDismissed` setting, kept with the other settings
 never in the workspace.
 
 **Ask agent** ([ADR-0018](adr/0018-ask-agent-launches-the-users-agent.md), #366).
+*Start Agent* is its prompt-free sibling: the command `start-agent` (*View → Start Agent*,
+⇧⌘A / Ctrl+Shift+A, app-owned in a focused Terminal as every ⌘ and Ctrl+Shift combo is; also
+the Terminal's right-click menu) calls `app.startAgentAlone()`, which starts the saved
+Agent command with an empty prompt, or, with none saved, opens Settings → General at
+the Agent command. With an empty prompt `terminals::agent::line` types the command with
+`{prompt}` (and the space before it) left out, and no Agent instructions.
 The window's way to an agent: it opens a new Terminal and has the user's **Agent
 command** typed into its shell with a prompt about what they were looking at. HttpDesk
 never calls a model. *The page.* Every place Ask agent is offered builds an `AskContext`

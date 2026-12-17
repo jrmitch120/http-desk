@@ -1059,6 +1059,8 @@ const agentStarts: { cwd: string; command: string; prompt: string }[] = [];
 /** The line the shell types for Ask agent, as `agent::line` in src-tauri/src/terminals/agent.rs builds it for zsh:
  *  CR LF and every other control character become a space. Only shown: tests read `agentStarts`. */
 function agentLine(command: string, prompt: string): string {
+  // Start Agent: no prompt, so each `{prompt}` goes with the space before it.
+  if (!prompt.trim()) return command.trim().replaceAll(" {prompt}", "").replaceAll("{prompt}", "").trim();
   const quoted = `'${prompt.replaceAll("\r\n", " ").replace(/\p{Cc}/gu, " ").replaceAll("'", "'\\''")}'`;
   return command.includes("{prompt}") ? command.replaceAll("{prompt}", quoted) : `${command} ${quoted}`;
 }

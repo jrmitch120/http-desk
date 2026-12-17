@@ -227,7 +227,7 @@ the app's Menu instead:
 - Anything else gets no menu at all.
 - A Terminal is not a text field, though the emulator's input is a `<textarea>`:
   `TerminalPanel.svelte` shows its own context menu (Copy, Paste, Select all, Clear,
-  New Terminal, Close Terminal, Hide panel; `e2e/terminal-keys.spec.ts`).
+  New Terminal, Start Agent, Close Terminal, Hide panel; `e2e/terminal-keys.spec.ts`).
 - Shift+F10 and the Menu key open it at the caret (`openFromKeyboard`); a handler
   can tell with `fromKeyboard(e)`.
 - Paste reads the clipboard through Tauri's clipboard plugin (`src/lib/clipboard.ts`;
@@ -985,7 +985,10 @@ response, muted like its neighbours (`e2e/ask-agent.spec.ts`,
 `e2e/ask-agent-button.spec.ts`). A request's menu in the Explorer and on its tab has
 *Ask agent about this request…*, and *Request → Ask Agent…* asks about the active tab's
 response, or its request while it has none (`e2e/ask-agent-request.spec.ts`,
-`e2e/ask-agent-problem.spec.ts`).
+`e2e/ask-agent-problem.spec.ts`). *Start Agent* (*View → Start Agent*, ⇧⌘A / Ctrl+Shift+A,
+and *Start <agent>* in the Terminal's right-click menu, "Start Agent…" while none is
+chosen) opens no popover: there is nothing to confirm, as for New Terminal
+(`e2e/start-agent.spec.ts`).
 
 `AgentCommandChoice.svelte` chooses the Agent command in *Settings → General*: a [Select](#select) named "Agent command" whose options are the
 known agents, each with its program as the option's note (`claude`, `gemini -i`: the

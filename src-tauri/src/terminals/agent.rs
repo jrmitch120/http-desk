@@ -51,11 +51,16 @@ impl Quoting {
 /// each `{prompt}`, or after a space at its end when it has none. One line whatever the
 /// prompt holds: a line break in it becomes a space, and so does any other control
 /// character, which a shell would take as a key pressed (Tab completes) rather than as text.
+/// With no prompt (Start Agent), each `{prompt}` goes with the space before it, and nothing
+/// is added: the agent starts as if the user had typed its command.
 pub(super) fn line(template: &str, prompt: &str, quoting: Quoting) -> String {
     const PLACE: &str = "{prompt}";
     let flat: String = prompt.replace("\r\n", " ").chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let quoted = quoting.quote(&flat);
     let template = template.trim();
+    if flat.trim().is_empty() {
+        return template.replace(&format!(" {PLACE}"), "").replace(PLACE, "").trim().to_string();
+    }
+    let quoted = quoting.quote(&flat);
     if template.contains(PLACE) {
         template.replace(PLACE, &quoted)
     } else {
@@ -128,5 +133,16 @@ mod tests {
     fn fish_gets_the_prompt_flattened_to_one_line_and_appended_without_a_place() {
         let typed = line("agent --go", "first\nsecond\tthird", Quoting::of("fish"));
         assert_eq!(typed, "agent --go 'first second third'");
+    }
+
+    // Start Agent: no prompt at all, so the agent starts as if typed by hand, not with `''`.
+    #[test]
+    fn with_no_prompt_the_command_is_typed_without_its_place() {
+        for shell in ["zsh", "fish", "pwsh"] {
+            assert_eq!(line("claude {prompt}", "", Quoting::of(shell)), "claude");
+            assert_eq!(line("gemini -i {prompt}", "", Quoting::of(shell)), "gemini -i");
+            assert_eq!(line("aider --message {prompt} --yes", "", Quoting::of(shell)), "aider --message --yes");
+            assert_eq!(line("agent --go", "", Quoting::of(shell)), "agent --go");
+        }
     }
 }

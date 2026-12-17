@@ -92,6 +92,7 @@ export function menuLayout(os: OS): TopMenu[] {
     cmd("toggle-problems"),
     cmd("toggle-terminal"),
     cmd("new-terminal"),
+    cmd("start-agent"),
     cmd("close-terminal"),
     cmd("next-terminal"),
     cmd("previous-terminal"),
