@@ -173,3 +173,44 @@ fn not_connected_check_has_no_hint_and_json_never_has_one() {
     let run = ws.httpdesk_with(&app().env(), &["check", "--json"]);
     assert_eq!((run.stdout, run.code), (outside.stdout, outside.code));
 }
+
+/// The live section with its lines joined: the guide wraps them where it will.
+fn unwrapped_live_section() -> String {
+    let guide = Workspace::new().httpdesk_with(&app().env(), &["guide"]).stdout;
+    live_section(&guide).unwrap().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_live_section_says_when_to_run_and_when_to_send() {
+    let section = unwrapped_live_section();
+
+    for words in [
+        "Use `run` whenever you send more than one request as one step",
+        "a script, a sequence that depends on the Session",
+        "or checking a file or folder",
+        "Use `send` for a single request, including sending one request again and again while you fix it",
+        "as `<file>#<request>` targets rather than write a throwaway `.http` file",
+    ] {
+        assert!(section.contains(words), "no {words:?} in the live section:\n{section}");
+    }
+}
+
+#[test]
+fn the_live_section_says_how_a_terminal_run_asks_records_and_reports() {
+    let section = unwrapped_live_section();
+
+    for words in [
+        // The per-server rule: asked up front, blocked when the new server only shows during the Run.
+        "asked again before the Run starts",
+        "only appears during the Run (after a pre-request script, say) fails as a blocked send",
+        // History, as for a Terminal send.
+        "a Terminal run's sends go into History marked with this Terminal",
+        // `response` reads what a Run got.
+        "what the Run got for it",
+        // Pending runs and collecting them.
+        "**Pending run**",
+        "`httpdesk runner --wait <seconds>`",
+    ] {
+        assert!(section.contains(words), "no {words:?} in the live section:\n{section}");
+    }
+}
