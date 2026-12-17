@@ -40,7 +40,7 @@ export function ask(page: Page): Locator {
 }
 
 /** Each Terminal the shell was asked to start for an agent (`terminal_start_agent`), in order: where, the Agent command and the prompt. */
-export function agentStarts(page: Page): Promise<{ cwd: string; command: string; prompt: string }[]> {
+export function agentStarts(page: Page): Promise<{ cwd: string; command: string; prompt: string | null }[]> {
   return mockState(page, "agentStarts");
 }
 

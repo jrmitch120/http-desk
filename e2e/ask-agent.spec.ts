@@ -24,7 +24,7 @@ test("Ask agent on a response shows what it's about, an empty ask, the agent it 
 
   // The request's name as the title; its file and environment under it.
   await expect(askAgent(page).getByRole("heading")).toHaveText("List pets pets.http · local");
-  await expect(startButton(page)).toHaveText("Ask Claude Code");
+  await expect(startButton(page)).toHaveAccessibleName("Ask Claude Code");
   // What it's told is folded away until asked for.
   await expect(askAgent(page).getByRole("group", { name: "What the agent is told" })).toHaveCount(0);
 
@@ -124,8 +124,8 @@ test("Settings → General offers the four agents with their command lines, and 
   await expect(page.getByRole("listbox", { name: "Agent command" }).getByRole("option")).toHaveText([
     "Claude Codeclaude",
     "Codexcodex",
-    "Gemini CLIgemini -i",
-    "GitHub Copilot CLIcopilot -i",
+    "Gemini CLIgemini",
+    "GitHub Copilot CLIcopilot",
     "Custom",
   ]);
 });
@@ -142,7 +142,7 @@ test("Ask agent starts the agent chosen in Settings", async ({ page }) => {
   await expect(dialog(page, "Settings")).toHaveCount(0);
 
   await askAgentAboutResponse(page);
-  await expect(startButton(page)).toHaveText("Ask Gemini CLI");
+  await expect(startButton(page)).toHaveAccessibleName("Ask Gemini CLI");
   await page.keyboard.press("Enter");
 
   await expect(terminalTabs(page)).toHaveCount(1);
@@ -164,7 +164,7 @@ test("a Custom Agent command is typed as the user wrote it", async ({ page }) =>
   await page.keyboard.press("Escape");
 
   await askAgentAboutResponse(page);
-  await expect(startButton(page)).toHaveText("Ask agent");
+  await expect(startButton(page)).toHaveAccessibleName("Ask agent");
   await page.keyboard.press("Enter");
 
   await expect(terminalTabs(page)).toHaveCount(1);
@@ -190,9 +190,9 @@ test("with no Agent command chosen, the popover starts Claude Code; another pick
   expect((await mockState(page, "settings")).agentCommand).toBeNull();
 
   await askAgentAboutResponse(page);
-  await expect(startButton(page)).toHaveText("Ask Claude Code");
+  await expect(startButton(page)).toHaveAccessibleName("Ask Claude Code");
   await pickInAgentMenu(page, "Codex");
-  await expect(startButton(page)).toHaveText("Ask Codex");
+  await expect(startButton(page)).toHaveAccessibleName("Ask Codex");
   // Nothing is saved until the user asks.
   expect((await mockState(page, "settings")).agentCommand).toBeNull();
   await expect(ask(page)).toBeFocused();
@@ -203,7 +203,7 @@ test("with no Agent command chosen, the popover starts Claude Code; another pick
   await expect.poll(async () => (await mockState(page, "settings")).agentCommand).toBe("codex {prompt}");
   // The next Ask agent starts it again.
   await askAgentAboutResponse(page);
-  await expect(startButton(page)).toHaveText("Ask Codex");
+  await expect(startButton(page)).toHaveAccessibleName("Ask Codex");
 });
 
 test("the ▾ menu lists the four agents with their commands, ticks the one in use, and offers Custom… and the setting", async ({ page }) => {
@@ -213,7 +213,7 @@ test("the ▾ menu lists the four agents with their commands, ticks the one in u
   await askAgent(page).getByRole("button", { name: "Choose the agent" }).click();
 
   const menu = page.getByRole("menu", { name: "Agent" });
-  await expect(menu.getByRole("menuitemradio")).toHaveText(["Claude Code claude", "Codex codex", "Gemini CLI gemini -i", "GitHub Copilot CLI copilot -i", "Custom…"]);
+  await expect(menu.getByRole("menuitemradio")).toHaveText(["Claude Code claude", "Codex codex", "Gemini CLI gemini", "GitHub Copilot CLI copilot", "Custom…"]);
   await expect(menu.getByRole("menuitemradio", { name: "Claude Code" })).toHaveAttribute("aria-checked", "true");
   await expect(menu.getByRole("menuitem", { name: "Agent settings…" })).toBeVisible();
 });
@@ -227,7 +227,7 @@ test("Custom… in the popover starts a command of the user's own, and saves it"
   await expect(custom).toBeFocused();
   await expect(custom).toHaveValue("claude {prompt}");
   await custom.fill("aider --message {prompt} --yes");
-  await expect(startButton(page)).toHaveText("Ask agent");
+  await expect(startButton(page)).toHaveAccessibleName("Ask agent");
   await custom.press("Enter");
 
   await expect(terminalTabs(page)).toHaveCount(1);
@@ -247,7 +247,7 @@ test("cancelling after picking another agent starts nothing and saves nothing", 
   expect(await mockState(page, "terminals")).toEqual([]);
   expect((await mockState(page, "settings")).agentCommand).toBeNull();
   await askAgentAboutResponse(page);
-  await expect(startButton(page)).toHaveText("Ask Claude Code");
+  await expect(startButton(page)).toHaveAccessibleName("Ask Claude Code");
 });
 
 test("Agent settings… in the ▾ menu opens Settings → General at the Agent command", async ({ page }) => {

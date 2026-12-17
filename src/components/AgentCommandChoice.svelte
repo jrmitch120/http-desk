@@ -4,16 +4,16 @@
   // which `{prompt}` marks where the prompt goes (left out, the prompt goes at its end).
   // Controlled: `value` is the saved command (none yet: nothing is picked), `onchange` is
   // called with the one chosen.
-  import { AGENT_PRESETS, chosenAgent } from "../lib/askAgent";
+  import { AGENT_PRESETS, chosenAgent, withoutPrompt } from "../lib/askAgent";
   import { textFieldAttrs } from "../lib/textField";
   import Select, { type SelectOption } from "./Select.svelte";
 
   let { value, onchange }: { value: string | null | undefined; onchange: (command: string) => void } = $props();
 
   const CUSTOM = "custom";
-  // Each known agent's program as its note (`claude`), without the `{prompt}` every one ends in.
+  // Each known agent's program as its note (`claude`), as Start Agent types it.
   const OPTIONS: SelectOption[] = [
-    ...AGENT_PRESETS.map((p) => ({ value: p.id, label: p.name, note: p.command.replace(/\s*\{prompt\}$/, "") })),
+    ...AGENT_PRESETS.map((p) => ({ value: p.id, label: p.name, note: withoutPrompt(p.command) })),
     { value: CUSTOM, label: "Custom" },
   ];
 

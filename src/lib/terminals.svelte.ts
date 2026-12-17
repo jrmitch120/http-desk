@@ -30,11 +30,12 @@ export interface TerminalsHost {
   started(): void;
 }
 
-/** Ask agent (ADR-0018): the Agent command a new Terminal's shell types, and the prompt it types it with. */
+/** Ask agent and Start Agent (ADR-0018): the Agent command a new Terminal's shell types, and the prompt it types it with. */
 export interface AgentStart {
   /** The Agent command as the user chose it, `{prompt}` where the prompt goes. */
   command: string;
-  prompt: string;
+  /** Null for Start Agent: the command is typed without its prompt (`withoutPrompt`). */
+  prompt: string | null;
 }
 
 /** Emulators' Terminals, by the element that holds each: which Terminal an element is in. */

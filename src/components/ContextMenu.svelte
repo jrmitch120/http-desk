@@ -10,9 +10,9 @@
     if (menu.open && el) (el.querySelector<HTMLButtonElement>('.item[aria-checked="true"]:not(:disabled)') ?? items()[0])?.focus();
   });
 
-  // A menu whose items carry notes (the Ask agent popover's agents) ticks its choice in the
-  // icon column, so labels and notes each line up whichever item is ticked.
-  const tickAtStart = $derived(!!menu.open?.items.some((i) => i.note));
+  // `ticks: "icon"` (the Ask agent popover's agents): the choice is ticked in the icon column,
+  // so labels and notes each line up whichever item is ticked.
+  const tickAtStart = $derived(menu.open?.ticks === "icon");
 
   const items = () => [...(el?.querySelectorAll<HTMLButtonElement>(".item:not(:disabled)") ?? [])];
 

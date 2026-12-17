@@ -24,6 +24,27 @@ export const AGENT_PRESETS: readonly AgentPreset[] = [
 /** The Agent command the first-use choice starts on, until the user picks another (nothing is saved until they confirm). */
 export const DEFAULT_AGENT_COMMAND = AGENT_PRESETS[0].command;
 
+/**
+ * What Start Agent types for the Agent command `command`: each word holding `{prompt}` left
+ * out (`{prompt}`, `"{prompt}"`, `--prompt={prompt}`), and so is an option just before such a
+ * word, which would take it as its value (`gemini -i {prompt}` is `gemini`; `aider --message
+ * {prompt} --yes` is `aider --yes`). Also the program a known agent's menu item and option
+ * show. Words are split at spaces outside quotes and joined by one space. The same as
+ * `without_prompt` in src-tauri/src/terminals/agent.rs.
+ */
+export function withoutPrompt(command: string): string {
+  const kept: string[] = [];
+  for (const word of command.match(/(?:'[^']*'?|"[^"]*"?|\S)+/g) ?? []) {
+    if (!word.includes("{prompt}")) {
+      kept.push(word);
+      continue;
+    }
+    const before = kept.at(-1);
+    if (before?.startsWith("-") && !before.includes("=") && !word.startsWith("-")) kept.pop();
+  }
+  return kept.join(" ");
+}
+
 /** The agent an Agent command starts. */
 export interface ChosenAgent {
   /** What "Starts: …" says: a known agent's name, else the command line itself. */

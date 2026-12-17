@@ -411,7 +411,7 @@ const COMMANDS: Command[] = [
     enabled: inWorkspace,
     run: () => {
       showFocusMarks();
-      app.startAgentAlone();
+      app.startAgentWithoutPrompt();
     },
   },
   {

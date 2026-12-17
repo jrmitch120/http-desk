@@ -338,7 +338,7 @@ impl Terminals {
 
     /// Ask agent (ADR-0018): starts a Terminal exactly as [`Terminals::start`] does, then types
     /// one line into its shell, the Agent command `template` with `prompt` quoted for that
-    /// shell (`agent::line`), and Enter. It is typed once the shell has written output and
+    /// shell, or with no prompt for Start Agent (`agent::line`), and Enter. It is typed once the shell has written output and
     /// then been quiet for [`AGENT_QUIET`], or after [`AGENT_WAIT`] if it never is; never if
     /// anything was typed into the Terminal first. Returns as `start` does, before the line
     /// is typed.
@@ -346,7 +346,7 @@ impl Terminals {
         &self,
         launch: Launch<impl FnOnce() -> Option<PathBuf>, impl FnOnce() -> live::Access>,
         template: &str,
-        prompt: &str,
+        prompt: Option<&str>,
     ) -> Result<Started, String> {
         if template.trim().is_empty() {
             return Err("No Agent command is set".to_string());
@@ -730,7 +730,7 @@ pub async fn terminal_start<R: tauri::Runtime>(
 }
 
 /// Ask agent (ADR-0018): starts a Terminal as `terminal_start` does and types the Agent
-/// command `command` into its shell with `prompt`, once the shell has settled
+/// command `command` into its shell with `prompt` (none for Start Agent), once the shell has settled
 /// ([`Terminals::start_agent`]). Like any Terminal, not gated by Trusted workspaces.
 #[tauri::command]
 pub async fn terminal_start_agent<R: tauri::Runtime>(
@@ -739,7 +739,7 @@ pub async fn terminal_start_agent<R: tauri::Runtime>(
     cols: u16,
     rows: u16,
     command: String,
-    prompt: String,
+    prompt: Option<String>,
     on_output: Channel<InvokeResponseBody>,
 ) -> CmdResult<Started> {
     let sink = page_sink(on_output);
@@ -753,7 +753,7 @@ pub async fn terminal_start_agent<R: tauri::Runtime>(
             access: || state.live.access(),
             sink,
         };
-        state.terminals.start_agent(launch, &command, &prompt)
+        state.terminals.start_agent(launch, &command, prompt.as_deref())
     })
     .await
 }

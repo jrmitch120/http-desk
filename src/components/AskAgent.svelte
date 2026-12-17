@@ -12,13 +12,14 @@
   // instructions it starts with them.
   import { onMount } from "svelte";
   import { app } from "../lib/store.svelte";
-  import { AGENT_PRESETS, agentPrompt, askContext, chosenAgent, DEFAULT_AGENT_COMMAND, defaultAsk, type AskContext, type AskWindow } from "../lib/askAgent";
+  import { AGENT_PRESETS, agentPrompt, askContext, chosenAgent, DEFAULT_AGENT_COMMAND, defaultAsk, withoutPrompt, type AskContext, type AskWindow } from "../lib/askAgent";
   import { menu, type MenuItem } from "../lib/menu.svelte";
   import Banner from "./Banner.svelte";
   import Icon from "./Icon.svelte";
   import { textFieldAttrs } from "../lib/textField";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import Modal from "./Modal.svelte";
+  import SplitButton from "./SplitButton.svelte";
 
   let { context }: { context: AskContext } = $props();
   const uid = $props.id();
@@ -38,7 +39,6 @@
   const known = app.askWindow().then((w) => (shown = w));
   let toldOpen = $state(false);
   let instructionsOpen = $state(false);
-  let more = $state<HTMLButtonElement>();
 
   // The usual ask is selected: typing replaces it, Enter sends it as it is.
   onMount(() => {
@@ -51,8 +51,11 @@
   // problem: its code), the file's path in the tooltip.
   const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
   const title = $derived(context.place === "problem" ? `${base(context.file)}, line ${context.line}` : context.request);
-  const where = $derived(context.place === "problem" ? context.code : base(context.file));
-  const detail = $derived(context.place === "problem" ? null : (context.environment ?? "no environment"));
+  const subtitleCode = $derived(context.place === "problem" ? context.code : base(context.file));
+  const subtitleEnvironment = $derived(context.place === "problem" ? null : (context.environment ?? "no environment"));
+  // The primary button's label, as wide as the widest it can read: a pick moves nothing.
+  const startLabel = (preset: { name: string } | null) => `Ask ${preset ? preset.name : "agent"}`;
+  const START_LABELS = [...AGENT_PRESETS.map(startLabel), startLabel(null)];
 
   const cancel = () => (app.askingAgent = null);
   const start = async () => {
@@ -61,13 +64,12 @@
     const typed = command.trim();
     if (!typed) return customField?.focus();
     if (typed !== app.agent?.command) void app.setAgentCommand(typed);
-    app.startAgent(agentPrompt(context, ask, w), typed);
+    app.startAgent(typed, agentPrompt(context, ask, w));
   };
-  /** Closes the popover and opens Settings → General: at the Agent command, else as it opens (the access switch). */
-  function openSetting(agentCommand: boolean) {
+  /** Closes the popover and opens Settings → General as it opens (the access switch). */
+  function openTerminalAccessSetting() {
     cancel();
     app.openSettings("general");
-    if (agentCommand) app.agentCommandWanted = true;
   }
 
   // After a pick, focus goes back to the ask, so Enter starts the agent picked.
@@ -83,15 +85,14 @@
       customField?.select();
     });
   }
-  function agentMenu(e: MouseEvent) {
-    if (menu.isOpenFrom(more)) return menu.close(false);
+  function agentMenu(e: MouseEvent, anchor: HTMLButtonElement) {
     const items: MenuItem[] = [
-      ...AGENT_PRESETS.map((p) => ({ label: p.name, note: p.command.replace(/\s*\{prompt\}$/, ""), checked: !custom && agent?.preset?.id === p.id, action: () => pick(p.command) })),
+      ...AGENT_PRESETS.map((p) => ({ label: p.name, note: withoutPrompt(p.command), checked: !custom && agent?.preset?.id === p.id, action: () => pick(p.command) })),
       { separator: true },
       { label: "Custom…", checked: custom || (agent !== null && agent.preset === null), action: pickCustom },
-      { label: "Agent settings…", action: () => openSetting(true) },
+      { label: "Agent settings…", action: () => app.openAgentCommandSetting() },
     ];
-    menu.show(e, items, { anchor: more, align: "end", label: "Agent" });
+    menu.show(e, items, { anchor, align: "end", label: "Agent", ticks: "icon" });
   }
   // A link that shows or hides: focus stays in the ask, so Enter still starts the agent.
   const keepFocus = (e: MouseEvent) => e.preventDefault();
@@ -103,7 +104,7 @@
       <span class="bot"><Icon name="bot" /></span>
       <span class="titles">
         <span class="title">{title}</span>
-        <span class="sub muted"><code use:tooltip={context.file}>{where}</code>{#if detail}{" "}· {detail}{/if}</span>
+        <span class="sub muted"><code use:tooltip={context.file}>{subtitleCode}</code>{#if subtitleEnvironment}{" "}· {subtitleEnvironment}{/if}</span>
       </span>
     </span>
   {/snippet}
@@ -114,12 +115,12 @@
     {#if !shown.terminalAccess}
       <Banner severity="warning" inline>
         The agent can read files but not responses: programs in Terminals can't use HttpDesk.
-        <button class="link" onclick={() => openSetting(false)}>Let programs in Terminals use HttpDesk</button>
+        <button class="link" onclick={openTerminalAccessSetting}>Let programs in Terminals use HttpDesk</button>
       </Banner>
     {/if}
     <input
       {...textFieldAttrs}
-      class="input ask"
+      class="input"
       aria-label="What do you want done?"
       bind:this={field}
       bind:value={ask}
@@ -137,11 +138,8 @@
     {/if}
     <div id="{uid}-told" class="told" hidden={!toldOpen}>
       {#if shown.agentInstructions}
-        <div id="{uid}-instructions" class="instructions" role="group" aria-label="Agent instructions" hidden={!instructionsOpen}>{shown.agentInstructions}</div>
-      {/if}
-      <div role="group" aria-label="What the agent is told">{askContext(context, shown)}</div>
-      {#if shown.agentInstructions}
-        <!-- No Agent instructions in this workspace: they go first, folded since they're always the same. -->
+        <!-- No Agent instructions in this workspace: they go first, folded since they're always the same.
+             The line that unfolds them is at the top, so they open under it and it stays put. -->
         <p class="preceded muted">
           Preceded by the Agent instructions (this workspace has none) ·
           <button
@@ -153,7 +151,9 @@
             onclick={() => (instructionsOpen = !instructionsOpen)}>{instructionsOpen ? "hide" : "show"}</button
           >
         </p>
+        <div id="{uid}-instructions" class="instructions" role="group" aria-label="Agent instructions" hidden={!instructionsOpen}>{shown.agentInstructions}</div>
       {/if}
+      <div role="group" aria-label="What the agent is told">{askContext(context, shown)}</div>
     </div>
   </div>
   {#snippet footer()}
@@ -162,17 +162,7 @@
     >
     <div class="spacer"></div>
     <button class="btn" onclick={cancel}>Cancel</button>
-    <span class="split">
-      <button class="btn primary main" onclick={start}>Ask {agent?.preset ? agent.name : "agent"}</button>
-      <button
-        bind:this={more}
-        class="btn primary more"
-        aria-label="Choose the agent"
-        aria-haspopup="menu"
-        aria-expanded={menu.isOpenFrom(more)}
-        onclick={agentMenu}><Icon name="chevron-down" size={14} /></button
-      >
-    </span>
+    <SplitButton text={startLabel(agent?.preset ?? null)} widest={START_LABELS} onclick={start} menuLabel="Choose the agent" onmenu={agentMenu} />
   {/snippet}
 </Modal>
 
@@ -227,10 +217,6 @@
   .input {
     width: 100%;
   }
-  .ask {
-    font-size: 14px;
-    padding: 10px 12px;
-  }
   /* Read-only: the references the agent is given, as they will be typed. */
   .told {
     padding: var(--space-2) var(--space-3);
@@ -249,30 +235,21 @@
   }
   .instructions {
     color: var(--muted);
+    padding-bottom: var(--space-2);
     margin-bottom: var(--space-2);
+    border-bottom: 1px dashed var(--border);
+  }
+  .instructions[hidden] {
+    display: none;
   }
   .preceded {
-    margin: var(--space-2) 0 0;
-    padding-top: var(--space-2);
-    border-top: 1px dashed var(--border);
+    margin: 0 0 var(--space-2);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px dashed var(--border);
     font-family: var(--font);
     font-size: 11.5px;
   }
   .told-toggle {
     font-size: 12px;
-  }
-  .split {
-    display: inline-flex;
-  }
-  .split .main {
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
-  }
-  .split .more {
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
-    border-left: 1px solid rgba(0, 0, 0, 0.25);
-    padding-left: 6px;
-    padding-right: 6px;
   }
 </style>

@@ -196,9 +196,11 @@ CLI (`copilot -i {prompt}`), or *Custom*, a command line of your own in which `{
 marks where the prompt goes (leave it out and the prompt goes at the end).
 
 To start your agent with nothing to look at, use *View → Start Agent* (⇧⌘A; Ctrl+Shift+A on
-Windows and Linux), or *Start <agent>* in a Terminal's right-click menu: a new Terminal
-with the Agent command typed in and its `{prompt}` left out. With no agent chosen yet it
-opens *Settings → General → Agent command* instead.
+Windows and Linux), or *Start Agent* in a Terminal's right-click menu: a new Terminal
+with the Agent command typed in and its `{prompt}` left out, with the option before it that
+would take it as its value (`gemini -i {prompt}` starts `gemini`; `aider --message {prompt}
+--yes` starts `aider --yes`). With no agent chosen yet it opens *Settings → General → Agent
+command* instead.
 
 The command comes with the app and nothing is installed system-wide: a Terminal puts
 the app's own `cli` folder first on its PATH, and sets `HTTPDESK_CLI` to the program's

@@ -1,10 +1,13 @@
 // Start Agent (ADR-0018): the user's agent in a new Terminal with no prompt — from the View
 // menu, ⌘⇧A (Ctrl+Shift+A on Windows and Linux) and the Terminal's right-click menu. The
-// shell types the Agent command with its {prompt} left out. The mock records what it started.
+// shell types the Agent command without its prompt (`withoutPrompt`). The mock records what
+// it was asked to start, and shows the line it would type.
 import { expect, test } from "@playwright/test";
 import { menuClick, mockState, openApp } from "./helpers";
-import { input as terminalInput, panel as terminalPanel, tabs as terminalTabs } from "./terminalTabs";
+import { input as terminalInput, panel as terminalPanel, screen as terminalScreen, tabs as terminalTabs } from "./terminalTabs";
 import { agentStarts, CLAUDE_CHOSEN } from "./askAgent";
+
+const chosen = (command: string) => `agent=${encodeURIComponent(command)}`;
 
 test("⌘⇧A opens a new Terminal, focused, with the chosen agent started and asked nothing", async ({ page }) => {
   await openApp(page, CLAUDE_CHOSEN);
@@ -13,7 +16,37 @@ test("⌘⇧A opens a new Terminal, focused, with the chosen agent started and a
 
   await expect(terminalTabs(page)).toHaveCount(1);
   await expect(terminalInput(page)).toBeFocused();
-  expect(await agentStarts(page)).toEqual([{ cwd: "/demo", command: "claude {prompt}", prompt: "" }]);
+  expect(await agentStarts(page)).toEqual([{ cwd: "/demo", command: "claude {prompt}", prompt: null }]);
+  await expect(terminalScreen(page)).toContainText("$ claude");
+});
+
+for (const platform of ["windows", "linux"]) {
+  test(`on ${platform}, Ctrl+Shift+A starts the agent, also with focus in a Terminal`, async ({ page }) => {
+    await openApp(page, `?platform=${platform}&${chosen("gemini -i {prompt}")}`);
+
+    await page.keyboard.press("Control+Shift+A");
+    await expect(terminalTabs(page)).toHaveCount(1);
+    await expect(terminalInput(page)).toBeFocused();
+    // The option that takes the prompt goes with it: `gemini -i` alone would want a value.
+    await expect(terminalScreen(page)).toContainText("$ gemini");
+    await expect(terminalScreen(page)).not.toContainText("-i");
+
+    // Ctrl+Shift combos are the app's in a focused Terminal, so the shell gets nothing.
+    await page.keyboard.press("Control+Shift+A");
+    await expect(terminalTabs(page)).toHaveCount(2);
+    expect(await agentStarts(page)).toHaveLength(2);
+  });
+}
+
+test("on macOS, ⌘⇧A in a focused Terminal starts another", async ({ page }) => {
+  await openApp(page, CLAUDE_CHOSEN);
+  await page.keyboard.press("Control+`");
+  await expect(terminalInput(page)).toBeFocused();
+
+  await page.keyboard.press("Meta+Shift+A");
+
+  await expect(terminalTabs(page)).toHaveCount(2);
+  expect(await agentStarts(page)).toHaveLength(1);
 });
 
 test("View → Start Agent starts another beside the Terminals already open", async ({ page }) => {
@@ -25,19 +58,27 @@ test("View → Start Agent starts another beside the Terminals already open", as
 
   await expect(terminalTabs(page)).toHaveCount(2);
   await expect(terminalTabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
-  expect(await agentStarts(page)).toEqual([{ cwd: "/demo", command: "claude {prompt}", prompt: "" }]);
+  expect(await agentStarts(page)).toEqual([{ cwd: "/demo", command: "claude {prompt}", prompt: null }]);
 });
 
-test("the Terminal's right-click menu starts the agent by its name", async ({ page }) => {
+test("the Terminal's right-click menu has Start Agent", async ({ page }) => {
   await openApp(page, CLAUDE_CHOSEN);
   await page.keyboard.press("Control+`");
   await expect(terminalTabs(page)).toHaveCount(1);
 
   await terminalPanel(page).locator(".xterm-screen").click({ button: "right", position: { x: 120, y: 30 } });
-  await page.getByRole("menu").getByRole("menuitem", { name: "Start Claude Code" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Start Agent" }).click();
 
   await expect(terminalTabs(page)).toHaveCount(2);
   expect(await agentStarts(page)).toHaveLength(1);
+});
+
+test("a Custom command's option that takes the prompt is left out with it", async ({ page }) => {
+  await openApp(page, `?${chosen("aider --message {prompt} --yes")}`);
+
+  await page.keyboard.press("Meta+Shift+A");
+
+  await expect(terminalScreen(page)).toContainText("$ aider --yes");
 });
 
 test("with no agent chosen, Start Agent opens Settings at the Agent command and starts nothing", async ({ page }) => {

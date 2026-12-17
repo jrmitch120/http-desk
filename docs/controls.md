@@ -174,7 +174,7 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
 `menuitem`s for commands; it is mounted once in `App.svelte`.
 
 - `menu.show(event, items, options?)`. `MenuItem` is `{ label, icon?, action, danger?,
-  disabled?, separator?, checked?, note? }` (`note`: a short muted monospace note at the item's end, an agent's command). `options.onclose` runs when the menu closes,
+  disabled?, separator?, checked?, note? }` (`note`: a short muted monospace note at the item's end, a command line such as an agent's program). `options.onclose` runs when the menu closes,
   before a picked item's action.
 - Variants:
   - Context menu: call `menu.show(e, items)` from `oncontextmenu` (a tree row, a
@@ -195,8 +195,9 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
     items with Shift+F10 (a List row's name).
   - Choice items: give every item a `checked` boolean. They become `menuitemradio`s with a
     check on the current one, and the menu opens focused on it. The check sits at the
-    item's end; in a menu whose items carry a `note`, it sits in the icon column
-    instead, so labels and notes line up whichever item is checked.
+    item's end; with `options.ticks: "icon"` it sits in the icon column instead, in
+    place of the item's icon, so labels and notes line up whichever item is checked
+    (the Ask agent popover's agents).
   - `danger` for destructive commands.
 - Use a menu when picking an item does something now. For a value in a form, use a
   Select.
@@ -479,7 +480,7 @@ Global classes in `src/app.css`, not components:
 - `.btn`: a text button. Disabled, it dims, except a `.primary` or `.solid` one, which
   takes the plain button's fill and border with muted text at full opacity: it reads as
   "not yet", not as a faded accent. Variants: `.primary` (the main action of a dialog or form; one
-  per footer), `.danger` (red text), `.danger.solid` (confirming something
+  per footer, a [SplitButton](#splitbutton) counting as one), `.danger` (red text), `.danger.solid` (confirming something
   irreversible), `.ghost` (no border or background, for toolbars), `.small`
   (`--control-h-sm`, for rows and banners). A `.btn.small.ghost` with `.on` and
   `aria-pressed` is a view switch in a title row: it changes what the pane shows, not
@@ -962,19 +963,21 @@ has unsaved edits, an inline warning [Banner](#banner) that suggests saving firs
 Terminal access off or unavailable, an inline warning Banner that the agent can read
 files but not responses, with a link button *Let programs in Terminals use HttpDesk*
 (closes the popover, opens Settings → General); the ask, one text field named "What do
-you want done?" by its placeholder "What do you want done? (optional)", focused with its
+you want done?" by its placeholder "What do you want done? (optional)", a plain `.input`, focused with its
 text selected, prefilled for the place ("Find out why and suggest a fix." for a failed
 response, "Fix this." for a problem, empty otherwise); with Custom… picked, a monospace
 field "Custom Agent command" starting from the command in effect; and, while shown, what
 the agent is told: one bordered monospace block holding the group "What the agent is
-told", and in a workspace without the Agent instructions, a dashed-ruled line at its foot
+told", and in a workspace without the Agent instructions, a dashed-ruled line at its top
 "Preceded by the Agent instructions (this workspace has none) · show" whose `.link`
-button unfolds them (muted, a group named "Agent instructions") above the sentence. The
+button unfolds them (muted, a group named "Agent instructions") under itself, so it
+stays put. The
 footer: at its left the `.link` button "See what it's told" / "Hide what it's told"
-(neither link takes focus, so Enter still starts); Cancel; and a split primary button,
-"Ask <agent>" ("Ask Claude Code"; "Ask agent" for a Custom command) and a ▾ named
-"Choose the agent" that opens a menu named "Agent": the four known agents as
-`menuitemradio`s with their command as the item's note, the one in use ticked, then
+(neither link takes focus, so Enter still starts); Cancel; and a [SplitButton](#splitbutton),
+"Ask <agent>" ("Ask Claude Code"; "Ask agent" for a Custom command, as wide as the widest
+of them) and a ▾ named
+"Choose the agent" that opens a menu named "Agent" (`ticks: "icon"`): the four known agents as
+`menuitemradio`s with their program as the item's note (`withoutPrompt`: `gemini`), the one in use ticked, then
 Custom… and *Agent settings…* (closes the popover, opens Settings → General with focus
 on the Agent command). With none saved it starts Claude Code; a pick puts focus back in
 the ask; the agent is saved only when it starts, so Cancel saves nothing. Enter in the
@@ -985,16 +988,28 @@ response, muted like its neighbours (`e2e/ask-agent.spec.ts`,
 `e2e/ask-agent-button.spec.ts`). A request's menu in the Explorer and on its tab has
 *Ask agent about this request…*, and *Request → Ask Agent…* asks about the active tab's
 response, or its request while it has none (`e2e/ask-agent-request.spec.ts`,
-`e2e/ask-agent-problem.spec.ts`). *Start Agent* (*View → Start Agent*, ⇧⌘A / Ctrl+Shift+A,
-and *Start <agent>* in the Terminal's right-click menu, "Start Agent…" while none is
-chosen) opens no popover: there is nothing to confirm, as for New Terminal
-(`e2e/start-agent.spec.ts`).
+`e2e/ask-agent-problem.spec.ts`). Picking an agent, Custom… and "show" move nothing above
+or beside them (`e2e/ask-agent-layout.spec.ts`). *Start Agent* (*View → Start Agent*, ⇧⌘A / Ctrl+Shift+A,
+and the Terminal's right-click menu) opens no popover: there is nothing to confirm, as for
+New Terminal (`e2e/start-agent.spec.ts`).
 
 `AgentCommandChoice.svelte` chooses the Agent command in *Settings → General*: a [Select](#select) named "Agent command" whose options are the
-known agents, each with its program as the option's note (`claude`, `gemini -i`: the
-`{prompt}` every one ends in left out), and Custom (the Select shows "Choose…" while
+known agents, each with its program as the option's note (`claude`, `gemini`: what Start
+Agent types, `withoutPrompt`), and Custom (the Select shows "Choose…" while
 nothing is chosen); for Custom, under it a text field ("Custom Agent command") that starts from the command line in effect and applies on blur or
 Enter. Props: `value` (the saved command, or none), `onchange(command)`.
+
+### SplitButton
+
+`SplitButton.svelte`. A dialog's primary action with a ▾ joined to it that opens a
+[Menu](#menu) of how it's done: the Ask agent popover's "Ask Claude Code ▾", whose menu
+picks the agent. One control, and the footer's one primary: both halves are `.primary`,
+divided by a hairline of `--on-accent` on the accent. Props: `text` and `widest` (its
+label is a [SizedLabel](#sizedlabel), so a pick that renames the action moves nothing),
+`onclick`, `menuLabel` (the ▾'s `aria-label` and tooltip) and `onmenu(event, anchor)`,
+which shows the menu anchored on the ▾; the ▾ is a menu button (`aria-haspopup`,
+`aria-expanded`, a second click closes it). Use it only where the action has a few
+alternatives that each do the whole job; otherwise a plain primary button.
 
 ### SizedLabel
 

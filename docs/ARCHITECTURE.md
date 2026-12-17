@@ -2652,10 +2652,13 @@ never in the workspace.
 **Ask agent** ([ADR-0018](adr/0018-ask-agent-launches-the-users-agent.md), #366).
 *Start Agent* is its prompt-free sibling: the command `start-agent` (*View → Start Agent*,
 ⇧⌘A / Ctrl+Shift+A, app-owned in a focused Terminal as every ⌘ and Ctrl+Shift combo is; also
-the Terminal's right-click menu) calls `app.startAgentAlone()`, which starts the saved
-Agent command with an empty prompt, or, with none saved, opens Settings → General at
-the Agent command. With an empty prompt `terminals::agent::line` types the command with
-`{prompt}` (and the space before it) left out, and no Agent instructions.
+the Terminal's right-click menu) calls `app.startAgentWithoutPrompt()`, which starts the saved
+Agent command with no prompt (`AgentStart.prompt` null), or, with none saved, opens Settings
+→ General at the Agent command (`app.openAgentCommandSetting()`). With no prompt
+`terminals::agent::line` types `agent::without_prompt(command)` (`withoutPrompt` in
+`src/lib/askAgent.ts` is the same, for the menus' notes and the mock): each word holding
+`{prompt}` left out, and an option just before it, which would take it as its value
+(`gemini -i {prompt}` types `gemini`), and no Agent instructions.
 The window's way to an agent: it opens a new Terminal and has the user's **Agent
 command** typed into its shell with a prompt about what they were looking at. HttpDesk
 never calls a model. *The page.* Every place Ask agent is offered builds an `AskContext`
@@ -2688,7 +2691,7 @@ access works (the switch on and no `terminalAccessProblem`; without it the promp
 place of `httpdesk problems`, and the popover warns, linking to
 the setting) and the Agent instructions text while the workspace lacks the block
 (`missingAgentInstructions`: the Add Agent Instructions plan carries the text,
-`agent_instructions::TEXT`, as `instructions`, so the shell keeps the one copy; the prompt starts with it). On Enter, `app.startAgent(agentPrompt(context, ask, window))` adds a Terminal
+`agent_instructions::TEXT`, as `instructions`, so the shell keeps the one copy; the prompt starts with it). On Enter, `app.startAgent(command, agentPrompt(context, ask, window))` adds a Terminal
 with an `AgentStart` (`Terminals.add(cwd, agent)`), shows it in the Terminal panel and
 focuses it; it has no Terminal name and isn't gated by Trusted workspaces. The prompt
 holds references only (file, request, environment, status line; the reason phrase is
@@ -2699,11 +2702,12 @@ user's shell, so it lands in their shell history. The **Agent command** is the
 unset until chosen: `chosenAgent` is then null, and the popover starts Claude Code):
 `chosenAgent` names it by the preset whose command line it is (`AGENT_PRESETS`), else as
 Custom. *Settings → General* chooses it with `AgentCommandChoice.svelte`; the popover's
-split button names it ("Ask Claude Code") and its ▾ menu picks a preset, Custom… (a field
-in the popover) or *Agent settings…* (`agentCommandWanted`). The popover saves the
-command it starts, when it differs, only as the agent starts (`app.startAgent(prompt,
-command)`). *The shell.* A Terminal with an `AgentStart`
-starts with `terminal_start_agent(cwd, cols, rows, command, prompt, onOutput)` in place
+split button (`SplitButton.svelte`) names it ("Ask Claude Code") and its ▾ menu picks a preset, Custom… (a field
+in the popover) or *Agent settings…* (`app.openAgentCommandSetting()`, `agentCommandWanted`). The popover saves the
+command it starts, when it differs, only as the agent starts (`app.startAgent(command,
+prompt)`). *The shell.* A Terminal with an `AgentStart`
+starts with `terminal_start_agent(cwd, cols, rows, command, prompt, onOutput)` (`prompt`
+null for Start Agent) in place
 of `terminal_start`: `Terminals::start_agent` starts the shell exactly as `start` does
 (same login shell, environment, CLI on PATH, token) and returns the Terminal the same
 way; a thread then waits until the shell has written output and been quiet for 300 ms

@@ -96,6 +96,22 @@ fn an_agent_command_without_a_place_for_the_prompt_gets_it_at_its_end() {
     t.expect(id, "<<Why is it 500?>>");
 }
 
+/// Start Agent: no prompt (`null`), so the option that would take it goes with its place.
+#[cfg(unix)]
+#[test]
+fn starting_an_agent_with_no_prompt_types_its_command_alone() {
+    let h = Harness::new();
+    let (_ws, root) = workspace();
+    let mut t = Tapped::new(&h);
+
+    let started = h.ok(
+        "terminal_start_agent",
+        json!({ "cwd": root, "cols": 250, "rows": 24, "command": r"printf '<<%s>>\n' --message {prompt} alone", "prompt": null, "onOutput": "__CHANNEL__:7" }),
+    );
+
+    t.expect(started["id"].as_u64().expect("a Terminal id") as u32, "<<alone>>");
+}
+
 #[test]
 fn asking_with_no_agent_command_starts_nothing() {
     let h = Harness::new();

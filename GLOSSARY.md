@@ -207,8 +207,12 @@ The prompt names where to look and never holds values; the agent reads the detai
 _Avoid_: AI assistant, chat, copilot, ask AI
 
 **Agent command**:
-The command line, chosen once by the user, that Ask agent types into a new Terminal's shell to start their agent with a prompt: a preset for a known agent, or one of their own.
+The command line, chosen once by the user, that Ask agent and Start Agent type into a new Terminal's shell to start their agent: with a prompt where it holds `{prompt}` (Ask agent), or without it (Start Agent). A preset for a known agent, or one of their own.
 _Avoid_: agent path, agent binary, AI provider
+
+**Start Agent**:
+Starting the user's own agent in a new Terminal with no prompt, as if they had typed its Agent command themselves (View menu, ⇧⌘A). Ask agent's prompt-free sibling (ADR-0018).
+_Avoid_: launch agent, new agent session, agent terminal
 
 **Terminal panel**:
 The bottom panel that holds the workspace's Terminals, one tab each.

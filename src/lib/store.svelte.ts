@@ -2061,12 +2061,13 @@ class AppStore {
   }
 
   /**
-   * The user confirmed the Ask agent popover: closes it, starts a new Terminal in the
-   * workspace folder whose shell types the Agent command `command` with `prompt`, and shows it in
-   * the Terminal panel with focus in it. A Terminal like any other: it has no Terminal
-   * name, and isn't gated by Trusted workspaces (what the agent sends is).
+   * Starts the user's agent: closes the Ask agent popover if it shows, starts a new Terminal
+   * in the workspace folder whose shell types the Agent command `command` with `prompt` (the
+   * popover's, confirmed; null for Start Agent), and shows it in the Terminal panel with focus
+   * in it. A Terminal like any other: it has no Terminal name, and isn't gated by Trusted
+   * workspaces (what the agent sends is).
    */
-  startAgent(prompt: string, command: string) {
+  startAgent(command: string, prompt: string | null) {
     this.askingAgent = null;
     const terminal = this.terminals.add(this.root, { command, prompt });
     // After the popover has gone and given focus back to where it was opened from.
@@ -2078,13 +2079,16 @@ class AppStore {
    * (`claude`). With none chosen yet, it opens Settings → General at the Agent command
    * instead of guessing one that may not be installed.
    */
-  startAgentAlone() {
-    if (!this.agent) {
-      this.openSettings("general");
-      this.agentCommandWanted = true;
-      return;
-    }
-    this.startAgent("", this.agent.command);
+  startAgentWithoutPrompt() {
+    if (this.agent) this.startAgent(this.agent.command, null);
+    else this.openAgentCommandSetting();
+  }
+
+  /** Opens Settings → General with focus on the Agent command (closing the Ask agent popover if it shows). */
+  openAgentCommandSetting() {
+    this.askingAgent = null;
+    this.openSettings("general");
+    this.agentCommandWanted = true;
   }
 
   /** Shows `terminal` (the active one if not given) in the Terminal panel and puts focus in it. */

@@ -217,7 +217,7 @@ for (const [place, askAbout] of PLACES) {
 
     await expect(terminalTabs(page)).toHaveCount(1);
     const [{ prompt }] = await agentStarts(page);
-    expect(prompt.startsWith("In HttpDesk, ")).toBe(true);
+    expect(prompt?.startsWith("In HttpDesk, ")).toBe(true);
     expect(prompt).not.toContain("httpdesk guide");
   });
 }

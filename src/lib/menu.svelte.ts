@@ -10,7 +10,7 @@ export interface MenuItem {
   disabled?: boolean;
   /** Makes the item one of a set of choices (`menuitemradio`); true marks the current one. */
   checked?: boolean;
-  /** A short muted note at the item's end, in the monospace font (an agent's command). */
+  /** A short muted note at the item's end, in the monospace font: a command line (an agent's program). */
   note?: string;
 }
 
@@ -22,6 +22,11 @@ export interface MenuOptions {
   label?: string;
   /** Called when the menu closes, before a picked item's action runs. */
   onclose?: () => void;
+  /**
+   * Where a choice item's tick goes: at its end (the default), or in its icon column, in
+   * place of its icon, for a menu whose labels and notes must line up whichever is ticked.
+   */
+  ticks?: "end" | "icon";
 }
 
 interface OpenMenu {
@@ -32,6 +37,7 @@ interface OpenMenu {
   align: Align;
   label: string | undefined;
   onclose: (() => void) | undefined;
+  ticks: "end" | "icon";
 }
 
 class MenuState {
@@ -39,13 +45,13 @@ class MenuState {
   /** Where focus goes back to when the menu closes. */
   private opener: HTMLElement | null = null;
 
-  show(e: MouseEvent, items: MenuItem[], { anchor, align = "start", label, onclose }: MenuOptions = {}) {
+  show(e: MouseEvent, items: MenuItem[], { anchor, align = "start", label, onclose, ticks = "end" }: MenuOptions = {}) {
     e.preventDefault();
     e.stopPropagation();
     this.open?.onclose?.();
     const target = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
     this.opener = anchor ?? (target?.matches("[tabindex], button") ? target : document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    const base = { items, anchor: anchor ?? null, align, label, onclose };
+    const base = { items, anchor: anchor ?? null, align, label, onclose, ticks };
     // Opened from the keyboard (no pointer position): place it under the element.
     if (e.clientX === 0 && e.clientY === 0 && target) {
       const r = target.getBoundingClientRect();

@@ -51,21 +51,65 @@ impl Quoting {
 /// each `{prompt}`, or after a space at its end when it has none. One line whatever the
 /// prompt holds: a line break in it becomes a space, and so does any other control
 /// character, which a shell would take as a key pressed (Tab completes) rather than as text.
-/// With no prompt (Start Agent), each `{prompt}` goes with the space before it, and nothing
-/// is added: the agent starts as if the user had typed its command.
-pub(super) fn line(template: &str, prompt: &str, quoting: Quoting) -> String {
+/// With no prompt (Start Agent), [`without_prompt`]: the agent starts as if the user had
+/// typed its command.
+pub(super) fn line(template: &str, prompt: Option<&str>, quoting: Quoting) -> String {
     const PLACE: &str = "{prompt}";
-    let flat: String = prompt.replace("\r\n", " ").chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let template = template.trim();
-    if flat.trim().is_empty() {
-        return template.replace(&format!(" {PLACE}"), "").replace(PLACE, "").trim().to_string();
-    }
+    let Some(prompt) = prompt else { return without_prompt(template) };
+    let flat: String = prompt.replace("\r\n", " ").chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let quoted = quoting.quote(&flat);
     if template.contains(PLACE) {
         template.replace(PLACE, &quoted)
     } else {
         format!("{template} {quoted}")
     }
+}
+
+/// `template` with no prompt to give: each word holding `{prompt}` left out (`{prompt}`,
+/// `"{prompt}"`, `--prompt={prompt}`), and so is an option just before such a word, which
+/// would take it as its value (`gemini -i {prompt}` is `gemini`; `aider --message {prompt}
+/// --yes` is `aider --yes`). Words are split at spaces outside quotes; they are joined by one
+/// space. The same as `withoutPrompt` in src/lib/askAgent.ts.
+pub(super) fn without_prompt(template: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for word in words(template) {
+        if !word.contains("{prompt}") {
+            kept.push(word);
+            continue;
+        }
+        let takes_it = kept.last().is_some_and(|before| before.starts_with('-') && !before.contains('='));
+        if takes_it && !word.starts_with('-') {
+            kept.pop();
+        }
+    }
+    kept.join(" ")
+}
+
+/// `text`'s words: split at whitespace, except inside single or double quotes.
+fn words(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut quote: Option<char> = None;
+    for (at, c) in text.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c.is_whitespace() => {
+                if let Some(from) = start.take() {
+                    words.push(&text[from..at]);
+                }
+                continue;
+            }
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None => {}
+        }
+        start.get_or_insert(at);
+    }
+    if let Some(from) = start {
+        words.push(&text[from..]);
+    }
+    words
 }
 
 /// Whether `data`, written to a Terminal, is only the emulator answering what a program
@@ -125,24 +169,37 @@ mod tests {
     // quoting would give back a prompt's `\\` as one backslash. Real shells: ipc_tests/ask_agent.rs.
     #[test]
     fn fish_gets_a_quote_and_a_backslash_escaped_with_a_backslash() {
-        let typed = line("claude {prompt}", r"it's C:\temp\x $HOME `id`", Quoting::of("fish"));
+        let typed = line("claude {prompt}", Some(r"it's C:\temp\x $HOME `id`"), Quoting::of("fish"));
         assert_eq!(typed, r"claude 'it\'s C:\\temp\\x $HOME `id`'");
     }
 
     #[test]
     fn fish_gets_the_prompt_flattened_to_one_line_and_appended_without_a_place() {
-        let typed = line("agent --go", "first\nsecond\tthird", Quoting::of("fish"));
+        let typed = line("agent --go", Some("first\nsecond\tthird"), Quoting::of("fish"));
         assert_eq!(typed, "agent --go 'first second third'");
     }
 
-    // Start Agent: no prompt at all, so the agent starts as if typed by hand, not with `''`.
+    // Start Agent: no prompt at all, so the agent starts as if typed by hand, not with `''`,
+    // and an option that would take the prompt as its value goes with it.
     #[test]
-    fn with_no_prompt_the_command_is_typed_without_its_place() {
+    fn with_no_prompt_the_command_is_typed_without_its_place_or_the_option_taking_it() {
+        let cases = [
+            ("claude {prompt}", "claude"),
+            ("codex {prompt}", "codex"),
+            ("gemini -i {prompt}", "gemini"),
+            ("copilot -i {prompt}", "copilot"),
+            ("aider --message {prompt} --yes", "aider --yes"),
+            ("agent -p \"{prompt}\" --model x", "agent --model x"),
+            ("agent --prompt={prompt} --go", "agent --go"),
+            ("agent --verbose --prompt={prompt}", "agent --verbose"),
+            ("agent \"Look at {prompt} now\" --go", "agent --go"),
+            ("  agent   --go  ", "agent --go"),
+            ("agent --go", "agent --go"),
+        ];
         for shell in ["zsh", "fish", "pwsh"] {
-            assert_eq!(line("claude {prompt}", "", Quoting::of(shell)), "claude");
-            assert_eq!(line("gemini -i {prompt}", "", Quoting::of(shell)), "gemini -i");
-            assert_eq!(line("aider --message {prompt} --yes", "", Quoting::of(shell)), "aider --message --yes");
-            assert_eq!(line("agent --go", "", Quoting::of(shell)), "agent --go");
+            for (template, typed) in cases {
+                assert_eq!(line(template, None, Quoting::of(shell)), typed, "{template} in {shell}");
+            }
         }
     }
 }

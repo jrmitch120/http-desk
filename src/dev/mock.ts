@@ -21,6 +21,7 @@ import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
 import type { AgentInstructionsPlan, AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
 import type { ForwardedCommand } from "../lib/terminalCommands.svelte";
+import { withoutPrompt } from "../lib/askAgent";
 
 /** What the shell rejects with for a response id whose body has been released. */
 const RESPONSE_GONE = "Response is no longer available";
@@ -1055,12 +1056,11 @@ let terminalAccessProblem: string | null = null;
 /** The id each `terminal_foreground` asked about, in order. */
 const terminalForegroundAsked: number[] = [];
 /** Each Terminal `terminal_start_agent` was asked to start (Ask agent, ADR-0018), in order: where, the Agent command and the prompt. */
-const agentStarts: { cwd: string; command: string; prompt: string }[] = [];
+const agentStarts: { cwd: string; command: string; prompt: string | null }[] = [];
 /** The line the shell types for Ask agent, as `agent::line` in src-tauri/src/terminals/agent.rs builds it for zsh:
  *  CR LF and every other control character become a space. Only shown: tests read `agentStarts`. */
-function agentLine(command: string, prompt: string): string {
-  // Start Agent: no prompt, so each `{prompt}` goes with the space before it.
-  if (!prompt.trim()) return command.trim().replaceAll(" {prompt}", "").replaceAll("{prompt}", "").trim();
+function agentLine(command: string, prompt: string | null): string {
+  if (prompt === null) return withoutPrompt(command);
   const quoted = `'${prompt.replaceAll("\r\n", " ").replace(/\p{Cc}/gu, " ").replaceAll("'", "'\\''")}'`;
   return command.includes("{prompt}") ? command.replaceAll("{prompt}", quoted) : `${command} ${quoted}`;
 }
