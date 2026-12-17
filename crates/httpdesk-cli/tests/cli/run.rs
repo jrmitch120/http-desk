@@ -110,11 +110,17 @@ fn a_run_stopped_in_the_window_prints_its_rows_and_exits_4() {
     result["rows"][1] = row(&ws, "api/pets.http", "Create pet", "cancelled");
     result["stopped"] = json!(true);
 
-    let run = ws.httpdesk_with(&replying(result).env(), &["run", "api"]);
+    let run = ws.httpdesk_with(&replying(result.clone()).env(), &["run", "api"]);
 
     assert_eq!(run.lines()[1..], ["cancelled    -        -  api/pets.http#Create pet", "run: 1 passed, 1 cancelled"]);
     assert_eq!(run.stderr, "httpdesk: The Run was stopped in HttpDesk before it finished.\n");
     assert_eq!(run.code, 4);
+
+    // As a send cancelled in the window is refused: the rows, and the `cancelled` code.
+    let json = ws.httpdesk_with(&replying(result.clone()).env(), &["run", "api", "--json"]);
+    let mut said = result;
+    said["error"] = json!({ "code": "cancelled", "message": "The Run was stopped in HttpDesk before it finished." });
+    assert_eq!((json.json(), json.code), (said, 4));
 }
 
 #[test]

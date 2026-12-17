@@ -431,7 +431,8 @@ together, name them as `<file>#<request>` targets rather than write a throwaway
   bodies: `httpdesk response <file>#<request>` prints what the Run got for a request.
   Exit 0 when every request passed,
   1 when any failed (a network error, a script error, a failed test, a blocked send;
-  an error status alone passes), 4 when the user stopped the Run in the window.
+  an error status alone passes), 4 when the user stopped the Run in the window (code
+  `cancelled` in `--json`, beside the rows).
   Interrupting `run` (Ctrl+C) stops the Run, as the Runner panel's Stop button does;
   pass `run --wait <seconds>` to stop waiting without stopping it (a Pending run, below).
 - `httpdesk runner`: the current Run, the one the window's Runner panel shows, whoever
@@ -540,7 +541,7 @@ A refused send sends nothing and exits 4, with a reason and a stable code in `--
   script that fails, the request's text in its tab not parsing (ask the user to fix or
   discard it).
 - `declined`: the user said no in a dialog. Don't send it again unless they ask.
-- `cancelled`: the send was cancelled in the window.
+- `cancelled`: the send was cancelled in the window, or the Run stopped there.
 - `not-sent-yet`: `response` of a request with no response, or `runner` with no Run yet.
 
 `run` is refused before anything is sent with the same codes (a request in it with
@@ -557,7 +558,9 @@ response handler, or a failed test; the reason is on the last line. Exit 2 is a 
 file or request (`not-found`): check the path and the request's name. Exit 3 is not connected, access not available, or the window isn't ready (loading, or showing a
 dialog of its own): wait and try again, or ask the user. While a dialog your `send` is
 waiting on is open, `send` and `open` aren't ready either (they would change the window
-under the user's question); `status`, `problems`, `response` and `runner` still answer. Exit 5 is
+under the user's question); `status`, `problems`, `response` and `runner` still answer.
+While a Run's dialogs are open, whoever started it, `runner` answers with what it waits
+on and `run` is refused as `run-in-progress`. Exit 5 is
 a Pending send: `send --wait` or `response --wait` stopped waiting (or `response` found
 the send still going), and the send carries on in the window; or a Pending run: `run
 --wait` stopped waiting (or `runner` found the Run still going), and the Run carries

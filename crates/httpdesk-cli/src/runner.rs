@@ -35,7 +35,8 @@ Options:
                 cancelled or not-run; status, timeMs, tests: passed and failed
                 counts, error, terminal: the Terminal that started the Run, null
                 for the user's) and stopped. With no Run yet, an `error` with the
-                code not-sent-yet and a `message`. A Run still going is a
+                code not-sent-yet and a `message`. A Run stopped in the window
+                keeps its rows, beside an `error` with the code cancelled. A Run still going is a
                 `pending` with a `reason` (waiting-for-user, with the `dialog`
                 when one is open; or requests-to-send, with the rows so far in
                 `result`) and a `message`
@@ -43,18 +44,15 @@ Options:
 Exit status: 0 every request passed (an error status alone is still a pass), 1 a
 request failed (a network error, a script error, a failed test, a blocked send), 2 a
 bad command line, 3 HttpDesk isn't connected or isn't ready, 4 there has been no Run
-yet or the Run was stopped in the window, 5 the Run is still going.
+yet or the Run was stopped in the window (cancelled), 5 the Run is still going.
 ";
 
 pub fn run(args: &[String]) -> Outcome {
     let mut wait = None;
     let line = live::command_line("runner", HELP, args, |flag, rest| {
-        let (name, inline) = match flag.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (flag, None),
-        };
+        let (name, inline) = live::option_parts(flag);
         match name {
-            "--wait" => wait = Some(crate::send::seconds(inline.or_else(|| rest.next().map(String::as_str)))?),
+            "--wait" => wait = Some(live::wait_seconds(inline.or_else(|| rest.next().map(String::as_str)))?),
             _ => return Ok(false),
         }
         Ok(true)

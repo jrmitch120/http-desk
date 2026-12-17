@@ -219,6 +219,28 @@ pub fn command_line<'a>(
     Ok(line)
 }
 
+/// An option as written: its name, and its value when written in it (`--wait=30`);
+/// otherwise the value, if it takes one, is the argument after it.
+pub fn option_parts(flag: &str) -> (&str, Option<&str>) {
+    match flag.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (flag, None),
+    }
+}
+
+/// The longest `--wait`: a day. Longer is surely a mistake, and the app must be able
+/// to keep the time.
+const LONGEST_WAIT: u64 = 24 * 60 * 60;
+
+/// The seconds `--wait` was given (`send`, `response`, `run`, `runner`): what the app
+/// waits before it lets go of the command.
+pub fn wait_seconds(written: Option<&str>) -> Result<u64, String> {
+    match written.map(str::parse::<u64>) {
+        Some(Ok(seconds)) if (1..=LONGEST_WAIT).contains(&seconds) => Ok(seconds),
+        _ => Err(format!("--wait needs a whole number of seconds, from 1 to {LONGEST_WAIT}")),
+    }
+}
+
 /// An `option` for [`command_line`] that takes none.
 pub fn no_options<'a>(_: &'a str, _: &mut std::slice::Iter<'a, String>) -> Result<bool, String> {
     Ok(false)

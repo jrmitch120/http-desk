@@ -1525,3 +1525,59 @@ fn response_without_wait_is_never_let_go_of() {
     assert_eq!(finish(cli).code, Some(5));
     assert!(a.nothing_let_go_for(Duration::from_millis(300)), "a response without --wait was let go of");
 }
+
+// ------------------------------------------- `httpdesk run`: Ctrl+C and `--wait` (#388)
+
+#[test]
+fn interrupting_run_without_wait_cancels_the_run_in_the_page() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let mut cli = a.httpdesk(&vars, &["run", "api"]);
+    let taken = a.forwarded();
+    assert_eq!((&taken["command"], taken["args"].get("wait")), (&json!("run"), None));
+    a.accept(&taken["id"]);
+    assert!(a.nothing_let_go_for(Duration::from_millis(1200)), "a run without --wait was let go of");
+
+    // Ctrl+C in the Terminal: the page stops the Run, as the Runner panel's Stop does.
+    #[cfg(unix)]
+    // SAFETY: signals the child this test started, which it still holds.
+    unsafe {
+        libc::kill(cli.id() as libc::pid_t, libc::SIGINT)
+    };
+    #[cfg(windows)]
+    cli.kill().unwrap();
+
+    assert_eq!(a.cancelled(), json!({ "id": taken["id"] }));
+    cli.wait().unwrap();
+}
+
+#[test]
+fn run_whose_wait_runs_out_prints_the_rows_so_far_exits_5_and_cancels_nothing() {
+    let h = Harness::new();
+    let mut a = Access::new(&h);
+    let (_, vars) = a.terminal();
+
+    let cli = a.httpdesk(&vars, &["run", "--wait", "1", "api"]);
+    let taken = a.forwarded();
+    assert_eq!((&taken["command"], &taken["args"]["wait"]), (&json!("run"), &json!(1)));
+    a.accept(&taken["id"]);
+    assert_eq!(a.let_go(), json!({ "id": taken["id"] }));
+    let row = json!({
+        "file": a.root.join("api").join("pets.http"), "name": "List pets", "state": "passed", "status": 200,
+        "timeMs": 34, "tests": { "passed": 0, "failed": 0 }, "error": null,
+    });
+    let message = "The Run has 1 of its 2 requests still to send. It carries on in the window's Runner panel, where the user can let it finish or stop it.";
+    a.reply(
+        &taken["id"],
+        &json!({ "pending": { "reason": "requests-to-send", "message": message, "result": { "rows": [row], "stopped": false } } }),
+    );
+    let run = finish(cli);
+
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr, run.code),
+        ("passed     200    34 ms  api/pets.http#List pets\n", format!("httpdesk: pending: {message}\n"), Some(5))
+    );
+    assert!(a.nothing_cancelled(), "a run that stopped waiting cancelled its command");
+}

@@ -105,10 +105,13 @@ fn runner_of_a_run_stopped_in_the_window_exits_4() {
     result["rows"][1] = row(&ws, "Create pet", "cancelled", None);
     result["stopped"] = json!(true);
 
-    let run = ws.httpdesk_with(&replying(result).env(), &["runner"]);
+    let run = ws.httpdesk_with(&replying(result.clone()).env(), &["runner"]);
 
     assert_eq!(run.stderr, "httpdesk: The Run was stopped in HttpDesk before it finished.\n");
     assert_eq!(run.code, 4);
+
+    let json = ws.httpdesk_with(&replying(result.clone()).env(), &["runner", "--json"]);
+    assert_eq!((&json.json()["error"]["code"], json.code), (&json!("cancelled"), 4));
 }
 
 #[test]

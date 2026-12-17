@@ -28,9 +28,11 @@ Targets run in the order given; a request named twice is sent once, at its first
 
 Before the Run starts the window asks the user what any Run asks (values for Prompt
 variables, whether to run against Production, whether to run the scripts), each
-dialog naming this Terminal. A request whose remembered Prompt answer or held token
-would go to a server it hasn't gone to in this Session fails as a blocked send, and
-nothing is sent to that server.
+dialog naming this Terminal. It also asks about each request whose remembered Prompt
+answer or held token would go to a server it hasn't gone to in this Session: the
+answer again, empty, in the Run's one Prompt form, and one confirmation listing each
+token and its new host. A request whose new server only shows during the Run (after
+its pre-request script, say) fails as a blocked send, and nothing is sent there.
 
 Prints one row per request: its state (passed, failed, cancelled, not run), status,
 time, test results and, for one that failed, why in one line; then a summary.
@@ -39,8 +41,9 @@ time, test results and, for one that failed, why in one line; then a summary.
 HttpDesk refuses to run, and says why, when a target or request isn't there, when
 the targets add up to no requests, when a request in the Run has unsaved edits in the
 window, when a Run is in progress or its dialogs are open (whoever started it), when
-the user cancels a dialog and when `--env` names another environment than the
-selected one. Nothing is sent then. Interrupting `httpdesk run` stops the Run, as
+the user cancels a dialog, when `--env` names another environment than the selected
+one, and when this program goes away before the Run starts. Nothing is sent then.
+Interrupting `httpdesk run` stops the Run, as
 the Runner panel's Stop button does. To stop waiting without stopping it, pass
 `--wait <seconds>`: when the time runs out the rows so far are printed and the Run
 carries on in the window as a Pending run, the user's to let finish or stop, even
@@ -57,16 +60,18 @@ Options:
                 cancelled or not-run; status, timeMs, tests: passed and failed
                 counts, error) and stopped. A refusal is an `error` with a `code`
                 and a `message`, its code one of not-found, no-requests,
-                unsaved-edits, run-in-progress, declined, wrong-environment.
-                A Pending run is a `pending` with a `reason` (waiting-for-user,
-                with the `dialog`: trust, production-confirmation or
-                prompt-form; or requests-to-send, with the rows so far in
-                `result`) and a `message`
+                unsaved-edits, run-in-progress, declined, wrong-environment,
+                cancelled. A Run stopped in the window keeps its rows, beside an
+                `error` with the code cancelled. A Pending run is a `pending`
+                with a `reason` (waiting-for-user, with the `dialog`: trust,
+                production-confirmation, prompt-form or
+                new-server-confirmation; or requests-to-send, with the rows so
+                far in `result`) and a `message`
 
 Exit status: 0 every request passed (an error status alone is still a pass), 1 a
 request failed (a network error, a script error, a failed test, a blocked send), 2 a
 bad command line or a target that isn't there, 3 HttpDesk isn't connected or isn't
-ready, 4 HttpDesk refused it or the Run was stopped in the window, 5 the wait ran
+ready, 4 HttpDesk refused it or the Run was stopped in the window (cancelled), 5 the wait ran
 out (`--wait`) and the Run carries on in the window.
 ";
 
@@ -74,17 +79,14 @@ pub fn run(args: &[String]) -> Outcome {
     let mut environment = None;
     let mut wait = None;
     let line = live::command_line("run", HELP, args, |flag, rest| {
-        let (name, inline) = match flag.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (flag, None),
-        };
+        let (name, inline) = live::option_parts(flag);
         let mut value = || inline.or_else(|| rest.next().map(String::as_str));
         match name {
             "--env" => match value() {
                 Some(name) if !name.is_empty() => environment = Some(name.to_string()),
                 _ => return Err("--env needs the name of an environment".to_string()),
             },
-            "--wait" => wait = Some(crate::send::seconds(value())?),
+            "--wait" => wait = Some(live::wait_seconds(value())?),
             _ => return Ok(false),
         }
         Ok(true)
@@ -119,9 +121,14 @@ pub fn run(args: &[String]) -> Outcome {
     report("run", live::call("run", args), line.format)
 }
 
+/// What a Run stopped in the window (by Stop, or its program going away) is refused
+/// with, as a send cancelled in the window is.
+const STOPPED: &str = "The Run was stopped in HttpDesk before it finished.";
+
 /// Ends `run` or `runner` (`command`) with the app's answer about a Run: its rows and a
 /// summary, or the rows so far of a Run still going, and `run`'s exit codes: 1 when a
-/// request failed, 4 when the Run was stopped in the window, 5 while it carries on.
+/// request failed; 4 when the Run was stopped in the window, its rows kept beside a
+/// `cancelled` error with `--json`; 5 while it carries on.
 pub(crate) fn report(command: &str, result: Result<Value, live::Failure>, format: Format) -> Outcome {
     // Let go of: the rows so far, then (from `finish`) what the Run still waits on.
     if let (Err(failure), Format::Lines) = (&result, format) {
@@ -129,17 +136,24 @@ pub(crate) fn report(command: &str, result: Result<Value, live::Failure>, format
             print_rows(so_far);
         }
     }
-    let ended = result.as_ref().ok().map(|result| (failed(result), result["stopped"] == true));
-    match (live::finish(result, format, |result| print(command, result)), ended) {
-        (Outcome::Clean, Some((true, _))) => Outcome::Errors,
-        (Outcome::Clean, Some((false, true))) => {
-            if format == Format::Lines {
-                eprintln!("httpdesk: The Run was stopped in HttpDesk before it finished.");
-            }
-            Outcome::Refused
-        }
-        (outcome, _) => outcome,
+    let mut result = match result {
+        Ok(result) => result,
+        Err(failure) => return live::finish(Err(failure), format, |_| {}),
+    };
+    let ended = match (failed(&result), result["stopped"] == true) {
+        (true, _) => Outcome::Errors,
+        (false, true) => Outcome::Refused,
+        (false, false) => Outcome::Clean,
+    };
+    let stopped = ended == Outcome::Refused;
+    if stopped && format == Format::Json {
+        result["error"] = json!({ "code": "cancelled", "message": STOPPED });
     }
+    live::finish(Ok(result), format, |result| print(command, result));
+    if stopped && format == Format::Lines {
+        eprintln!("httpdesk: {STOPPED}");
+    }
+    ended
 }
 
 fn rows(result: &Value) -> &[Value] {
