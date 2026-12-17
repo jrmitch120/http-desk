@@ -26,10 +26,10 @@
   import { addToAllEnvironments, setCell } from "../lib/envMatrix";
   import { lastNamed } from "../lib/http";
   import type { MenuItem } from "../lib/menu.svelte";
-  import { environmentsFor, folderLabel, workspaceFolders } from "../lib/envFolders";
+  import { environmentNames, environmentsFor, folderLabel, workspaceFolders } from "../lib/envFolders";
   import { textFieldAttrs } from "../lib/textField";
   import InfoTip from "./InfoTip.svelte";
-  import { fullOrder, moveName, orderedNames } from "../lib/envOrder";
+  import { fullOrder, moveName, orderedNames, placeName, renameName } from "../lib/envOrder";
   import { saveProblems, saveProblemsText, type SaveProblem } from "../lib/authConfiguration";
 
   /** List (one environment at a time) unless the user picked the matrix; remembered in the app settings. */
@@ -146,6 +146,8 @@
   }
   resetOrder();
   const orderDirty = $derived(JSON.stringify(order) !== savedOrderJson);
+  /** Whether another folder's files (as saved) define an environment `name`: then it keeps its place in the order. */
+  const elsewhere = (name: string) => environmentNames(folder === "" ? null : app.envSet, app.envFolders.filter((f) => f.dir !== folder)).includes(name);
   /** This folder's environments in the Environment order (pending moves included). */
   const orderedEnvs = $derived.by(() => {
     const byName = new Map(set.environments.map((e) => [e.name, e]));
@@ -179,6 +181,8 @@
     if (!name) return;
     if (nameTaken(name)) return app.toast("error", `An environment named "${name}" already exists`);
     set.environments.push({ name, variables: [] });
+    // Last in the Environment order, unless another folder already has it placed.
+    if (!elsewhere(name)) order = placeName(order, name, null);
     selected = name;
     // In the matrix it's a new column at the end: bring it into view.
     await tick();
@@ -195,6 +199,10 @@
     // Another folder may still have `name`; its settings (and matrix column width) are dropped on save if none does.
     if (meta[name]) meta[next] = { ...meta[name] };
     void app.carryMatrixWidth(name, next);
+    // It keeps its place in the Environment order, unless another folder's `name` keeps that
+    // place (the new name then goes right after it) or another folder's `next` already has one.
+    if (!elsewhere(next)) order = elsewhere(name) ? placeName(order, next, name) : renameName(order, name, next);
+    else if (!elsewhere(name)) order = order.filter((n) => n !== name);
     if (selected === name) selected = next;
     if (activeEnv === name) activeEnv = next;
   }
@@ -211,6 +219,8 @@
     });
     // A copy of production is production too, until the user says otherwise.
     if (meta[name]) meta[copy] = { ...meta[name] };
+    // In the Environment order it goes right after the original (unless another folder has it placed).
+    if (!elsewhere(copy)) order = placeName(fullOrder([name], order), copy, name);
     selected = copy;
   }
 
@@ -221,6 +231,8 @@
     ]);
     if (r.button !== "delete") return;
     set.environments = set.environments.filter((e) => e.name !== name);
+    // Out of the Environment order too (unless another folder still has it).
+    if (!elsewhere(name)) order = order.filter((n) => n !== name);
     if (selected === name) selected = set.environments[0]?.name ?? SHARED;
     if (activeEnv === name) activeEnv = null;
   }

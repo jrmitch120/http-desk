@@ -2423,6 +2423,21 @@ describe("environment settings", () => {
     expect(api.saveSettings.mock.lastCall![0].environmentSettings).toEqual({ "/other": { prod: { production: true } }, "/ws": { gone: { color: "red" } } });
   });
 
+  it("keep a name missing from the files in its place until an order without it is saved", async () => {
+    const env = (name: string) => ({ name, variables: [] });
+    app.envFolders = [];
+    app.envSet = { shared: [], environments: [env("local"), env("staging")], privateFileIgnored: null };
+    expect(await app.saveEnvironmentOrder(["staging", "qa", "local"])).toBe(true);
+    expect(app.envNames).toEqual(["staging", "local"]);
+    // `qa` reappears in the files (another branch): back in its place.
+    app.envSet = { shared: [], environments: [env("local"), env("staging"), env("qa")], privateFileIgnored: null };
+    expect(app.envNames).toEqual(["staging", "qa", "local"]);
+    // Deleted in the dialog: the saved order drops it, so a `qa` that comes back goes last.
+    expect(await app.saveEnvironmentOrder(["staging", "local"])).toBe(true);
+    expect(api.saveSettings.mock.lastCall![0].envOrder["/ws"]).toEqual(["staging", "local"]);
+    expect(app.envNames).toEqual(["staging", "local", "qa"]);
+  });
+
   it("start an order for a workspace that has none, and report a failed save", async () => {
     expect(app.environmentOrder()).toEqual([]);
     api.saveSettings.mockRejectedValueOnce(new Error("disk full"));

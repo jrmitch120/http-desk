@@ -41,3 +41,20 @@ export function moveName(order: readonly string[], shown: readonly string[], nam
   let next = 0;
   return order.map((n) => (isShown.has(n) ? moved[next++] : n));
 }
+
+/**
+ * `order` with `name` right after `after`, or at the end if `after` is null or not in
+ * the order; `name` is taken out of anywhere else it was.
+ */
+export function placeName(order: readonly string[], name: string, after: string | null): string[] {
+  const out = order.filter((n) => n !== name);
+  const at = after === null ? -1 : out.indexOf(after);
+  out.splice(at < 0 ? out.length : at + 1, 0, name);
+  return out;
+}
+
+/** `order` with `from` renamed `to` in its place (`to` taken out of anywhere else); `to` goes at the end if `from` isn't in it. */
+export function renameName(order: readonly string[], from: string, to: string): string[] {
+  if (!order.includes(from)) return placeName(order, to, null);
+  return order.filter((n) => n !== to).map((n) => (n === from ? to : n));
+}
