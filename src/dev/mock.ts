@@ -2725,7 +2725,12 @@ mockIPC(
             const stopped = args.origin ? newServer(request) : null;
             if (stopped) throw newServerError(stopped);
             notePromptServer(request);
-            const response = (await mockSend(request)) as HttpResponse;
+            // Like the shell: a Terminal run's sends are recorded in History, marked with its Terminal.
+            const response = (await (args.origin ? sendFromTab({ ...request, origin: args.origin }) : mockSend(request)).finally(() => {
+              // (What a Terminal send keeps masked for the page isn't kept for a Run's.)
+              maskedSent.delete(runId);
+              maskedErrors.delete(runId);
+            })) as HttpResponse;
             const tests = response.tests ?? [];
             failed = tests.some((t) => !t.passed);
             const failing = tests.filter((t) => !t.passed).map((t) => `"${t.name}": ${t.message}`);
