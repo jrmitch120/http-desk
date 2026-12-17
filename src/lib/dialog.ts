@@ -38,6 +38,8 @@ export interface DialogAsker {
   signal?: AbortSignal;
   /** Which send's dialog this is: what a Pending send says it waits on. None for a Terminal run's. */
   send?: SendAsked;
+  /** Which of a Terminal run's up-front dialogs this is: what a Pending run says it waits on. */
+  run?: SendDialog;
 }
 
 /** A Terminal send's dialog: the request tab whose send asks, and which of its dialogs it is. */
@@ -62,6 +64,8 @@ export interface DialogState {
   asker?: string;
   /** For a Terminal send's dialog: the tab whose send asks, and which of its dialogs this is (`DialogAsker.send`). */
   send?: SendAsked;
+  /** For a Terminal run's up-front dialog: which one it is (`DialogAsker.run`). */
+  run?: SendDialog;
   input?: { value: string; placeholder?: string; selectStem?: boolean };
   /** A form of several fields; their values come back in `values`, in order. */
   fields?: DialogField[];

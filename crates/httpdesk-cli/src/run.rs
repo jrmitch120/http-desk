@@ -3,6 +3,7 @@
 //! go, shown in its Runner panel and never in a tab, and answers with one row per
 //! request. Bodies are left out: `httpdesk response` gives those.
 
+use httpdesk_core::live::WAIT_ARGUMENT;
 use serde_json::{json, Value};
 
 use crate::address::{absolute, from_here, RequestAddress};
@@ -10,7 +11,7 @@ use crate::report::Format;
 use crate::{live, Outcome};
 
 const HELP: &str = "\
-Usage: httpdesk run [--env <name>] [--json] <target>…
+Usage: httpdesk run [--env <name>] [--wait <seconds>] [--json] <target>…
 
 Runs requests from the HttpDesk window this Terminal is in, as one Run: in order,
 with the Session (Global variables, cookies, earlier responses) carried from each
@@ -40,35 +41,50 @@ the targets add up to no requests, when a request in the Run has unsaved edits i
 window, when a Run is in progress or its dialogs are open (whoever started it), when
 the user cancels a dialog and when `--env` names another environment than the
 selected one. Nothing is sent then. Interrupting `httpdesk run` stops the Run, as
-the Runner panel's Stop button does.
+the Runner panel's Stop button does. To stop waiting without stopping it, pass
+`--wait <seconds>`: when the time runs out the rows so far are printed and the Run
+carries on in the window as a Pending run, the user's to let finish or stop, even
+after this Terminal closes. A dialog the user hasn't answered stays open.
 
 Options:
   --env <name>  Run only if <name> is the environment selected in the window.
                 Nothing here changes the selection: ask the user to switch
+  --wait <seconds>
+                Stop waiting after <seconds> (a whole number from 1 to
+                86400) and say what the Run is still waiting on: the user, in
+                one of its dialogs, or requests still to send
   --json        Print one JSON object: rows (file, name, state: passed, failed,
                 cancelled or not-run; status, timeMs, tests: passed and failed
                 counts, error) and stopped. A refusal is an `error` with a `code`
                 and a `message`, its code one of not-found, no-requests,
-                unsaved-edits, run-in-progress, declined, wrong-environment
+                unsaved-edits, run-in-progress, declined, wrong-environment.
+                A Pending run is a `pending` with a `reason` (waiting-for-user,
+                with the `dialog`: trust, production-confirmation or
+                prompt-form; or requests-to-send, with the rows so far in
+                `result`) and a `message`
 
 Exit status: 0 every request passed (an error status alone is still a pass), 1 a
 request failed (a network error, a script error, a failed test, a blocked send), 2 a
 bad command line or a target that isn't there, 3 HttpDesk isn't connected or isn't
-ready, 4 HttpDesk refused it or the Run was stopped in the window.
+ready, 4 HttpDesk refused it or the Run was stopped in the window, 5 the wait ran
+out (`--wait`) and the Run carries on in the window.
 ";
 
 pub fn run(args: &[String]) -> Outcome {
     let mut environment = None;
+    let mut wait = None;
     let line = live::command_line("run", HELP, args, |flag, rest| {
         let (name, inline) = match flag.split_once('=') {
             Some((name, value)) => (name, Some(value)),
             None => (flag, None),
         };
+        let mut value = || inline.or_else(|| rest.next().map(String::as_str));
         match name {
-            "--env" => match inline.or_else(|| rest.next().map(String::as_str)) {
+            "--env" => match value() {
                 Some(name) if !name.is_empty() => environment = Some(name.to_string()),
                 _ => return Err("--env needs the name of an environment".to_string()),
             },
+            "--wait" => wait = Some(crate::send::seconds(value())?),
             _ => return Ok(false),
         }
         Ok(true)
@@ -96,9 +112,19 @@ pub fn run(args: &[String]) -> Outcome {
     if let Some(environment) = environment {
         args["env"] = json!(environment);
     }
+    // The app keeps the time, and lets go of the Run without stopping it (a Pending run).
+    if let Some(wait) = wait {
+        args[WAIT_ARGUMENT] = json!(wait);
+    }
     let result = live::call("run", args);
-    let ended = result.as_ref().ok().map(|result| (failed(result), result["stopped"] == true));
     let format = line.format;
+    // Let go of: the rows so far, then (from `finish`) what the Run still waits on.
+    if let (Err(failure), Format::Lines) = (&result, format) {
+        if let Some(so_far) = failure.so_far() {
+            print_rows(so_far);
+        }
+    }
+    let ended = result.as_ref().ok().map(|result| (failed(result), result["stopped"] == true));
     match (live::finish(result, format, print), ended) {
         (Outcome::Clean, Some((true, _))) => Outcome::Errors,
         (Outcome::Clean, Some((false, true))) => {
@@ -131,7 +157,22 @@ fn state(row: &Value) -> &str {
 /// Each row on a line (its state, status, time, request, tests and error), then how
 /// many requests ended each way.
 fn print(result: &Value) {
+    print_rows(result);
     let mut counts: Vec<(&str, usize)> = Vec::new();
+    for row in rows(result) {
+        match counts.iter_mut().find(|(said, _)| *said == state(row)) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((state(row), 1)),
+        }
+    }
+    let order = ["passed", "failed", "cancelled", "not run"];
+    counts.sort_by_key(|(said, _)| order.iter().position(|o| o == said).unwrap_or(order.len()));
+    let summary: Vec<String> = counts.iter().map(|(said, count)| format!("{count} {said}")).collect();
+    println!("run: {}", summary.join(", "));
+}
+
+/// Each row of `result` on a line: its state, status, time, request, tests and error.
+fn print_rows(result: &Value) {
     for row in rows(result) {
         let status = row["status"].as_u64().map_or("-".to_string(), |status| status.to_string());
         let time = row["timeMs"].as_u64().map_or("-".to_string(), |ms| format!("{ms} ms"));
@@ -147,13 +188,5 @@ fn print(result: &Value) {
             line.push_str(&format!("  error: {error}"));
         }
         println!("{line}");
-        match counts.iter_mut().find(|(said, _)| *said == state(row)) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((state(row), 1)),
-        }
     }
-    let order = ["passed", "failed", "cancelled", "not run"];
-    counts.sort_by_key(|(said, _)| order.iter().position(|o| o == said).unwrap_or(order.len()));
-    let summary: Vec<String> = counts.iter().map(|(said, count)| format!("{count} {said}")).collect();
-    println!("run: {}", summary.join(", "));
 }

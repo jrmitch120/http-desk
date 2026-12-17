@@ -195,8 +195,8 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
   server: "The user chose not to send the Session's values for this request to a server they haven't been sent to, so nothing was sent.",
 };
 
-/** How a Pending send names the dialog it waits on, in a sentence. */
-const DIALOG_SAID: Record<SendDialog, string> = {
+/** How a Pending send (or run) names the dialog it waits on, in a sentence. */
+export const DIALOG_SAID: Record<SendDialog, string> = {
   trust: "trust question",
   "production-confirmation": "Production confirmation",
   "prompt-form": "Prompt form",
