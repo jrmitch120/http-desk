@@ -629,6 +629,23 @@ with one Tab stop: the row last focused, else the open request's row, else the f
 - Shift+F10 and the Menu key open the focused row's menu. Keys with ⌘, Ctrl or Alt held
   are left to the app's shortcuts.
 
+### Environments sidebar
+
+`EnvironmentEditor.svelte`'s list (List view): Shared variables, a divider, then the
+folder's environments in the Environment order, as edited (see
+[ARCHITECTURE](ARCHITECTURE.md#environment-order-impl)). Each environment row is a
+`role="button"` (`data-env` names it) that selects on a click and renames on a
+double-click.
+
+- Alt+↑ / Alt+↓ on a row move it one place (`preventDefault`, ADR-0005); focus stays on
+  the moved row, nothing moves past either end, and Shared stays pinned above. Other
+  modifiers are left to the app.
+- Rows drag to reorder (custom MIME `text/x-httpdesk-env`, so Explorer drags don't
+  interfere): a 2px accent line shows where the row will drop (above or below the
+  row's midpoint); Shared isn't draggable and nothing drops above it.
+- A move is pending until Save, like every edit in the modal. In a sub-folder it
+  rearranges only that folder's names in the workspace's one order.
+
 ### use:rovingTabs
 
 `src/lib/rovingTabs.ts`. A vertical tablist whose selected tab shows its page beside
@@ -710,7 +727,8 @@ variables, form-urlencoded fields, multipart parts and environment variables.
   - The Environments matrix (`EnvironmentMatrix.svelte`): one row per variable name,
     a read-only Variable column (the name, and the row's actions button at the cell's
     right edge, shown on row hover and focus), one VarField column per environment
-    plus Shared (built from the set, with positional ids `m0`, `m1`…), and a narrow
+    plus Shared (Shared first, then the environments in the Environment order the
+    modal passes as `environments`; positional ids `m0`, `m1`…), and a narrow
     last column that only heads "+ Environment" (its body cells are empty).
     No ghost row (`addRows={false}`) and no bulk edit. Each cell has its own Secret
     lock (and a reveal button when it's a Secret), and a gap is tinted. A set cell with an empty value shows a dim, italic

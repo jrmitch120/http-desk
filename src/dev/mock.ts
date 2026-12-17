@@ -378,7 +378,7 @@ let envSet = {
 if (new URLSearchParams(location.search).get("moreEnvs") === "1") {
   envSet.environments.push({ name: "prod", variables: [{ name: "baseUrl", value: "https://api.example.com", secret: false }] });
 }
-// `?acquireAutomatically=false`:`api` has `"Acquire Automatically": false`, so a send
+// `?acquireAutomatically=false`: `api` has `"Acquire Automatically": false`, so a send
 // doesn't acquire its token. `?authInVariable=1`: `local` has a variable `apiToken` whose
 // value is the reference to `api`, for a request that reaches it through `{{apiToken}}`.
 if (new URLSearchParams(location.search).get("acquireAutomatically") === "false") {

@@ -9,9 +9,7 @@
  */
 export function orderedNames(names: readonly string[], order: readonly string[]): string[] {
   const present = new Set(names);
-  const ordered = [...new Set(order)].filter((n) => present.has(n));
-  const placed = new Set(ordered);
-  return [...ordered, ...names.filter((n) => !placed.has(n))];
+  return fullOrder(names, order).filter((n) => present.has(n));
 }
 
 /**
