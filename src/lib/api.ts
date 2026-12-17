@@ -216,6 +216,13 @@ export const api = {
    * send; the send checks again, on the URL as sent.
    */
   newServer: (args: RequestArgs) => invoke<NewServer | null>("new_server", args),
+  /**
+   * Notes in the Session that the values only it holds which a send of `args` uses
+   * (its remembered Prompt answers, its Acquired tokens) may go to server `origin`,
+   * as the user allowed before a Terminal run (ADR-0016): the run's sends there then
+   * aren't stopped. Nothing when the request no longer goes to `origin`.
+   */
+  allowServer: (args: RequestArgs, origin: string) => invoke<void>("allow_server", { ...args, origin }),
   /** Cancels a send, or stops a run (its request in flight included), by its run id. */
   cancelRequest: (runId: string) => invoke<void>("cancel_request", { runId }),
   /** Rejects with why a script file reference (`path`, written in the file at `filePath`) can't run: missing, or outside the workspace. */
@@ -226,8 +233,10 @@ export const api = {
    *  with. Rejects for a file the OS would run (`TreeNode.runsAsProgram`). */
   openInDefaultApp: (path: string) => invoke<void>("open_in_default_app", { path }),
   /** Sends the selection's requests in order, the way `sendRequest` sends each, reporting
-   *  them as `run-progress` events (`RunProgress`). Resolves when the run ends. */
-  runRequests: (args: { runId: string; selection: RunSelection; options: RunOptions }) =>
+   *  them as `run-progress` events (`RunProgress`). Resolves when the run ends. With
+   *  `origin` it is a Terminal run (ADR-0016): its sends are that Terminal's, so one that
+   *  would take a value only the Session holds to a new server is a blocked send. */
+  runRequests: (args: { runId: string; selection: RunSelection; options: RunOptions; origin?: SendOrigin }) =>
     invoke<RunSummary>("run_requests", args),
   /** Writes a run's results (`RunSummary.requests`) to `path`, picked in the save dialog, as JUnit XML or JSON. */
   exportRun: (requests: RunRequestReport[], format: RunExportFormat, path: string) => invoke<void>("export_run", { requests, format, path }),

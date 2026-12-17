@@ -196,12 +196,35 @@ pub fn new_server(
     out: &Outgoing,
     sender: &Sender,
 ) -> Option<NewServer> {
+    with_server(root, environment, session, out, |server, uses| servers::check(session, sender, uses, server).err())?
+}
+
+/// Notes that the Session-only values a send of `out` uses may go to server `origin`,
+/// as the user allowed before a Terminal run (ADR-0016): the Run's sends there aren't
+/// stopped then. Nothing when `out`'s URL as resolved now goes to another server.
+pub fn allow_server(root: Option<&Path>, environment: Option<&str>, session: &Session, out: &Outgoing, origin: &str) {
+    with_server(root, environment, session, out, |server, uses| {
+        if server.origin == origin {
+            servers::record(session, uses, server);
+        }
+    });
+}
+
+/// `f` of the server `out`'s URL as resolved now goes to and the Session-only values it
+/// uses; `None` when the URL doesn't resolve to a server.
+fn with_server<T>(
+    root: Option<&Path>,
+    environment: Option<&str>,
+    session: &Session,
+    out: &Outgoing,
+    f: impl FnOnce(&servers::Server, &Uses) -> T,
+) -> Option<T> {
     let scope = scope(root, environment, session, out).ok()?;
     let server = exec::server_of(&out.request, &scope.resolver)?;
     let references = exec::auth_references(&out.request, &scope.resolver, &scope.base_dir);
     let parts = (scope.prompt_answers.as_slice(), scope.base_dir.as_path(), &scope.environment);
     let uses = uses(out, parts, root, environment, &references);
-    servers::check(session, sender, &uses, &server).err()
+    Some(f(&server, &uses))
 }
 
 /// The folder `out`'s relative paths start from: its file's, else the root.

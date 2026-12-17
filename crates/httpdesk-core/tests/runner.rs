@@ -77,8 +77,8 @@ async fn run_outgoing(
     run::run(&context(session), items, options, cancel, |i, event| {
         let reported = match event {
             RunEvent::Sending => Reported::Sending,
-            RunEvent::Sent { sent, failed } => Reported::Sent { status: sent.response.status, failed },
-            RunEvent::Failed(e) => Reported::Failed(e.to_string()),
+            RunEvent::Sent { sent, failed, .. } => Reported::Sent { status: sent.response.status, failed },
+            RunEvent::Failed { error, .. } => Reported::Failed(error.to_string()),
             RunEvent::Cancelled => Reported::Cancelled,
         };
         on_event(i, &reported);

@@ -1,8 +1,8 @@
 //! History (#151, ADR-0009): a send from a tab is recorded, with the request as sent
 //! (credential headers, Secret values and prompt answers masked: #153), its source
 //! text, the response as received and its tests, in a store under the config folder,
-//! per workspace. A Run's sends and sends
-//! blocked before anything went out aren't recorded. An entry opens as a response
+//! per workspace. A user's Run's sends and sends blocked before anything went out
+//! aren't recorded; a Terminal run's are, marked with its Terminal (#387). An entry opens as a response
 //! of its own, whose body is kept by id until released (ADR-0006).
 
 use std::io::{Read, Write};
@@ -345,6 +345,56 @@ fn a_runs_sends_and_sends_blocked_before_anything_went_out_are_not_recorded() {
     let err = h.call("send_request", send_args(&root, &request(&h, &root, 2))).unwrap_err();
     assert_eq!(err["kind"], "untrustedWorkspace", "{err}");
 
+    assert_eq!(all_history(&h), Vec::<Value>::new());
+}
+
+/// The `run_requests` selection of every request in `root`'s `api.http`.
+fn run_of(h: &Harness, root: &Path) -> Value {
+    let file = h.ok("read_http_file", json!({ "path": root.join("api.http") }));
+    let requests: Vec<Value> = file["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, r)| json!({ "request": r, "filePath": root.join("api.http"), "requestKey": format!("k{i}") }))
+        .collect();
+    json!({ "requests": requests, "environment": null })
+}
+
+#[test]
+fn a_terminal_runs_sends_are_recorded_marked_with_its_terminal_and_masked_but_not_no_log_ones() {
+    let h = Harness::new();
+    let server = answer_each();
+    let text = format!(
+        "# @prompt otp\nGET {server}/login?otp={{{{otp}}}}\n\n###\n# @no-log\nGET {server}/secret\n\n###\nGET http://127.0.0.1:1/refused\n"
+    );
+    let (_ws, root) = workspace(&h, &text);
+    h.ok("answer_prompts", json!({ "requestKey": "k0", "answers": { "otp": "842913" } }));
+    let origin = json!({ "number": 2, "name": "agent" });
+
+    h.ok("run_requests", json!({ "runId": "user", "selection": run_of(&h, &root) }));
+    assert_eq!(all_history(&h), Vec::<Value>::new(), "a Run the user starts records nothing");
+
+    let summary = h.ok("run_requests", json!({ "runId": "t", "selection": run_of(&h, &root), "origin": origin }));
+    assert_eq!(summary["requests"][1]["outcome"], "passed", "the @no-log request is sent");
+
+    let entries = all_history(&h);
+    let shown: Vec<(&Value, &Value)> = entries.iter().map(|e| (&e["url"], &e["origin"])).collect();
+    assert_eq!(
+        shown,
+        [(&json!("http://127.0.0.1:1/refused"), &origin), (&json!(format!("{server}/login?otp=••••••••")), &origin),]
+    );
+    assert!(!store_text(&h).contains("842913"), "the store holds a prompt answer");
+}
+
+#[test]
+fn while_history_is_off_a_terminal_run_records_nothing() {
+    let h = Harness::new();
+    let server = answer_each();
+    let (_ws, root) = workspace(&h, &format!("GET {server}/one\n"));
+    switch_history(&h, false);
+    let origin = json!({ "number": 1, "name": null });
+    h.ok("run_requests", json!({ "runId": "t", "selection": run_of(&h, &root), "origin": origin }));
     assert_eq!(all_history(&h), Vec::<Value>::new());
 }
 

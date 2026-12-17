@@ -102,7 +102,7 @@ A Terminal send that its program stopped waiting for before it finished. It carr
 _Avoid_: detached send, background send, orphaned send
 
 **Pending run**:
-A Terminal run that its program stopped waiting for before it finished. It carries on in the Runner panel and is now the user's to let finish or stop; closing its Terminal doesn't stop it.
+A Terminal run that its program stopped waiting for before it finished. It carries on in the Runner panel, still waiting on the user's answer in one of its up-front dialogs or with requests still to send, and is now the user's to let finish or stop; closing its Terminal doesn't stop it.
 _Avoid_: detached run, background run
 
 **Body echo**:
@@ -125,7 +125,7 @@ Each request a run sends becomes that request's latest send. One run is in progr
 _Avoid_: batch, collection run
 
 **Terminal run**:
-A Run that a program in a Terminal asked HttpDesk to start. It is shown in the Runner panel like the user's own and never touches the tabs, uses the user's selected environment and Runner options, and is refused while a request in it has unsaved edits or another Run is in progress.
+A Run that a program in a Terminal asked HttpDesk to start. It is shown in the Runner panel like the user's own, its title naming its Terminal, and never touches the tabs; it uses the user's selected environment and Runner options, and is refused while a request in it has unsaved edits or another Run is in progress or asking its up-front questions.
 Before it starts, the user is asked what any Run asks, and also about each new server a value only the Session holds would go to (ADR-0016); a new server found only during the run makes that request a blocked send.
 Its sends are recorded in History, marked with its Terminal.
 _Avoid_: agent run, batch send, CLI run

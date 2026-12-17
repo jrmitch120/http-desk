@@ -1,5 +1,6 @@
-// How the page speaks of the Terminal a Terminal send came from (ADR-0016): one way
-// for the dialog line, the History mark and the mark's tooltip.
+// How the page speaks of the Terminal a Terminal send or a Terminal run came from
+// (ADR-0016): one way for the dialog line, the History mark, the mark's tooltip and
+// the Runner panel's title.
 import type { SendOrigin } from "./types";
 
 /**
@@ -25,4 +26,14 @@ export function originSaid(origin: SendOrigin): string {
 /** The line a dialog of a Terminal send shows: which Terminal asked. */
 export function askerLine(origin: SendOrigin): string {
   return `A program in ${terminalCalled(origin)} asked to send this request.`;
+}
+
+/** The line a dialog of a Terminal run shows: which Terminal asked. */
+export function runAskerLine(origin: SendOrigin): string {
+  return `A program in ${terminalCalled(origin)} asked to run these requests.`;
+}
+
+/** The Runner panel's title for a Terminal run of `what`: it names the Terminal that asked. */
+export function runTitle(what: string, origin: SendOrigin): string {
+  return `${what} (from ${terminalCalled(origin)})`;
 }

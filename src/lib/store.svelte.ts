@@ -2364,6 +2364,14 @@ class AppStore {
     return asked?.send?.dialog ?? null;
   }
 
+  /**
+   * The up-front dialog a Terminal run waits on the user in (on screen, or behind the
+   * one that is), or null when it waits on none: what a Pending run says it is waiting on.
+   */
+  runWaitsOn(): SendDialog | null {
+    return [this.dialog, ...this.dialogQueue].find((d) => d?.run)?.run ?? null;
+  }
+
   /** Tabs whose send is waiting on the prompt form, the production confirmation or the trust question. */
   private confirmingSend = new Set<string>();
 
@@ -2791,9 +2799,10 @@ class AppStore {
       updateSettings: (patch) => store.updateSettings(patch),
       guardedEnvironment: (path, method) => store.guardedEnvironment(path, method),
       releaseResponse: (response) => store.releaseResponse(response),
+      recorded: () => store.history.sent(),
       toast: (kind, message) => store.toast(kind, message),
-      openDialog: (d) => store.openDialog(d),
-      choose: (title, message, buttons) => store.choose(title, message, buttons),
+      openDialog: (d, asker) => store.openDialog(d, asker),
+      choose: (title, message, buttons, asker) => store.choose(title, message, buttons, asker),
     };
   }
 
@@ -3509,7 +3518,7 @@ class AppStore {
     return new Promise((resolve) => {
       const cancel = d.buttons.find((b) => b.role === "cancel")?.value ?? "cancel";
       if (asker?.signal?.aborted) return resolve({ button: cancel, value: "", values: [] });
-      const next: DialogState = { ...d, asker: asker?.line, send: asker?.send, resolve };
+      const next: DialogState = { ...d, asker: asker?.line, send: asker?.send, run: asker?.run, resolve };
       asker?.signal?.addEventListener("abort", () => this.dismissDialog(resolve, cancel), { once: true });
       if (this.dialog) this.dialogQueue.push(next);
       else this.dialog = next;
