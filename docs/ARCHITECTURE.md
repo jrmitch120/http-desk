@@ -2682,8 +2682,9 @@ never in the workspace.
 *Start Agent* is its prompt-free sibling: the command `start-agent` (*View → Start Agent*,
 ⇧⌘A / Ctrl+Shift+A, app-owned in a focused Terminal as every ⌘ and Ctrl+Shift combo is; also
 the Terminal's right-click menu) calls `app.startAgentWithoutPrompt()`, which starts the saved
-Agent command with no prompt (`AgentStart.prompt` null), or, with none saved, opens Settings
-→ General at the Agent command (`app.openAgentCommandSetting()`). With no prompt
+Agent command with no prompt (`AgentStart.prompt` null). With none saved it starts Claude Code
+(`DEFAULT_AGENT_COMMAND`, what the Ask agent popover starts on too) and saves it as the Agent
+command, so the next Start Agent and Ask agent start the same; Settings → General changes it. With no prompt
 `terminals::agent::line` types `agent::without_prompt(command)` (`withoutPrompt` in
 `src/lib/askAgent.ts` is the same, for the menus' notes and the mock): each word holding
 `{prompt}` left out, and an option just before it, which would take it as its value

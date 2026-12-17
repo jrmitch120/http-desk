@@ -36,7 +36,7 @@ import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
-import { chosenAgent, type AskContext, type AskWindow, type ResponseContext, type SendFailedContext } from "./askAgent";
+import { chosenAgent, DEFAULT_AGENT_COMMAND, type AskContext, type AskWindow, type ResponseContext, type SendFailedContext } from "./askAgent";
 import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
@@ -2077,12 +2077,13 @@ class AppStore {
 
   /**
    * Start Agent: the user's agent in a new Terminal with no prompt, its command typed alone
-   * (`claude`). With none chosen yet, it opens Settings → General at the Agent command
-   * instead of guessing one that may not be installed.
+   * (`claude`). With none chosen yet, it starts Claude Code, the agent the Ask agent popover
+   * starts on too, and keeps it as the Agent command; Settings → General changes it.
    */
   startAgentWithoutPrompt() {
-    if (this.agent) this.startAgent(this.agent.command, null);
-    else this.openAgentCommandSetting();
+    const command = this.agent?.command ?? DEFAULT_AGENT_COMMAND;
+    if (!this.agent) void this.setAgentCommand(command);
+    this.startAgent(command, null);
   }
 
   /** Opens Settings → General with focus on the Agent command (closing the Ask agent popover if it shows). */
