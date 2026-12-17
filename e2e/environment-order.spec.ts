@@ -134,3 +134,86 @@ test("environments the order doesn't include come after it in first-found order,
   expect((await mockState(page, "settings")).envOrder).toEqual({ "/elsewhere": ["b", "a"], "/demo": ["staging", "gone", "prod", "local", "qa"] });
   expect(await pickerNames(page)).toEqual(["No environment", "staging", "prod", "local", "qa"]);
 });
+
+// #378: drag to reorder. Any part of an environment row can be grabbed; a line shows where it
+// will drop (above the row's upper half, below its lower half). Shared variables stay pinned.
+test.describe("drag to reorder", () => {
+  /** Drops `name` on the upper (`before`) or lower (`after`) half of the row of `target`. */
+  async function drag(page: Page, name: string, target: string, where: "before" | "after") {
+    const box = (await row(page, target).boundingBox())!;
+    await row(page, name).dragTo(row(page, target), { targetPosition: { x: box.width / 2, y: where === "before" ? 3 : box.height - 3 } });
+  }
+
+  test("dropping a row between two others moves it there; Save keeps it out of the env files and the picker follows", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1");
+    const filesBefore = await mockState(page, "envFiles");
+    await openEnvironments(page);
+    await expect(saveButton(page)).toBeDisabled();
+
+    await drag(page, "prod", "staging", "before");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "local", "prod", "staging"]);
+    await expect(saveButton(page)).toBeEnabled();
+    await drag(page, "local", "staging", "after");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "staging", "local"]);
+
+    await save(page);
+    expect((await mockState(page, "settings")).envOrder).toEqual({ "/demo": ["prod", "staging", "local"] });
+    expect(await mockState(page, "envFiles")).toEqual(filesBefore);
+    expect(await pickerNames(page)).toEqual(["No environment", "prod", "staging", "local"]);
+    await expect(control(page)).toHaveText("local");
+  });
+
+  test("a line shows where the row will drop while dragging", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1");
+    await openEnvironments(page);
+    const line = (name: string, where: "before" | "after") => row(page, name).and(environments(page).locator(`.drop-${where}`));
+    await expect(environments(page).locator(".drop-before, .drop-after")).toHaveCount(0);
+
+    // Grabbed by its name, not a grip: any part of the row drags.
+    await row(page, "prod").locator(".ellipsis").hover();
+    await page.mouse.down();
+    const box = (await row(page, "local").boundingBox())!;
+    await row(page, "local").hover({ position: { x: box.width / 2, y: box.height - 3 } });
+    await expect(line("local", "after")).toBeVisible();
+    await expect(environments(page).locator(".drop-before, .drop-after")).toHaveCount(1);
+    await row(page, "local").hover({ position: { x: box.width / 2, y: 3 } });
+    await expect(line("local", "before")).toBeVisible();
+    await expect(environments(page).locator(".drop-before, .drop-after")).toHaveCount(1);
+    await page.mouse.up();
+    await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local", "staging"]);
+    // The line goes once the row is dropped.
+    await expect(environments(page).locator(".drop-before, .drop-after")).toHaveCount(0);
+  });
+
+  test("Shared variables can't be dragged, and nothing drops above them", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1");
+    await openEnvironments(page);
+    const shared = rows(page).first();
+    await expect(shared).not.toHaveAttribute("draggable", "true");
+    await shared.dragTo(row(page, "staging"));
+    await expect(rowNames(page)).toHaveText(["Shared variables", "local", "staging", "prod"]);
+
+    await row(page, "prod").dragTo(shared, { targetPosition: { x: 10, y: 2 } });
+    await expect(rowNames(page)).toHaveText(["Shared variables", "local", "staging", "prod"]);
+    await expect(saveButton(page)).toBeDisabled();
+    // The highest a row can go is right below them.
+    await drag(page, "prod", "local", "before");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local", "staging"]);
+  });
+
+  test("Cancel discards a drag", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1");
+    await openEnvironments(page);
+    await drag(page, "local", "prod", "after");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "staging", "prod", "local"]);
+    await expect(saveButton(page)).toBeEnabled();
+
+    await environments(page).getByRole("button", { name: "Cancel" }).click();
+    await dialog(page, "Discard changes?").getByRole("button", { name: "Discard" }).click();
+    await expect(environments(page)).toBeHidden();
+    expect((await mockState(page, "settings")).envOrder).toEqual({});
+    expect(await pickerNames(page)).toEqual(["No environment", "local", "staging", "prod"]);
+    await openEnvironments(page);
+    await expect(rowNames(page)).toHaveText(["Shared variables", "local", "staging", "prod"]);
+  });
+});

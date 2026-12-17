@@ -312,6 +312,46 @@
     void moveEnv(name, e.key === "ArrowUp" ? -1 : 1);
   }
 
+  /** Drag to reorder (#378): the row being dragged, and where it would drop (the drop line). */
+  const ENV_DRAG = "text/x-httpdesk-env";
+  let dragging = $state<string | null>(null);
+  let dropAt = $state<{ name: string; where: "before" | "after" } | null>(null);
+  /** The index `dragging` would move to among the shown rows if dropped at `at`, or -1 for no move. */
+  function dropIndex(at: { name: string; where: "before" | "after" }): number {
+    const shown = orderedEnvs.map((e) => e.name);
+    const from = dragging === null ? -1 : shown.indexOf(dragging);
+    if (from < 0) return -1;
+    const at_ = shown.indexOf(at.name) + (at.where === "after" ? 1 : 0);
+    const to = at_ > from ? at_ - 1 : at_;
+    return to === from ? -1 : to;
+  }
+  function envDragOver(e: DragEvent, name: string) {
+    if (dragging === null || !e.dataTransfer?.types.includes(ENV_DRAG)) return;
+    e.preventDefault();
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = { name, where: e.clientY < box.top + box.height / 2 ? ("before" as const) : ("after" as const) };
+    dropAt = dropIndex(at) < 0 ? null : at;
+  }
+  function envDragLeave(e: DragEvent, name: string) {
+    // Moving onto a part of the same row (its name, a badge) isn't leaving it.
+    if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return;
+    if (dropAt?.name === name) dropAt = null;
+  }
+  function envDrop(e: DragEvent) {
+    if (dragging === null || !e.dataTransfer?.types.includes(ENV_DRAG)) return;
+    e.preventDefault();
+    const to = dropAt ? dropIndex(dropAt) : -1;
+    if (to >= 0) {
+      const shown = orderedEnvs.map((env) => env.name);
+      order = moveName(fullOrder(shown, order), shown, dragging, to);
+    }
+    endEnvDrag();
+  }
+  function endEnvDrag() {
+    dragging = null;
+    dropAt = null;
+  }
+
   async function save() {
     if (!(await persist())) return;
     if (activeEnv !== app.envName) await app.selectEnvironment(activeEnv);
@@ -623,7 +663,20 @@
             {#each orderedEnvs as env (env.name)}
               {@const color = envColor(meta[env.name]?.color)}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="env" class:selected={selected === env.name} onclick={() => (selected = env.name)} ondblclick={() => renameEnv(env.name)} onkeydown={(e) => envRowKeydown(e, env.name)} data-env={env.name} role="button" tabindex="0">
+              <div class="env" class:selected={selected === env.name} onclick={() => (selected = env.name)} ondblclick={() => renameEnv(env.name)} onkeydown={(e) => envRowKeydown(e, env.name)} data-env={env.name} role="button" tabindex="0"
+                draggable="true"
+                class:drop-before={dropAt?.name === env.name && dropAt.where === "before"}
+                class:drop-after={dropAt?.name === env.name && dropAt.where === "after"}
+                ondragstart={(e) => {
+                  e.dataTransfer?.setData(ENV_DRAG, env.name);
+                  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+                  dragging = env.name;
+                }}
+                ondragenter={(e) => envDragOver(e, env.name)}
+                ondragover={(e) => envDragOver(e, env.name)}
+                ondragleave={(e) => envDragLeave(e, env.name)}
+                ondrop={envDrop}
+                ondragend={endEnvDrag}>
                 <span class="env-icon" style:color={color ? envColorShade(color, app.effectiveTheme) : null}><Icon name="layers" size={14} /></span>
                 <span class="ellipsis grow">{env.name}</span>
                 {#if meta[env.name]?.production}<Badge tone="danger">Prod</Badge>{/if}
@@ -815,6 +868,28 @@
     color: var(--text-2);
     text-align: left;
     cursor: pointer;
+  }
+  /* Drag to reorder: a line where the dragged row will drop, as in the Explorer. */
+  .env.drop-before,
+  .env.drop-after {
+    position: relative;
+  }
+  .env.drop-before::before,
+  .env.drop-after::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  .env.drop-before::before {
+    top: -1px;
+  }
+  .env.drop-after::after {
+    bottom: -1px;
   }
   .env:hover {
     background: var(--hover);
