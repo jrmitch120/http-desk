@@ -947,15 +947,22 @@ values come back in order as `values`. The Prompt variables form uses it.
 A dialog the user didn't cause says who asked: `choose` (and the dialogs built on it)
 takes an optional `DialogAsker` (`src/lib/dialog.ts`): `line`, shown in the dialog under
 its message ("A program in Terminal 2 asked to send this request.", worded by
-`askerLine` in `src/lib/sendOrigin.ts`), `signal`, whose abort closes the dialog,
-on screen or still queued, answered as its `cancel` button, and `send`, the tab whose
-send asks and which of its dialogs this is (`trust`, `production-confirmation`,
-`prompt-form`, `new-server-confirmation`), which a Pending send reads to say what it
-waits on (`app.sendWaitsOn`). A Terminal send makes one `SendAsker` and each of its
-dialogs (the Prompt variables form, the new-server confirmation, the production
-confirmation and the trust question) asks it for the asker naming that dialog; the
-user's own sends never pass one, so their dialogs have no such line. Don't use it for
-anything else.
+`askerLine`, or "… asked to run these requests." by `runAskerLine`, in
+`src/lib/sendOrigin.ts`), `signal`, whose abort closes the dialog, on screen or still
+queued, answered as its `cancel` button, and which send's or Run's dialog this is:
+`send`, the tab whose send asks and which of its dialogs (`trust`,
+`production-confirmation`, `prompt-form`, `new-server-confirmation`), which a Pending
+send reads to say what it waits on (`app.sendWaitsOn`); or `run`, which of a Run's
+up-front dialogs (the same names), which a Pending run and `httpdesk runner` read
+(`app.runWaitsOn`). A Terminal send makes one `SendAsker` and each of its dialogs (the
+Prompt variables form, the new-server confirmation, the production confirmation and the
+trust question) asks it for the asker naming that dialog. The Runner store does the
+same for every Run (`RunnerStore.runNow`): a Terminal run's askers have the `line` and
+`signal`; a user's Run's have only `run`, so their dialogs show no line. The user's own
+sends never pass one. A Terminal run that would send a held token to a new server asks
+one confirmation, "Send token to a new server?" ("Send tokens to new servers?" for
+several), listing each Auth configuration and its host, Cancel focused and Run the
+danger primary. Don't use `DialogAsker` for anything else.
 A form that needs a choice or checks its input as you type (Extract to variable:
 a name, a [SegmentedControl](#segmentedcontrol) for where it goes, an inline error and a
 warning Banner) is its own small `Modal` with Cancel and a primary button that stays

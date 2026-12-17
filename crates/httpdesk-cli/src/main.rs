@@ -12,6 +12,8 @@ mod problems;
 mod references;
 mod report;
 mod response;
+mod run;
+mod runner;
 mod select;
 mod send;
 mod status;
@@ -86,6 +88,18 @@ pub const LIVE_COMMANDS: &[LiveCommand] = &[
         usage: "response <file>#<request>",
         about: "how a request's latest send in its window went: its response, or why none",
         run: response::run,
+    },
+    LiveCommand {
+        name: "run",
+        usage: "run <target>…",
+        about: "run files, folders or <file>#<request>s as one Run in its Runner panel",
+        run: run::run,
+    },
+    LiveCommand {
+        name: "runner",
+        usage: "runner",
+        about: "the current Run in its Runner panel, whoever started it: a row per request",
+        run: runner::run,
     },
 ];
 

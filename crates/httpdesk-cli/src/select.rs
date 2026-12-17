@@ -40,10 +40,7 @@ impl Selector {
     /// The selector `flag` names, taking its value from `inline` (`--header=Location`)
     /// or else from `rest`. `None` when `flag` isn't a selector; `Err` a usage error.
     pub fn read<'a>(flag: &'a str, rest: &mut std::slice::Iter<'a, String>) -> Option<Result<Selector, String>> {
-        let (name, inline) = match flag.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (flag, None),
-        };
+        let (name, inline) = crate::live::option_parts(flag);
         let mut value = |what: &str| match inline.or_else(|| rest.next().map(String::as_str)) {
             Some(value) if !value.trim().is_empty() => Ok(value.to_string()),
             _ => Err(format!("{name} needs {what}")),

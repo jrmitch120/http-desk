@@ -81,12 +81,24 @@ test("a Custom command's option that takes the prompt is left out with it", asyn
   await expect(terminalScreen(page)).toContainText("$ aider --yes");
 });
 
-test("with no agent chosen, Start Agent opens Settings at the Agent command and starts nothing", async ({ page }) => {
+test("with no agent chosen, Start Agent starts Claude Code and keeps it as the Agent command", async ({ page }) => {
   await openApp(page);
 
   await page.keyboard.press("Meta+Shift+A");
 
-  await expect(page.getByRole("combobox", { name: "Agent command" })).toBeFocused();
-  expect(await agentStarts(page)).toEqual([]);
-  expect(await mockState(page, "terminals")).toEqual([]);
+  await expect(terminalTabs(page)).toHaveCount(1);
+  await expect(terminalInput(page)).toBeFocused();
+  expect(await agentStarts(page)).toEqual([{ cwd: "/demo", command: "claude {prompt}", prompt: null }]);
+  await expect(terminalScreen(page)).toContainText("$ claude");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+  await expect.poll(async () => (await mockState(page, "settings")).agentCommand).toBe("claude {prompt}");
+});
+
+test("with no agent chosen, View → Start Agent starts Claude Code too", async ({ page }) => {
+  await openApp(page, "?platform=linux");
+
+  await menuClick(page, "start-agent");
+
+  await expect(terminalTabs(page)).toHaveCount(1);
+  expect(await agentStarts(page)).toEqual([{ cwd: "/demo", command: "claude {prompt}", prompt: null }]);
 });

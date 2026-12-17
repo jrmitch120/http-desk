@@ -103,6 +103,10 @@ pub struct Pending {
     pub dialog: Option<PendingDialog>,
     /// A sentence for the person or agent that ran the command.
     pub message: String,
+    /// What the command has to say so far, in its result's shape (`run`: the rows of
+    /// the requests that have ended), when it has started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
 }
 
 /// What a Pending send still waits on. The strings are stable: `--json` shows them
@@ -114,6 +118,8 @@ pub enum PendingReason {
     WaitingForUser,
     /// The request went out and the server hasn't replied.
     WaitingForServer,
+    /// A Run has started and has requests still to send (a Pending run).
+    RequestsToSend,
     /// A reason this build doesn't know (from a later app on the same protocol). No
     /// app sends it.
     #[serde(other)]
@@ -213,6 +219,10 @@ pub enum ErrorCode {
     Cancelled,
     /// The request has no response yet.
     NotSentYet,
+    /// A Terminal run's targets add up to no requests.
+    NoRequests,
+    /// A Run is in progress, or a Run's up-front dialogs are open, whoever started it.
+    RunInProgress,
     /// The send went out and failed.
     SendFailed,
     /// A code this build doesn't know.
@@ -228,9 +238,8 @@ impl ErrorCode {
             SendFailed => Outcome::Errors,
             UnknownCommand | BadArguments | NotFound | Ambiguous | OutsideWorkspace => Outcome::Usage,
             NotConnected | BadToken | UnknownVersion | BadRequest | NotReady => Outcome::NotConnected,
-            UnsavedEdits | WrongEnvironment | AlreadySending | Declined | Blocked | Cancelled | NotSentYet | Other => {
-                Outcome::Refused
-            }
+            UnsavedEdits | WrongEnvironment | AlreadySending | Declined | Blocked | Cancelled | NotSentYet
+            | NoRequests | RunInProgress | Other => Outcome::Refused,
         }
     }
 }

@@ -109,7 +109,7 @@ async function resultBody(response: HttpResponse, full: boolean): Promise<Result
 }
 
 /** Why a send whose response has `tests` failed, or null if none of them did. */
-function failedTests(tests: TestResult[]): string | null {
+export function failedTests(tests: TestResult[]): string | null {
   const failed = tests.filter((t) => !t.passed);
   if (!failed.length) return null;
   const broke = failed.find((t) => t.scriptError);
@@ -161,7 +161,7 @@ function failureCode(error: SendError): TerminalErrorCode {
  * the error masked as History masks it (`api.maskedSendError`), never `error`, which
  * can quote a Secret or prompt answer in the URL. Without it, only `error`'s heading.
  */
-function failureMessage(error: SendError, masked: SendError | null | undefined): string {
+export function failureMessage(error: SendError, masked: SendError | null | undefined): string {
   if (!masked) return `${describeSendError(error).heading}. HttpDesk shows why in the window.`;
   const { heading, hint } = describeSendError(masked);
   // (The hint of an unsent request offers the panel's button, and its message already names the request to send first.)
@@ -169,12 +169,12 @@ function failureMessage(error: SendError, masked: SendError | null | undefined):
 }
 
 /**
- * Refuses a send that asserts environment `asked` (`httpdesk send --env`) unless it
- * is the selected one. A Terminal never changes the selection: the user does.
+ * Refuses a send (or a run: `command`) that asserts environment `asked` (`httpdesk send
+ * --env`) unless it is the selected one. A Terminal never changes the selection: the user does.
  */
-function assertEnvironment(asked: unknown): void {
+export function assertEnvironment(asked: unknown, command: "send" | "run" = "send"): void {
   if (asked === undefined || asked === null) return;
-  if (typeof asked !== "string" || !asked) throw new Refusal("bad-arguments", "send: `env` is the name of an environment.");
+  if (typeof asked !== "string" || !asked) throw new Refusal("bad-arguments", `${command}: \`env\` is the name of an environment.`);
   if (asked === app.envName) return;
   const selected = app.envName ? `The environment selected in HttpDesk is "${app.envName}"` : "No environment is selected in HttpDesk";
   throw new Refusal(
@@ -195,8 +195,8 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
   server: "The user chose not to send the Session's values for this request to a server they haven't been sent to, so nothing was sent.",
 };
 
-/** How a Pending send names the dialog it waits on, in a sentence. */
-const DIALOG_SAID: Record<SendDialog, string> = {
+/** How a Pending send (or run) names the dialog it waits on, in a sentence. */
+export const DIALOG_SAID: Record<SendDialog, string> = {
   trust: "trust question",
   "production-confirmation": "Production confirmation",
   "prompt-form": "Prompt form",
@@ -283,6 +283,9 @@ function requestTab(path: string, key: string) {
 
 /** What the latest send of `name` (key `key` in file `path`), still under way, waits on, as a Pending send says it. */
 function stillSending(path: string, key: string, name: string): Pending {
+  if (app.runnerStore.isSending(path, key)) {
+    return { reason: "waiting-for-server", message: `A Run is sending ${name} and the server hasn't replied yet. The Run carries on in the window, where the user can stop it.` };
+  }
   return pendingSend(requestTab(path, key)?.id, name);
 }
 
@@ -302,11 +305,13 @@ function endOrStop(ended: Promise<void>, stopped?: AbortSignal): Promise<void> {
 /**
  * `httpdesk response`: how the latest send of the request `args` name (`file`,
  * `request`) went, whoever made it, never an earlier one's response. With a response
- * the window still holds (its tab shows it), that response as `send` answered with it
- * (the whole body with `args.full`); without one, refused as `send` refused it
- * (declined, cancelled, failed, blocked). Sends nothing and opens or changes no tab. A
- * request not sent in this Session, or whose response the window no longer holds (its
- * tab closed, or showing one from History), is refused as not sent yet.
+ * the window still holds (its tab shows it, or the Run in the Runner panel got it), that
+ * response as `send` answered with it (the whole body with `args.full`); without one,
+ * refused as `send` refused it (declined, cancelled, failed, blocked). Sends nothing and
+ * opens or changes no tab. A request not sent in this Session, or whose response the
+ * window no longer holds (its tab closed or showing one from History, or its Run
+ * replaced by the next), is refused as not sent yet. A request a Run never reached
+ * keeps its earlier latest send.
  *
  * A latest send still under way (a Pending send, or any send going out) is answered at
  * once with what it waits on (`StillPending`), unless `args.wait` is given: then
@@ -333,6 +338,10 @@ export async function response(args: Record<string, unknown>, { stopped, waited 
     );
   if (!latest) throw notSent();
   if (latest.kind !== "sent") throw endedRefusal(latest, name);
-  if (run?.runId !== latest.runId || !run.response || run.fromHistory) throw notSent();
-  return sendResult(run.response, run.sentRequest ?? null, args.full === true);
+  // Sent from its tab, which still shows that response, or by the Run the Runner panel still shows.
+  if (run?.runId === latest.runId && run.response && !run.fromHistory) return sendResult(run.response, run.sentRequest ?? null, args.full === true);
+  const fromRun = app.runnerStore.heldResponse(latest.runId, path, key);
+  if (!fromRun) throw notSent();
+  // (Only a Terminal run's request as sent is echoed, as only a Terminal send's is.)
+  return sendResult(fromRun.response, fromRun.sentRequest ?? null, args.full === true);
 }

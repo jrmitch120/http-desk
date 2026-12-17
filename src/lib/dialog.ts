@@ -28,16 +28,20 @@ export interface DialogField {
 }
 
 /**
- * Who a dialog is shown for when the user didn't cause it: a Terminal whose program
- * is sending a request (a Terminal send, ADR-0016).
+ * Whose dialog this is when the user didn't cause it: a Terminal whose program is
+ * sending a request (a Terminal send, ADR-0016) or asked for a Run (a Terminal run).
+ * Also which send's or Run's dialog it is, for what a Pending send or Run (or
+ * `httpdesk runner`, of the user's own Run) says it waits on.
  */
 export interface DialogAsker {
-  /** Said in the dialog, under its message: which Terminal asked. */
-  line: string;
+  /** Said in the dialog, under its message: which Terminal asked. None for the user's own Run's dialogs. */
+  line?: string;
   /** Aborted when the asker no longer waits (its program went away): the dialog closes, answered as Cancel. */
   signal?: AbortSignal;
-  /** Which send's dialog this is: what a Pending send says it waits on. */
-  send: SendAsked;
+  /** Which send's dialog this is: what a Pending send says it waits on. None for a Terminal run's. */
+  send?: SendAsked;
+  /** Which of a Terminal run's up-front dialogs this is: what a Pending run says it waits on. */
+  run?: SendDialog;
 }
 
 /** A Terminal send's dialog: the request tab whose send asks, and which of its dialogs it is. */
@@ -62,6 +66,8 @@ export interface DialogState {
   asker?: string;
   /** For a Terminal send's dialog: the tab whose send asks, and which of its dialogs this is (`DialogAsker.send`). */
   send?: SendAsked;
+  /** For a Terminal run's up-front dialog: which one it is (`DialogAsker.run`). */
+  run?: SendDialog;
   input?: { value: string; placeholder?: string; selectStem?: boolean };
   /** A form of several fields; their values come back in `values`, in order. */
   fields?: DialogField[];

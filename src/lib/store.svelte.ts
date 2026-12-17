@@ -36,7 +36,7 @@ import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
-import { chosenAgent, type AskContext, type AskWindow, type ResponseContext, type SendFailedContext } from "./askAgent";
+import { chosenAgent, DEFAULT_AGENT_COMMAND, type AskContext, type AskWindow, type ResponseContext, type SendFailedContext } from "./askAgent";
 import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
@@ -2077,12 +2077,13 @@ class AppStore {
 
   /**
    * Start Agent: the user's agent in a new Terminal with no prompt, its command typed alone
-   * (`claude`). With none chosen yet, it opens Settings → General at the Agent command
-   * instead of guessing one that may not be installed.
+   * (`claude`). With none chosen yet, it starts Claude Code, the agent the Ask agent popover
+   * starts on too, and keeps it as the Agent command; Settings → General changes it.
    */
   startAgentWithoutPrompt() {
-    if (this.agent) this.startAgent(this.agent.command, null);
-    else this.openAgentCommandSetting();
+    const command = this.agent?.command ?? DEFAULT_AGENT_COMMAND;
+    if (!this.agent) void this.setAgentCommand(command);
+    this.startAgent(command, null);
   }
 
   /** Opens Settings → General with focus on the Agent command (closing the Ask agent popover if it shows). */
@@ -2362,6 +2363,14 @@ class AppStore {
   sendWaitsOn(tabId: string): SendDialog | null {
     const asked = [this.dialog, ...this.dialogQueue].find((d) => d?.send?.tab === tabId);
     return asked?.send?.dialog ?? null;
+  }
+
+  /**
+   * The up-front dialog a Terminal run waits on the user in (on screen, or behind the
+   * one that is), or null when it waits on none: what a Pending run says it is waiting on.
+   */
+  runWaitsOn(): SendDialog | null {
+    return [this.dialog, ...this.dialogQueue].find((d) => d?.run)?.run ?? null;
   }
 
   /** Tabs whose send is waiting on the prompt form, the production confirmation or the trust question. */
@@ -2791,9 +2800,10 @@ class AppStore {
       updateSettings: (patch) => store.updateSettings(patch),
       guardedEnvironment: (path, method) => store.guardedEnvironment(path, method),
       releaseResponse: (response) => store.releaseResponse(response),
+      recorded: () => store.history.sent(),
       toast: (kind, message) => store.toast(kind, message),
-      openDialog: (d) => store.openDialog(d),
-      choose: (title, message, buttons) => store.choose(title, message, buttons),
+      openDialog: (d, asker) => store.openDialog(d, asker),
+      choose: (title, message, buttons, asker) => store.choose(title, message, buttons, asker),
     };
   }
 
@@ -3509,7 +3519,7 @@ class AppStore {
     return new Promise((resolve) => {
       const cancel = d.buttons.find((b) => b.role === "cancel")?.value ?? "cancel";
       if (asker?.signal?.aborted) return resolve({ button: cancel, value: "", values: [] });
-      const next: DialogState = { ...d, asker: asker?.line, send: asker?.send, resolve };
+      const next: DialogState = { ...d, asker: asker?.line, send: asker?.send, run: asker?.run, resolve };
       asker?.signal?.addEventListener("abort", () => this.dismissDialog(resolve, cancel), { once: true });
       if (this.dialog) this.dialogQueue.push(next);
       else this.dialog = next;

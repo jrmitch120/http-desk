@@ -29,11 +29,12 @@ use crate::session::Session;
 /// Whose send it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Sender {
-    /// The user's own (the Send button, a Run): never stopped.
+    /// The user's own (the Send button, a Run the user started): never stopped.
     #[default]
     User,
-    /// A Terminal's `httpdesk send`. `allowed_server` is the origin the user just allowed
-    /// for this send, after a [`NewServer`] the page asked about.
+    /// A Terminal's `httpdesk send`, or a send in a Run a Terminal started (`httpdesk run`).
+    /// `allowed_server` is the origin the user just allowed for this send, after a
+    /// [`NewServer`] the page asked about; a Run's sends have none.
     Terminal { allowed_server: Option<String> },
 }
 

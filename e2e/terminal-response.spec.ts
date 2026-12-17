@@ -16,9 +16,12 @@ import {
   sendCommand,
   sentRequests,
   dialog,
+  forwarded,
+  terminalCommand,
   writeFileText,
   terminalReply as reply,
   treeItem,
+  treeMenu,
   urlBar,
 } from "./helpers";
 
@@ -318,4 +321,129 @@ test("Clear session forgets each request's latest send, as its question says: re
   await expect(question).toBeHidden();
 
   expect((await refused(page, "api/pets.http", "List pets")).code).toBe("not-sent-yet");
+});
+
+// #384: every request a Run sends becomes its latest send, so `response` reports what
+// the Run got for it, until the next Run replaces the Run's responses.
+
+const runner = (page: Page) => page.getByRole("region", { name: "Runner" });
+const runRow = (page: Page, name: string) => runner(page).getByRole("listitem").filter({ hasText: name });
+const runState = (page: Page, name: string, label: string) => runRow(page, name).getByRole("img", { name: label, exact: true });
+
+/** Expands the folders of `path` (from the workspace root), then picks Run file on its file, as the user does. */
+async function runFile(page: Page, ...path: string[]) {
+  for (const folder of path.slice(0, -1)) {
+    const row = treeItem(page, folder);
+    if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  }
+  await treeMenu(page, path.at(-1)!, "Run file");
+}
+
+test("after the user's Run, response reports what the Run got for each request, not an earlier send, and touches no tab", async ({ page }) => {
+  await openApp(page, "?asSent=1");
+  // An earlier Terminal send echoes its masked request; a Run's sends leave none.
+  expect((await terminalSend(page, "api/pets.http", "List pets")).request).not.toBeNull();
+
+  await runFile(page, "api", "pets.http");
+  await expect(runner(page)).toContainText("Run: 3 passed");
+
+  const listed = await held(page, "api/pets.http", "List pets");
+  expect(listed.request).toBeNull();
+  expect(listed.response.status).toBe(200);
+  // Requests never open in a tab are reported too.
+  const created = await held(page, "api/pets.http", "Create pet");
+  expect(created.response.status).toBe(201);
+  expect(created.response.body.text).toContain('"method":"POST"');
+  expect(await sentRequests(page)).toHaveLength(4);
+  await expect(tabs(page)).toHaveCount(1);
+});
+
+test("while a Run is sending a request, response says it is still going, and with wait returns the Run's result", async ({ page }) => {
+  await openApp(page, "?download=slow");
+  await runFile(page, "api", "pets.http");
+  await expect(runState(page, "List pets", "Sending…")).toBeVisible();
+
+  expect(await reply(page, requestCommand("response", "api/pets.http", "List pets"))).toEqual({
+    pending: { reason: "waiting-for-server", message: "A Run is sending List pets and the server hasn't replied yet. The Run carries on in the window, where the user can stop it." },
+  });
+
+  const waited = await answered(page, requestCommand("response", "api/pets.http", "List pets", { wait: 30 }));
+  expect(waited.response.status).toBe(200);
+  await expect(runState(page, "List pets", "Passed")).toBeVisible();
+  await runner(page).getByRole("button", { name: "Stop", exact: true }).click();
+});
+
+test("a request a Run failed is reported with the reason and send's code", async ({ page }) => {
+  await openApp(page, "?sendError=refused");
+  await runFile(page, "api", "pets.http");
+  await expect(runner(page)).toContainText("3 failed");
+
+  const error = await refused(page, "api/pets.http", "Create pet");
+
+  expect(error.code).toBe("send-failed");
+  expect(error.message).toMatch(/^Connection refused: .*Is the server running\?$/);
+});
+
+test("a request a Run failed is reported with why, its Secret and prompt answer masked, whoever started the Run", async ({ page }) => {
+  // The mock's error quotes the URL as resolved, as the core's does.
+  await openApp(page, "?asSent=1&sendError=refused");
+  await writeFileText(page, "/demo/api/pets.http", "### Sign in\n# @prompt otp\nPOST {{baseUrl}}/login?key={{token}}&code={{otp}}\n");
+  const expectMasked = (error: { code: string; message: string } | string) => {
+    const message = typeof error === "string" ? error : error.message;
+    if (typeof error !== "string") expect(error.code).toBe("send-failed");
+    expect(message).toContain("/login?key=••••••••&code=••••••••");
+    expect(message).not.toContain("dev-token-123");
+    expect(message).not.toContain("842913");
+  };
+
+  // The user's Run, which asks for the Prompt variable up front.
+  await runFile(page, "api", "pets.http");
+  const form = dialog(page, 'Value for "otp"');
+  await form.getByLabel("otp", { exact: true }).fill("842913");
+  await form.getByRole("button", { name: "Run" }).click();
+  await expect(runner(page)).toContainText("1 failed");
+  expectMasked(await refused(page, "api/pets.http", "Sign in"));
+
+  // A Terminal run, which the remembered answer goes with: its row says why too.
+  const reply = (await terminalCommand(page, forwarded("run", { targets: [{ path: "/demo/api/pets.http" }] }))) as { result: { rows: { error: string }[] } };
+  expectMasked(reply.result.rows[0].error);
+  expectMasked(await refused(page, "api/pets.http", "Sign in"));
+});
+
+test("a request the Run never reached keeps its earlier latest send; the one stopped in flight is cancelled", async ({ page }) => {
+  await openApp(page, "?download=slow&asSent=1");
+  await openRequest(page, ["api", "pets.http"], "Get pet image");
+  await userSends(page);
+
+  await runFile(page, "api", "pets.http");
+  await expect(runState(page, "List pets", "Sending…")).toBeVisible();
+  await runner(page).getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(runState(page, "Get pet image", "Didn't run")).toBeVisible();
+
+  expect((await refused(page, "api/pets.http", "List pets")).code).toBe("cancelled");
+  expect((await held(page, "api/pets.http", "Get pet image")).response.status).toBe(200);
+});
+
+test("once the next Run replaces a Run, its responses are gone: response no longer reports them", async ({ page }) => {
+  await openApp(page, "?trusted=1");
+  await runFile(page, "api", "pets.http");
+  await expect(runner(page)).toContainText("Run: 3 passed");
+  expect((await held(page, "api/pets.http", "List pets")).response.status).toBe(200);
+
+  await runFile(page, "samples", "jetbrains.http");
+  await expect(runner(page)).toContainText("Run:");
+  await expect(runner(page)).not.toContainText("List pets");
+
+  expect((await refused(page, "api/pets.http", "List pets")).code).toBe("not-sent-yet");
+});
+
+test("after a Terminal run, response reports what the Run got for each request, with its request as sent, and touches no tab", async ({ page }) => {
+  await openApp(page, "?asSent=1");
+  expect(await terminalCommand(page, forwarded("run", { targets: [{ path: "/demo/api/pets.http" }] }))).toMatchObject({ result: { stopped: false } });
+
+  const created = await held(page, "api/pets.http", "Create pet");
+  expect(created.response.status).toBe(201);
+  // As a Terminal send echoes it: masked, as History masks it.
+  expect(created.request).toMatchObject({ method: "POST" });
+  await expect(tabs(page)).toHaveCount(0);
 });

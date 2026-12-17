@@ -15,6 +15,8 @@ mod pending;
 mod portability;
 mod problems;
 mod response;
+mod run;
+mod runner;
 mod selectors;
 mod send;
 mod support;

@@ -199,8 +199,8 @@ To start your agent with nothing to look at, use *View → Start Agent* (⇧⌘A
 Windows and Linux), or *Start Agent* in a Terminal's right-click menu: a new Terminal
 with the Agent command typed in and its `{prompt}` left out, with the option before it that
 would take it as its value (`gemini -i {prompt}` starts `gemini`; `aider --message {prompt}
---yes` starts `aider --yes`). With no agent chosen yet it opens *Settings → General → Agent
-command* instead.
+--yes` starts `aider --yes`). With no agent chosen yet it starts Claude Code and keeps it as
+your Agent command; pick another in *Settings → General → Agent command*.
 
 The command comes with the app and nothing is installed system-wide: a Terminal puts
 the app's own `cli` folder first on its PATH, and sets `HTTPDESK_CLI` to the program's

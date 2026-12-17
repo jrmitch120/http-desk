@@ -917,10 +917,42 @@ async fn new_server<R: tauri::Runtime>(
     .await
 }
 
+/// Notes in the Session that the values only it holds which a send of `request` uses
+/// (Prompt answers, Acquired tokens) may go to server `origin`, as the user allowed
+/// before a Terminal run (`send::allow_server`, ADR-0016). Nothing when the request no
+/// longer goes there. Off the main thread, since it reads the environment files.
+// Each argument is a field of the IPC call (`RequestArgs` in src/lib/api.ts, and `origin`).
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn allow_server<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    request: Request,
+    file_path: Option<PathBuf>,
+    file_variables: Vec<Variable>,
+    environment: Option<String>,
+    request_key: Option<String>,
+    request_names: Option<Vec<String>>,
+    origin: String,
+) -> CmdResult<()> {
+    off_main(app, move |state| {
+        let root = state.root.lock().unwrap().clone();
+        let out = Outgoing {
+            request,
+            file_path,
+            file_variables,
+            request_names: request_names.unwrap_or_default(),
+            request_key,
+        };
+        send::allow_server(root.as_deref(), environment.as_deref(), &state.session(), &out, &origin);
+        Ok(())
+    })
+    .await
+}
+
 /// Sends one request from a tab the way every send goes (`send::send`, shared with
 /// runs), keeps its body for the viewer, and records it in History once it has
-/// finished, however it ended, if anything went out (the only send recorded: a
-/// Run's aren't), unless it's marked `# @no-log` or the History switch is off then.
+/// finished, however it ended, if anything went out (a user's Run's sends aren't
+/// recorded; a Terminal run's are, by `run_requests`), unless it's marked `# @no-log` or the History switch is off then.
 /// Unlike other commands, a failed send is a classified `{ kind, message, details }`
 /// object (see `ExecError`), so the viewer can explain it and offer the fix.
 // Each argument is a field of the IPC call (`RequestArgs` in src/lib/api.ts).
@@ -1067,12 +1099,25 @@ struct RunProgress {
 /// One request's progress in a Run (see `run::RunEvent`): `sending`, then `sent` (with
 /// the response, its body kept for the viewer), `failed` (blocked or no response) or
 /// `cancelled` (stopped while sending). `failed` is GLOSSARY's: a 4xx or 5xx alone isn't.
+/// A `sent` of a Terminal run carries its request as sent and a `failed` why it
+/// failed, each masked as History masks it, for the page to tell a Terminal's program
+/// (`httpdesk response`, a Terminal run's rows), as `masked_sent_request` and
+/// `masked_send_error` give a send's.
 #[derive(Clone, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 enum RunProgressState {
     Sending,
-    Sent { response: Box<HttpResponse>, failed: bool },
-    Failed { error: serde_json::Value },
+    #[serde(rename_all = "camelCase")]
+    Sent {
+        response: Box<HttpResponse>,
+        failed: bool,
+        sent_request: Option<exec::SentRequest>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Failed {
+        error: serde_json::Value,
+        masked_error: Option<httpdesk_core::history::MaskedSendError>,
+    },
     Cancelled,
 }
 
@@ -1098,29 +1143,53 @@ async fn run_requests<R: tauri::Runtime>(
     run_id: String,
     selection: RunSelection,
     options: Option<RunOptions>,
+    // The Terminal a Terminal run was started for (`httpdesk run`, ADR-0016), as for
+    // `send_request`. Its sends are a Terminal's, not the user's: one that would take a
+    // value only the Session holds to a new server is a blocked send (`NewServer`), and
+    // each is recorded in History marked with it, as a Terminal send is.
+    origin: Option<history::Origin>,
 ) -> CmdResult<RunSummary> {
     let options = options.unwrap_or_default();
     // A Run never waits for the user: a request that would need a sign-in is a blocked send.
-    let ctx = send_context(&state, selection.environment, options.skip_scripts, AuthHost::default());
+    let mut ctx = send_context(&state, selection.environment, options.skip_scripts, AuthHost::default());
+    if origin.is_some() {
+        ctx.sender = Sender::Terminal { allowed_server: None };
+    }
     let cancel = run::Cancel::default();
     state.runs.lock().unwrap().insert(run_id.clone(), cancel.clone());
     let run_options = run::RunOptions {
         delay: std::time::Duration::from_millis(options.delay_ms),
         stop_on_failure: options.stop_on_failure,
     };
-    let report = run::run(&ctx, selection.requests, run_options, &cancel, |index, event| {
+    let on_event = |index, event| {
         let state = match event {
             RunEvent::Sending => RunProgressState::Sending,
-            RunEvent::Sent { sent, failed } => {
+            RunEvent::Sent { sent, failed, masked_request } => {
                 keep_body(&app.state::<AppState>(), &sent);
-                RunProgressState::Sent { response: Box::new(sent.response), failed }
+                RunProgressState::Sent { response: Box::new(sent.response), failed, sent_request: masked_request }
             }
-            RunEvent::Failed(e) => RunProgressState::Failed { error: serde_json::to_value(&e).unwrap_or_default() },
+            RunEvent::Failed { error, masked } => RunProgressState::Failed {
+                error: serde_json::to_value(&error).unwrap_or_default(),
+                masked_error: masked,
+            },
             RunEvent::Cancelled => RunProgressState::Cancelled,
         };
         let _ = app.emit("run-progress", RunProgress { run_id: run_id.clone(), index, state });
-    })
-    .await;
+    };
+    let report = match origin {
+        // A Terminal run's sends are recorded in History, as a Terminal send's are; a
+        // user's Run records nothing.
+        Some(origin) => {
+            let history_on = || state.settings.lock().unwrap().history.enabled;
+            let mut record = |entry| {
+                let retention = state.settings.lock().unwrap().history.retention();
+                state.history.record(entry, retention);
+            };
+            let terminal = run::TerminalRun { origin, history_on: &history_on, record: &mut record };
+            run::run_from_terminal(&ctx, selection.requests, run_options, &cancel, terminal, on_event).await
+        }
+        None => run::run(&ctx, selection.requests, run_options, &cancel, on_event).await,
+    };
     state.runs.lock().unwrap().remove(&run_id);
     Ok(RunSummary { cancelled: report.cancelled, requests: report.requests })
 }
@@ -1894,6 +1963,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             open_terminal_link,
             preview_request,
             new_server,
+            allow_server,
             cancel_request,
             prompt_answers,
             answer_prompts,

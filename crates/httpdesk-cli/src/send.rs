@@ -71,18 +71,6 @@ ran out (`--wait`) and the send carries on in the window.
 "
 );
 
-/// The longest `--wait`: a day. Longer is surely a mistake, and the app must be able
-/// to keep the time.
-const LONGEST_WAIT: u64 = 24 * 60 * 60;
-
-/// The seconds `--wait` was given: what the app waits before it lets go of the send.
-fn seconds(written: Option<&str>) -> Result<u64, String> {
-    match written.map(str::parse::<u64>) {
-        Some(Ok(seconds)) if (1..=LONGEST_WAIT).contains(&seconds) => Ok(seconds),
-        _ => Err(format!("--wait needs a whole number of seconds, from 1 to {LONGEST_WAIT}")),
-    }
-}
-
 pub fn run(args: &[String]) -> Outcome {
     call("send", HELP, args)
 }
@@ -103,10 +91,7 @@ pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
             return Ok(true);
         }
         // An option's value follows it, or is written in it (`--wait=30`).
-        let (name, inline) = match flag.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (flag, None),
-        };
+        let (name, inline) = live::option_parts(flag);
         let mut value = || inline.or_else(|| rest.next().map(String::as_str));
         match name {
             "--full" if inline.is_none() => full = true,
@@ -115,7 +100,7 @@ pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
                 Some(name) if !name.is_empty() => environment = Some(name.to_string()),
                 _ => return Err(needs_name()),
             },
-            "--wait" => wait = Some(seconds(value())?),
+            "--wait" => wait = Some(live::wait_seconds(value())?),
             _ => return Ok(false),
         }
         Ok(true)

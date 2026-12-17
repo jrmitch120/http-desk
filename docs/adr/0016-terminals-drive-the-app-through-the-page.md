@@ -32,11 +32,23 @@ It doesn't cover a value taken out through a server the user did allow (in a pat
 
 **Amended: a send can outlive the wait for it.** An agent's harness often stops a command after a minute or two, and a hang-up looks the same as Ctrl+C, so a Production confirmation or a Prompt form could disappear from under the user, along with what they were typing. `send` now takes `--wait <seconds>`. When that time runs out before the send finishes, the CLI exits 5 (pending), saying why: the user hasn't answered a dialog yet, or the server hasn't replied. The send becomes a **Pending send**: it carries on in the window and is the user's to finish or cancel, even after its Terminal closes. `response` reports the request's latest send, so after a Pending send it says pending, declined, cancelled or failed rather than showing an older response, and `response --wait` waits for it. Without `--wait`, `send` still waits until the send finishes, and ending the CLI while it waits still cancels.
 
+**Amended (#375): Terminal runs.** An agent that sends several requests as one step (a script, a sequence that carries the Session, a check of a file or folder) sent them one `send` at a time, so the Preview tab was replaced again and again and nothing showed the user the whole of it. **A Terminal can now start a Run** (`httpdesk run <target>…`): a **Terminal run**, an ordinary Run in the Runner panel, its title naming the Terminal, that opens and changes no tab. It goes through the same Runner the user's Run does, so it uses the selected environment and the user's Runner options, asks up front what any Run asks (Prompt variables, the Production confirmation, trust), each dialog naming the Terminal, and the Stop button stops it.
+
+- **The per-server rule applies up front.** Before the Run starts, the page checks every request on the URL as it resolves then. Remembered Prompt answers that would go to a new server join the Run's one Prompt form, empty, each field naming its host; one confirmation lists each Auth configuration and the new host its token would go to. Allowing adds those servers to the Session's list once every up-front question has been answered; Cancel in either sends nothing and the Run is refused as declined.
+- **And again in the core.** A Terminal run's sends reach the shell marked as a Terminal's, so the core checks each request on the URL as sent, after the pre-request script and the environment file. A new server found then makes that request a blocked send (`NewServer`); the Run carries on or stops by the Runner options. A Run never stops mid-way to ask.
+- **Refused before anything is sent** while one of its requests has unsaved edits in a tab (naming each), or while a Run is in progress or its up-front dialogs are open, whoever started it. A Terminal never stops or queues behind another Run.
+- **Its sends are recorded in History**, each marked with its Terminal, as a Terminal send's are; `# @no-log` and the History switch apply. A user's own Run is still not recorded.
+- **Every request a Run sends becomes its latest send**, a user's Run included, so `response` reports what the Run got.
+- **Pending runs work as Pending sends do.** `run --wait <seconds>` exits 5 when the time runs out, with the rows so far; the Run, or the up-front dialog it waits on, carries on in the window and is the user's to let finish or stop, even after its Terminal closes. Without `--wait`, ending the CLI stops the Run as Stop does. `httpdesk runner` reads the current Run, whoever started it, and `runner --wait` collects a Pending run's rows; it is a read command and answers while a dialog a Terminal asked for is open. While any Run is going or asking its up-front questions, the user's own included, `runner` and `run` are answered behind any modal: an exception to ADR-0005's readiness rule that changes nothing, since `runner` only reads and `run` is refused at once as a Run in progress.
+
 ## What a Terminal can't do
 
 - Change trust, settings or environment files.
 - Change the selected environment. A send uses the user's selection; naming another environment is refused, so the user is never left on an environment they didn't pick.
-- Send a request whose tab has unsaved edits: it is refused, since neither the tab's text nor the file's is what both sides expect.
+- Change the Runner options (the delay, stop on failure). A Terminal run uses the user's.
+- Send a request whose tab has unsaved edits, alone or in a Run: it is refused, since neither the tab's text nor the file's is what both sides expect.
+- Start a Run while another is in progress or asking its up-front questions, or stop one: it is refused, so the user's Run is never stopped or mixed with an agent's.
+- Take a value only the Session holds to a new server in a Run without the user retyping it or confirming the token up front; a new server that only appears during the Run is a blocked send, never a question mid-Run.
 - Act while the page isn't ready. Commands fail then; nothing works headless.
 
 ## Considered options
@@ -54,10 +66,14 @@ It doesn't cover a value taken out through a server the user did allow (in a pat
 - **A deep-link handler (`httpdesk://…`).** Rejected: one-way, with no result back.
 - **Cancel the send when `--wait` runs out.** Rejected: the dialog belongs to the user, who may be halfway through answering it; an agent that gives up shouldn't take it away from them.
 - **A default time limit on `send`.** Rejected: `send` keeps finishing with the send unless asked otherwise. The guide tells agents to pass `--wait` shorter than their harness's limit.
+- **`send --no-open` instead of Terminal runs (#375).** Rejected: the sends would become invisible. Nothing would show in the window, and the user would lose what a Terminal send gives them; a Run shows every request in the Runner panel without touching the tabs.
+- **Queue a Terminal run behind the Run in progress (#375).** Rejected: a refusal with a reason is simpler, and the agent can wait and try again.
 - **Letting a Terminal select the environment.** Rejected: an agent that selects production and stops leaves the user sending to production unawares.
 
 ## Consequences
 
 - HttpDesk now accepts commands from outside its window, where before nothing could reach a running instance.
-- History records sends the user didn't press Send for; each says which Terminal made it. `# @no-log` and the History switch apply as before.
+- History records sends the user didn't press Send for, a Terminal run's included; each says which Terminal made it. `# @no-log` and the History switch apply as before. A Run the user starts is still not recorded, so History now holds the sends of some Runs and not others.
+- The Runner panel can show a Run the user didn't start, named after its Terminal, and a Terminal's request to run is refused while the user's own Run is in progress.
+- A request's latest send can come from a Run, so `response` reports what a Run got, for as long as the Runner panel shows that Run.
 - A request a Terminal sends that isn't open opens in the Preview tab, and that send doesn't make it a kept tab.
