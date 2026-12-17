@@ -179,7 +179,7 @@ async fn in_a_run_a_terminal_started_a_send_to_a_new_server_is_blocked_and_the_r
     let mut events = Vec::new();
     let report = run::run(&terminal(&ctx, None), requests, RunOptions::default(), &Cancel::default(), |i, e| {
         events.push(match e {
-            RunEvent::Failed(ExecError::NewServer(new)) => format!("{i}: blocked, {}", new.host),
+            RunEvent::Failed { error: ExecError::NewServer(new), .. } => format!("{i}: blocked, {}", new.host),
             RunEvent::Sent { .. } => format!("{i}: sent"),
             RunEvent::Sending => return,
             _ => format!("{i}: other"),

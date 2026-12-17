@@ -2760,8 +2760,10 @@ mockIPC(
             if (stopped) throw newServerError(stopped);
             notePromptServer(request);
             // Like the shell: a Terminal run's sends are recorded in History, marked with its Terminal.
+            // Like the shell: what a send keeps masked goes with its progress (a Terminal run's request as sent, and why it failed).
+            let sentRequest: SentRequest | null = null;
             const response = (await (args.origin ? sendFromTab({ ...request, origin: args.origin }) : mockSend(request)).finally(() => {
-              // (What a Terminal send keeps masked for the page isn't kept for a Run's.)
+              sentRequest = maskedSent.get(runId) ?? null;
               maskedSent.delete(runId);
               maskedErrors.delete(runId);
             })) as HttpResponse;
@@ -2776,7 +2778,7 @@ mockIPC(
               outcome: failed ? "failed" : "passed",
               failure: failed ? { reason: "test", message: failing.join("\n") } : null,
             });
-            await emit("run-progress", { runId, index, state: "sent", response, failed });
+            await emit("run-progress", { runId, index, state: "sent", response, failed, sentRequest });
           } catch (e) {
             if (e === "cancelled") {
               requests[index].outcome = "cancelled";
@@ -2787,7 +2789,8 @@ mockIPC(
             const reason = error.kind === "preRequestScript" ? "script" : ["dns", "refused", "reset", "tls", "timeoutIdle", "timeoutConnect", "other"].includes(error.kind ?? "") ? "network" : "blocked";
             Object.assign(requests[index], { outcome: "failed", failure: { reason, message: error.message ?? String(e) } });
             failed = true;
-            await emit("run-progress", { runId, index, state: "failed", error: e });
+            const maskedError = maskDeep(toSendError(e), maskedValues({ ...selection.requests[index], environment: selection.environment })) as SendError;
+            await emit("run-progress", { runId, index, state: "failed", error: e, maskedError });
           }
           if (failed && options?.stopOnFailure) break;
         }

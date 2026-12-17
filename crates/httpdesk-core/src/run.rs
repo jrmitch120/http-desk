@@ -10,7 +10,7 @@
 //! turns into JSON or JUnit XML.
 //!
 //! A user's Run records nothing in History; a Terminal run records each send it makes,
-//! marked with its Terminal ([`run_recording`], GLOSSARY "History").
+//! marked with its Terminal ([`run_from_terminal`], GLOSSARY "History").
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
-use crate::exec::{ExecError, HttpResponse};
-use crate::history::{Finished, NewEntry, Origin, Pending};
+use crate::exec::{ExecError, HttpResponse, SentRequest};
+use crate::history::{self, Finished, MaskedSendError, NewEntry, Origin, Pending};
 use crate::send::{self, Attempt, Outgoing, SendContext, Sent};
 use crate::vars::MaskedValues;
 
@@ -42,9 +42,13 @@ pub enum RunEvent {
     /// It's being sent.
     Sending,
     /// It got a response; `failed` when a test or assert failed or a script errored.
-    Sent { sent: Box<Sent>, failed: bool },
+    /// For a Terminal run, `masked_request` is the request as sent, masked as History
+    /// masks it: what a Terminal's program is told it sent (ADR-0016).
+    Sent { sent: Box<Sent>, failed: bool, masked_request: Option<SentRequest> },
     /// It got no response: it was blocked or the network failed. Always a failure.
-    Failed(ExecError),
+    /// `masked` is why, masked as History masks it: what is said of it outside the
+    /// window (`httpdesk response`, a Terminal run's row).
+    Failed { error: ExecError, masked: Option<MaskedSendError> },
     /// The run was stopped while it was being sent.
     Cancelled,
 }
@@ -109,39 +113,61 @@ pub async fn run(
     cancel: &Cancel,
     on_event: impl FnMut(usize, RunEvent),
 ) -> RunReport {
-    run_recording(ctx, requests, options, cancel, None, on_event).await
+    run_as(ctx, requests, options, cancel, None, on_event).await
 }
 
-/// How a Terminal run records its sends in History, as a Terminal send is recorded:
-/// each marked with `origin`, the request as sent masked as History masks it, none for
-/// a request marked `# @no-log` or one blocked before anything went out.
-pub struct Recording<'a> {
+/// A Terminal run (`httpdesk run`, ADR-0016): the Terminal it was started for, and how
+/// its sends are recorded in History, as a Terminal send's are: each marked with that
+/// Terminal, the request as sent masked as History masks it, none for a request marked
+/// `# @no-log` or one blocked before anything went out.
+pub struct TerminalRun<'a> {
     /// The Terminal the run was started for.
-    pub origin: Option<Origin>,
-    /// Whether History is recording now (its switch); asked as each request starts and
-    /// again before its entry is kept.
-    pub recording: &'a (dyn Fn() -> bool + Sync),
-    /// Keeps an entry.
+    pub origin: Origin,
+    /// Whether History's switch is on now; asked as each request starts and again
+    /// before its entry is kept.
+    pub history_on: &'a (dyn Fn() -> bool + Sync),
+    /// Keeps an entry in History.
     pub record: &'a mut (dyn FnMut(NewEntry) + Send),
 }
 
-impl Recording<'_> {
-    /// Keeps `pending`'s entry once its send has `finished`, if History is still recording.
-    fn finish(&mut self, pending: Option<Pending>, attempt: &Attempt, finished: Finished<'_>) {
-        if let Some(entry) = pending.filter(|_| (self.recording)()).and_then(|p| p.finish(attempt, finished)) {
+impl TerminalRun<'_> {
+    /// The History entry a send of `out` starts, if History's switch is on.
+    fn begin(&self, root: Option<&std::path::Path>, out: &Outgoing) -> Option<Pending> {
+        (self.history_on)()
+            .then(|| Pending::begin(root, out))
+            .flatten()
+            .map(|p| p.from_terminal(Some(self.origin.clone())))
+    }
+
+    /// Keeps `pending`'s entry once its send has `finished`, if History's switch is still on.
+    fn keep(&mut self, pending: Option<Pending>, attempt: &Attempt, finished: Finished<'_>) {
+        if let Some(entry) = pending.filter(|_| (self.history_on)()).and_then(|p| p.finish(attempt, finished)) {
             (self.record)(entry);
         }
     }
 }
 
-/// [`run`], recording each send in History as `recording` says (`None`: nothing, as
-/// for a user's Run).
-pub async fn run_recording(
+/// [`run`] as a Terminal run: its sends are recorded in History and each request as
+/// sent is reported masked ([`RunEvent::Sent`]). (Its sends are a Terminal's: `ctx`'s
+/// sender says so.)
+pub async fn run_from_terminal(
     ctx: &SendContext,
     requests: Vec<Outgoing>,
     options: RunOptions,
     cancel: &Cancel,
-    mut recording: Option<Recording<'_>>,
+    terminal: TerminalRun<'_>,
+    on_event: impl FnMut(usize, RunEvent),
+) -> RunReport {
+    run_as(ctx, requests, options, cancel, Some(terminal), on_event).await
+}
+
+/// [`run`], as a Terminal run when `terminal` says which.
+async fn run_as(
+    ctx: &SendContext,
+    requests: Vec<Outgoing>,
+    options: RunOptions,
+    cancel: &Cancel,
+    mut terminal: Option<TerminalRun<'_>>,
     mut on_event: impl FnMut(usize, RunEvent),
 ) -> RunReport {
     let root = ctx.root.as_deref();
@@ -159,16 +185,16 @@ pub async fn run_recording(
         on_event(index, RunEvent::Sending);
         let scope = send::scope(root, ctx.environment.as_deref(), &ctx.session, &out);
         let secrets = MaskedValues::for_run_export(scope.as_ref().ok());
-        let pending = recording
-            .as_ref()
-            .filter(|r| (r.recording)())
-            .and_then(|r| Pending::begin(root, &out).map(|p| p.from_terminal(r.origin.clone())));
-        let attempt = if pending.is_some() { Attempt::for_history() } else { Attempt::default() };
+        let pending = terminal.as_ref().and_then(|t| t.begin(root, &out));
+        // Each send notes what to mask, for why it failed told outside the window; a
+        // Terminal run's keeps its body too, so its request as sent is masked whole
+        // before it is cut (`history::masked_request`), recorded or not.
+        let attempt = if terminal.is_some() { Attempt::for_history() } else { Attempt::masking() };
         let result = tokio::select! {
             result = send::send_attempt(ctx, out, |_| {}, &attempt) => result,
             _ = cancel.cancelled() => {
-                if let Some(recording) = recording.as_mut() {
-                    recording.finish(pending, &attempt, Finished::Cancelled);
+                if let Some(terminal) = terminal.as_mut() {
+                    terminal.keep(pending, &attempt, Finished::Cancelled);
                 }
                 reports[index].cancelled();
                 on_event(index, RunEvent::Cancelled);
@@ -177,26 +203,29 @@ pub async fn run_recording(
         };
         // A token the send acquired is masked like a Secret, wherever the request has it.
         let secrets = secrets.with(ctx.session.acquired_tokens().values());
-        if let Some(recording) = recording.as_mut() {
+        // (Before the History entry takes what the attempt kept.)
+        let masked_request = result.as_ref().ok().and_then(|sent| history::masked_request(&attempt, Some(sent)));
+        let masked_error = result.as_ref().err().and_then(|e| history::masked_error(&attempt, e));
+        if let Some(terminal) = terminal.as_mut() {
             let finished = match &result {
                 Ok(sent) => Finished::Sent(sent),
                 Err(e) => Finished::Failed(e),
             };
-            recording.finish(pending, &attempt, finished);
+            terminal.keep(pending, &attempt, finished);
         }
         let event = match result {
             Ok(sent) => {
                 let failing = failed(&sent.response);
                 reports[index].sent(&sent.response, failing, &secrets);
-                RunEvent::Sent { sent: Box::new(sent), failed: failing }
+                RunEvent::Sent { sent: Box::new(sent), failed: failing, masked_request }
             }
-            Err(e) => {
-                reports[index].failed(&e, &secrets);
-                RunEvent::Failed(e)
+            Err(error) => {
+                reports[index].failed(&error, &secrets);
+                RunEvent::Failed { error, masked: masked_error }
             }
         };
         let ends_run =
-            options.stop_on_failure && matches!(event, RunEvent::Sent { failed: true, .. } | RunEvent::Failed(_));
+            options.stop_on_failure && matches!(event, RunEvent::Sent { failed: true, .. } | RunEvent::Failed { .. });
         on_event(index, event);
         if ends_run {
             break;

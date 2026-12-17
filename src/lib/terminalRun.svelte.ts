@@ -14,14 +14,12 @@ import { basename, joinAnd, workspaceLabel } from "./http";
 import { currentOS } from "./platform";
 import { originLabel } from "./sendOrigin";
 import type { Runner, RunItem, RunOutcome, RunPart } from "./runner.svelte";
-import { describeSendError } from "./sendError";
 import { app } from "./store.svelte";
 import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
 import type { CommandRun } from "./terminalCommands.svelte";
 import { Refusal, StillPending, type Pending } from "./terminalRefusal";
 import { assertEnvironment, DIALOG_SAID, failedTests, failureMessage } from "./terminalSend.svelte";
 import { findNode } from "./tree";
-import type { SendError } from "./types";
 import { inWorkspace, samePath } from "./workspacePath";
 
 /**
@@ -83,12 +81,6 @@ async function target(named: unknown): Promise<Target> {
   return { part: { file }, label: basename(file), shown: workspaceLabel(root, file) };
 }
 
-/** Why a request of a run failed in one line. Only a blocked send to a new server says what it is: the error isn't masked for a Terminal here, and that one's message can hold nothing but the host and Auth configuration names. */
-function failure(error: SendError): string {
-  if (error.kind === "newServer") return `${describeSendError(error).heading}: ${error.message}`;
-  return failureMessage(error, null);
-}
-
 /** `item`, ended, as its row. */
 export function rowOf(item: RunItem): RunRow {
   const tests = item.response?.tests ?? [];
@@ -101,7 +93,7 @@ export function rowOf(item: RunItem): RunRow {
     status: item.response?.status ?? null,
     timeMs: item.response?.timeMs ?? null,
     tests: { passed: tests.length - failed, failed },
-    error: state !== "failed" ? null : item.error ? failure(item.error) : failedTests(tests),
+    error: state !== "failed" ? null : item.error ? failureMessage(item.error, item.maskedError) : failedTests(tests),
   };
 }
 

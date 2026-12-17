@@ -28,12 +28,14 @@ export interface DialogField {
 }
 
 /**
- * Who a dialog is shown for when the user didn't cause it: a Terminal whose program
- * is sending a request (a Terminal send, ADR-0016) or asked for a Run (a Terminal run).
+ * Whose dialog this is when the user didn't cause it: a Terminal whose program is
+ * sending a request (a Terminal send, ADR-0016) or asked for a Run (a Terminal run).
+ * Also which send's or Run's dialog it is, for what a Pending send or Run (or
+ * `httpdesk runner`, of the user's own Run) says it waits on.
  */
 export interface DialogAsker {
-  /** Said in the dialog, under its message: which Terminal asked. */
-  line: string;
+  /** Said in the dialog, under its message: which Terminal asked. None for the user's own Run's dialogs. */
+  line?: string;
   /** Aborted when the asker no longer waits (its program went away): the dialog closes, answered as Cancel. */
   signal?: AbortSignal;
   /** Which send's dialog this is: what a Pending send says it waits on. None for a Terminal run's. */

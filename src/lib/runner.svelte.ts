@@ -23,7 +23,7 @@ import { toSendError } from "./sendError";
 import type { Doc, RequestRef, Tab } from "./store.svelte";
 import { findNode, requestFiles } from "./tree";
 import type { Trust } from "./trust.svelte";
-import type { AppSettings, HttpResponse, NewServer, Request, RunnerOptions, RunProgress, RunRequestReport, SendError, SendOrigin, TreeNode } from "./types";
+import type { AppSettings, HttpResponse, NewServer, Request, RunnerOptions, RunProgress, RunRequestReport, SendError, SendOrigin, SentRequest, TreeNode } from "./types";
 
 /**
  * Where one request of a run is: waiting its turn, being sent, done (`passed`, or
@@ -45,8 +45,12 @@ export interface RunItem {
   state: RunItemState;
   /** Its response, kept for the viewer until the run is replaced. */
   response?: HttpResponse;
+  /** A Terminal run's: the request as sent, masked as History masks it (what `httpdesk response` echoes). */
+  sentRequest?: SentRequest;
   /** Why it got no response. */
   error?: SendError;
+  /** `error` masked as History masks it: what a Terminal's program is told. */
+  maskedError?: SendError;
 }
 
 /** A run (GLOSSARY "Run") and its results, shown in the Runner panel. */
@@ -76,7 +80,7 @@ interface RunEntry {
  * A request of a Terminal run that would take a value only the Session holds to a
  * server that value hasn't gone to (ADR-0016): asked about before the run starts.
  */
-interface RenewedServer {
+interface RequestToNewServer {
   entry: RunEntry;
   server: NewServer;
 }
@@ -134,7 +138,7 @@ export interface RunnerHost {
   /** A send of a Terminal run finished: the shell may have recorded it in History. */
   recorded(): void;
   toast(kind: "info" | "success" | "error", message: string): void;
-  /** Shows a dialog; with `asker` it names who asked (a Terminal run's) and closes as Cancel when its signal aborts. */
+  /** Shows a dialog; `asker` says which of the Run's dialogs it is and, for a Terminal run's, names the Terminal and closes as Cancel when its signal aborts. */
   openDialog(d: Omit<DialogState, "resolve" | "asker">, asker?: DialogAsker): Promise<DialogAnswer>;
   choose(title: string, message: string, buttons: DialogButton[], asker?: DialogAsker): Promise<{ button: string }>;
 }
@@ -149,23 +153,23 @@ export class RunnerStore {
   private asking = false;
 
   /** The run asking or under way, settling once it has ended (or not started). */
-  private going: Promise<unknown> | null = null;
+  private inProgress: Promise<unknown> | null = null;
 
   /**
    * How to record the way each request of the current run that has started sending
    * ended, as its latest send in the Session (`SessionStore.startSend`), by its index.
    */
-  private ends = new Map<number, (ended: EndedSend) => void>();
+  private latestSendEnds = new Map<number, (ended: EndedSend) => void>();
 
   /**
-   * The response the current run got for the request with key `key` in file `path`,
-   * if that send (run `runId`) is the current run's: what `httpdesk response` reports
-   * for a latest send made by a run, until the next run replaces it.
+   * The request with key `key` in file `path` of the current run, with the response it
+   * got, if that send (run `runId`) is the current run's: what `httpdesk response`
+   * reports for a latest send made by a run, until the next run replaces it.
    */
-  heldResponse(runId: string, path: string, key: string): HttpResponse | undefined {
+  heldResponse(runId: string, path: string, key: string): (RunItem & { response: HttpResponse }) | undefined {
     const runner = this.current;
     if (runner?.runId !== runId) return undefined;
-    return runner.items.find((i) => i.path === path && i.key === key && i.response)?.response;
+    return runner.items.find((i): i is RunItem & { response: HttpResponse } => i.path === path && i.key === key && !!i.response);
   }
 
   /** Whether the current run is sending the request with key `key` in file `path` now. */
@@ -185,7 +189,7 @@ export class RunnerStore {
 
   /** Resolves once the run asking or under way, if any, has ended or been declined (`busy` is false again). */
   async settled(): Promise<void> {
-    while (this.going) await this.going.catch(() => {});
+    while (this.inProgress) await this.inProgress.catch(() => {});
   }
 
   /**
@@ -325,12 +329,13 @@ export class RunnerStore {
       case "sending":
         item.state = "sending";
         // From here it is the request's latest send (`httpdesk response` reports it).
-        this.ends.set(p.index, session.startSend(item.path, item.key));
+        this.latestSendEnds.set(p.index, session.startSend(item.path, item.key));
         break;
       case "sent":
         item.state = p.failed ? "failed" : "passed";
         item.response = p.response;
-        this.end(p.index, { kind: "sent", runId, response: p.response });
+        if (p.sentRequest) item.sentRequest = p.sentRequest;
+        this.endLatestSend(p.index, { kind: "sent", runId, response: p.response });
         session.markTests(item.key, p.response.tests);
         // Its exchange, Global variables and cookies are now the Session's latest.
         session.version++;
@@ -339,23 +344,23 @@ export class RunnerStore {
       case "failed":
         item.state = "failed";
         item.error = toSendError(p.error);
-        // (A run's error isn't masked for a Terminal: `httpdesk response` gives only its heading.)
-        this.end(p.index, { kind: "failed", runId, error: item.error, maskedError: null });
+        if (p.maskedError) item.maskedError = p.maskedError;
+        this.endLatestSend(p.index, { kind: "failed", runId, error: item.error, maskedError: p.maskedError ?? null });
         session.clearTestMark(item.key);
         // A pre-request script that failed may have set Global variables first.
         session.version++;
         break;
       case "cancelled":
         item.state = "cancelled";
-        this.end(p.index, { kind: "cancelled", runId });
+        this.endLatestSend(p.index, { kind: "cancelled", runId });
         break;
     }
   }
 
   /** Records how the current run's request at `index` ended, as its latest send. */
-  private end(index: number, ended: EndedSend) {
-    this.ends.get(index)?.(ended);
-    this.ends.delete(index);
+  private endLatestSend(index: number, ended: EndedSend) {
+    this.latestSendEnds.get(index)?.(ended);
+    this.latestSendEnds.delete(index);
   }
 
   /** Lets go of the last run and its responses, for another workspace. */
@@ -398,10 +403,10 @@ export class RunnerStore {
    */
   private run(title: string, entries: RunEntry[], ask?: TerminalRunAsk): Promise<RunOutcome> {
     if (this.busy) return Promise.resolve({ kind: "busy" });
-    const going = this.runNow(title, entries, ask);
-    this.going = going;
-    return going.finally(() => {
-      if (this.going === going) this.going = null;
+    const started = this.runNow(title, entries, ask);
+    this.inProgress = started;
+    return started.finally(() => {
+      if (this.inProgress === started) this.inProgress = null;
     });
   }
 
@@ -410,16 +415,17 @@ export class RunnerStore {
       if (!ask) this.host.toast("info", `${title} has no requests to run`);
       return { kind: "empty" };
     }
-    const asker: SendAsker | undefined = ask && ((dialog) => ({ line: runAskerLine(ask.origin), signal: ask.stopped, run: dialog }));
+    // Each dialog says which it is (what `httpdesk runner` reports the Run waits on); a Terminal run's names its Terminal too.
+    const asker: SendAsker = (dialog) => (ask ? { line: runAskerLine(ask.origin), signal: ask.stopped, run: dialog } : { run: dialog });
     let scripts: "run" | "skip" | "cancel" | "none";
-    let renewed: RenewedServer[];
+    let toNewServers: RequestToNewServer[];
     this.asking = true;
     try {
       // A Terminal run's sends are a Terminal's: a new server its Session-only values would go to is asked about now.
-      renewed = ask ? await this.newServers(entries) : [];
-      if (!(await this.askPrompts(entries, asker?.("prompt-form"), renewed))) return { kind: "declined", asked: "prompts" };
-      if (!(await this.confirmTokenServers(renewed, asker?.("new-server-confirmation")))) return { kind: "declined", asked: "server" };
-      if (!(await this.confirmProduction(entries, asker?.("production-confirmation")))) return { kind: "declined", asked: "production" };
+      toNewServers = ask ? await this.newServers(entries) : [];
+      if (!(await this.askPrompts(entries, asker("prompt-form"), toNewServers))) return { kind: "declined", asked: "prompts" };
+      if (!(await this.confirmTokenServers(toNewServers, asker("new-server-confirmation")))) return { kind: "declined", asked: "server" };
+      if (!(await this.confirmProduction(entries, asker("production-confirmation")))) return { kind: "declined", asked: "production" };
       scripts = (await this.host.trust.runRunsScripts(entries)) ? await this.host.trust.scriptsAllowed("run", asker) : "none";
       if (scripts === "cancel") return { kind: "declined", asked: "trust" };
     } finally {
@@ -428,10 +434,10 @@ export class RunnerStore {
     // Its program went away as the last question was answered.
     if (ask?.stopped.aborted) return { kind: "cancelled" };
     // The user allowed them: the Session's list of servers its values have gone to has them now.
-    for (const { entry, server } of renewed) await api.allowServer(this.requestArgs(entry), server.origin).catch(() => {});
+    for (const { entry, server } of toNewServers) await api.allowServer(this.requestArgs(entry), server.origin).catch(() => {});
 
     this.release();
-    this.ends.clear();
+    this.latestSendEnds.clear();
     const runId = uid();
     this.current = {
       runId,
@@ -473,7 +479,7 @@ export class RunnerStore {
           if (item.state === "queued") item.state = "notRun";
           else if (item.state === "sending") {
             item.state = "cancelled";
-            this.end(index, { kind: "cancelled", runId });
+            this.endLatestSend(index, { kind: "cancelled", runId });
           }
         });
       }
@@ -488,7 +494,7 @@ export class RunnerStore {
   }
 
   /** The requests of `entries` whose Session-only values would go to a new server, as far as can be told before anything runs (`api.newServer`). */
-  private async newServers(entries: RunEntry[]): Promise<RenewedServer[]> {
+  private async newServers(entries: RunEntry[]): Promise<RequestToNewServer[]> {
     const found = await Promise.all(entries.map((e) => api.newServer(this.requestArgs(e)).catch(() => null)));
     return found.flatMap((server, i) => (server ? [{ entry: entries[i], server }] : []));
   }
@@ -497,10 +503,10 @@ export class RunnerStore {
    * Asks, in one form, for every Prompt variable of the run's requests that the Session
    * has no answer for, each name once, and has the Session remember the answers for
    * each request that asks for it. False if the user cancelled. In the same form, empty,
-   * the remembered answers of `renewed` requests whose answers would go to a new server
+   * the remembered answers of `toNewServers` requests whose answers would go to a new server
    * (a Terminal run's, ADR-0016): one field per name and server, naming the host.
    */
-  private async askPrompts(entries: RunEntry[], asker?: DialogAsker, renewed: RenewedServer[] = []): Promise<boolean> {
+  private async askPrompts(entries: RunEntry[], asker?: DialogAsker, toNewServers: RequestToNewServer[] = []): Promise<boolean> {
     // Each field by name, or name and server for one asked again; the requests each answer is for.
     const fields = new Map<string, { field: DialogField; name: string; host?: string; requests: { entry: RunEntry; name: string }[] }>();
     const add = (id: string, entry: RunEntry, prompt: { name: string; description: string }, host?: string) => {
@@ -515,7 +521,7 @@ export class RunnerStore {
       const prompts = requestPrompts(entry.args.request);
       if (!prompts.length) continue;
       const remembered = await api.promptAnswers(entry.key);
-      const server = renewed.find((r) => r.entry === entry && r.server.prompts)?.server;
+      const server = toNewServers.find((r) => r.entry === entry && r.server.prompts)?.server;
       for (const p of prompts) {
         if (!Object.hasOwn(remembered, p.name)) add(p.name, entry, p);
         else if (server) add(`${p.name}\0${server.origin}`, entry, p, server.host);
@@ -547,10 +553,10 @@ export class RunnerStore {
 
   /**
    * One confirmation, for a Terminal run (ADR-0016), listing each Auth configuration of
-   * `renewed` whose held token would go to a new server, and that host. True to go ahead.
+   * `toNewServers` whose held token would go to a new server, and that host. True to go ahead.
    */
-  private async confirmTokenServers(renewed: RenewedServer[], asker?: DialogAsker): Promise<boolean> {
-    const lines = [...new Set(renewed.flatMap(({ server }) => server.tokens.map((n) => `• Auth configuration "${n}" to ${server.host}`)))];
+  private async confirmTokenServers(toNewServers: RequestToNewServer[], asker?: DialogAsker): Promise<boolean> {
+    const lines = [...new Set(toNewServers.flatMap(({ server }) => server.tokens.map((n) => `• Auth configuration "${n}" to ${server.host}`)))];
     if (!lines.length) return true;
     const one = lines.length === 1;
     const r = await this.host.choose(

@@ -449,7 +449,7 @@ together, name them as `<file>#<request>` targets rather than write a throwaway
   gave it, and one still going (a Pending send, or a Run still sending it) exits 5
   with what it waits on, as `send --wait` did. It answers at once, sends nothing and
   opens or changes no tab. A request a Run sent last reports what the Run got for it
-  (without `>` lines: a Run keeps no request as sent) while the Runner panel still
+  (with `>` lines only for a Terminal run's, as only a Terminal send's has them) while the Runner panel still
   shows that Run; otherwise responses live on the request's tab. So a request with no
   tab, or not sent since the window opened, says "not sent yet".
 - Selectors, on `send` and `response`: `--jsonpath <path>`, `--header <name>` and

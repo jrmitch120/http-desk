@@ -159,18 +159,25 @@ const COMMANDS = new Map<string, TerminalCommand>([
 const READS = new Set(["status", "problems", "response", "runner"]);
 
 /**
+ * The commands about the Run (`run`, `runner`). While a Run is going or asking its
+ * questions, whoever started it, they are answered behind any modal: `runner` reports
+ * it and `run` is refused as a Run in progress, both at once and changing nothing.
+ */
+const ABOUT_THE_RUN = new Set(["run", "runner"]);
+
+/**
  * Why command `name` can't run now, or null when it can: the window is still
  * starting, has no workspace, or shows a modal or dialog (as `canRun` has it for
- * menu commands). Asked when a command arrives, never while it runs: its own dialogs
- * don't stop it.
+ * menu commands), but for the exceptions `READS` and `ABOUT_THE_RUN` make. Asked when
+ * a command arrives, never while it runs: its own dialogs don't stop it.
  */
 function notReady(name: string): string | null {
   if (app.starting || !app.root) return "HttpDesk isn't ready: its window is still loading. Try again.";
   if (!modalOpen()) return null;
-  // A Run asking its questions, whoever started it: `run` refuses as a Run in progress, changing nothing.
-  if (name === "run" && app.runnerStore.busy) return null;
+  if (ABOUT_THE_RUN.has(name) && app.runnerStore.busy) return null;
   if (!app.dialogAskedByTerminal) return "HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed.";
   if (READS.has(name)) return null;
+  if (app.dialog?.run) return "HttpDesk isn't ready: its window is asking the user about a Run a Terminal asked for. Try again once that is answered.";
   return "HttpDesk isn't ready: its window is asking the user about a request a Terminal is sending. Try again once that is answered.";
 }
 

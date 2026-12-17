@@ -278,6 +278,13 @@ fn a_run_a_terminal_started_doesnt_take_a_remembered_prompt_answer_to_a_new_serv
     let events: Vec<Value> = events.try_iter().collect();
     assert_eq!(events[1]["state"], "failed");
     assert_eq!(events[1]["error"]["kind"], "newServer");
+    // What the page tells the Terminal's program: why, and the request as sent, masked as History masks them.
+    assert_eq!(events[1]["maskedError"]["kind"], "newServer");
+    assert!(!events[1]["maskedError"]["message"].to_string().contains("842913"));
+    assert_eq!(
+        (&events[3]["state"], &events[3]["sentRequest"]["url"]),
+        (&json!("sent"), &json!(format!("{api}/after")))
+    );
     assert_eq!(summary["requests"][0]["outcome"], "failed");
     assert_eq!(summary["requests"][1]["outcome"], "passed", "the Run carries on");
     assert!(heard.recv_timeout(Duration::from_millis(300)).is_err(), "nothing went to the new server");

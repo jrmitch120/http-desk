@@ -173,3 +173,22 @@ test("runner answers while a Run's or a Terminal send's dialog is open, saying w
   await dialog(page, "Send to production?").getByRole("button", { name: "Cancel" }).click();
   await send;
 });
+
+test("runner answers while the user's own Run asks its questions, saying which dialog it waits on", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  const production = dialog(page, "Run against production?");
+
+  await treeItem(page, "api").click();
+  await treeMenu(page, "pets.http", "Run file");
+  await expect(production).toBeVisible();
+  expect(await terminalCommand(page, runnerCommand())).toEqual({
+    pending: {
+      reason: "waiting-for-user",
+      dialog: "production-confirmation",
+      message:
+        "HttpDesk is waiting for the user to answer the Production confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
+    },
+  });
+  await production.getByRole("button", { name: "Cancel" }).click();
+});

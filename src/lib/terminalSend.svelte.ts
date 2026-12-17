@@ -342,6 +342,6 @@ export async function response(args: Record<string, unknown>, { stopped, waited 
   if (run?.runId === latest.runId && run.response && !run.fromHistory) return sendResult(run.response, run.sentRequest ?? null, args.full === true);
   const fromRun = app.runnerStore.heldResponse(latest.runId, path, key);
   if (!fromRun) throw notSent();
-  // (A run keeps no masked request as sent to echo.)
-  return sendResult(fromRun, null, args.full === true);
+  // (Only a Terminal run's request as sent is echoed, as only a Terminal send's is.)
+  return sendResult(fromRun.response, fromRun.sentRequest ?? null, args.full === true);
 }

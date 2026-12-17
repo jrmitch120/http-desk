@@ -1099,12 +1099,25 @@ struct RunProgress {
 /// One request's progress in a Run (see `run::RunEvent`): `sending`, then `sent` (with
 /// the response, its body kept for the viewer), `failed` (blocked or no response) or
 /// `cancelled` (stopped while sending). `failed` is GLOSSARY's: a 4xx or 5xx alone isn't.
+/// A `sent` of a Terminal run carries its request as sent and a `failed` why it
+/// failed, each masked as History masks it, for the page to tell a Terminal's program
+/// (`httpdesk response`, a Terminal run's rows), as `masked_sent_request` and
+/// `masked_send_error` give a send's.
 #[derive(Clone, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 enum RunProgressState {
     Sending,
-    Sent { response: Box<HttpResponse>, failed: bool },
-    Failed { error: serde_json::Value },
+    #[serde(rename_all = "camelCase")]
+    Sent {
+        response: Box<HttpResponse>,
+        failed: bool,
+        sent_request: Option<exec::SentRequest>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Failed {
+        error: serde_json::Value,
+        masked_error: Option<httpdesk_core::history::MaskedSendError>,
+    },
     Cancelled,
 }
 
@@ -1148,31 +1161,35 @@ async fn run_requests<R: tauri::Runtime>(
         delay: std::time::Duration::from_millis(options.delay_ms),
         stop_on_failure: options.stop_on_failure,
     };
-    // A Terminal run's sends are recorded in History, as a Terminal send's are; a
-    // user's Run records nothing.
-    let recording_now = || state.settings.lock().unwrap().history.enabled;
-    let mut record = |entry| {
-        let retention = state.settings.lock().unwrap().history.retention();
-        state.history.record(entry, retention);
-    };
-    let recording = origin.clone().map(|origin| run::Recording {
-        origin: Some(origin),
-        recording: &recording_now,
-        record: &mut record,
-    });
-    let report = run::run_recording(&ctx, selection.requests, run_options, &cancel, recording, |index, event| {
+    let on_event = |index, event| {
         let state = match event {
             RunEvent::Sending => RunProgressState::Sending,
-            RunEvent::Sent { sent, failed } => {
+            RunEvent::Sent { sent, failed, masked_request } => {
                 keep_body(&app.state::<AppState>(), &sent);
-                RunProgressState::Sent { response: Box::new(sent.response), failed }
+                RunProgressState::Sent { response: Box::new(sent.response), failed, sent_request: masked_request }
             }
-            RunEvent::Failed(e) => RunProgressState::Failed { error: serde_json::to_value(&e).unwrap_or_default() },
+            RunEvent::Failed { error, masked } => RunProgressState::Failed {
+                error: serde_json::to_value(&error).unwrap_or_default(),
+                masked_error: masked,
+            },
             RunEvent::Cancelled => RunProgressState::Cancelled,
         };
         let _ = app.emit("run-progress", RunProgress { run_id: run_id.clone(), index, state });
-    })
-    .await;
+    };
+    let report = match origin {
+        // A Terminal run's sends are recorded in History, as a Terminal send's are; a
+        // user's Run records nothing.
+        Some(origin) => {
+            let history_on = || state.settings.lock().unwrap().history.enabled;
+            let mut record = |entry| {
+                let retention = state.settings.lock().unwrap().history.retention();
+                state.history.record(entry, retention);
+            };
+            let terminal = run::TerminalRun { origin, history_on: &history_on, record: &mut record };
+            run::run_from_terminal(&ctx, selection.requests, run_options, &cancel, terminal, on_event).await
+        }
+        None => run::run(&ctx, selection.requests, run_options, &cancel, on_event).await,
+    };
     state.runs.lock().unwrap().remove(&run_id);
     Ok(RunSummary { cancelled: report.cancelled, requests: report.requests })
 }

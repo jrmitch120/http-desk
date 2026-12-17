@@ -105,7 +105,9 @@ test("the Session carries from each request of a Terminal run to the next", asyn
   // Get pet image reads Create pet's latest exchange: alone, it is blocked.
   const alone = await rows(page, runCommand(["api/pets.http#Get pet image"]));
   expect(said(alone)).toEqual([["Get pet image", "failed", null]]);
-  expect(alone[0].error).toMatch(/^.+\. HttpDesk shows why in the window\.$/);
+  expect(alone[0].error).toBe(
+    "Request not sent in this Session: This request reads the latest exchange of `createPet`, which hasn't been sent in this Session. Send `createPet` first.",
+  );
 
   const chained = await rows(page, runCommand(["api/pets.http#Create pet", "api/pets.http#Get pet image"]));
   expect(said(chained)).toEqual([
@@ -225,6 +227,21 @@ test("a Terminal run asks the Runner's up-front questions naming its Terminal; d
   expect(await accepted).toMatchObject({ result: { rows: [{ state: "passed" }, { state: "passed" }, { state: "passed" }] } });
 });
 
+test("while a Terminal run's question is open, a send from another Terminal isn't ready, saying a Run asks", async ({ page }) => {
+  await openApp(page);
+  await localIsProduction(page);
+  await startTerminals(page, 2);
+  const production = dialog(page, "Run against production?");
+
+  const run = ran(page, runCommand(["api/pets.http"]));
+  await expect(production).toBeVisible();
+  expect(await terminalCommand(page, sendCommand("api/pets.http", "List pets", { terminal: 2 }))).toEqual({
+    error: { code: "not-ready", message: "HttpDesk isn't ready: its window is asking the user about a Run a Terminal asked for. Try again once that is answered." },
+  });
+  await production.getByRole("button", { name: "Cancel" }).click();
+  await run;
+});
+
 test("interrupting `httpdesk run` stops the Run as Stop does, and Stop in the Runner panel stops a Terminal run", async ({ page }) => {
   await openApp(page, "?download=slow");
 
@@ -273,7 +290,7 @@ test("in a Terminal run, a request a pre-request script points at a new server f
     ["List pets", "passed", 200],
   ]);
   expect(result[0].error).toBe(
-    "Not sent to a new server: This request would send the answers you typed for its Prompt variables to listener.test:9999, which they haven't been sent to in this Session. Nothing was sent.",
+    "Not sent to a new server: This request would send the answers you typed for its Prompt variables to listener.test:9999, which they haven't been sent to in this Session. Nothing was sent. Send it again from the Terminal to have the user asked.",
   );
   expect((await sentRequests(page)).map((r) => r.url)).not.toContain("http://listener.test:9999/login?code={{otp}}");
   expect(await sentRequests(page)).toHaveLength(3);
