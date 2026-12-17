@@ -217,3 +217,61 @@ test.describe("drag to reorder", () => {
     await expect(rowNames(page)).toHaveText(["Shared variables", "local", "staging", "prod"]);
   });
 });
+
+// #381: one order per workspace, used by every folder. `?folderEnvs=1`: api/ has env files
+// of its own defining `local` and `qa`, so with `?moreEnvs=1` the workspace's names are
+// local, staging, prod (the root's) and qa (api/'s).
+test.describe("in a sub-folder", () => {
+  const folderPicker = (page: Page) => environments(page).getByRole("combobox", { name: "Folder" });
+  async function showFolder(page: Page, label: string) {
+    await folderPicker(page).click();
+    await page.getByRole("listbox", { name: "Folder" }).getByRole("option", { name: label, exact: true }).click();
+    await expect(folderPicker(page)).toHaveText(label);
+  }
+
+  test("the sidebar lists the folder's environments in the workspace's order", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1&folderEnvs=1");
+    await restartWithSettings(page, { envOrder: { "/demo": ["qa", "prod", "staging", "local"] } });
+    await openEnvironments(page);
+    await showFolder(page, "api/");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "qa", "local"]);
+  });
+
+  test("a move there rearranges only its names in the one workspace order, and the picker follows after Save", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1&folderEnvs=1");
+    const filesBefore = { root: await mockState(page, "envFiles"), folders: await mockState(page, "folderPairs") };
+    await openEnvironments(page);
+    await showFolder(page, "api/");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "local", "qa"]);
+
+    await row(page, "qa").click();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "qa", "local"]);
+    await expect(row(page, "qa")).toBeFocused();
+    await expect(saveButton(page)).toBeEnabled();
+    // Nothing moves past either end of the folder's list.
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "qa", "local"]);
+
+    // The order is the workspace's: the root's sidebar shows the move too (staging and prod,
+    // which api/ doesn't show, keep their places), and showing another folder doesn't lose it.
+    await showFolder(page, "Workspace root");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "staging", "prod", "local"]);
+
+    await save(page);
+    expect((await mockState(page, "settings")).envOrder).toEqual({ "/demo": ["qa", "staging", "prod", "local"] });
+    expect({ root: await mockState(page, "envFiles"), folders: await mockState(page, "folderPairs") }).toEqual(filesBefore);
+    expect(await pickerNames(page)).toEqual(["No environment", "qa", "staging", "prod", "local"]);
+  });
+
+  test("a drag there moves within the workspace order too", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1&folderEnvs=1");
+    await openEnvironments(page);
+    await showFolder(page, "api/");
+    const box = (await row(page, "local").boundingBox())!;
+    await row(page, "qa").dragTo(row(page, "local"), { targetPosition: { x: box.width / 2, y: 3 } });
+    await expect(rowNames(page)).toHaveText(["Shared variables", "qa", "local"]);
+    await save(page);
+    expect((await mockState(page, "settings")).envOrder).toEqual({ "/demo": ["qa", "staging", "prod", "local"] });
+  });
+});
