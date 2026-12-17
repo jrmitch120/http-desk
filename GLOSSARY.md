@@ -117,7 +117,13 @@ _Avoid_: safe workspace, allowed workspace
 **Run**:
 Sending a selection of requests (a file, a folder, or chosen requests) in order, with the Session carried from each to the next.
 A request in a run fails on a network error, a script error, a failed test or a blocked send; an error status alone is not a failure.
+Each request a run sends becomes that request's latest send. One run is in progress at a time; a new one replaces the last one's results.
 _Avoid_: batch, collection run
+
+**Terminal run**:
+A Run that a program in a Terminal asked HttpDesk to start. It is shown in the Runner panel like the user's own and never touches the tabs, uses the user's selected environment and Runner options, and is refused while a request in it has unsaved edits or another Run is in progress.
+Before it starts, the user is asked what any Run asks, and also about each new server a value only the Session holds would go to (ADR-0016); a new server found only during the run makes that request a blocked send.
+_Avoid_: agent run, batch send, CLI run
 
 ### Portability
 
