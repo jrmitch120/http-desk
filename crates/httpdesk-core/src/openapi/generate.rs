@@ -444,6 +444,13 @@ fn merged_parameters<'a>(ctx: &Ctx<'a>, op: &Op<'a>) -> Vec<&'a Value> {
     out
 }
 
+/// The `# @name` an operation's request is generated with: its operationId, or a name
+/// derived from its method and path. It is what ties a request to its operation
+/// (ADR-0019).
+pub(crate) fn request_name(info: &OperationInfo) -> String {
+    info.operation_id.as_deref().map(sanitize_ident).unwrap_or_else(|| derived_operation_id(&info.method, &info.path))
+}
+
 fn build_request<'a>(
     ctx: &Ctx<'a>,
     op: &Op<'a>,
@@ -475,12 +482,7 @@ fn build_request<'a>(
             req.comments.push(crate::serializer::description_line(l).into_owned());
         }
     }
-    let id = info
-        .operation_id
-        .as_deref()
-        .map(sanitize_ident)
-        .unwrap_or_else(|| derived_operation_id(&info.method, &info.path));
-    req.directives.push(Directive { name: "name".into(), value: id });
+    req.directives.push(Directive { name: "name".into(), value: request_name(info) });
 
     // ---- URL + path params ----
     let params = merged_parameters(ctx, op);
