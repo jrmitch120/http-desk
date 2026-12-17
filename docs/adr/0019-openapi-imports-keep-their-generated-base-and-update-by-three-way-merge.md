@@ -13,4 +13,6 @@ Generated `.http` files are meant to be edited: example values, headers, scripts
 
 - An extra JSON file sits beside the generated files. Rider and VS Code ignore it, and it changes nothing about how the `.http` files are read.
 - `# @name` is now the link from a request to its operation: renaming it makes the request the user's, and an operationId renamed in the spec is seen as one operation removed and another added.
+- The merge compares parsed requests, never their text: each query parameter and header is its switch, its value and its description, each merged on its own, so turning a parameter on is one change however its line moves. Repeated names match by position among their namesakes; order is not a change. Only requests the merge changes are rewritten.
+- A folder holds at most one OpenAPI import, and its Request files are those directly in it. A `@name` found twice there belongs to the import in the file the base says it was generated in; other copies are the user's.
 - Grouping is fixed for an import; changing it is a Replace, because moving requests between files would defeat the merge.

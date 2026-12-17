@@ -239,6 +239,7 @@ _Avoid_: terminal drawer, console
 
 **OpenAPI import**:
 The Request files generated from one OpenAPI specification into one folder, together with what produced them: the spec's source, the import's options and the operations picked.
+A folder holds at most one; its Request files are those directly in it, not in its subfolders.
 Each generated request belongs to its operation through its `# @name`; a request whose name the user changed, or that the user added, belongs to the user, not to the import.
 _Avoid_: collection, generated set, sync, re-import
 
