@@ -8,7 +8,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
 import { CANCEL, type DialogAnswer, type DialogButton, type DialogField, type DialogState } from "./dialog";
 import { basename, displayName, fileVariables, joinAnd, promptMasked, requestNames, requestPrompts, uid, verbOf } from "./http";
-import type { SessionStore } from "./session.svelte";
+import type { EndedSend, SessionStore } from "./session.svelte";
 import { toSendError } from "./sendError";
 import type { Doc, RequestRef, Tab } from "./store.svelte";
 import { findNode, requestFiles } from "./tree";
@@ -97,6 +97,28 @@ export class RunnerStore {
 
   /** A run is asking its questions, before it starts. */
   private asking = false;
+
+  /**
+   * How to record the way each request of the current run that has started sending
+   * ended, as its latest send in the Session (`SessionStore.startSend`), by its index.
+   */
+  private ends = new Map<number, (ended: EndedSend) => void>();
+
+  /**
+   * The response the current run got for the request with key `key` in file `path`,
+   * if that send (run `runId`) is the current run's: what `httpdesk response` reports
+   * for a latest send made by a run, until the next run replaces it.
+   */
+  heldResponse(runId: string, path: string, key: string): HttpResponse | undefined {
+    const runner = this.current;
+    if (runner?.runId !== runId) return undefined;
+    return runner.items.find((i) => i.path === path && i.key === key && i.response)?.response;
+  }
+
+  /** Whether the current run is sending the request with key `key` in file `path` now. */
+  isSending(path: string, key: string): boolean {
+    return !!this.current?.items.some((i) => i.path === path && i.key === key && i.state === "sending");
+  }
 
   /** Whether a run is under way. */
   get running(): boolean {
@@ -208,13 +230,17 @@ export class RunnerStore {
       if (p.state === "sent") this.host.releaseResponse(p.response);
       return;
     }
+    const runId = p.runId;
     switch (p.state) {
       case "sending":
         item.state = "sending";
+        // From here it is the request's latest send (`httpdesk response` reports it).
+        this.ends.set(p.index, session.startSend(item.path, item.key));
         break;
       case "sent":
         item.state = p.failed ? "failed" : "passed";
         item.response = p.response;
+        this.end(p.index, { kind: "sent", runId, response: p.response });
         session.markTests(item.key, p.response.tests);
         // Its exchange, Global variables and cookies are now the Session's latest.
         session.version++;
@@ -223,14 +249,23 @@ export class RunnerStore {
       case "failed":
         item.state = "failed";
         item.error = toSendError(p.error);
+        // (A run's error isn't masked for a Terminal: `httpdesk response` gives only its heading.)
+        this.end(p.index, { kind: "failed", runId, error: item.error, maskedError: null });
         session.clearTestMark(item.key);
         // A pre-request script that failed may have set Global variables first.
         session.version++;
         break;
       case "cancelled":
         item.state = "cancelled";
+        this.end(p.index, { kind: "cancelled", runId });
         break;
     }
+  }
+
+  /** Records how the current run's request at `index` ended, as its latest send. */
+  private end(index: number, ended: EndedSend) {
+    this.ends.get(index)?.(ended);
+    this.ends.delete(index);
   }
 
   /** Lets go of the last run and its responses, for another workspace. */
@@ -285,6 +320,7 @@ export class RunnerStore {
     }
 
     this.release();
+    this.ends.clear();
     const runId = uid();
     this.current = {
       runId,
@@ -313,10 +349,13 @@ export class RunnerStore {
       const runner = this.current;
       if (runner?.runId === runId) {
         runner.running = false;
-        for (const item of runner.items) {
+        runner.items.forEach((item, index) => {
           if (item.state === "queued") item.state = "notRun";
-          else if (item.state === "sending") item.state = "cancelled";
-        }
+          else if (item.state === "sending") {
+            item.state = "cancelled";
+            this.end(index, { kind: "cancelled", runId });
+          }
+        });
       }
     }
   }

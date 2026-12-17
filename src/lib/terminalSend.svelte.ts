@@ -283,6 +283,9 @@ function requestTab(path: string, key: string) {
 
 /** What the latest send of `name` (key `key` in file `path`), still under way, waits on, as a Pending send says it. */
 function stillSending(path: string, key: string, name: string): Pending {
+  if (app.runnerStore.isSending(path, key)) {
+    return { reason: "waiting-for-server", message: `A Run is sending ${name} and the server hasn't replied yet. The Run carries on in the window, where the user can stop it.` };
+  }
   return pendingSend(requestTab(path, key)?.id, name);
 }
 
@@ -302,11 +305,13 @@ function endOrStop(ended: Promise<void>, stopped?: AbortSignal): Promise<void> {
 /**
  * `httpdesk response`: how the latest send of the request `args` name (`file`,
  * `request`) went, whoever made it, never an earlier one's response. With a response
- * the window still holds (its tab shows it), that response as `send` answered with it
- * (the whole body with `args.full`); without one, refused as `send` refused it
- * (declined, cancelled, failed, blocked). Sends nothing and opens or changes no tab. A
- * request not sent in this Session, or whose response the window no longer holds (its
- * tab closed, or showing one from History), is refused as not sent yet.
+ * the window still holds (its tab shows it, or the Run in the Runner panel got it), that
+ * response as `send` answered with it (the whole body with `args.full`); without one,
+ * refused as `send` refused it (declined, cancelled, failed, blocked). Sends nothing and
+ * opens or changes no tab. A request not sent in this Session, or whose response the
+ * window no longer holds (its tab closed or showing one from History, or its Run
+ * replaced by the next), is refused as not sent yet. A request a Run never reached
+ * keeps its earlier latest send.
  *
  * A latest send still under way (a Pending send, or any send going out) is answered at
  * once with what it waits on (`StillPending`), unless `args.wait` is given: then
@@ -333,6 +338,10 @@ export async function response(args: Record<string, unknown>, { stopped, waited 
     );
   if (!latest) throw notSent();
   if (latest.kind !== "sent") throw endedRefusal(latest, name);
-  if (run?.runId !== latest.runId || !run.response || run.fromHistory) throw notSent();
-  return sendResult(run.response, run.sentRequest ?? null, args.full === true);
+  // Sent from its tab, which still shows that response, or by the Run the Runner panel still shows.
+  if (run?.runId === latest.runId && run.response && !run.fromHistory) return sendResult(run.response, run.sentRequest ?? null, args.full === true);
+  const fromRun = app.runnerStore.heldResponse(latest.runId, path, key);
+  if (!fromRun) throw notSent();
+  // (A run keeps no masked request as sent to echo.)
+  return sendResult(fromRun, null, args.full === true);
 }
