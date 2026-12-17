@@ -917,6 +917,38 @@ async fn new_server<R: tauri::Runtime>(
     .await
 }
 
+/// Notes in the Session that the values only it holds which a send of `request` uses
+/// (Prompt answers, Acquired tokens) may go to server `origin`, as the user allowed
+/// before a Terminal run (`send::allow_server`, ADR-0016). Nothing when the request no
+/// longer goes there. Off the main thread, since it reads the environment files.
+// Each argument is a field of the IPC call (`RequestArgs` in src/lib/api.ts, and `origin`).
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn allow_server<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    request: Request,
+    file_path: Option<PathBuf>,
+    file_variables: Vec<Variable>,
+    environment: Option<String>,
+    request_key: Option<String>,
+    request_names: Option<Vec<String>>,
+    origin: String,
+) -> CmdResult<()> {
+    off_main(app, move |state| {
+        let root = state.root.lock().unwrap().clone();
+        let out = Outgoing {
+            request,
+            file_path,
+            file_variables,
+            request_names: request_names.unwrap_or_default(),
+            request_key,
+        };
+        send::allow_server(root.as_deref(), environment.as_deref(), &state.session(), &out, &origin);
+        Ok(())
+    })
+    .await
+}
+
 /// Sends one request from a tab the way every send goes (`send::send`, shared with
 /// runs), keeps its body for the viewer, and records it in History once it has
 /// finished, however it ended, if anything went out (a user's Run's sends aren't
@@ -1914,6 +1946,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             open_terminal_link,
             preview_request,
             new_server,
+            allow_server,
             cancel_request,
             prompt_answers,
             answer_prompts,

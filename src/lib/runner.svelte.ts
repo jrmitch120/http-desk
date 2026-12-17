@@ -10,6 +10,9 @@
 // Stop, but it says how it ended or why it didn't start, and its sends are the
 // Terminal's (`run_requests`' `origin`): the shell records each in History, marked
 // with the Terminal, as it records a Terminal send. A user's Run records nothing.
+// Up front a Terminal run also asks about each new server a value only the Session
+// holds would go to (ADR-0016, #386): remembered Prompt answers again, empty, in its
+// one Prompt form, and Acquired tokens in one confirmation.
 import { save } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
 import { CANCEL, type DialogAnswer, type DialogAsker, type DialogButton, type DialogField, type DialogState, type SendAsker } from "./dialog";
@@ -20,7 +23,7 @@ import { toSendError } from "./sendError";
 import type { Doc, RequestRef, Tab } from "./store.svelte";
 import { findNode, requestFiles } from "./tree";
 import type { Trust } from "./trust.svelte";
-import type { AppSettings, HttpResponse, Request, RunnerOptions, RunProgress, RunRequestReport, SendError, SendOrigin, TreeNode } from "./types";
+import type { AppSettings, HttpResponse, NewServer, Request, RunnerOptions, RunProgress, RunRequestReport, SendError, SendOrigin, TreeNode } from "./types";
 
 /**
  * Where one request of a run is: waiting its turn, being sent, done (`passed`, or
@@ -67,6 +70,15 @@ interface RunEntry {
   args: Omit<RequestArgs, "environment">;
 }
 
+/**
+ * A request of a Terminal run that would take a value only the Session holds to a
+ * server that value hasn't gone to (ADR-0016): asked about before the run starts.
+ */
+interface RenewedServer {
+  entry: RunEntry;
+  server: NewServer;
+}
+
 /** Who asked for a Terminal run (ADR-0016), and what tells it its program went away. */
 export interface TerminalRunAsk {
   origin: SendOrigin;
@@ -80,14 +92,14 @@ export type RunPart = { file: string; key?: string } | { folder: string };
 /**
  * How a Terminal run ended, or why it didn't start: another Run is in progress or
  * asking (`busy`), it has no requests, some have unsaved edits (by name), the user
- * said no to a question (`asked`), its program went away before it started
+ * said no to a question (`asked`; `server`: the token confirmation), its program went away before it started
  * (`cancelled`), or it ran (`stopped` when Stop or the program going away ended it).
  */
 export type RunOutcome =
   | { kind: "busy" }
   | { kind: "empty" }
   | { kind: "unsaved"; names: string[] }
-  | { kind: "declined"; asked: "prompts" | "production" | "trust" }
+  | { kind: "declined"; asked: "prompts" | "server" | "production" | "trust" }
   | { kind: "cancelled" }
   | { kind: "ran"; runner: Runner; stopped: boolean };
 
@@ -382,9 +394,13 @@ export class RunnerStore {
     }
     const asker: SendAsker | undefined = ask && ((dialog) => ({ line: runAskerLine(ask.origin), signal: ask.stopped, run: dialog }));
     let scripts: "run" | "skip" | "cancel" | "none";
+    let renewed: RenewedServer[];
     this.asking = true;
     try {
-      if (!(await this.askPrompts(entries, asker?.("prompt-form")))) return { kind: "declined", asked: "prompts" };
+      // A Terminal run's sends are a Terminal's: a new server its Session-only values would go to is asked about now.
+      renewed = ask ? await this.newServers(entries) : [];
+      if (!(await this.askPrompts(entries, asker?.("prompt-form"), renewed))) return { kind: "declined", asked: "prompts" };
+      if (!(await this.confirmTokenServers(renewed, asker?.("new-server-confirmation")))) return { kind: "declined", asked: "server" };
       if (!(await this.confirmProduction(entries, asker?.("production-confirmation")))) return { kind: "declined", asked: "production" };
       scripts = (await this.host.trust.runRunsScripts(entries)) ? await this.host.trust.scriptsAllowed("run", asker) : "none";
       if (scripts === "cancel") return { kind: "declined", asked: "trust" };
@@ -393,6 +409,8 @@ export class RunnerStore {
     }
     // Its program went away as the last question was answered.
     if (ask?.stopped.aborted) return { kind: "cancelled" };
+    // The user allowed them: the Session's list of servers its values have gone to has them now.
+    for (const { entry, server } of renewed) await api.allowServer(this.requestArgs(entry), server.origin).catch(() => {});
 
     this.release();
     this.ends.clear();
@@ -445,42 +463,87 @@ export class RunnerStore {
     return this.current?.runId === runId ? { kind: "ran", runner: this.current, stopped } : { kind: "cancelled" };
   }
 
+  /** What `api` calls about `entry` take: its request as the run sends it, with the selected environment. */
+  private requestArgs(entry: RunEntry): RequestArgs {
+    return { ...entry.args, environment: this.host.envName };
+  }
+
+  /** The requests of `entries` whose Session-only values would go to a new server, as far as can be told before anything runs (`api.newServer`). */
+  private async newServers(entries: RunEntry[]): Promise<RenewedServer[]> {
+    const found = await Promise.all(entries.map((e) => api.newServer(this.requestArgs(e)).catch(() => null)));
+    return found.flatMap((server, i) => (server ? [{ entry: entries[i], server }] : []));
+  }
+
   /**
    * Asks, in one form, for every Prompt variable of the run's requests that the Session
    * has no answer for, each name once, and has the Session remember the answers for
-   * each request that asks for it. False if the user cancelled.
+   * each request that asks for it. False if the user cancelled. In the same form, empty,
+   * the remembered answers of `renewed` requests whose answers would go to a new server
+   * (a Terminal run's, ADR-0016): one field per name and server, naming the host.
    */
-  private async askPrompts(entries: RunEntry[], asker?: DialogAsker): Promise<boolean> {
-    const unanswered: { entry: RunEntry; names: string[] }[] = [];
-    const fields = new Map<string, DialogField>();
+  private async askPrompts(entries: RunEntry[], asker?: DialogAsker, renewed: RenewedServer[] = []): Promise<boolean> {
+    // Each field by name, or name and server for one asked again; the requests each answer is for.
+    const fields = new Map<string, { field: DialogField; name: string; host?: string; requests: { entry: RunEntry; name: string }[] }>();
+    const add = (id: string, entry: RunEntry, prompt: { name: string; description: string }, host?: string) => {
+      let f = fields.get(id);
+      if (!f) {
+        f = { field: { label: host ? `${prompt.name} (to ${host})` : prompt.name, help: prompt.description, masked: promptMasked(prompt.name), value: "" }, name: prompt.name, host, requests: [] };
+        fields.set(id, f);
+      } else if (!f.field.help) f.field.help = prompt.description;
+      f.requests.push({ entry, name: prompt.name });
+    };
     for (const entry of entries) {
       const prompts = requestPrompts(entry.args.request);
       if (!prompts.length) continue;
       const remembered = await api.promptAnswers(entry.key);
-      const asked = prompts.filter((p) => !Object.hasOwn(remembered, p.name));
-      if (!asked.length) continue;
-      unanswered.push({ entry, names: asked.map((p) => p.name) });
-      for (const p of asked) {
-        const field = fields.get(p.name);
-        if (!field) fields.set(p.name, { label: p.name, help: p.description, masked: promptMasked(p.name), value: "" });
-        else if (!field.help) field.help = p.description;
+      const server = renewed.find((r) => r.entry === entry && r.server.prompts)?.server;
+      for (const p of prompts) {
+        if (!Object.hasOwn(remembered, p.name)) add(p.name, entry, p);
+        else if (server) add(`${p.name}\0${server.origin}`, entry, p, server.host);
       }
     }
     if (!fields.size) return true;
     const asked = [...fields.values()];
+    for (const f of asked.filter((f) => f.host)) {
+      const names = [...new Set(f.requests.map((r) => displayName(r.entry.args.request)))];
+      const one = names.length === 1;
+      const why = `${joinAnd(names)} now ${one ? "goes" : "go"} to ${f.host}, which ${one ? "this answer hasn't" : "these answers haven't"} been sent to, so ${one ? "it's" : "they're"} asked again.`;
+      f.field.help = f.field.help ? `${f.field.help} ${why}` : why;
+    }
     const r = await this.host.openDialog({
-      title: asked.length === 1 ? `Value for "${asked[0].label}"` : "Values for this run",
+      title: asked.length === 1 ? `Value for "${asked[0].name}"` : "Values for this run",
       message: "Asked once for the whole run, then remembered for each request that asks for it until you clear the Session, open another workspace or quit. Never saved.",
-      fields: asked,
+      fields: asked.map((f) => f.field),
       buttons: [CANCEL, { label: "Run", value: "run", role: "primary" }],
     }, asker);
     if (r.button !== "run") return false;
-    const values = Object.fromEntries(asked.map((f, i) => [f.label, r.values[i] ?? ""]));
-    for (const { entry, names } of unanswered) {
-      await api.answerPrompts(entry.key, Object.fromEntries(names.map((n) => [n, values[n]])));
-    }
+    const answers = new Map<RunEntry, Record<string, string>>();
+    asked.forEach((f, i) => {
+      for (const { entry, name } of f.requests) answers.set(entry, { ...answers.get(entry), [name]: r.values[i] ?? "" });
+    });
+    for (const [entry, values] of answers) await api.answerPrompts(entry.key, values);
     this.host.session.version++;
     return true;
+  }
+
+  /**
+   * One confirmation, for a Terminal run (ADR-0016), listing each Auth configuration of
+   * `renewed` whose held token would go to a new server, and that host. True to go ahead.
+   */
+  private async confirmTokenServers(renewed: RenewedServer[], asker?: DialogAsker): Promise<boolean> {
+    const lines = [...new Set(renewed.flatMap(({ server }) => server.tokens.map((n) => `• Auth configuration "${n}" to ${server.host}`)))];
+    if (!lines.length) return true;
+    const one = lines.length === 1;
+    const r = await this.host.choose(
+      one ? "Send token to a new server?" : "Send tokens to new servers?",
+      `This run would send ${one ? "the token" : "the tokens"} of:\n${lines.join("\n")}\n${one ? "It hasn't" : "They haven't"} been sent there in this Session.`,
+      [
+        { ...CANCEL, focus: true },
+        { label: "Run", value: "run", role: "primary", danger: true },
+      ],
+      asker,
+    );
+    return r.button === "run";
   }
 
   /**

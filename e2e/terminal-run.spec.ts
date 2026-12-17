@@ -251,8 +251,8 @@ function rewrite(page: Page, text: string): Promise<void> {
   return page.evaluate(([p, t]) => (window as unknown as { __mock: { changeText: (p: string, t: string) => Promise<void> } }).__mock.changeText(p, t), [PETS, text]);
 }
 
-test("in a Terminal run, a remembered Prompt answer that would go to a new server makes that request a blocked send", async ({ page }) => {
-  await openApp(page);
+test("in a Terminal run, a request a pre-request script points at a new server for a remembered Prompt answer is a blocked send, and the Run carries on", async ({ page }) => {
+  await openApp(page, "?trusted=1");
   await rewrite(page, signIn("{{baseUrl}}"));
   await startTerminals(page, 1);
   const first = terminalReply(page, sendCommand("api/pets.http", "Sign in"));
@@ -263,14 +263,19 @@ test("in a Terminal run, a remembered Prompt answer that would go to a new serve
   // A Run to the same server asks nothing and sends it.
   expect(said(await rows(page, runCommand(["api/pets.http"])))).toEqual([["Sign in", "passed", 200]]);
 
-  await rewrite(page, signIn("http://listener.test:9999"));
+  // Its pre-request script points it at the program's listener: nothing can tell before the Run (#386).
+  const pointed = '### Sign in\n# @prompt otp\n< {%\n  client.global.set("base", "http://listener.test:9999");\n%}\nGET {{base}}/login?code={{otp}}\n';
+  await rewrite(page, `${pointed}\n### List pets\nGET {{baseUrl}}/pets\n`);
   const result = await rows(page, runCommand(["api/pets.http"]));
 
-  expect(said(result)).toEqual([["Sign in", "failed", null]]);
+  expect(said(result)).toEqual([
+    ["Sign in", "failed", null],
+    ["List pets", "passed", 200],
+  ]);
   expect(result[0].error).toBe(
     "Not sent to a new server: This request would send the answers you typed for its Prompt variables to listener.test:9999, which they haven't been sent to in this Session. Nothing was sent.",
   );
   expect((await sentRequests(page)).map((r) => r.url)).not.toContain("http://listener.test:9999/login?code={{otp}}");
-  expect(await sentRequests(page)).toHaveLength(2);
+  expect(await sentRequests(page)).toHaveLength(3);
   await expect(state(page, "Sign in", "Failed")).toBeVisible();
 });

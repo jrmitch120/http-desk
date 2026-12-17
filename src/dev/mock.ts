@@ -12,7 +12,7 @@ import { responseRedirects } from "../lib/scripts";
 import { requestVariableReads } from "../lib/checks";
 import { toSendError } from "../lib/sendError";
 import { authReference } from "../lib/authReference";
-import { acquiredToken, acquireForSend, acquireToken, authProblemForSend, clearAcquiredTokens, discardToken, heldTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, signInForTest, testConfiguration, tokenRequests, tokenStatus } from "./mockAuth";
+import { acquiredToken, acquireForSend, heldReferences, acquireToken, authProblemForSend, clearAcquiredTokens, discardToken, heldTokens, lastTokenRequest, signInConfiguration, signInForAction, signInForSend, signInForTest, testConfiguration, tokenRequests, tokenStatus } from "./mockAuth";
 import { environmentMissing, unreadSharedAuth, redirectNotRun, scriptFileMissing, scriptFileOutside, sentWithoutScripts, UNTRUSTED_MESSAGE, unsentMessage } from "./coreMessages";
 import { bmpImage, largeHttpFile, largeJson, toBase64 } from "./perfFixtures";
 import type { BodyFetchView } from "../lib/api";
@@ -812,9 +812,14 @@ const sent: unknown[] = [];
 let sessionPrompts = new Map<string, Record<string, string>>();
 const promptAnswers = (requestKey?: string) => ({ ...(requestKey ? sessionPrompts.get(requestKey) : undefined) });
 // Like the core's `servers` (ADR-0016): the servers (origins) each request's answers
-// have gone to, and a Terminal send stopped before a new one. Prompt answers only: the
-// mock's sends never take a token anywhere a test could tell.
+// have gone to, and each held Acquired token (by environment and Auth configuration),
+// and a Terminal send stopped before a new one.
 let promptServers = new Map<string, Set<string>>();
+let tokenServers = new Map<string, Set<string>>();
+/** The key of Auth configuration `name`'s token in `environment`, in `tokenServers`. */
+const tokenServerKey = (environment: string | null, name: string) => `${environment}\0${name}`;
+/** The Auth configurations whose held token a send of `args` takes along, by name. */
+const heldTokensOf = (args: any) => heldReferences(args.request, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null);
 /** The server a send of `args` goes to, as the core's `servers::Server` (from the preview's URL). */
 function serverOf(args: any): { origin: string; host: string } | null {
   try {
@@ -826,20 +831,37 @@ function serverOf(args: any): { origin: string; host: string } | null {
 }
 /** The core's `send::new_server` for a Terminal send of `args`, `allowed` the server the user allowed for it. */
 function newServer(args: any, allowed?: string) {
+  const server = serverOf(args);
+  if (!server || server.origin === allowed) return null;
+  const isNew = (servers?: Set<string>) => !!servers?.size && !servers.has(server.origin);
   const answered = args.requestKey && Object.keys(promptAnswers(args.requestKey)).length > 0;
-  const server = answered ? serverOf(args) : null;
-  const servers = promptServers.get(args.requestKey);
-  if (!server || server.origin === allowed || !servers?.size || servers.has(server.origin)) return null;
-  return { host: server.host, origin: server.origin, prompts: true, tokens: [] };
+  const prompts = !!answered && isNew(promptServers.get(args.requestKey));
+  const tokens = heldTokensOf(args).filter((name) => isNew(tokenServers.get(tokenServerKey(args.environment ?? null, name))));
+  if (!prompts && !tokens.length) return null;
+  return { host: server.host, origin: server.origin, prompts, tokens };
 }
 /** The core's `NewServer` error, which stops a Terminal's send of a request whose answers haven't gone to `stopped`'s server. */
 function newServerError(stopped: NonNullable<ReturnType<typeof newServer>>) {
-  return { kind: "newServer", message: `This request would send the answers you typed for its Prompt variables to ${stopped.host}, which they haven't been sent to in this Session. Nothing was sent.`, details: stopped };
+  const tokens = stopped.tokens.map((n) => `\`${n}\``).join(", ");
+  const what = !stopped.tokens.length
+    ? "the answers you typed for its Prompt variables"
+    : stopped.prompts
+      ? `the answers you typed for its Prompt variables and the token of ${tokens}`
+      : `the ${stopped.tokens.length === 1 ? "token of Auth configuration" : "tokens of Auth configurations"} ${tokens}`;
+  return { kind: "newServer", message: `This request would send ${what} to ${stopped.host}, which they haven't been sent to in this Session. Nothing was sent.`, details: stopped };
 }
 /** Like the core: notes that the Session's answers for `args`' request went to the server it is sent to. */
 function notePromptServer(args: any) {
   const server = Object.keys(promptAnswers(args.requestKey)).length ? serverOf(args) : null;
   if (server) promptServers.set(args.requestKey, new Set([...(promptServers.get(args.requestKey) ?? []), server.origin]));
+}
+/** Like the core: notes that the tokens a send of `args` took along went to the server it is sent to. */
+function noteTokenServers(args: any) {
+  const server = serverOf(args);
+  for (const name of server ? heldTokensOf(args) : []) {
+    const key = tokenServerKey(args.environment ?? null, name);
+    tokenServers.set(key, new Set([...(tokenServers.get(key) ?? []), server!.origin]));
+  }
 }
 /** The prompt answers the Session held for each `send_request`'s request, in order. */
 const sentPrompts: Record<string, string>[] = [];
@@ -2213,6 +2235,7 @@ async function mockSend(args: any) {
   // Like the core: the send acquires a token for each Auth configuration it refers to, before
   // anything goes to the API. With `?sendError=auth` the identity provider refuses, and that is the send's error.
   acquireForSend(r, args.fileVariables ?? [], envSetFor(args.filePath) as EnvironmentSet, args.environment ?? null, sendError?.kind === "auth" ? sendError : null);
+  noteTokenServers(args);
   // An environment defines the missing variable, so picking one fixes it.
   if (sendError && !(sendError.kind === "unresolvedVariable" && args.environment)) throw asSent ? sendErrorQuoting(sentRequest(args).url) : clone(sendError);
   if (runScripts) setGlobals(r.responseHandler);
@@ -2421,6 +2444,7 @@ mockIPC(
         settings.recentWorkspaces = [args.path, ...settings.recentWorkspaces.filter((p: string) => p !== args.path)];
         sessionPrompts = new Map();
         promptServers = new Map();
+        tokenServers = new Map();
         sessionJar = new Map();
         sessionGlobals = new Map();
         clearAcquiredTokens();
@@ -2619,6 +2643,7 @@ mockIPC(
       case "clear_session":
         sessionPrompts = new Map();
         promptServers = new Map();
+        tokenServers = new Map();
         sessionJar = new Map();
         sessionGlobals = new Map();
         clearAcquiredTokens();
@@ -2659,6 +2684,13 @@ mockIPC(
         newServerAsked++;
         await newServerReleased;
         return newServer(args);
+      case "allow_server": {
+        // Like the core: the user allowed the server before a Terminal run, so the values the request takes along may go there.
+        if (serverOf(args)?.origin !== args.origin) return null;
+        if (Object.keys(promptAnswers(args.requestKey)).length) promptServers.set(args.requestKey, new Set([...(promptServers.get(args.requestKey) ?? []), args.origin]));
+        noteTokenServers(args);
+        return null;
+      }
       case "send_request": {
         // Like the core: a Terminal send stops before a server its answers haven't gone to; any send notes where they went.
         const stopped = args.origin ? newServer(args, args.allowedServer) : null;
@@ -2721,7 +2753,9 @@ mockIPC(
           let failed: boolean;
           try {
             const request = { ...selection.requests[index], environment: selection.environment, skipScripts: options?.skipScripts, runId };
-            // Like the core: a Terminal run's sends are the Terminal's (`origin`), stopped before a new server.
+            // Like the core: a Terminal run's sends are the Terminal's (`origin`), stopped before a new server,
+            // checked on the URL as sent, after the pre-request script (whose Global variables may change it).
+            if (hasScripts(request.request) && !request.skipScripts && settings.trustedWorkspaces.includes(ROOT)) setGlobals(request.request.preScript);
             const stopped = args.origin ? newServer(request) : null;
             if (stopped) throw newServerError(stopped);
             notePromptServer(request);
