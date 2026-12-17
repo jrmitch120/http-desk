@@ -656,7 +656,7 @@
       <section class="matrix-pane">
         {@render secretsWarning()}
         <div class="vars">
-          <EnvironmentMatrix bind:this={matrix} {set} {inherited} {filter} {rowActions} {environmentActions} onaddenvironment={addEnv} />
+          <EnvironmentMatrix bind:this={matrix} {set} {inherited} {filter} {rowActions} {environmentActions} environments={orderedEnvs.map((e) => e.name)} onaddenvironment={addEnv} />
         </div>
       </section>
     {:else}

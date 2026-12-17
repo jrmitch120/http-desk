@@ -15,9 +15,9 @@ import type { EnvironmentSet, EnvVar } from "./types";
  */
 export type MatrixCell = { state: "set"; variable: EnvVar } | { state: "gap" | "shared" | "unset" };
 
-/** Shared, then each environment. */
-export function matrixColumns(set: EnvironmentSet): string[] {
-  return [SHARED, ...set.environments.map((e) => e.name)];
+/** Shared, then each environment: in `order` (names of `set`'s environments) when given, else file order. */
+export function matrixColumns(set: EnvironmentSet, order?: readonly string[]): string[] {
+  return [SHARED, ...(order ?? set.environments.map((e) => e.name))];
 }
 
 /**

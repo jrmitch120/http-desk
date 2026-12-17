@@ -30,8 +30,10 @@
     onaddenvironment?: () => void;
     /** An environment column's header menu (its actions button, or a right-click): the List view's Rename, Duplicate and Delete. Shared has none. */
     environmentActions?: (name: string) => MenuItem[];
+    /** The environments' columns in this order (the Environment order, pending moves included), after Shared; `set`'s file order when left out. */
+    environments?: readonly string[];
   }
-  let { set, filter = "", rowActions = () => [], inherited = null, onaddenvironment, environmentActions }: Props = $props();
+  let { set, filter = "", rowActions = () => [], inherited = null, onaddenvironment, environmentActions, environments }: Props = $props();
 
   /** A row: just the variable's name. Its cells are looked up in `set`. */
   interface MatrixRow {
@@ -62,7 +64,7 @@
   /** The Variable header's sort, for the app session. It compares names only, so typing a value never moves a row. */
   const sort = $derived(app.envMatrixSort);
   const rows = $derived(sortNames(names, sort).map(rowFor));
-  const columns = $derived(matrixColumns(set));
+  const columns = $derived(matrixColumns(set, environments));
   const columnLabel = (column: string) => (column === SHARED ? "Shared" : column);
   /** Grid column ids are positional (`m0`, `m1`…), since environment names can hold anything. */
   const columnAt = (id: string) => columns[Number(id.slice(1))];
