@@ -116,8 +116,13 @@ pub fn run(args: &[String]) -> Outcome {
     if let Some(wait) = wait {
         args[WAIT_ARGUMENT] = json!(wait);
     }
-    let result = live::call("run", args);
-    let format = line.format;
+    report("run", live::call("run", args), line.format)
+}
+
+/// Ends `run` or `runner` (`command`) with the app's answer about a Run: its rows and a
+/// summary, or the rows so far of a Run still going, and `run`'s exit codes: 1 when a
+/// request failed, 4 when the Run was stopped in the window, 5 while it carries on.
+pub(crate) fn report(command: &str, result: Result<Value, live::Failure>, format: Format) -> Outcome {
     // Let go of: the rows so far, then (from `finish`) what the Run still waits on.
     if let (Err(failure), Format::Lines) = (&result, format) {
         if let Some(so_far) = failure.so_far() {
@@ -125,7 +130,7 @@ pub fn run(args: &[String]) -> Outcome {
         }
     }
     let ended = result.as_ref().ok().map(|result| (failed(result), result["stopped"] == true));
-    match (live::finish(result, format, print), ended) {
+    match (live::finish(result, format, |result| print(command, result)), ended) {
         (Outcome::Clean, Some((true, _))) => Outcome::Errors,
         (Outcome::Clean, Some((false, true))) => {
             if format == Format::Lines {
@@ -155,8 +160,8 @@ fn state(row: &Value) -> &str {
 }
 
 /// Each row on a line (its state, status, time, request, tests and error), then how
-/// many requests ended each way.
-fn print(result: &Value) {
+/// many requests ended each way, after `command`'s name.
+fn print(command: &str, result: &Value) {
     print_rows(result);
     let mut counts: Vec<(&str, usize)> = Vec::new();
     for row in rows(result) {
@@ -168,10 +173,11 @@ fn print(result: &Value) {
     let order = ["passed", "failed", "cancelled", "not run"];
     counts.sort_by_key(|(said, _)| order.iter().position(|o| o == said).unwrap_or(order.len()));
     let summary: Vec<String> = counts.iter().map(|(said, count)| format!("{count} {said}")).collect();
-    println!("run: {}", summary.join(", "));
+    println!("{command}: {}", summary.join(", "));
 }
 
-/// Each row of `result` on a line: its state, status, time, request, tests and error.
+/// Each row of `result` on a line: its state, status, time, request, the Terminal that
+/// started the Run (`runner`'s rows say, `run`'s don't), tests and error.
 fn print_rows(result: &Value) {
     for row in rows(result) {
         let status = row["status"].as_u64().map_or("-".to_string(), |status| status.to_string());
@@ -179,6 +185,9 @@ fn print_rows(result: &Value) {
         let file = from_here(std::path::Path::new(row["file"].as_str().unwrap_or_default()));
         let mut line =
             format!("{:<9} {status:>4} {time:>8}  {file}#{}", state(row), row["name"].as_str().unwrap_or(""));
+        if let Some(terminal) = row.get("terminal") {
+            line.push_str(&format!("  from: {}", terminal.as_str().unwrap_or("the user")));
+        }
         let (passed, failed) =
             (row["tests"]["passed"].as_u64().unwrap_or(0), row["tests"]["failed"].as_u64().unwrap_or(0));
         if passed + failed > 0 {

@@ -426,6 +426,13 @@ Every live command takes `--json` and `--help`.
   an error status alone passes), 4 when the user stopped the Run in the window.
   Interrupting `run` (Ctrl+C) stops the Run, as the Runner panel's Stop button does;
   pass `run --wait <seconds>` to stop waiting without stopping it (a Pending run, below).
+- `httpdesk runner`: the current Run, the one the window's Runner panel shows, whoever
+  started it (you, another Terminal, or the user). It prints `run`'s rows, each saying
+  which Terminal started the Run (`from: the user` when none did), and exits as `run`
+  does (0, 1, 4 when it was stopped). A Run still going exits 5 at once, with the rows
+  so far and what it waits on. It sends nothing and opens or changes no tab. With no
+  Run since the window opened the workspace it says so (`not-sent-yet`). With `--json`
+  each row has `terminal` (null for the user's Run).
 - `httpdesk response <file>#<request>`: how the request's latest send went, whoever
   made it (you or the user), never an earlier response. Its response is printed as
   `send` prints it (`--full` too); a latest send that was declined, cancelled, failed
@@ -497,7 +504,9 @@ To collect a Pending send's result, run `httpdesk response --wait <seconds>
 to finish, then prints its response, or why it got none, as `response` does. If the
 time runs out first, it exits 5 again with what the send still waits on; nothing is
 cancelled, so run it again once the user has answered. Without `--wait`, `response`
-answers at once.
+answers at once. To collect a Pending run's rows, run `httpdesk runner --wait
+<seconds>` the same way: it waits for the Run to end, then prints its rows; if the time
+runs out first it exits 5 again, stopping nothing.
 
 A prompt answer or an acquired token goes only to servers it has already been sent to.
 If the request now goes to another host (its URL or `{{baseUrl}}` changed), the user is
@@ -517,7 +526,7 @@ A refused send sends nothing and exits 4, with a reason and a stable code in `--
   discard it).
 - `declined`: the user said no in a dialog. Don't send it again unless they ask.
 - `cancelled`: the send was cancelled in the window.
-- `not-sent-yet`: `response` of a request with no response.
+- `not-sent-yet`: `response` of a request with no response, or `runner` with no Run yet.
 
 `run` is refused before anything is sent with the same codes (a request in it with
 unsaved edits is `unsaved-edits`, naming each one; a cancelled dialog is `declined`;
@@ -533,10 +542,11 @@ response handler, or a failed test; the reason is on the last line. Exit 2 is a 
 file or request (`not-found`): check the path and the request's name. Exit 3 is not connected, access not available, or the window isn't ready (loading, or showing a
 dialog of its own): wait and try again, or ask the user. While a dialog your `send` is
 waiting on is open, `send` and `open` aren't ready either (they would change the window
-under the user's question); `status`, `problems` and `response` still answer. Exit 5 is
+under the user's question); `status`, `problems`, `response` and `runner` still answer. Exit 5 is
 a Pending send: `send --wait` or `response --wait` stopped waiting (or `response` found
 the send still going), and the send carries on in the window; or a Pending run: `run
---wait` stopped waiting, and the Run carries on in the window.
+--wait` stopped waiting (or `runner` found the Run still going), and the Run carries
+on in the window.
 
 <!-- end -->
 ## Before you finish

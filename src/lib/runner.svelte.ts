@@ -60,6 +60,8 @@ export interface Runner {
   results?: RunRequestReport[];
   /** The Terminal a Terminal run was started for; none for the user's own. */
   origin?: SendOrigin;
+  /** Stop (or its program going away) ended it before it finished; set once it has ended. */
+  stopped?: boolean;
 }
 
 /** A request a run sends: where it's from, and what `run_requests` gets for it. */
@@ -146,6 +148,9 @@ export class RunnerStore {
   /** A run is asking its questions, before it starts. */
   private asking = false;
 
+  /** The run asking or under way, settling once it has ended (or not started). */
+  private going: Promise<unknown> | null = null;
+
   /**
    * How to record the way each request of the current run that has started sending
    * ended, as its latest send in the Session (`SessionStore.startSend`), by its index.
@@ -176,6 +181,11 @@ export class RunnerStore {
   /** Whether a run is under way or asking its questions before it starts: another can't start (a Terminal run is refused). */
   get busy(): boolean {
     return this.running || this.asking;
+  }
+
+  /** Resolves once the run asking or under way, if any, has ended or been declined (`busy` is false again). */
+  async settled(): Promise<void> {
+    while (this.going) await this.going.catch(() => {});
   }
 
   /**
@@ -386,8 +396,16 @@ export class RunnerStore {
    * Terminal run, `ask` says which Terminal asked (each question names it) and stops it.
    * A user's run started while another is going is ignored, as before.
    */
-  private async run(title: string, entries: RunEntry[], ask?: TerminalRunAsk): Promise<RunOutcome> {
-    if (this.busy) return { kind: "busy" };
+  private run(title: string, entries: RunEntry[], ask?: TerminalRunAsk): Promise<RunOutcome> {
+    if (this.busy) return Promise.resolve({ kind: "busy" });
+    const going = this.runNow(title, entries, ask);
+    this.going = going;
+    return going.finally(() => {
+      if (this.going === going) this.going = null;
+    });
+  }
+
+  private async runNow(title: string, entries: RunEntry[], ask?: TerminalRunAsk): Promise<RunOutcome> {
     if (!entries.length) {
       if (!ask) this.host.toast("info", `${title} has no requests to run`);
       return { kind: "empty" };
@@ -450,6 +468,7 @@ export class RunnerStore {
       const runner = this.current;
       if (runner?.runId === runId) {
         runner.running = false;
+        runner.stopped = stopped;
         runner.items.forEach((item, index) => {
           if (item.state === "queued") item.state = "notRun";
           else if (item.state === "sending") {
