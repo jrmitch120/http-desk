@@ -12,12 +12,13 @@
 // the user cancelled.
 import { basename, joinAnd, workspaceLabel } from "./http";
 import { currentOS } from "./platform";
+import { originLabel } from "./sendOrigin";
 import type { Runner, RunItem, RunOutcome, RunPart } from "./runner.svelte";
 import { describeSendError } from "./sendError";
 import { app } from "./store.svelte";
 import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
 import type { CommandRun } from "./terminalCommands.svelte";
-import { Refusal, type Pending } from "./terminalRefusal";
+import { Refusal, StillPending, type Pending } from "./terminalRefusal";
 import { assertEnvironment, DIALOG_SAID, failedTests, failureMessage } from "./terminalSend.svelte";
 import { findNode } from "./tree";
 import type { SendError } from "./types";
@@ -103,9 +104,9 @@ export function rowOf(item: RunItem): RunRow {
   };
 }
 
-/** The rows of the requests of `runner` that have ended, in order: what a Run under way has to say so far. */
-export function rowsSoFar(runner: Runner): RunRow[] {
-  return runner.items.filter((i) => i.state === "passed" || i.state === "failed" || i.state === "cancelled").map(rowOf);
+/** The rows of the requests of `runner` that have ended, in order (each as `row` has it): what a Run under way has to say so far. */
+export function rowsSoFar(runner: Runner, row: (item: RunItem) => RunRow = rowOf): RunRow[] {
+  return runner.items.filter((i) => i.state === "passed" || i.state === "failed" || i.state === "cancelled").map(row);
 }
 
 /**
@@ -113,7 +114,7 @@ export function rowsSoFar(runner: Runner): RunRow[] {
  * for it (a Pending run): the user, in one of its up-front dialogs, or the requests it
  * still has to send, with the rows so far. Null once there is nothing left but to reply.
  */
-function pendingRun(): Pending | null {
+function pendingRun(row: (item: RunItem) => RunRow = rowOf): Pending | null {
   const store = app.runnerStore;
   const runner = store.current;
   if (store.running && runner) {
@@ -123,7 +124,7 @@ function pendingRun(): Pending | null {
     return {
       reason: "requests-to-send",
       message: `The Run has ${left} of its ${total} still to send. It carries on in the window's Runner panel, where the user can let it finish or stop it.`,
-      result: { rows: rowsSoFar(runner), stopped: false } satisfies RunResult,
+      result: { rows: rowsSoFar(runner, row), stopped: false } satisfies RunResult,
     };
   }
   if (!store.busy) return null;
@@ -178,4 +179,63 @@ export async function run(args: Record<string, unknown>, { from, stopped, waited
     case "ran":
       return { rows: outcome.runner.items.map(rowOf), stopped: outcome.stopped };
   }
+}
+
+/** One row of `httpdesk runner`: a `run` row, and the Terminal that started the Run (`originLabel`), null for the user's own Run. */
+export interface RunnerRow extends RunRow {
+  terminal: string | null;
+}
+
+/** What `httpdesk runner` answers with: the current Run's rows and whether Stop (or its program going away) ended it. */
+export interface RunnerResult {
+  rows: RunnerRow[];
+  stopped: boolean;
+}
+
+/** `item` of the current Run, ended, as `httpdesk runner` gives it. */
+function runnerRowOf(item: RunItem): RunnerRow {
+  const origin = app.runnerStore.current?.origin;
+  return { ...rowOf(item), terminal: origin ? originLabel(origin) : null };
+}
+
+/** The pending reply of `httpdesk runner` while the Run is going: what `run` says of it, or, in the moment between its last request ending and the Run ending, that it is ending. */
+function runnerPending(): Pending | null {
+  if (!app.runnerStore.busy) return null;
+  return pendingRun(runnerRowOf);
+}
+
+/**
+ * `httpdesk runner`: the current Run (the Runner panel's), whoever started it, as `run`
+ * answers with its rows, each saying which Terminal started it. Reads only: it sends,
+ * opens and changes nothing. With no Run since the workspace opened, refused as not
+ * sent yet. A Run still going (asking its questions or sending) is answered at once
+ * with what it waits on (`StillPending`), unless `args.wait` is given: then this waits
+ * for it to end. When the program stops waiting first, it is told what the Run waits
+ * on (`waited.pending`); the Run is never this one's to stop: `stopped` aborting stops
+ * only the waiting.
+ */
+export async function runner(args: Record<string, unknown>, { stopped, waited }: Pick<CommandRun, "stopped" | "waited">): Promise<RunnerResult> {
+  const store = app.runnerStore;
+  if (store.busy) {
+    const now = runnerPending();
+    if (now && args.wait === undefined) throw new StillPending(now);
+    waited.pending = runnerPending;
+    await settledOrStop(store.settled(), stopped);
+  }
+  const current = store.current;
+  if (!current) throw new Refusal("not-sent-yet", "There has been no Run since HttpDesk opened this workspace: `httpdesk run` starts one.");
+  return { rows: current.items.map(runnerRowOf), stopped: current.stopped === true };
+}
+
+/** Resolves once `settled` does, or refuses as cancelled when `stopped` aborts first (its program went away). */
+function settledOrStop(settled: Promise<void>, stopped: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(new Refusal("cancelled", "The program waiting for the Run went away."));
+    if (stopped.aborted) return stop();
+    stopped.addEventListener("abort", stop, { once: true });
+    void settled.then(() => {
+      stopped.removeEventListener("abort", stop);
+      resolve();
+    });
+  });
 }

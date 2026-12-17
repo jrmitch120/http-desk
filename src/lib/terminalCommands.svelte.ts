@@ -30,7 +30,7 @@ import { app } from "./store.svelte";
 import { isRequestTab } from "./tabView";
 import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
 import { Refusal, StillPending, type Pending, type TerminalErrorCode } from "./terminalRefusal";
-import { run } from "./terminalRun.svelte";
+import { run, runner } from "./terminalRun.svelte";
 import { response, send } from "./terminalSend.svelte";
 
 export { Refusal, type Pending, type TerminalErrorCode };
@@ -148,6 +148,7 @@ const COMMANDS = new Map<string, TerminalCommand>([
   ["send", send],
   ["response", response],
   ["run", run],
+  ["runner", runner],
 ]);
 
 /**
@@ -155,7 +156,7 @@ const COMMANDS = new Map<string, TerminalCommand>([
  * shows a dialog a Terminal send waits on, which isn't a modal of the window's own;
  * the others would change the window under the question the user is reading.
  */
-const READS = new Set(["status", "problems", "response"]);
+const READS = new Set(["status", "problems", "response", "runner"]);
 
 /**
  * Why command `name` can't run now, or null when it can: the window is still
