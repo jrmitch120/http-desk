@@ -316,9 +316,10 @@
     envList?.querySelector<HTMLElement>(`[data-env="${CSS.escape(name)}"]`)?.focus();
   }
 
-  /** Alt+↑ / Alt+↓ on an environment row move it (at the workspace root only, for now). */
+  /** Alt+↑ / Alt+↓ on an environment row move it, in any folder: a sub-folder's move
+   *  rearranges only the names it shows in the one workspace order (`moveName`). */
   function envRowKeydown(e: KeyboardEvent, name: string) {
-    if (folder !== "" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
     e.preventDefault();
     void moveEnv(name, e.key === "ArrowUp" ? -1 : 1);
