@@ -29,6 +29,7 @@
   import { environmentsFor, folderLabel, workspaceFolders } from "../lib/envFolders";
   import { textFieldAttrs } from "../lib/textField";
   import InfoTip from "./InfoTip.svelte";
+  import { fullOrder, moveName, orderedNames } from "../lib/envOrder";
   import { saveProblems, saveProblemsText, type SaveProblem } from "../lib/authConfiguration";
 
   /** List (one environment at a time) unless the user picked the matrix; remembered in the app settings. */
@@ -134,9 +135,26 @@
   }
   const colorOptions: SelectOption[] = [{ value: "", label: "No colour" }, ...ENV_COLORS.map((c) => ({ value: c.value, label: c.label, color: envColorShade(c.value, app.effectiveTheme) }))];
 
+  /** The Environment order as edited, saved to the app settings, never the env files: the saved
+   *  order (names missing from the files kept in place), then the workspace's names it doesn't
+   *  include yet. It is the workspace's, not a folder's, so showing another folder keeps it. */
+  let order = $state<string[]>([]);
+  let savedOrderJson = $state("");
+  function resetOrder() {
+    order = fullOrder(metaNames(), app.environmentOrder());
+    savedOrderJson = JSON.stringify(order);
+  }
+  resetOrder();
+  const orderDirty = $derived(JSON.stringify(order) !== savedOrderJson);
+  /** This folder's environments in the Environment order (pending moves included). */
+  const orderedEnvs = $derived.by(() => {
+    const byName = new Map(set.environments.map((e) => [e.name, e]));
+    return orderedNames([...byName.keys()], order).map((name) => byName.get(name)!);
+  });
+
   /** Unsaved edits to the folder's files or to the environments' settings. */
   const filesDirty = $derived(JSON.stringify(clean($state.snapshot(set) as EnvironmentSet)) !== savedJson || JSON.stringify(cleanMeta()) !== savedMetaJson);
-  const dirty = $derived(filesDirty || activeEnv !== app.envName);
+  const dirty = $derived(filesDirty || orderDirty || activeEnv !== app.envName);
   const hasSecrets = $derived(set.shared.some((v) => v.secret) || set.environments.some((e) => e.variables.some((v) => v.secret)));
 
   /** The filter matches names, and the values of shareable variables (never a Secret's). */
@@ -256,6 +274,12 @@
       savedMetaJson = JSON.stringify(settings);
       // So do the matrix's column widths, kept for the environments still in the workspace.
       if (!(await app.keepMatrixWidths(metaNames()))) return false;
+      // And the Environment order, only once it was changed here.
+      if (orderDirty) {
+        const saved = $state.snapshot(order) as string[];
+        if (!(await app.saveEnvironmentOrder(saved))) return false;
+        savedOrderJson = JSON.stringify(saved);
+      }
       app.toast("success", "Environments saved");
       freshAuth.clear();
       attempted = false;
@@ -263,6 +287,29 @@
     } finally {
       saving = false;
     }
+  }
+
+  let envList = $state<HTMLElement>();
+  /**
+   * Moves environment `name` by `delta` rows among the ones the sidebar shows, in the pending
+   * Environment order; nothing happens past the first or last row (Shared variables stay pinned
+   * above). Focus stays on the moved row.
+   */
+  async function moveEnv(name: string, delta: number) {
+    const shown = orderedEnvs.map((e) => e.name);
+    const to = shown.indexOf(name) + delta;
+    if (to < 0 || to >= shown.length) return;
+    order = moveName(fullOrder(shown, order), shown, name, to);
+    await tick();
+    envList?.querySelector<HTMLElement>(`[data-env="${CSS.escape(name)}"]`)?.focus();
+  }
+
+  /** Alt+↑ / Alt+↓ on an environment row move it (at the workspace root only, for now). */
+  function envRowKeydown(e: KeyboardEvent, name: string) {
+    if (folder !== "" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    void moveEnv(name, e.key === "ArrowUp" ? -1 : 1);
   }
 
   async function save() {
@@ -566,17 +613,17 @@
             <span class="muted">Environments</span>
             <button class="icon-btn" aria-label="New environment" use:tooltip onclick={addEnv}><Icon name="plus" /></button>
           </div>
-          <div class="list">
+          <div class="list" bind:this={envList}>
             <button class="env" class:selected={selected === SHARED} onclick={() => (selected = SHARED)}>
               <Icon name="globe" size={14} />
               <span class="ellipsis grow">Shared variables</span>
               <span class="count">{countOf(set.shared)}</span>
             </button>
             <div class="divider"></div>
-            {#each set.environments as env (env.name)}
+            {#each orderedEnvs as env (env.name)}
               {@const color = envColor(meta[env.name]?.color)}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="env" class:selected={selected === env.name} onclick={() => (selected = env.name)} ondblclick={() => renameEnv(env.name)} role="button" tabindex="0">
+              <div class="env" class:selected={selected === env.name} onclick={() => (selected = env.name)} ondblclick={() => renameEnv(env.name)} onkeydown={(e) => envRowKeydown(e, env.name)} data-env={env.name} role="button" tabindex="0">
                 <span class="env-icon" style:color={color ? envColorShade(color, app.effectiveTheme) : null}><Icon name="layers" size={14} /></span>
                 <span class="ellipsis grow">{env.name}</span>
                 {#if meta[env.name]?.production}<Badge tone="danger">Prod</Badge>{/if}

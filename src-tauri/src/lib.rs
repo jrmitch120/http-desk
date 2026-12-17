@@ -135,6 +135,10 @@ struct AppSettings {
     /// Per workspace: the Environments matrix's column widths, as the user resized them.
     #[serde(deserialize_with = "or_default")]
     env_matrix_widths: HashMap<String, MatrixWidths>,
+    /// Per workspace: the Environment order, environment names in the user's order. Only the
+    /// window reads it; the env files and the CLI keep their own (first-found) order.
+    #[serde(deserialize_with = "or_default")]
+    env_order: HashMap<String, Vec<String>>,
     /// Trusted workspaces, by canonical root path: the only ones whose scripts run.
     /// Only the shell changes this (`trust_workspace`, `revoke_workspace_trust`):
     /// `save_settings` keeps it as is, so a page saving an older copy can't undo either.
@@ -320,6 +324,7 @@ impl Default for AppSettings {
             portability_warnings: false,
             env_view: EnvView::List,
             env_matrix_widths: HashMap::new(),
+            env_order: HashMap::new(),
             trusted_workspaces: Vec::new(),
             runner_options: HashMap::new(),
             agent_hint_dismissed: Vec::new(),

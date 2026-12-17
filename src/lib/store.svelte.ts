@@ -15,6 +15,7 @@ import { anyAuthConfigurationNames, requestAuthReferences } from "./authReferenc
 import { dropDocs } from "./responseDocs";
 import { definesVariable, renameInEnvironments, renameInFile, renameScope, type RenamePreviewRow } from "./rename";
 import { authRenamePreview, governsAuthConfiguration, renameAuthInEnvironments, renameAuthInFile } from "./authRename";
+import { orderedNames } from "./envOrder";
 import { environmentNames, environmentsFor, folderLabel, folderOf, nearestEnvFolder, within, writeFolder } from "./envFolders";
 import { extractToEnvironments, extractToFile, targetEnvironments, type ExtractTarget } from "./extract";
 import type { Definition } from "./codemirror/setup";
@@ -527,7 +528,7 @@ class AppStore {
   });
 
   /** Every environment name in the workspace (the picker lists them all). */
-  envNames = $derived(environmentNames(this.envSet, this.envFolders));
+  envNames = $derived(orderedNames(environmentNames(this.envSet, this.envFolders), this.environmentOrder()));
 
   /** The environments a request in the file at `path` is sent with: its nearest folder's (ADR-0004). */
   envSetFor(path: string): EnvironmentSet | null {
@@ -2943,6 +2944,19 @@ class AppStore {
   /** The settings of an environment of the open workspace (production, colour). */
   environmentSettings(name: string): EnvironmentSettings {
     return (this.root && this.settings?.environmentSettings?.[this.root]?.[name]) || {};
+  }
+
+  /** The open workspace's Environment order as saved: it may name environments missing from
+   *  the files, and may leave out ones not ordered yet (`orderedNames` puts those last). */
+  environmentOrder(): string[] {
+    return (this.root && this.settings?.envOrder?.[this.root]) || [];
+  }
+
+  /** Replaces the open workspace's Environment order, leaving other workspaces' alone.
+   *  False if the save failed (it was reported). */
+  async saveEnvironmentOrder(order: string[]): Promise<boolean> {
+    if (!this.root || !this.settings) return false;
+    return this.updateSettings({ envOrder: { ...this.settings.envOrder, [this.root]: [...order] } });
   }
 
   /** The open workspace's Environments matrix column widths (empty: every column at its default). */

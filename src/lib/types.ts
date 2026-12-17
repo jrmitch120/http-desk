@@ -877,6 +877,9 @@ export interface AppSettings {
   envView: "matrix" | "list";
   /** Per workspace root: the Environments matrix's column widths, as resized. */
   envMatrixWidths: Record<string, MatrixWidths>;
+  /** Per workspace root: the Environment order (GLOSSARY.md), names in the user's order. It keeps
+   *  names missing from the files; only an in-app delete removes one. Never in the env files. */
+  envOrder: Record<string, string[]>;
   /** Trusted workspaces (canonical roots): the only ones whose scripts run. Only the
    *  shell changes it (`api.trustWorkspace`/`api.revokeWorkspaceTrust`); a save keeps the shell's. */
   trustedWorkspaces: string[];

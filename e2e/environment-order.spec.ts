@@ -1,0 +1,136 @@
+// #377: the Environment order. In the Environments dialog, at the workspace root,
+// Alt+↑ / Alt+↓ move the focused environment row; Save keeps the order as an app
+// setting per workspace (never in the env files) and the top-bar picker follows it.
+// `?moreEnvs=1`: the root's files define `local`, `staging` and `prod`, in that
+// order; the mocked workspace (`/demo`) starts with `local` selected.
+import { expect, test, type Page } from "@playwright/test";
+import { dialog, mockState, openApp, treeItem } from "./helpers";
+
+const environments = (page: Page) => dialog(page, "Environments");
+/** The sidebar's rows, Shared variables first. */
+const rows = (page: Page) => environments(page).locator("aside .list .env");
+const row = (page: Page, name: string) => rows(page).filter({ has: page.locator(".ellipsis", { hasText: new RegExp(`^${name}$`) }) });
+const rowNames = (page: Page) => rows(page).locator(".ellipsis");
+const saveButton = (page: Page) => environments(page).getByRole("button", { name: "Save", exact: true });
+const control = (page: Page) => page.getByRole("combobox", { name: "Active environment" });
+const pickerOptions = (page: Page) => page.getByRole("listbox", { name: "Active environment" }).getByRole("option");
+
+async function openEnvironments(page: Page) {
+  await page.getByRole("button", { name: "Manage environments" }).click();
+  await expect(environments(page)).toBeVisible();
+}
+
+async function save(page: Page) {
+  await saveButton(page).click();
+  await expect(environments(page)).toBeHidden();
+}
+
+/** The options of the top-bar picker, then closes it. */
+async function pickerNames(page: Page): Promise<string[]> {
+  await control(page).click();
+  const names = await pickerOptions(page).allTextContents();
+  await page.keyboard.press("Escape");
+  return names;
+}
+
+/** Saved app settings as the next start reads them, with `patch` applied; then restarts. */
+async function restartWithSettings(page: Page, patch: Record<string, unknown>) {
+  const settings = { ...(await mockState(page, "settings")), ...patch };
+  await page.evaluate((s) => sessionStorage.setItem("httpdesk-mock-settings", JSON.stringify(s)), settings);
+  await page.reload();
+  await expect(treeItem(page, "api")).toBeVisible();
+}
+
+test("Alt+↑ / Alt+↓ move the focused row, focus stays on it, and Save keeps the order out of the env files", async ({ page }) => {
+  await openApp(page, "?moreEnvs=1");
+  const filesBefore = await mockState(page, "envFiles");
+  await openEnvironments(page);
+  await expect(rowNames(page)).toHaveText(["Shared variables", "local", "staging", "prod"]);
+  await expect(saveButton(page)).toBeDisabled();
+
+  await row(page, "prod").click();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(rowNames(page)).toHaveText(["Shared variables", "local", "prod", "staging"]);
+  await expect(row(page, "prod")).toBeFocused();
+  await expect(saveButton(page)).toBeEnabled();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local", "staging"]);
+  await expect(row(page, "prod")).toBeFocused();
+  // Nothing moves above the shared variables, which stay pinned at the top.
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local", "staging"]);
+  await expect(row(page, "prod")).toBeFocused();
+
+  // Nothing happens at the last row either.
+  await row(page, "staging").click();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local", "staging"]);
+  // The shared variables can't be moved.
+  await rows(page).first().focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local", "staging"]);
+
+  await save(page);
+  expect((await mockState(page, "settings")).envOrder).toEqual({ "/demo": ["prod", "local", "staging"] });
+  expect(await mockState(page, "envFiles")).toEqual(filesBefore);
+  // The picker follows the order, and the selected environment stays selected.
+  expect(await pickerNames(page)).toEqual(["No environment", "prod", "local", "staging"]);
+  await expect(control(page)).toHaveText("local");
+
+  // It survives a restart.
+  await page.reload();
+  await expect(treeItem(page, "api")).toBeVisible();
+  expect(await pickerNames(page)).toEqual(["No environment", "prod", "local", "staging"]);
+  await openEnvironments(page);
+  await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local", "staging"]);
+  await expect(saveButton(page)).toBeDisabled();
+});
+
+test("Cancel discards a move", async ({ page }) => {
+  await openApp(page, "?moreEnvs=1");
+  await openEnvironments(page);
+  await row(page, "local").click();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(rowNames(page)).toHaveText(["Shared variables", "staging", "local", "prod"]);
+
+  await environments(page).getByRole("button", { name: "Cancel" }).click();
+  await dialog(page, "Discard changes?").getByRole("button", { name: "Discard" }).click();
+  await expect(environments(page)).toBeHidden();
+  expect((await mockState(page, "settings")).envOrder).toEqual({});
+  expect(await pickerNames(page)).toEqual(["No environment", "local", "staging", "prod"]);
+  await openEnvironments(page);
+  await expect(rowNames(page)).toHaveText(["Shared variables", "local", "staging", "prod"]);
+});
+
+test("the Prod badge and colour move with the environment", async ({ page }) => {
+  await openApp(page, "?moreEnvs=1");
+  await openEnvironments(page);
+  await row(page, "prod").click();
+  await environments(page).getByRole("checkbox", { name: "Production" }).click();
+  await environments(page).getByRole("combobox", { name: "Colour" }).click();
+  await page.getByRole("option", { name: "Blue", exact: true }).click();
+  await row(page, "prod").click();
+  await page.keyboard.press("Alt+ArrowUp");
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(rows(page).nth(1)).toHaveText(/^\s*prod\s+Prod\s+1$/);
+  await expect(rows(page).nth(1).locator(".env-icon")).toHaveCSS("color", "rgb(91, 157, 255)");
+  await save(page);
+  expect((await mockState(page, "settings")).environmentSettings["/demo"]).toEqual({ prod: { production: true, color: "blue" } });
+  expect(await pickerNames(page)).toEqual(["No environment", "prodProd", "local", "staging"]);
+});
+
+test("environments the order doesn't include come after it in first-found order, and other workspaces' orders are kept", async ({ page }) => {
+  // `?folderEnvs=1`: api/ also defines `qa`. The saved order names `gone`, which no file defines.
+  await openApp(page, "?moreEnvs=1&folderEnvs=1");
+  await restartWithSettings(page, { envOrder: { "/elsewhere": ["b", "a"], "/demo": ["staging", "gone"] } });
+  expect(await pickerNames(page)).toEqual(["No environment", "staging", "local", "prod", "qa"]);
+
+  await openEnvironments(page);
+  await expect(rowNames(page)).toHaveText(["Shared variables", "staging", "local", "prod"]);
+  await row(page, "prod").click();
+  await page.keyboard.press("Alt+ArrowUp");
+  await save(page);
+  // Saving keeps the missing `gone` in its place and leaves the other workspace's order alone.
+  expect((await mockState(page, "settings")).envOrder).toEqual({ "/elsewhere": ["b", "a"], "/demo": ["staging", "gone", "prod", "local", "qa"] });
+  expect(await pickerNames(page)).toEqual(["No environment", "staging", "prod", "local", "qa"]);
+});
