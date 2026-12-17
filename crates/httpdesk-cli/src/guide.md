@@ -23,8 +23,8 @@ to check that an endpoint works, you can call it with `curl`, but don't claim Ht
 ran it.
 <!-- connected -->
 You're in a Terminal of the running HttpDesk, so you can also work with its window:
-send a request as if the user pressed Send, show them what you changed, and read what
-they have open. See "Using the open app" near the end.
+send a request as if the user pressed Send, run several as one Run in its Runner panel,
+show them what you changed, and read what they have open. See "Using the open app" near the end.
 <!-- end -->
 
 ## File anatomy
@@ -392,6 +392,14 @@ written (`api/pets.http#GET {{baseUrl}}/pets`), which is how `status` prints it 
 A name that more than one request in the file has is an error listing them: rename one.
 Every live command takes `--json` and `--help`.
 
+Use `run` whenever you send more than one request as one step: a script, a sequence
+that depends on the Session (log in, then call what needs the login), or checking a
+file or folder. The user then sees them together in the Runner panel, one row each,
+and you get one row each back. Use `send` for a single request, including sending one
+request again and again while you fix it. To run requests from different files
+together, name them as `<file>#<request>` targets rather than write a throwaway
+`.http` file.
+
 - `httpdesk status`: whether the window is connected, its workspace, the selected
   environment (and whether it is a Production environment), the active tab's file and
   request, and whether the workspace is trusted. Run it first: when access isn't
@@ -416,12 +424,12 @@ Every live command takes `--json` and `--help`.
   (`httpdesk run api/login.http#Log in api/pets.http`). It opens and changes no tab,
   and uses the selected environment and the user's Runner options (the delay, stop on
   failure). It asks up front what the user's own Run asks (Prompt values, Production,
-  trust), each dialog naming this Terminal. It prints one row per request: its state
-  (`passed`, `failed`, `cancelled`, `not run`), status, time, test results and, for
-  one that failed, why in one line; then a summary. No bodies: `httpdesk response
-  <file>#<request>` prints what the Run got for a request. A request whose remembered
-  prompt answer or acquired token would go to a server it hasn't been sent to fails as
-  a blocked send, and nothing goes to that server. Exit 0 when every request passed,
+  trust, new servers: see below), each dialog naming this Terminal. Like a Terminal
+  send, a Terminal run's sends go into History marked with this Terminal. It prints
+  one row per request: its state (`passed`, `failed`, `cancelled`, `not run`), status,
+  time, test results and, for one that failed, why in one line; then a summary. No
+  bodies: `httpdesk response <file>#<request>` prints what the Run got for a request.
+  Exit 0 when every request passed,
   1 when any failed (a network error, a script error, a failed test, a blocked send;
   an error status alone passes), 4 when the user stopped the Run in the window.
   Interrupting `run` (Ctrl+C) stops the Run, as the Runner panel's Stop button does;
@@ -434,13 +442,15 @@ Every live command takes `--json` and `--help`.
   Run since the window opened the workspace it says so (`not-sent-yet`). With `--json`
   each row has `terminal` (null for the user's Run).
 - `httpdesk response <file>#<request>`: how the request's latest send went, whoever
-  made it (you or the user), never an earlier response. Its response is printed as
-  `send` prints it (`--full` too); a latest send that was declined, cancelled, failed
-  or blocked is reported with the code and exit `send` gave it, and one still going
-  (a Pending send) exits 5 with what it waits on, as `send --wait` did. It answers at
-  once, sends nothing and opens or changes no tab. Responses live on the request's
-  tab, so a request with no tab, or not sent since the window opened, says "not sent
-  yet".
+  made it (you, the user, or a Run either started), never an earlier response. Its
+  response is printed as `send` prints it (`--full` too); a latest send that was
+  declined, cancelled, failed or blocked is reported with the code and exit `send`
+  gave it, and one still going (a Pending send, or a Run still sending it) exits 5
+  with what it waits on, as `send --wait` did. It answers at once, sends nothing and
+  opens or changes no tab. A request a Run sent last reports what the Run got for it
+  (without `>` lines: a Run keeps no request as sent) while the Runner panel still
+  shows that Run; otherwise responses live on the request's tab. So a request with no
+  tab, or not sent since the window opened, says "not sent yet".
 - Selectors, on `send` and `response`: `--jsonpath <path>`, `--header <name>` and
   `--status` print only those values, one line each in the order given, from the
   whole body (not just its first 4 KB). Read the one field or header you need this
@@ -465,10 +475,10 @@ you just edited is used as it is on disk, and a file you just created is found. 
 with unsaved edits is the user's and is left as it is: `send` refuses it
 (`unsaved-edits`), and `response` and `open` use the window's copy.
 
-What isn't yours to change: the selected environment, trust and settings are the
-user's, and no command changes them. `send --env <name>` doesn't select `<name>`: it
-sends only if `<name>` is already selected, and is refused otherwise, naming the one
-that is. Ask the user to switch, then send again.
+What isn't yours to change: the selected environment, the Runner options, trust and
+settings are the user's, and no command changes them. `send --env <name>` doesn't
+select `<name>`: it sends only if `<name>` is already selected, and is refused
+otherwise, naming the one that is. Ask the user to switch, then send again.
 
 Dialogs go to the user. When a send needs them (the workspace isn't trusted and the
 request has scripts, a Production environment is selected, or the request has a
@@ -511,7 +521,12 @@ runs out first it exits 5 again, stopping nothing.
 A prompt answer or an acquired token goes only to servers it has already been sent to.
 If the request now goes to another host (its URL or `{{baseUrl}}` changed), the user is
 asked again before anything is sent: the Prompt form, typed anew, or a confirmation
-for the token. Re-sending to the same server asks nothing new.
+for the token. Re-sending to the same server asks nothing new. A Terminal run checks
+every request it will send the same way, and the user is asked again before the Run
+starts, in its one Prompt form (an empty field for each answer, naming its new host)
+and one confirmation listing each token and its new host. A request whose new server
+only appears during the Run (after a pre-request script, say) fails as a blocked send,
+and nothing goes to that server; the Run never stops to ask.
 
 A refused send sends nothing and exits 4, with a reason and a stable code in `--json`
 (`error.code`):
