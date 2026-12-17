@@ -2799,6 +2799,7 @@ class AppStore {
       updateSettings: (patch) => store.updateSettings(patch),
       guardedEnvironment: (path, method) => store.guardedEnvironment(path, method),
       releaseResponse: (response) => store.releaseResponse(response),
+      recorded: () => store.history.sent(),
       toast: (kind, message) => store.toast(kind, message),
       openDialog: (d, asker) => store.openDialog(d, asker),
       choose: (title, message, buttons, asker) => store.choose(title, message, buttons, asker),

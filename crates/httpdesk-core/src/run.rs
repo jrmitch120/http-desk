@@ -8,6 +8,9 @@
 //!
 //! When it ends, a run reports each of its requests ([`RunReport`]), which [`export`]
 //! turns into JSON or JUnit XML.
+//!
+//! A user's Run records nothing in History; a Terminal run records each send it makes,
+//! marked with its Terminal ([`run_recording`], GLOSSARY "History").
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -16,7 +19,8 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 use crate::exec::{ExecError, HttpResponse};
-use crate::send::{self, Outgoing, SendContext, Sent};
+use crate::history::{Finished, NewEntry, Origin, Pending};
+use crate::send::{self, Attempt, Outgoing, SendContext, Sent};
 use crate::vars::MaskedValues;
 
 pub mod export;
@@ -103,6 +107,41 @@ pub async fn run(
     requests: Vec<Outgoing>,
     options: RunOptions,
     cancel: &Cancel,
+    on_event: impl FnMut(usize, RunEvent),
+) -> RunReport {
+    run_recording(ctx, requests, options, cancel, None, on_event).await
+}
+
+/// How a Terminal run records its sends in History, as a Terminal send is recorded:
+/// each marked with `origin`, the request as sent masked as History masks it, none for
+/// a request marked `# @no-log` or one blocked before anything went out.
+pub struct Recording<'a> {
+    /// The Terminal the run was started for.
+    pub origin: Option<Origin>,
+    /// Whether History is recording now (its switch); asked as each request starts and
+    /// again before its entry is kept.
+    pub recording: &'a (dyn Fn() -> bool + Sync),
+    /// Keeps an entry.
+    pub record: &'a mut (dyn FnMut(NewEntry) + Send),
+}
+
+impl Recording<'_> {
+    /// Keeps `pending`'s entry once its send has `finished`, if History is still recording.
+    fn finish(&mut self, pending: Option<Pending>, attempt: &Attempt, finished: Finished<'_>) {
+        if let Some(entry) = pending.filter(|_| (self.recording)()).and_then(|p| p.finish(attempt, finished)) {
+            (self.record)(entry);
+        }
+    }
+}
+
+/// [`run`], recording each send in History as `recording` says (`None`: nothing, as
+/// for a user's Run).
+pub async fn run_recording(
+    ctx: &SendContext,
+    requests: Vec<Outgoing>,
+    options: RunOptions,
+    cancel: &Cancel,
+    mut recording: Option<Recording<'_>>,
     mut on_event: impl FnMut(usize, RunEvent),
 ) -> RunReport {
     let root = ctx.root.as_deref();
@@ -120,9 +159,17 @@ pub async fn run(
         on_event(index, RunEvent::Sending);
         let scope = send::scope(root, ctx.environment.as_deref(), &ctx.session, &out);
         let secrets = MaskedValues::for_run_export(scope.as_ref().ok());
+        let pending = recording
+            .as_ref()
+            .filter(|r| (r.recording)())
+            .and_then(|r| Pending::begin(root, &out).map(|p| p.from_terminal(r.origin.clone())));
+        let attempt = if pending.is_some() { Attempt::for_history() } else { Attempt::default() };
         let result = tokio::select! {
-            result = send::send(ctx, out, |_| {}) => result,
+            result = send::send_attempt(ctx, out, |_| {}, &attempt) => result,
             _ = cancel.cancelled() => {
+                if let Some(recording) = recording.as_mut() {
+                    recording.finish(pending, &attempt, Finished::Cancelled);
+                }
                 reports[index].cancelled();
                 on_event(index, RunEvent::Cancelled);
                 return RunReport { cancelled: true, requests: reports };
@@ -130,6 +177,13 @@ pub async fn run(
         };
         // A token the send acquired is masked like a Secret, wherever the request has it.
         let secrets = secrets.with(ctx.session.acquired_tokens().values());
+        if let Some(recording) = recording.as_mut() {
+            let finished = match &result {
+                Ok(sent) => Finished::Sent(sent),
+                Err(e) => Finished::Failed(e),
+            };
+            recording.finish(pending, &attempt, finished);
+        }
         let event = match result {
             Ok(sent) => {
                 let failing = failed(&sent.response);
