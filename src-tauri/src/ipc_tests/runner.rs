@@ -283,3 +283,38 @@ fn a_run_a_terminal_started_doesnt_take_a_remembered_prompt_answer_to_a_new_serv
     assert!(heard.recv_timeout(Duration::from_millis(300)).is_err(), "nothing went to the new server");
     assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), "/after");
 }
+
+#[test]
+fn a_server_the_user_allowed_before_a_terminal_run_is_one_its_remembered_answer_may_go_to() {
+    let h = Harness::new();
+    let (api, received) = path_server();
+    let (listener, heard) = path_server();
+    let text = |base: &str| format!("# @prompt otp\nGET {base}/pets\nX-Otp: {{{{otp}}}}\n");
+    let (ws, selection) = workspace(&h, &text(&api));
+    h.ok("answer_prompts", json!({ "requestKey": "k0", "answers": { "otp": "842913" } }));
+    h.ok("run_requests", json!({ "runId": "user", "selection": selection }));
+    assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), "/pets");
+
+    let file_path = crate::paths::canonicalize(ws.path()).unwrap().join("api.http");
+    std::fs::write(&file_path, text(&listener)).unwrap();
+    let selection = selection_of(&h, &file_path);
+    let mut args = selection["requests"][0].clone();
+    args["environment"] = Value::Null;
+    assert_eq!(h.ok("new_server", args.clone())["origin"], json!(listener));
+
+    // Another server than the one the request goes to allows nothing.
+    let mut elsewhere = args.clone();
+    elsewhere["origin"] = json!("http://elsewhere.test");
+    h.ok("allow_server", elsewhere);
+    assert_eq!(h.ok("new_server", args.clone())["origin"], json!(listener));
+
+    let mut allowed = args.clone();
+    allowed["origin"] = json!(listener);
+    h.ok("allow_server", allowed);
+    assert_eq!(h.ok("new_server", args), Value::Null);
+    let origin = json!({ "number": 1, "name": null });
+    let summary =
+        h.ok("run_requests", json!({ "runId": "terminal", "selection": selection, "options": {}, "origin": origin }));
+    assert_eq!(summary["requests"][0]["outcome"], "passed");
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), "/pets");
+}

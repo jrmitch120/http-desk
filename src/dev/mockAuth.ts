@@ -236,6 +236,11 @@ export function discardToken(id: number): boolean {
   return false;
 }
 
+/** The Auth configurations `sent` refers to whose token is held now, by name. */
+export function heldReferences(sent: Request, fileVariables: Variable[], set: EnvironmentSet, environment: string | null): string[] {
+  return [...new Set(references(sent, fileVariables, set, environment).map((r) => r.name))].filter((name) => acquiredToken(environment, name) !== undefined);
+}
+
 /** The Acquired token held for configuration `name` in `environment`, if any. */
 export function acquiredToken(environment: string | null, name: string): string | undefined {
   return environment === null ? undefined : valid(tokenKey(environment, name))?.token;
