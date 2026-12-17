@@ -226,8 +226,10 @@ export const api = {
    *  with. Rejects for a file the OS would run (`TreeNode.runsAsProgram`). */
   openInDefaultApp: (path: string) => invoke<void>("open_in_default_app", { path }),
   /** Sends the selection's requests in order, the way `sendRequest` sends each, reporting
-   *  them as `run-progress` events (`RunProgress`). Resolves when the run ends. */
-  runRequests: (args: { runId: string; selection: RunSelection; options: RunOptions }) =>
+   *  them as `run-progress` events (`RunProgress`). Resolves when the run ends. With
+   *  `origin` it is a Terminal run (ADR-0016): its sends are that Terminal's, so one that
+   *  would take a value only the Session holds to a new server is a blocked send. */
+  runRequests: (args: { runId: string; selection: RunSelection; options: RunOptions; origin?: SendOrigin }) =>
     invoke<RunSummary>("run_requests", args),
   /** Writes a run's results (`RunSummary.requests`) to `path`, picked in the save dialog, as JUnit XML or JSON. */
   exportRun: (requests: RunRequestReport[], format: RunExportFormat, path: string) => invoke<void>("export_run", { requests, format, path }),

@@ -1098,10 +1098,17 @@ async fn run_requests<R: tauri::Runtime>(
     run_id: String,
     selection: RunSelection,
     options: Option<RunOptions>,
+    // The Terminal a Terminal run was started for (`httpdesk run`, ADR-0016), as for
+    // `send_request`. Its sends are a Terminal's, not the user's: one that would take a
+    // value only the Session holds to a new server is a blocked send (`NewServer`).
+    origin: Option<history::Origin>,
 ) -> CmdResult<RunSummary> {
     let options = options.unwrap_or_default();
     // A Run never waits for the user: a request that would need a sign-in is a blocked send.
-    let ctx = send_context(&state, selection.environment, options.skip_scripts, AuthHost::default());
+    let mut ctx = send_context(&state, selection.environment, options.skip_scripts, AuthHost::default());
+    if origin.is_some() {
+        ctx.sender = Sender::Terminal { allowed_server: None };
+    }
     let cancel = run::Cancel::default();
     state.runs.lock().unwrap().insert(run_id.clone(), cancel.clone());
     let run_options = run::RunOptions {

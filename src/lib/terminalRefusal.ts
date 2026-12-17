@@ -21,6 +21,8 @@ export type TerminalErrorCode =
   | "blocked"
   | "cancelled"
   | "not-sent-yet"
+  | "no-requests"
+  | "run-in-progress"
   | "send-failed";
 
 /** Thrown by a command to refuse: the reply is the error with this code and message. */

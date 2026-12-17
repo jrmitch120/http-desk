@@ -4,16 +4,22 @@
 // the Production confirmation, trust), then the shell runs it (`run_requests`) and
 // reports each request's progress (`run-progress`). Also Stop, Re-run failed, the
 // Runner options and exporting the results.
+//
+// A Terminal run (`httpdesk run`, ADR-0016) is a Run like these, started with
+// `runForTerminal`: the same questions (each naming the Terminal), options, panel and
+// Stop, but it says how it ended or why it didn't start, and its sends are the
+// Terminal's (`run_requests`' `origin`).
 import { save } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
-import { CANCEL, type DialogAnswer, type DialogButton, type DialogField, type DialogState } from "./dialog";
+import { CANCEL, type DialogAnswer, type DialogAsker, type DialogButton, type DialogField, type DialogState, type SendAsker } from "./dialog";
 import { basename, displayName, fileVariables, joinAnd, promptMasked, requestNames, requestPrompts, uid, verbOf } from "./http";
 import type { EndedSend, SessionStore } from "./session.svelte";
+import { runAskerLine, runTitle } from "./sendOrigin";
 import { toSendError } from "./sendError";
 import type { Doc, RequestRef, Tab } from "./store.svelte";
 import { findNode, requestFiles } from "./tree";
 import type { Trust } from "./trust.svelte";
-import type { AppSettings, HttpResponse, Request, RunnerOptions, RunProgress, RunRequestReport, SendError, TreeNode } from "./types";
+import type { AppSettings, HttpResponse, Request, RunnerOptions, RunProgress, RunRequestReport, SendError, SendOrigin, TreeNode } from "./types";
 
 /**
  * Where one request of a run is: waiting its turn, being sent, done (`passed`, or
@@ -58,6 +64,30 @@ interface RunEntry {
   args: Omit<RequestArgs, "environment">;
 }
 
+/** Who asked for a Terminal run (ADR-0016), and what tells it its program went away. */
+export interface TerminalRunAsk {
+  origin: SendOrigin;
+  /** Aborts when the program no longer waits (interrupted, its Terminal closed): an open question closes as Cancel, a started Run stops as Stop stops it. */
+  stopped: AbortSignal;
+}
+
+/** Part of what a Terminal run sends: every request of a Request file, one of its requests (by key), or every request under a folder. */
+export type RunPart = { file: string; key?: string } | { folder: string };
+
+/**
+ * How a Terminal run ended, or why it didn't start: another Run is in progress or
+ * asking (`busy`), it has no requests, some have unsaved edits (by name), the user
+ * said no to a question (`asked`), its program went away before it started
+ * (`cancelled`), or it ran (`stopped` when Stop or the program going away ended it).
+ */
+export type RunOutcome =
+  | { kind: "busy" }
+  | { kind: "empty" }
+  | { kind: "unsaved"; names: string[] }
+  | { kind: "declined"; asked: "prompts" | "production" | "trust" }
+  | { kind: "cancelled" }
+  | { kind: "ran"; runner: Runner; stopped: boolean };
+
 /** A workspace's Runner options until they're changed: no delay, and failures don't stop a run. */
 const DEFAULT_RUNNER_OPTIONS: RunnerOptions = { delayMs: 0, stopOnFailure: false };
 
@@ -85,8 +115,9 @@ export interface RunnerHost {
   guardedEnvironment(path: string, method: string): string | null;
   releaseResponse(response: HttpResponse | undefined): void;
   toast(kind: "info" | "success" | "error", message: string): void;
-  openDialog(d: Omit<DialogState, "resolve">): Promise<DialogAnswer>;
-  choose(title: string, message: string, buttons: DialogButton[]): Promise<{ button: string }>;
+  /** Shows a dialog; with `asker` it names who asked (a Terminal run's) and closes as Cancel when its signal aborts. */
+  openDialog(d: Omit<DialogState, "resolve" | "asker">, asker?: DialogAsker): Promise<DialogAnswer>;
+  choose(title: string, message: string, buttons: DialogButton[], asker?: DialogAsker): Promise<{ button: string }>;
 }
 
 export class RunnerStore {
@@ -125,6 +156,11 @@ export class RunnerStore {
     return !!this.current?.running;
   }
 
+  /** Whether a run is under way or asking its questions before it starts: another can't start (a Terminal run is refused). */
+  get busy(): boolean {
+    return this.running || this.asking;
+  }
+
   /**
    * Runs every request of the file at `path` in order (GLOSSARY "Run"), following it
    * in the Runner panel. Asks first, once each: unanswered Prompt variables, the
@@ -147,6 +183,31 @@ export class RunnerStore {
     const folder = tree && findNode(tree, path);
     if (!folder) return;
     await this.run(basename(path), await this.entriesOf(requestFiles(folder)));
+  }
+
+  /**
+   * A Terminal run (ADR-0016): runs the requests of `parts` in their order, each
+   * request once, at its first place, as a Run the user starts runs (the same
+   * questions, Runner options, panel and Stop), titled `what` and the Terminal that
+   * asked. Each question names that Terminal. Unlike the user's Run, it neither sends
+   * unsaved edits nor waits its turn: it says why it didn't start (`RunOutcome`), or
+   * how it ended. `ask.stopped` aborting closes its question or stops it.
+   */
+  async runForTerminal(what: string, parts: RunPart[], ask: TerminalRunAsk): Promise<RunOutcome> {
+    if (this.busy) return { kind: "busy" };
+    const entries: RunEntry[] = [];
+    const { tree } = this.host;
+    for (const part of parts) {
+      const folder = "folder" in part && tree ? findNode(tree, part.folder) : undefined;
+      const found =
+        "folder" in part
+          ? await this.entriesOf(folder ? requestFiles(folder) : [])
+          : await this.entriesOf([part.file], (_, key) => part.key === undefined || key === part.key);
+      for (const entry of found) if (!entries.some((e) => e.path === entry.path && e.key === entry.key)) entries.push(entry);
+    }
+    const unsaved = entries.filter((e) => this.host.isRequestDirty(e.path, e.key));
+    if (unsaved.length) return { kind: "unsaved", names: unsaved.map((e) => displayName(e.args.request)) };
+    return this.run(runTitle(what, ask.origin), entries, ask);
   }
 
   /**
@@ -301,23 +362,30 @@ export class RunnerStore {
     });
   }
 
-  /** Asks what a run needs to know up front, then runs `entries` (see `runFile`). */
-  private async run(title: string, entries: RunEntry[]) {
-    if (this.current?.running || this.asking) return;
+  /**
+   * Asks what a run needs to know up front, then runs `entries` (see `runFile`). For a
+   * Terminal run, `ask` says which Terminal asked (each question names it) and stops it.
+   * A user's run started while another is going is ignored, as before.
+   */
+  private async run(title: string, entries: RunEntry[], ask?: TerminalRunAsk): Promise<RunOutcome> {
+    if (this.busy) return { kind: "busy" };
     if (!entries.length) {
-      this.host.toast("info", `${title} has no requests to run`);
-      return;
+      if (!ask) this.host.toast("info", `${title} has no requests to run`);
+      return { kind: "empty" };
     }
+    const asker: SendAsker | undefined = ask && (() => ({ line: runAskerLine(ask.origin), signal: ask.stopped }));
     let scripts: "run" | "skip" | "cancel" | "none";
     this.asking = true;
     try {
-      if (!(await this.askPrompts(entries))) return;
-      if (!(await this.confirmProduction(entries))) return;
-      scripts = (await this.host.trust.runRunsScripts(entries)) ? await this.host.trust.scriptsAllowed("run") : "none";
-      if (scripts === "cancel") return;
+      if (!(await this.askPrompts(entries, asker?.("prompt-form")))) return { kind: "declined", asked: "prompts" };
+      if (!(await this.confirmProduction(entries, asker?.("production-confirmation")))) return { kind: "declined", asked: "production" };
+      scripts = (await this.host.trust.runRunsScripts(entries)) ? await this.host.trust.scriptsAllowed("run", asker) : "none";
+      if (scripts === "cancel") return { kind: "declined", asked: "trust" };
     } finally {
       this.asking = false;
     }
+    // Its program went away as the last question was answered.
+    if (ask?.stopped.aborted) return { kind: "cancelled" };
 
     this.release();
     this.ends.clear();
@@ -336,16 +404,23 @@ export class RunnerStore {
       })),
     };
     this.host.showRunner();
+    let stopped = false;
+    // The program of a Terminal run going away stops it, as Stop does.
+    const stop = () => void this.stop();
+    ask?.stopped.addEventListener("abort", stop, { once: true });
     try {
       const summary = await api.runRequests({
         runId,
         selection: { requests: entries.map((e) => e.args), environment: this.host.envName },
         options: { skipScripts: scripts === "skip", ...this.options },
+        ...(ask ? { origin: ask.origin } : {}),
       });
+      stopped = summary.cancelled;
       if (this.current?.runId === runId) this.current.results = summary.requests;
     } catch (e) {
       this.host.toast("error", errorMessage(e));
     } finally {
+      ask?.stopped.removeEventListener("abort", stop);
       const runner = this.current;
       if (runner?.runId === runId) {
         runner.running = false;
@@ -358,6 +433,8 @@ export class RunnerStore {
         });
       }
     }
+    // (Gone already only when the workspace closed meanwhile.)
+    return this.current?.runId === runId ? { kind: "ran", runner: this.current, stopped } : { kind: "cancelled" };
   }
 
   /**
@@ -365,7 +442,7 @@ export class RunnerStore {
    * has no answer for, each name once, and has the Session remember the answers for
    * each request that asks for it. False if the user cancelled.
    */
-  private async askPrompts(entries: RunEntry[]): Promise<boolean> {
+  private async askPrompts(entries: RunEntry[], asker?: DialogAsker): Promise<boolean> {
     const unanswered: { entry: RunEntry; names: string[] }[] = [];
     const fields = new Map<string, DialogField>();
     for (const entry of entries) {
@@ -388,7 +465,7 @@ export class RunnerStore {
       message: "Asked once for the whole run, then remembered for each request that asks for it until you clear the Session, open another workspace or quit. Never saved.",
       fields: asked,
       buttons: [CANCEL, { label: "Run", value: "run", role: "primary" }],
-    });
+    }, asker);
     if (r.button !== "run") return false;
     const values = Object.fromEntries(asked.map((f, i) => [f.label, r.values[i] ?? ""]));
     for (const { entry, names } of unanswered) {
@@ -402,7 +479,7 @@ export class RunnerStore {
    * With a Production environment selected, asks once before a run that sends anything
    * but GET, HEAD or OPTIONS with it, listing those requests. True to go ahead.
    */
-  private async confirmProduction(entries: RunEntry[]): Promise<boolean> {
+  private async confirmProduction(entries: RunEntry[], asker?: DialogAsker): Promise<boolean> {
     const guarded = entries.flatMap((e) => {
       const env = this.host.guardedEnvironment(e.path, e.args.request.method);
       return env ? [{ env, line: `${verbOf(e.args.request.method)} ${displayName(e.args.request)}` }] : [];
@@ -416,6 +493,7 @@ export class RunnerStore {
         { ...CANCEL, focus: true },
         { label: "Run", value: "run", role: "primary", danger: true },
       ],
+      asker,
     );
     return r.button === "run";
   }

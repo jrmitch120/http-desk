@@ -30,6 +30,7 @@ import { app } from "./store.svelte";
 import { isRequestTab } from "./tabView";
 import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
 import { Refusal, StillPending, type Pending, type TerminalErrorCode } from "./terminalRefusal";
+import { run } from "./terminalRun.svelte";
 import { response, send } from "./terminalSend.svelte";
 
 export { Refusal, type Pending, type TerminalErrorCode };
@@ -146,6 +147,7 @@ const COMMANDS = new Map<string, TerminalCommand>([
   ["problems", problems],
   ["send", send],
   ["response", response],
+  ["run", run],
 ]);
 
 /**
@@ -164,6 +166,8 @@ const READS = new Set(["status", "problems", "response"]);
 function notReady(name: string): string | null {
   if (app.starting || !app.root) return "HttpDesk isn't ready: its window is still loading. Try again.";
   if (!modalOpen()) return null;
+  // A Run asking its questions, whoever started it: `run` refuses as a Run in progress, changing nothing.
+  if (name === "run" && app.runnerStore.busy) return null;
   if (!app.dialogAskedByTerminal) return "HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed.";
   if (READS.has(name)) return null;
   return "HttpDesk isn't ready: its window is asking the user about a request a Terminal is sending. Try again once that is answered.";

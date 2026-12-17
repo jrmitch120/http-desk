@@ -109,7 +109,7 @@ async function resultBody(response: HttpResponse, full: boolean): Promise<Result
 }
 
 /** Why a send whose response has `tests` failed, or null if none of them did. */
-function failedTests(tests: TestResult[]): string | null {
+export function failedTests(tests: TestResult[]): string | null {
   const failed = tests.filter((t) => !t.passed);
   if (!failed.length) return null;
   const broke = failed.find((t) => t.scriptError);
@@ -161,7 +161,7 @@ function failureCode(error: SendError): TerminalErrorCode {
  * the error masked as History masks it (`api.maskedSendError`), never `error`, which
  * can quote a Secret or prompt answer in the URL. Without it, only `error`'s heading.
  */
-function failureMessage(error: SendError, masked: SendError | null | undefined): string {
+export function failureMessage(error: SendError, masked: SendError | null | undefined): string {
   if (!masked) return `${describeSendError(error).heading}. HttpDesk shows why in the window.`;
   const { heading, hint } = describeSendError(masked);
   // (The hint of an unsent request offers the panel's button, and its message already names the request to send first.)
@@ -169,12 +169,12 @@ function failureMessage(error: SendError, masked: SendError | null | undefined):
 }
 
 /**
- * Refuses a send that asserts environment `asked` (`httpdesk send --env`) unless it
- * is the selected one. A Terminal never changes the selection: the user does.
+ * Refuses a send (or a run: `command`) that asserts environment `asked` (`httpdesk send
+ * --env`) unless it is the selected one. A Terminal never changes the selection: the user does.
  */
-function assertEnvironment(asked: unknown): void {
+export function assertEnvironment(asked: unknown, command: "send" | "run" = "send"): void {
   if (asked === undefined || asked === null) return;
-  if (typeof asked !== "string" || !asked) throw new Refusal("bad-arguments", "send: `env` is the name of an environment.");
+  if (typeof asked !== "string" || !asked) throw new Refusal("bad-arguments", `${command}: \`env\` is the name of an environment.`);
   if (asked === app.envName) return;
   const selected = app.envName ? `The environment selected in HttpDesk is "${app.envName}"` : "No environment is selected in HttpDesk";
   throw new Refusal(

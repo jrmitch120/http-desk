@@ -2792,8 +2792,8 @@ class AppStore {
       guardedEnvironment: (path, method) => store.guardedEnvironment(path, method),
       releaseResponse: (response) => store.releaseResponse(response),
       toast: (kind, message) => store.toast(kind, message),
-      openDialog: (d) => store.openDialog(d),
-      choose: (title, message, buttons) => store.choose(title, message, buttons),
+      openDialog: (d, asker) => store.openDialog(d, asker),
+      choose: (title, message, buttons, asker) => store.choose(title, message, buttons, asker),
     };
   }
 

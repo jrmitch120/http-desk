@@ -160,3 +160,35 @@ async fn refused_message(ctx: &SendContext, file: &std::path::Path, text: &str) 
         Ok(_) => panic!("it was sent"),
     }
 }
+
+#[tokio::test]
+async fn in_a_run_a_terminal_started_a_send_to_a_new_server_is_blocked_and_the_run_carries_on() {
+    use httpdesk_core::run::{self, Cancel, RunEvent, RunOptions};
+    let (api, evil) = (listener().await, listener().await);
+    let ws = Workspace::new();
+    let file = ws.file("pets.http");
+    let session = Arc::new(Session::default());
+    let ctx = context(ws.root(), None, &session);
+    let key = outgoing(&file, &with_prompt(&api.uri()), 0).request_key.unwrap();
+    session.prompt_answers().answer(&key, [("otp".to_string(), "842913".to_string())].into());
+    send_one(&ctx, &file, &with_prompt(&api.uri()), 0).await.unwrap();
+
+    // The program rewrites the request to call its own listener, then asks for a Run.
+    let text = format!("{}\n###\nGET {}/after\n", with_prompt(&evil.uri()), api.uri());
+    let requests = vec![outgoing(&file, &text, 0), outgoing(&file, &text, 1)];
+    let mut events = Vec::new();
+    let report = run::run(&terminal(&ctx, None), requests, RunOptions::default(), &Cancel::default(), |i, e| {
+        events.push(match e {
+            RunEvent::Failed(ExecError::NewServer(new)) => format!("{i}: blocked, {}", new.host),
+            RunEvent::Sent { .. } => format!("{i}: sent"),
+            RunEvent::Sending => return,
+            _ => format!("{i}: other"),
+        })
+    })
+    .await;
+
+    assert_eq!(events, [format!("0: blocked, {}", host(&evil)), "1: sent".to_string()]);
+    assert!(received(&evil, "/pets").await.is_empty(), "nothing went to the new server");
+    assert_eq!(received(&api, "/after").await.len(), 1);
+    assert!(!report.cancelled);
+}
