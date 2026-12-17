@@ -40,7 +40,7 @@ _Avoid_: cycle, recursive variable
 **Prompt variable**:
 A variable declared with `# @prompt name [description]` whose value the user types when sending the request.
 It overrides any other variable of the same name, and its value is never written to disk.
-The answer is remembered for the request in the Session, with the servers it has been sent to; a Terminal send asks again before it goes to another server.
+The answer is remembered for the request in the Session, with the servers it has been sent to; a Terminal send or Terminal run asks again before it goes to another server.
 _Avoid_: input variable, ask variable
 
 **Production environment**:
@@ -66,7 +66,7 @@ What HttpDesk obtained from an identity provider for one Auth configuration.
 It is the access token together with the ID token and the refresh token that came with it, when they did.
 It is held in the Session, never written to disk, and masked wherever a Secret is.
 It is held for the values its Auth configuration resolved to when it was acquired (grant, URLs, client, scope, parameters, PKCE, Use ID Token): a send uses it only while the saved configuration still resolves to those values, and otherwise acquires another.
-The Session also remembers the servers each configuration's tokens have been sent to; a Terminal send asks before taking one to another server.
+The Session also remembers the servers each configuration's tokens have been sent to; a Terminal send or Terminal run asks before taking one to another server.
 _Avoid_: cached token, access token (for the concept), OAuth secret
 
 ### Bodies
@@ -88,7 +88,7 @@ _Avoid_: call, transaction
 
 **History**:
 The Exchanges HttpDesk has recorded for a workspace, newest first, kept on disk outside the workspace so they are never committed or shared.
-Sends the user makes from a tab and Terminal sends are recorded; a Run's sends and requests marked `# @no-log` are not, and nothing is while the **History switch** (one app setting, on by default) is off. One item is a **History entry**.
+Sends the user makes from a tab, Terminal sends and a Terminal run's sends are recorded; the sends of a Run the user starts and requests marked `# @no-log` are not, and nothing is while the **History switch** (one app setting, on by default) is off. One item is a **History entry**.
 _Avoid_: log, request log
 
 **Terminal send**:
@@ -100,6 +100,10 @@ _Avoid_: agent send, remote send, CLI send
 **Pending send**:
 A Terminal send that its program stopped waiting for before it finished. It carries on in the window, still waiting on the user's answer in a dialog or on the server, and is now the user's to finish or cancel; closing its Terminal doesn't cancel it.
 _Avoid_: detached send, background send, orphaned send
+
+**Pending run**:
+A Terminal run that its program stopped waiting for before it finished. It carries on in the Runner panel and is now the user's to let finish or stop; closing its Terminal doesn't stop it.
+_Avoid_: detached run, background run
 
 **Body echo**:
 The request body as it is shown: on the Request tab, and to a Terminal's program after a Terminal send. Its text as sent, with each file that isn't text standing as one line naming the file and its size, never its bytes; in History and to a Terminal's program, Secrets and prompt answers masked as History masks them.
@@ -123,6 +127,7 @@ _Avoid_: batch, collection run
 **Terminal run**:
 A Run that a program in a Terminal asked HttpDesk to start. It is shown in the Runner panel like the user's own and never touches the tabs, uses the user's selected environment and Runner options, and is refused while a request in it has unsaved edits or another Run is in progress.
 Before it starts, the user is asked what any Run asks, and also about each new server a value only the Session holds would go to (ADR-0016); a new server found only during the run makes that request a blocked send.
+Its sends are recorded in History, marked with its Terminal.
 _Avoid_: agent run, batch send, CLI run
 
 ### Portability
