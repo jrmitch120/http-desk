@@ -84,6 +84,21 @@ pub enum Grouping {
     Single,
 }
 
+/// Where generated requests get their base URL from: `{{baseUrl}}` (or
+/// [`GenerateOptions::base_url_variable`]) either way, defined in an environment per
+/// server or as a file variable at the top of each generated file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BaseUrlMode {
+    /// An environment variable: one environment per spec server holds it.
+    #[default]
+    Variable,
+    /// A file variable, `@baseUrl = <url>`, holding [`GenerateOptions::fixed_base_url`]
+    /// in every generated file. No per-server environment is written; a single
+    /// `default` one holds the Secrets, `clientId` and Auth configurations, if any.
+    Fixed,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GenerateOptions {
@@ -91,6 +106,10 @@ pub struct GenerateOptions {
     pub operation_ids: Vec<String>,
     pub grouping: Grouping,
     pub base_url_variable: String,
+    pub base_url_mode: BaseUrlMode,
+    /// The URL written into each file with [`BaseUrlMode::Fixed`]; ignored otherwise.
+    /// Blank means the spec's first server (or `http://localhost`).
+    pub fixed_base_url: String,
     pub single_file_name: Option<String>,
     /// Write parameter descriptions as `# @param` / `# @header` lines.
     pub param_descriptions: bool,
@@ -107,6 +126,8 @@ impl Default for GenerateOptions {
             operation_ids: Vec::new(),
             grouping: Grouping::Tag,
             base_url_variable: "baseUrl".into(),
+            base_url_mode: BaseUrlMode::Variable,
+            fixed_base_url: String::new(),
             single_file_name: None,
             param_descriptions: true,
             auth_configurations: false,
