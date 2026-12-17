@@ -8,7 +8,8 @@
 // A Terminal run (`httpdesk run`, ADR-0016) is a Run like these, started with
 // `runForTerminal`: the same questions (each naming the Terminal), options, panel and
 // Stop, but it says how it ended or why it didn't start, and its sends are the
-// Terminal's (`run_requests`' `origin`).
+// Terminal's (`run_requests`' `origin`): the shell records each in History, marked
+// with the Terminal, as it records a Terminal send. A user's Run records nothing.
 import { save } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
 import { CANCEL, type DialogAnswer, type DialogAsker, type DialogButton, type DialogField, type DialogState, type SendAsker } from "./dialog";
@@ -54,6 +55,8 @@ export interface Runner {
   running: boolean;
   /** Each request as an export shows it, from the shell once the run ends (finished or stopped). */
   results?: RunRequestReport[];
+  /** The Terminal a Terminal run was started for; none for the user's own. */
+  origin?: SendOrigin;
 }
 
 /** A request a run sends: where it's from, and what `run_requests` gets for it. */
@@ -114,6 +117,8 @@ export interface RunnerHost {
   /** The production environment a send of `method` from the file at `path` needs confirming for, if any. */
   guardedEnvironment(path: string, method: string): string | null;
   releaseResponse(response: HttpResponse | undefined): void;
+  /** A send of a Terminal run finished: the shell may have recorded it in History. */
+  recorded(): void;
   toast(kind: "info" | "success" | "error", message: string): void;
   /** Shows a dialog; with `asker` it names who asked (a Terminal run's) and closes as Cancel when its signal aborts. */
   openDialog(d: Omit<DialogState, "resolve" | "asker">, asker?: DialogAsker): Promise<DialogAnswer>;
@@ -292,6 +297,8 @@ export class RunnerStore {
       return;
     }
     const runId = p.runId;
+    // The shell recorded a Terminal run's send in History if anything went out.
+    if (p.state !== "sending" && this.current?.origin) this.host.recorded();
     switch (p.state) {
       case "sending":
         item.state = "sending";
@@ -394,6 +401,7 @@ export class RunnerStore {
       runId,
       title,
       running: true,
+      ...(ask ? { origin: ask.origin } : {}),
       items: entries.map((e) => ({
         path: e.path,
         key: e.key,

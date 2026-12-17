@@ -919,8 +919,8 @@ async fn new_server<R: tauri::Runtime>(
 
 /// Sends one request from a tab the way every send goes (`send::send`, shared with
 /// runs), keeps its body for the viewer, and records it in History once it has
-/// finished, however it ended, if anything went out (the only send recorded: a
-/// Run's aren't), unless it's marked `# @no-log` or the History switch is off then.
+/// finished, however it ended, if anything went out (a user's Run's sends aren't
+/// recorded; a Terminal run's are, by `run_requests`), unless it's marked `# @no-log` or the History switch is off then.
 /// Unlike other commands, a failed send is a classified `{ kind, message, details }`
 /// object (see `ExecError`), so the viewer can explain it and offer the fix.
 // Each argument is a field of the IPC call (`RequestArgs` in src/lib/api.ts).
@@ -1100,7 +1100,8 @@ async fn run_requests<R: tauri::Runtime>(
     options: Option<RunOptions>,
     // The Terminal a Terminal run was started for (`httpdesk run`, ADR-0016), as for
     // `send_request`. Its sends are a Terminal's, not the user's: one that would take a
-    // value only the Session holds to a new server is a blocked send (`NewServer`).
+    // value only the Session holds to a new server is a blocked send (`NewServer`), and
+    // each is recorded in History marked with it, as a Terminal send is.
     origin: Option<history::Origin>,
 ) -> CmdResult<RunSummary> {
     let options = options.unwrap_or_default();
@@ -1115,7 +1116,19 @@ async fn run_requests<R: tauri::Runtime>(
         delay: std::time::Duration::from_millis(options.delay_ms),
         stop_on_failure: options.stop_on_failure,
     };
-    let report = run::run(&ctx, selection.requests, run_options, &cancel, |index, event| {
+    // A Terminal run's sends are recorded in History, as a Terminal send's are; a
+    // user's Run records nothing.
+    let recording_now = || state.settings.lock().unwrap().history.enabled;
+    let mut record = |entry| {
+        let retention = state.settings.lock().unwrap().history.retention();
+        state.history.record(entry, retention);
+    };
+    let recording = origin.clone().map(|origin| run::Recording {
+        origin: Some(origin),
+        recording: &recording_now,
+        record: &mut record,
+    });
+    let report = run::run_recording(&ctx, selection.requests, run_options, &cancel, recording, |index, event| {
         let state = match event {
             RunEvent::Sending => RunProgressState::Sending,
             RunEvent::Sent { sent, failed } => {
