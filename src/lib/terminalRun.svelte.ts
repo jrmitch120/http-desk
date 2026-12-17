@@ -38,9 +38,9 @@ export interface RunRow {
   error: string | null;
 }
 
-/** What `httpdesk run` answers with: each request's row, in order, and whether Stop (or the program going away) ended the run. */
-export interface RunResult {
-  rows: RunRow[];
+/** What `httpdesk run` (and, its rows `RunnerRow`s, `httpdesk runner`) answers with: each request's row, in order, and whether Stop (or the program going away) ended the run. */
+export interface RunResult<Row extends RunRow = RunRow> {
+  rows: Row[];
   stopped: boolean;
 }
 
@@ -179,12 +179,6 @@ export interface RunnerRow extends RunRow {
   terminal: string | null;
 }
 
-/** What `httpdesk runner` answers with: the current Run's rows and whether Stop (or its program going away) ended it. */
-export interface RunnerResult {
-  rows: RunnerRow[];
-  stopped: boolean;
-}
-
 /** `item` of the current Run, ended, as `httpdesk runner` gives it. */
 function runnerRowOf(item: RunItem): RunnerRow {
   const origin = app.runnerStore.current?.origin;
@@ -207,7 +201,7 @@ function runnerPending(): Pending | null {
  * on (`waited.pending`); the Run is never this one's to stop: `stopped` aborting stops
  * only the waiting.
  */
-export async function runner(args: Record<string, unknown>, { stopped, waited }: Pick<CommandRun, "stopped" | "waited">): Promise<RunnerResult> {
+export async function runner(args: Record<string, unknown>, { stopped, waited }: Pick<CommandRun, "stopped" | "waited">): Promise<RunResult<RunnerRow>> {
   const store = app.runnerStore;
   if (store.busy) {
     const now = runnerPending();
