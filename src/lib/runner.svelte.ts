@@ -373,7 +373,7 @@ export class RunnerStore {
       if (!ask) this.host.toast("info", `${title} has no requests to run`);
       return { kind: "empty" };
     }
-    const asker: SendAsker | undefined = ask && (() => ({ line: runAskerLine(ask.origin), signal: ask.stopped }));
+    const asker: SendAsker | undefined = ask && ((dialog) => ({ line: runAskerLine(ask.origin), signal: ask.stopped, run: dialog }));
     let scripts: "run" | "skip" | "cancel" | "none";
     this.asking = true;
     try {

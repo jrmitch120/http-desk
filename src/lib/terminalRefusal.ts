@@ -37,13 +37,15 @@ export class Refusal extends Error {
 
 /**
  * What a command still waits on (a Pending send), when the program stops waiting
- * for it: `Pending` in the core's `live.rs`. The user, in the dialog `dialog`, or
- * the server the request goes to. `message` says it in a sentence for the program.
+ * for it: `Pending` in the core's `live.rs`. The user, in the dialog `dialog`, the
+ * server the request goes to, or (a Pending run) the requests still to send. `message` says it in a sentence for the program.
  */
 export interface Pending {
-  reason: "waiting-for-user" | "waiting-for-server";
+  reason: "waiting-for-user" | "waiting-for-server" | "requests-to-send";
   dialog?: SendDialog;
   message: string;
+  /** What the command has to say so far, in its result's shape: a Pending run's rows of the requests that have ended. */
+  result?: unknown;
 }
 
 /** Thrown by a command to answer at once that what it reports is still going: the reply is this pending one. */

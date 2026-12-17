@@ -75,8 +75,9 @@ ran out (`--wait`) and the send carries on in the window.
 /// to keep the time.
 const LONGEST_WAIT: u64 = 24 * 60 * 60;
 
-/// The seconds `--wait` was given: what the app waits before it lets go of the send.
-fn seconds(written: Option<&str>) -> Result<u64, String> {
+/// The seconds `--wait` was given: what the app waits before it lets go of the send
+/// (or the Run, for `run`).
+pub(crate) fn seconds(written: Option<&str>) -> Result<u64, String> {
     match written.map(str::parse::<u64>) {
         Some(Ok(seconds)) if (1..=LONGEST_WAIT).contains(&seconds) => Ok(seconds),
         _ => Err(format!("--wait needs a whole number of seconds, from 1 to {LONGEST_WAIT}")),

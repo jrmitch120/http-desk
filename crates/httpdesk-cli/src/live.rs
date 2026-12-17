@@ -48,6 +48,13 @@ impl Failure {
         self.reply.clone().unwrap_or_else(said)
     }
 
+    /// What a command the app let go of before it finished has to say so far
+    /// (`pending.result`), if anything.
+    pub fn so_far(&self) -> Option<&Value> {
+        let result = self.reply.as_ref()?.get("pending")?.get("result")?;
+        (self.code.is_none() && !result.is_null()).then_some(result)
+    }
+
     /// What the command exits with.
     fn outcome(&self) -> Outcome {
         self.code.map_or(Outcome::Pending, ErrorCode::outcome)

@@ -12,13 +12,13 @@
 // the user cancelled.
 import { basename, joinAnd, workspaceLabel } from "./http";
 import { currentOS } from "./platform";
-import type { RunItem, RunOutcome, RunPart } from "./runner.svelte";
+import type { Runner, RunItem, RunOutcome, RunPart } from "./runner.svelte";
 import { describeSendError } from "./sendError";
 import { app } from "./store.svelte";
 import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
 import type { CommandRun } from "./terminalCommands.svelte";
-import { Refusal } from "./terminalRefusal";
-import { assertEnvironment, failedTests, failureMessage } from "./terminalSend.svelte";
+import { Refusal, type Pending } from "./terminalRefusal";
+import { assertEnvironment, DIALOG_SAID, failedTests, failureMessage } from "./terminalSend.svelte";
 import { findNode } from "./tree";
 import type { SendError } from "./types";
 import { inWorkspace, samePath } from "./workspacePath";
@@ -88,7 +88,7 @@ function failure(error: SendError): string {
 }
 
 /** `item`, ended, as its row. */
-function rowOf(item: RunItem): RunRow {
+export function rowOf(item: RunItem): RunRow {
   const tests = item.response?.tests ?? [];
   const failed = tests.filter((t) => !t.passed).length;
   const state = item.state === "queued" || item.state === "notRun" ? "not-run" : item.state === "sending" ? "cancelled" : item.state;
@@ -103,13 +103,46 @@ function rowOf(item: RunItem): RunRow {
   };
 }
 
+/** The rows of the requests of `runner` that have ended, in order: what a Run under way has to say so far. */
+export function rowsSoFar(runner: Runner): RunRow[] {
+  return runner.items.filter((i) => i.state === "passed" || i.state === "failed" || i.state === "cancelled").map(rowOf);
+}
+
+/**
+ * What the Terminal run under way waits on now, for the program that stops waiting
+ * for it (a Pending run): the user, in one of its up-front dialogs, or the requests it
+ * still has to send, with the rows so far. Null once there is nothing left but to reply.
+ */
+function pendingRun(): Pending | null {
+  const store = app.runnerStore;
+  const runner = store.current;
+  if (store.running && runner) {
+    const left = runner.items.filter((i) => i.state === "queued" || i.state === "sending").length;
+    if (!left) return null;
+    const total = `${runner.items.length} ${runner.items.length === 1 ? "request" : "requests"}`;
+    return {
+      reason: "requests-to-send",
+      message: `The Run has ${left} of its ${total} still to send. It carries on in the window's Runner panel, where the user can let it finish or stop it.`,
+      result: { rows: rowsSoFar(runner), stopped: false } satisfies RunResult,
+    };
+  }
+  if (!store.busy) return null;
+  const dialog = app.runWaitsOn();
+  const carries = "The Run carries on in the window, where the user can let it start or cancel it.";
+  if (!dialog) return { reason: "waiting-for-user", message: `HttpDesk is asking the user what the Run needs before it starts. ${carries}` };
+  return { reason: "waiting-for-user", dialog, message: `HttpDesk is waiting for the user to answer the ${DIALOG_SAID[dialog]} for the Run. ${carries}` };
+}
+
 /**
  * `httpdesk run`: runs the requests `args.targets` name, in order and each once, as a
  * Terminal run for the program in Terminal `from`, and answers with a row per request
  * once it ends. Refuses, sending nothing, as the module comment says. `stopped`
  * aborting (the program went away) closes an open question or stops the run, as Stop does.
+ * When the program stops waiting (`--wait`) it is told what the run waits on
+ * (`waited.pending`), and the run carries on in the window, a Pending run: its open
+ * question stays, and it is the user's to let finish or stop.
  */
-export async function run(args: Record<string, unknown>, { from, stopped }: CommandRun): Promise<RunResult> {
+export async function run(args: Record<string, unknown>, { from, stopped, waited }: CommandRun): Promise<RunResult> {
   if (app.runnerStore.busy) throw new Refusal("run-in-progress", IN_PROGRESS);
   const named = args.targets;
   if (!Array.isArray(named) || !named.length) throw new Refusal("bad-arguments", "run: name what to run: a file, a folder or a request.");
@@ -120,6 +153,7 @@ export async function run(args: Record<string, unknown>, { from, stopped }: Comm
   for (const path of Object.keys(app.docs)) if (app.texts.waiting(path)) await app.texts.readNow(path);
 
   const what = [...new Set(targets.map((t) => t.label))].join(", ");
+  waited.pending = pendingRun;
   const outcome = await app.runnerStore.runForTerminal(
     what,
     targets.map((t) => t.part),

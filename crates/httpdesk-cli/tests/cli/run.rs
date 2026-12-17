@@ -155,3 +155,81 @@ fn run_needs_a_target_and_every_request_target_names_a_request() {
     }
     assert!(app.requests().is_empty(), "nothing was asked of the app");
 }
+
+// #388: `run --wait`, and a Pending run.
+
+#[test]
+fn run_with_wait_asks_the_app_to_wait_that_many_seconds_and_a_bad_wait_asks_nothing() {
+    let ws = Workspace::new();
+    let app = replying(passed(&ws));
+
+    ws.httpdesk_with(&app.env(), &["run", "--wait", "90", "api"]);
+    ws.httpdesk_with(&app.env(), &["run", "api", "--wait=5"]);
+    for bad in ["0", "soon", "86401"] {
+        let run = ws.httpdesk_with(&app.env(), &["run", "--wait", bad, "api"]);
+        assert_eq!(run.code, 2, "--wait {bad}");
+        assert!(run.stderr.contains("--wait needs a whole number of seconds, from 1 to 86400"), "{}", run.stderr);
+    }
+
+    let waits: Vec<Value> = app.requests().iter().map(|r| r["args"]["wait"].clone()).collect();
+    assert_eq!(waits, [json!(90), json!(5)]);
+}
+
+/// A pending reply to `run --wait`: the Run has started and has requests still to send.
+fn running(ws: &Workspace) -> Value {
+    let mut list = row(ws, "api/pets.http", "List pets", "passed");
+    list["status"] = json!(200);
+    list["timeMs"] = json!(34);
+    json!({ "pending": {
+        "reason": "requests-to-send",
+        "message": "The Run has 2 of its 3 requests still to send. It carries on in the window's Runner panel, where the user can let it finish or stop it.",
+        "result": { "rows": [list], "stopped": false },
+    } })
+}
+
+#[test]
+fn a_run_whose_wait_ran_out_mid_run_prints_the_rows_so_far_and_exits_5_saying_what_is_left() {
+    let ws = Workspace::new();
+
+    let run = ws.httpdesk_with(&FakeApp::replying(running(&ws)).env(), &["run", "--wait", "30", "api"]);
+
+    assert_eq!(run.lines(), ["passed     200    34 ms  api/pets.http#List pets"]);
+    assert_eq!(
+        run.stderr,
+        "httpdesk: pending: The Run has 2 of its 3 requests still to send. It carries on in the window's Runner panel, where the user can let it finish or stop it.\n"
+    );
+    assert_eq!(run.code, 5);
+}
+
+#[test]
+fn a_run_whose_wait_ran_out_on_a_dialog_says_so_and_exits_5() {
+    let ws = Workspace::new();
+    let message = "HttpDesk is waiting for the user to answer the Prompt form for the Run. The Run carries on in the window, where the user can let it start or cancel it.";
+    let app = FakeApp::replying(crate::fake_app::pending("waiting-for-user", Some("prompt-form"), message));
+
+    let run = ws.httpdesk_with(&app.env(), &["run", "--wait", "30", "api"]);
+
+    assert_eq!((run.stdout.as_str(), run.stderr, run.code), ("", format!("httpdesk: pending: {message}\n"), 5));
+}
+
+#[test]
+fn with_json_a_pending_run_prints_the_reply_with_its_rows_so_far() {
+    let ws = Workspace::new();
+    let reply = running(&ws);
+
+    let run = ws.httpdesk_with(&FakeApp::replying(reply.clone()).env(), &["run", "--wait", "30", "api", "--json"]);
+
+    assert_eq!((run.json(), run.stderr.as_str(), run.code), (reply, "", 5));
+}
+
+#[test]
+fn run_help_says_how_to_stop_waiting_without_stopping_the_run() {
+    let ws = Workspace::new();
+
+    let help = ws.httpdesk(&["run", "--help"]).stdout;
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    assert!(help.starts_with("Usage: httpdesk run [--env <name>] [--wait <seconds>] [--json] <target>…"), "{help}");
+    assert!(help.contains("a Pending run"), "{help}");
+    assert!(help.contains("5 the wait ran out"), "{help}");
+}

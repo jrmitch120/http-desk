@@ -424,7 +424,8 @@ Every live command takes `--json` and `--help`.
   a blocked send, and nothing goes to that server. Exit 0 when every request passed,
   1 when any failed (a network error, a script error, a failed test, a blocked send;
   an error status alone passes), 4 when the user stopped the Run in the window.
-  Interrupting `run` (Ctrl+C) stops the Run, as the Runner panel's Stop button does.
+  Interrupting `run` (Ctrl+C) stops the Run, as the Runner panel's Stop button does;
+  pass `run --wait <seconds>` to stop waiting without stopping it (a Pending run, below).
 - `httpdesk response <file>#<request>`: how the request's latest send went, whoever
   made it (you or the user), never an earlier response. Its response is printed as
   `send` prints it (`--full` too); a latest send that was declined, cancelled, failed
@@ -481,6 +482,16 @@ closes. Tell the user what is waiting for them, and don't send it again meanwhil
 `waiting-for-user` (with `pending.dialog`: `trust`, `production-confirmation`,
 `prompt-form` or `new-server-confirmation`) or `waiting-for-server`.
 
+`run --wait <seconds>` works the same way. When the time runs out before the Run
+finishes, `run` prints the rows so far, exits 5 and its last line says what the Run
+waits on: the user, in one of its up-front dialogs (which stays open, with whatever
+they typed), or requests still to send. Nothing is stopped: the Run is now a
+**Pending run**, which carries on in the window's Runner panel and is the user's to let
+finish or stop, even after this Terminal closes. Don't start another Run meanwhile
+(that is refused as `run-in-progress`). With `--json` the reason is `waiting-for-user`
+(with `pending.dialog`) or `requests-to-send`, with the rows so far in
+`pending.result.rows`.
+
 To collect a Pending send's result, run `httpdesk response --wait <seconds>
 <file>#<request>`, again shorter than your harness's time limit: it waits for the send
 to finish, then prints its response, or why it got none, as `response` does. If the
@@ -524,7 +535,8 @@ dialog of its own): wait and try again, or ask the user. While a dialog your `se
 waiting on is open, `send` and `open` aren't ready either (they would change the window
 under the user's question); `status`, `problems` and `response` still answer. Exit 5 is
 a Pending send: `send --wait` or `response --wait` stopped waiting (or `response` found
-the send still going), and the send carries on in the window.
+the send still going), and the send carries on in the window; or a Pending run: `run
+--wait` stopped waiting, and the Run carries on in the window.
 
 <!-- end -->
 ## Before you finish
