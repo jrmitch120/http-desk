@@ -127,3 +127,96 @@ test("a name in the order that's missing from the files isn't shown, is kept on 
   await openApp(page, "?moreEnvs=1&folderEnvs=1");
   expect(await pickerNames(page)).toEqual(["No environment", "prod", "qa", "staging", "local"]);
 });
+
+// One order for the workspace, edited from any folder. `?folderEnvs=1`: api/'s files define
+// `local` (which the root's define too) and `qa`; with `?moreEnvs=1` the workspace's names
+// are local, staging, prod, qa.
+test.describe("across folders", () => {
+  const folderPicker = (page: Page) => environments(page).getByRole("combobox", { name: "Folder" });
+  async function showFolder(page: Page, label: string) {
+    await folderPicker(page).click();
+    await page.getByRole("listbox", { name: "Folder" }).getByRole("option", { name: label, exact: true }).click();
+  }
+  async function discardOnSwitch(page: Page, label: string) {
+    await showFolder(page, label);
+    await dialog(page, "Unsaved changes").getByRole("button", { name: "Discard" }).click();
+    await expect(folderPicker(page)).toHaveText(label);
+  }
+  async function deleteEnvironment(page: Page, name: string) {
+    await row(page, name).click();
+    await head(page).getByRole("button", { name: "Delete" }).click();
+    await dialog(page, "Delete environment").getByRole("button", { name: "Delete" }).click();
+  }
+
+  test("deleting a folder's environment another folder still defines keeps its place", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1&folderEnvs=1");
+    await openEnvironments(page);
+    await showFolder(page, "api/");
+    // api/ shows local, qa: moving qa up swaps their slots in the workspace order.
+    await row(page, "qa").click();
+    await page.keyboard.press("Alt+ArrowUp");
+    await deleteEnvironment(page, "local");
+    await save(page);
+    expect(await savedOrder(page)).toEqual(["qa", "staging", "prod", "local"]);
+    expect(await pickerNames(page)).toEqual(["No environment", "qa", "staging", "prod", "local"]);
+  });
+
+  test("renaming a folder's environment another folder still defines puts the new name right after it", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1&folderEnvs=1");
+    await openEnvironments(page);
+    await showFolder(page, "api/");
+    await row(page, "local").click();
+    await head(page).getByRole("button", { name: "Rename" }).click();
+    await answerPrompt(page, "Rename environment", "dev");
+    await save(page);
+    expect(await savedOrder(page)).toEqual(["local", "dev", "staging", "prod", "qa"]);
+    expect(await pickerNames(page)).toEqual(["No environment", "local", "dev", "staging", "prod", "qa"]);
+  });
+
+  test("deleting the root's environment takes it out of the order though sub-folders' requests inherit it", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1&folderEnvs=1");
+    await openEnvironments(page);
+    await deleteEnvironment(page, "staging");
+    await save(page);
+    expect(await savedOrder(page)).toEqual(["local", "prod", "qa"]);
+  });
+
+  test("discarding a folder's changes on switching folders takes a new environment out of the order again", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1&folderEnvs=1");
+    await openEnvironments(page);
+    await addEnvironment(page, "dev");
+    await discardOnSwitch(page, "api/");
+    await row(page, "qa").click();
+    await page.keyboard.press("Alt+ArrowUp");
+    await save(page);
+    expect(await savedOrder(page)).toEqual(["qa", "staging", "prod", "local"]);
+  });
+
+  test("discarding a folder's changes on switching folders puts a deleted environment back in its place", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1&folderEnvs=1");
+    await openEnvironments(page);
+    await deleteEnvironment(page, "staging");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "local", "prod"]);
+    await discardOnSwitch(page, "api/");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "local", "qa"]);
+    await row(page, "qa").click();
+    await page.keyboard.press("Alt+ArrowUp");
+    await save(page);
+    expect(await savedOrder(page)).toEqual(["qa", "staging", "prod", "local"]);
+  });
+
+  test("Discard undoes the order moves made in that folder, but keeps those made before showing it", async ({ page }) => {
+    await openApp(page, "?moreEnvs=1&folderEnvs=1");
+    await openEnvironments(page);
+    await moveToTop(page, "prod");
+    await showFolder(page, "api/");
+    await expect(folderPicker(page)).toHaveText("api/");
+    await row(page, "qa").click();
+    await page.keyboard.press("Alt+ArrowUp");
+    await addEnvironment(page, "dev");
+    await discardOnSwitch(page, "Workspace root");
+    await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local", "staging"]);
+    await save(page);
+    expect(await savedOrder(page)).toEqual(["prod", "local", "staging", "qa"]);
+  });
+});
