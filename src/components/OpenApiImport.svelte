@@ -22,8 +22,8 @@
   import { textFieldAttrs } from "../lib/textField";
 
   const sources: SegmentedOption<"file" | "url">[] = [
-    { value: "file", label: "File", icon: "file" },
     { value: "url", label: "URL", icon: "globe" },
+    { value: "file", label: "File", icon: "file" },
   ];
   const groupings: SegmentedOption<Grouping>[] = [
     { value: "tag", label: "Tag" },
@@ -36,7 +36,7 @@
   ];
 
   let step = $state<"source" | "select" | "review">("source");
-  let kind = $state<"file" | "url">("file");
+  let kind = $state<"file" | "url">("url");
   let filePath = $state("");
   let url = $state("");
   let loading = $state(false);

@@ -91,6 +91,8 @@ test("the file body's checkbox turns variable substitution on and off", async ({
 test("the OpenAPI importer's group checkbox shows the mixed state when part of the group is selected", async ({ page }) => {
   await openApp(page);
   await importOpenApiButton(page).click();
+  // The source is a URL by default; these load the mock's spec file.
+  await page.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await page.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
 

@@ -10,6 +10,8 @@ async function loadSpec(page: Page) {
   await openApp(page);
   await importOpenApiButton(page).click();
   const importer = dialog(page, "Import OpenAPI specification");
+  // The source is a URL by default; these load the mock's spec file.
+  await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
   await expect(importer.getByRole("switch", { name: "Generate Auth configurations" })).toBeVisible();

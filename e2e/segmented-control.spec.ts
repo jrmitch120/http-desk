@@ -129,6 +129,11 @@ test("the OpenAPI importer's switches are the same radiogroup", async ({ page })
   await importOpenApiButton(page).click();
   const importer = dialog(page, "Import OpenAPI specification");
   const source = importer.getByRole("radiogroup", { name: "Specification source" });
+  // URL comes first and is the default.
+  await expect(source.getByRole("radio").first()).toHaveAccessibleName("URL");
+  await expect(source.getByRole("radio", { name: "URL" })).toBeChecked();
+  await expect(importer.getByPlaceholder(/^https:/)).toBeVisible();
+  await pick(source, "File");
   await pick(source, "URL");
   await expect(importer.getByPlaceholder(/^https:/)).toBeVisible();
   expect(await pick(source, "File")).toBe(look);

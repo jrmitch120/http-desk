@@ -15,6 +15,8 @@ async function loadSpec(page: Page, query: string): Promise<Locator> {
   await openApp(page, query);
   await importOpenApiButton(page).click();
   const importer = dialog(page, "Import OpenAPI specification");
+  // The source is a URL by default; these load the mock's spec file.
+  await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
   await expect(importer.getByPlaceholder("Choose a folder")).toBeVisible();
@@ -155,6 +157,8 @@ test("an update adds and removes operations, and an open tab of an updated file 
 
   await importOpenApiButton(page).click();
   const importer = dialog(page, "Import OpenAPI specification");
+  // The source is a URL by default; these load the mock's spec file.
+  await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
   await importSummaryShown(page, importer);
@@ -385,6 +389,8 @@ test("unsaved edits in the import's files refuse the update, listing them, and n
   // From the wizard: refused before the plan is asked for.
   await importOpenApiButton(page).click();
   const importer = dialog(page, "Import OpenAPI specification");
+  // The source is a URL by default; these load the mock's spec file.
+  await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
   await importSummaryShown(page, importer);
@@ -412,6 +418,8 @@ for (const typed of [`${IMPORT_DIR}/`, "swagger-petstore", "/demo/api/../swagger
 
     await importOpenApiButton(page).click();
     const importer = dialog(page, "Import OpenAPI specification");
+    // The source is a URL by default; these load the mock's spec file.
+    await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
     await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
     await page.keyboard.press("Enter");
     await importSummaryShown(page, importer);

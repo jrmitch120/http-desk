@@ -78,6 +78,8 @@ test("an irreversible permanent delete focuses Cancel, so a double Enter keeps t
 test("the OpenAPI Overwrite dialog focuses Cancel", async ({ page }) => {
   await openApp(page, "?openapiConflicts=1");
   await importOpenApiButton(page).click();
+  // The source is a URL by default; these load the mock's spec file.
+  await page.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await page.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
   await page.getByPlaceholder("Choose a folder").fill("/demo/swagger-petstore");
