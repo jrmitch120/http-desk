@@ -34,7 +34,7 @@ test("the base URL is an environment variable by default, one environment per se
 
   const options = await mockState(page, "openapiOptions");
   expect(options.map((o) => o.baseUrlMode)).toEqual(["variable", "variable"]);
-  await expect(page.locator(".toast", { hasText: "Base URLs added to environments production, local-development, eu.petstore.example.com" })).toBeVisible();
+  await expect(page.locator(".toast", { hasText: "Generated 5 requests in swagger-petstore · 3 environments added." })).toBeVisible();
   expect(await fileText(page, PET_FILE)).not.toContain("@baseUrl");
 });
 
@@ -111,6 +111,6 @@ test("with Auth configurations, Fixed URL writes the single default environment"
   await expect(importer).toBeHidden();
 
   const toast = page.locator(".toast", { hasText: "Generated" });
-  await expect(toast).toContainText("environment default");
+  await expect(toast).toContainText("added a default environment for your credentials");
   await expect(toast).not.toContainText("Base URL");
 });

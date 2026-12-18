@@ -39,7 +39,7 @@
       onmouseenter={() => hover(t.id, true)}
       onmouseleave={() => hover(t.id, false)}
     >
-      <Icon name={t.kind === "error" ? "alert" : "check"} />
+      <Icon name={t.kind === "error" || t.kind === "warning" ? "alert" : "check"} />
       <span class="selectable">{t.message}</span>
       {#if t.action}
         <button class="btn small action" onclick={() => (t.action!.run(), dismiss(t.id))}>{t.action.label}</button>
@@ -89,6 +89,9 @@
   .toast.success { border-left: 3px solid var(--success); }
   .toast.success > :global(svg), .toast.info > :global(svg) { color: var(--success); flex: none; margin-top: 2px; }
   .toast.info { border-left: 3px solid var(--info); }
+  /* Something to act on, not a failure (an import's warnings). */
+  .toast.warning { border-left: 3px solid var(--warning); }
+  .toast.warning > :global(svg) { color: var(--warning); flex: none; margin-top: 2px; }
   @keyframes slide {
     from { transform: translateY(8px); opacity: 0; }
   }

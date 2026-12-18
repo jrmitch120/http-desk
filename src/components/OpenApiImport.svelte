@@ -22,6 +22,8 @@
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import Toggle from "./Toggle.svelte";
   import { textFieldAttrs } from "../lib/textField";
+  import { rovingList } from "../lib/rovingList";
+  import { environmentAfterImport, generatedMessage } from "../lib/openapiGenerated";
 
   const sources: SegmentedOption<"file" | "url">[] = [
     { value: "url", label: "URL", icon: "globe" },
@@ -43,6 +45,21 @@
   let url = $state("");
   let loading = $state(false);
   let loadError = $state<string | null>(null);
+  // Focus starts at the field that needs an answer (docs/controls.md "Modal and Dialog"):
+  // the source field on open, and again when a click switches the source. Arrowing
+  // through the source switch leaves focus on it.
+  let focusSource = true;
+  const sourceField = (node: HTMLInputElement) => {
+    if (focusSource) node.focus();
+    focusSource = false;
+  };
+  /** Focuses `node` once it is shown (the filter as the operations show). */
+  const focusOnShow = (node: HTMLElement) => node.focus();
+  /** The review step starts on the first conflict's choice, else on its Update import. */
+  const focusReview = (node: HTMLElement) => {
+    const choice = node.querySelector<HTMLElement>('.conflict [role="radio"][tabindex="0"]');
+    (choice ?? node.closest('[role="dialog"]')?.querySelector<HTMLElement>("footer .btn.primary"))?.focus();
+  };
 
   let source = $state("");
   let summary = $state<SpecSummary | null>(null);
@@ -386,6 +403,11 @@
     for (const o of ops) all ? selected.delete(o.id) : selected.add(o.id);
   }
 
+  /** Space on a row of the operations: picks the operation, or the group. */
+  const pickRow = (row: HTMLElement) => row.querySelector<HTMLElement>('[role="checkbox"]')?.click();
+  /** Enter on a row: a group head folds, an operation is picked. */
+  const activateRow = (row: HTMLElement) => (row.dataset.group !== undefined ? row.querySelector<HTMLElement>(".disclosure")?.click() : pickRow(row));
+
   function toggleOp(id: string) {
     selected.has(id) ? selected.delete(id) : selected.add(id);
   }
@@ -417,7 +439,7 @@
     if (report.gitignoreUpdated) app.gitignoreUpdated("");
     if (report.warnings.length) {
       // The core lists a redirect URL to register first, so it is among the three shown.
-      app.toast("info", `${report.warnings.length} warning${report.warnings.length === 1 ? "" : "s"}: ${report.warnings.slice(0, 3).join("; ")}${report.warnings.length > 3 ? "…" : ""}`);
+      app.toast("warning", `${report.warnings.length} warning${report.warnings.length === 1 ? "" : "s"}: ${report.warnings.slice(0, 3).join("; ")}${report.warnings.length > 3 ? "…" : ""}`);
     }
   }
 
@@ -436,23 +458,21 @@
         return;
       }
       await showWritten(report, dir);
-      if (!app.envName && report.environments[0]) await app.selectEnvironment(report.environments[0]);
+      // The first Send goes to the import's server: an environment the import wrote, with its base URL (#395 polish).
+      const fixed = baseUrlMode === "fixed";
+      const was = app.envName;
+      const hasBaseUrl = (env: string) => fixed || !!app.envSetFor(report.files[0] ?? dir)?.environments.find((e) => e.name === env)?.variables.some((v) => v.name === baseVar);
+      const switchTo = environmentAfterImport(was, report.environments, hasBaseUrl);
+      if (switchTo) await app.selectEnvironment(switchTo);
       if (report.files[0]) {
-        app.expanded[report.files[0]] = true;
         await app.openRequest(report.files[0], { index: 0 });
+        revealOpened(report.files[0]);
       }
-      const n = selected.size;
-      const envs = report.environments;
-      const s = envs.length > 1 ? "s" : "";
-      const envNote = !envs.length
-        ? ""
-        : baseUrlMode === "fixed"
-          ? ` Credentials added to environment${s} ${envs.join(", ")}; secrets go to http-client.private.env.json.`
-          : ` Base URL${s} added to environment${s} ${envs.join(", ")}; credentials go to http-client.private.env.json.`;
-      app.toast("success", `Generated ${counted(n, "request")} in ${counted(report.files.length, "file")}.${envNote}`);
+      const message = generatedMessage({ requests: selected.size, folder: basename(dir), newEnvironments: report.newEnvironments, fixed, switchedTo: switchTo });
+      app.toast("success", message, switchTo ? { label: "Undo", run: () => void app.selectEnvironment(was) } : undefined);
       app.modal = null;
     } catch (e) {
-      app.toast("error", `Generation failed: ${errorMessage(e)}`);
+      app.toast("error", `Couldn't generate: ${errorMessage(e)}`);
     } finally {
       generating = false;
     }
@@ -473,7 +493,7 @@
       serverUrls = new Set();
       if (review) step = "review";
     } catch (e) {
-      app.toast("error", `Update failed: ${errorMessage(e)}`);
+      app.toast("error", `Couldn't update the import: ${errorMessage(e)}`);
     } finally {
       generating = false;
     }
@@ -497,10 +517,27 @@
       app.toast("success", counts.length ? `Import updated: ${counts.map(([n, what]) => `${n} ${what}`).join(", ")}.` : "The import is up to date.");
       app.modal = null;
     } catch (e) {
-      app.toast("error", `Update failed: ${errorMessage(e)}`);
+      app.toast("error", `Couldn't update the import: ${errorMessage(e)}`);
     } finally {
       generating = false;
     }
+  }
+
+  /** The Explorer shows the request Generate opened: its folders expanded, its row selected and scrolled into view. */
+  function revealOpened(file: string) {
+    for (let d = file; d.length > (app.root?.length ?? 0) && d.includes("/"); d = d.slice(0, d.lastIndexOf("/"))) app.expanded[d] = true;
+    const key = app.activeTab?.kind === "request" && app.activeTab.path === file ? app.activeTab.key : null;
+    if (key) app.treeSelection = [{ path: file, key }];
+    requestAnimationFrame(() => document.querySelector("aside .row-item.active")?.scrollIntoView({ block: "nearest" }));
+  }
+
+  /** ⌘Enter, or Enter in a field: the step's primary action, if it can apply (docs/controls.md "Modal and Dialog"). */
+  function submit() {
+    if (loading || generating) return;
+    if (step === "source") load();
+    else if (step === "review") update();
+    else if (!updating) generate();
+    else if (!regrouped) planUpdate();
   }
 
   function close() {
@@ -516,6 +553,7 @@
   height={step === "source" ? undefined : "min(800px, calc(100vh - 48px))"}
   anchor={step === "source" ? "top" : "center"}
   onclose={close}
+  onsubmit={submit}
 >
   {#if step === "source"}
     <div class="source">
@@ -526,19 +564,23 @@
           text={"JSON or YAML.\nRequired parameters are enabled; optional query parameters and headers are added disabled, to switch on when needed.\nCredentials become variables stored in http-client.private.env.json."}
         />
       </p>
-      <SegmentedControl label="Specification source" options={sources} value={kind} onchange={(v) => ((kind = v), (loadError = null))} />
+      <!-- A pointer switches to a source to fill in; the arrow keys leave focus on the switch. -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="source-kind" onpointerdown={() => (focusSource = true)}>
+        <SegmentedControl label="Specification source" options={sources} value={kind} onchange={(v) => ((kind = v), (loadError = null))} />
+      </div>
       {#if kind === "file"}
         <label class="field">
           <span>Specification file</span>
           <div class="row">
-            <input {...textFieldAttrs} class="input mono grow" placeholder="/path/to/openapi.yaml" bind:value={filePath} oninput={() => (loadError = null)} onkeydown={(e) => e.key === "Enter" && load()} />
+            <input {...textFieldAttrs} class="input mono grow" placeholder="/path/to/openapi.yaml" bind:value={filePath} oninput={() => (loadError = null)} use:sourceField />
             <button class="btn" onclick={browseSpec}>Browse…</button>
           </div>
         </label>
       {:else}
         <label class="field">
           <span>Specification URL</span>
-          <input {...textFieldAttrs} class="input mono" placeholder="https://petstore3.swagger.io/api/v3/openapi.json" bind:value={url} oninput={() => (loadError = null)} onkeydown={(e) => e.key === "Enter" && load()} />
+          <input {...textFieldAttrs} class="input mono" placeholder="https://petstore3.swagger.io/api/v3/openapi.json" bind:value={url} oninput={() => (loadError = null)} use:sourceField />
         </label>
       {/if}
       {#if loadError}
@@ -547,7 +589,7 @@
       {/if}
     </div>
   {:else if step === "review" && review}
-    <section class="review" aria-label="Review update">
+    <section class="review" aria-label="Review update" use:focusReview>
       <p class="intro muted">
         Updating the OpenAPI import in <span class="mono">{outputDir.trim()}</span>. What the specification changed is merged into your requests, and what you changed is kept. Nothing is written until you choose Update import.
       </p>
@@ -618,7 +660,8 @@
           <div class="ops-toolbar">
             <div class="filter">
               <Icon name="search" size={13} />
-              <input {...textFieldAttrs} class="input" placeholder="Filter operations" bind:value={filter} />
+              <!-- Enter stays in the filter: it doesn't generate. -->
+              <input {...textFieldAttrs} class="input" placeholder="Filter operations" bind:value={filter} use:focusOnShow onkeydown={(e) => e.key === "Enter" && e.preventDefault()} />
             </div>
             {#if asLastTime && !filtering}<span class="muted small-text ellipsis last-time" use:tooltip={asLastTime}>{asLastTime}</span>{/if}
             <div class="spacer"></div>
@@ -631,38 +674,45 @@
               <button class="btn small ghost" onclick={() => selectAll(false)} disabled={!selected.size}>None</button>
             {/if}
           </div>
-          <div class="op-list">
+          <!-- One Tab stop (use:rovingList): the arrows move, Space picks, Enter folds a group or picks an operation. -->
+          <div class="op-list" role="list" aria-label="Operations" use:rovingList={{ activate: activateRow, space: pickRow }}>
             {#each filtered as g (g.name)}
               {@const count = g.ops.filter((o) => selected.has(o.id)).length}
               <div class="group">
-                <div class="group-head">
-                  <button class="icon-btn" onclick={() => (collapsed[g.name] = !collapsed[g.name])} aria-label={collapsed[g.name] ? "Expand" : "Collapse"} use:tooltip>
+                <div class="group-head list-row" role="listitem" tabindex="-1" data-group={g.name}>
+                  <!-- The disclosure button spans the chevron and the name; the group's box sits on it, between the two. -->
+                  <button class="disclosure" tabindex="-1" aria-expanded={!collapsed[g.name]} onclick={() => (collapsed[g.name] = !collapsed[g.name])}>
                     <Icon name={collapsed[g.name] ? "chevron-right" : "chevron-down"} size={14} />
+                    <span class="group-name">{g.name}</span>
                   </button>
-                  <Checkbox
-                    checked={count === g.ops.length}
-                    indeterminate={count > 0 && count < g.ops.length}
-                    onchange={() => toggleGroup(g.ops)}
-                    label="Select all in {g.name}"
-                  />
-                  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-                  <span class="group-name" onclick={() => (collapsed[g.name] = !collapsed[g.name])}>{g.name}</span>
-                  <span class="muted small-text">{count}/{g.ops.length}</span>
+                  <span class="group-box">
+                    <Checkbox
+                      checked={count === g.ops.length}
+                      indeterminate={count > 0 && count < g.ops.length}
+                      onchange={() => toggleGroup(g.ops)}
+                      label="Select all in {g.name}"
+                      tabindex={-1}
+                    />
+                  </span>
+                  <span class="muted small-text group-count">{count}/{g.ops.length}</span>
                 </div>
                 {#if !collapsed[g.name]}
                   {#each g.ops as op (op.id)}
-                    <Checkbox
-                      class="op{op.deprecated ? ' deprecated' : ''}"
-                      checked={selected.has(op.id)}
-                      onchange={() => toggleOp(op.id)}
-                      tooltip={existing && !existing.picked.includes(op.id) && !isNew.has(op.id) ? "Not picked in the last import" : undefined}
-                    >
-                      <Badge method={op.method}>{op.method}</Badge>
-                      <span class="path mono ellipsis" use:tooltip={op.path}>{op.path}</span>
-                      <span class="summary muted ellipsis" use:tooltip={op.summary ?? op.operationId}>{op.summary ?? op.operationId ?? ""}</span>
-                      <span class="mark-slot">{#if isNew.has(op.id)}<Badge tone="success">New</Badge>{/if}</span>
-                      {#if op.deprecated}<span class="dep">deprecated</span>{/if}
-                    </Checkbox>
+                    <div class="op-row list-row" role="listitem" tabindex="-1">
+                      <Checkbox
+                        class="op{op.deprecated ? ' deprecated' : ''}"
+                        checked={selected.has(op.id)}
+                        onchange={() => toggleOp(op.id)}
+                        tabindex={-1}
+                        tooltip={existing && !existing.picked.includes(op.id) && !isNew.has(op.id) ? "Not picked in the last import" : undefined}
+                      >
+                        <Badge method={op.method}>{op.method}</Badge>
+                        <span class="path mono ellipsis" use:tooltip={op.path}>{op.path}</span>
+                        <span class="summary muted ellipsis" use:tooltip={op.summary ?? op.operationId}>{op.summary ?? op.operationId ?? ""}</span>
+                        <span class="mark-slot">{#if isNew.has(op.id)}<Badge tone="success">New</Badge>{/if}</span>
+                        {#if op.deprecated}<span class="dep">deprecated</span>{/if}
+                      </Checkbox>
+                    </div>
                   {/each}
                 {/if}
               </div>
@@ -754,7 +804,7 @@
     {:else if updating}
       <button class="btn" onclick={generate} disabled={generating || !selected.size || !folder.inside || !baseUrlReady} use:tooltip={"Write the generated files over what is there"}>Replace</button>
       <button class="btn primary" onclick={planUpdate} disabled={generating || regrouped || !selected.size || !folder.inside || !baseUrlReady}>
-        {#if generating}<span class="spinner"></span>Reading…{:else}Update import{/if}
+        {#if generating}<span class="spinner"></span>Checking…{:else}Update import{/if}
       </button>
     {:else}
       <button class="btn primary" onclick={generate} disabled={generating || !selected.size || !folder.inside || !baseUrlReady}>
@@ -869,6 +919,14 @@
     overflow: auto;
     padding: 4px 0 10px;
   }
+  /* Rows of a rovingList, laid out as before: .list-row gives the focus ring and hover. */
+  .op-list .list-row {
+    min-height: 0;
+    padding: 0;
+    border-left: none;
+    color: inherit;
+    font-size: inherit;
+  }
   .group-head {
     display: flex;
     align-items: center;
@@ -879,10 +937,41 @@
     background: var(--panel);
     z-index: 1;
   }
-  .group-name {
-    font-weight: 600;
+  .op-list .group-head.list-row {
+    padding: 4px 12px 4px 6px;
+  }
+  .disclosure {
     flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-2);
+    font: inherit;
+    text-align: left;
     cursor: pointer;
+  }
+  .disclosure > :global(svg) {
+    flex: none;
+    width: 26px;
+  }
+  .disclosure:hover {
+    color: var(--text);
+  }
+  /* The group's box, on the disclosure button between its chevron and its name, in the operations' column. */
+  .group-box {
+    position: absolute;
+    left: 38px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+  }
+  .group-name {
+    margin-left: 28px;
+    font-weight: 600;
+    color: var(--text);
   }
   .op-list :global(.op) {
     display: flex;
