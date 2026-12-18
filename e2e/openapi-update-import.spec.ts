@@ -6,7 +6,7 @@
 // here holds an import in /demo/swagger-petstore (`?openapiImport=1`) whose pet.http has
 // listPets, createPet (edited by the user) and findPetsByStatus (gone from the spec).
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, importOpenApiButton, mockState, openApp, treeItem } from "./helpers";
+import { dialog, fileText, importOpenApiButton, importSummaryShown, mockState, openApp, treeItem } from "./helpers";
 
 const IMPORT_DIR = "/demo/swagger-petstore";
 
@@ -18,6 +18,8 @@ async function loadSpec(page: Page, query: string): Promise<Locator> {
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
   await expect(importer.getByPlaceholder("Choose a folder")).toBeVisible();
+  // Its dry run for the summary is done; what a test checks is asked for after it.
+  await importSummaryShown(page, importer);
   return importer;
 }
 
@@ -104,6 +106,7 @@ test("an update adds and removes operations, and an open tab of an updated file 
   const importer = dialog(page, "Import OpenAPI specification");
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
+  await importSummaryShown(page, importer);
   await importer.getByRole("button", { name: "Update import" }).click();
   await expect(importer.getByRole("region", { name: "Review update" })).toBeVisible();
   await importer.getByRole("button", { name: "Update import" }).click();

@@ -3,7 +3,7 @@
 // ({{$auth.token("scheme")}}) is read by Rider and not by VS Code; what the core generates
 // with it is covered by crates/httpdesk-core/tests/openapi.rs.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, importOpenApiButton, mockState, openApp } from "./helpers";
+import { dialog, importOpenApiButton, importSummaryShown, mockState, openApp } from "./helpers";
 
 /** Opens the importer and loads the mock's specification, up to the options. */
 async function loadSpec(page: Page) {
@@ -13,6 +13,8 @@ async function loadSpec(page: Page) {
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
   await expect(importer.getByRole("switch", { name: "Generate Auth configurations" })).toBeVisible();
+  // Its dry run for the summary is done; what a test checks is asked for after it.
+  await importSummaryShown(page, importer);
   return importer;
 }
 

@@ -3,6 +3,7 @@
   // An Output directory that already holds an OpenAPI import puts it in update mode
   // (ADR-0019): Update import, through a review step, with Replace as the other choice.
   import { open } from "@tauri-apps/plugin-dialog";
+  import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, errorMessage } from "../lib/api";
   import { joinPath, slugify } from "../lib/http";
@@ -74,10 +75,13 @@
   // changes, and starts from it: last time's operations and options, plus what is new.
   // Leaving an import's folder for one without picks every operation again, as a new import does.
   let detection = 0;
+  // The Output directory whose import has been read, once it has.
+  let detected = $state<string | null>(null);
   $effect(() => {
     const dir = outputDir.trim();
     const spec = summary;
     const src = source;
+    detected = null;
     if (!spec || !dir) {
       existing = null;
       return;
@@ -103,12 +107,43 @@
         selected.clear();
         for (const op of spec.operations) selected.add(op.id);
       }
+      detected = dir;
     }, 150);
     return () => clearTimeout(timer);
   });
 
+  // What generating would write, from a dry run (nothing is written): the files new to the
+  // Output directory and those that replace existing ones. Asked again when the files can
+  // change (the folder, once its import is read, the operations picked, the grouping).
+  let written = $state<{ created: number; replaced: number } | null>(null);
+  let preview = 0;
+  $effect(() => {
+    const dir = outputDir.trim();
+    const picked = [...selected];
+    void grouping;
+    const run = ++preview;
+    if (!summary || detected !== dir || !picked.length) {
+      written = null;
+      return;
+    }
+    const request = { source, options: untrack(options), outputDir: dir, overwrite: false, dryRun: true };
+    const timer = setTimeout(async () => {
+      const report = await api.openapiGenerate(request).catch(() => null);
+      if (run !== preview) return;
+      written = report && { created: report.files.length - report.conflicts.length, replaced: report.conflicts.length };
+    }, 150);
+    return () => clearTimeout(timer);
+  });
+
+  const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  function writtenSummary({ created, replaced }: { created: number; replaced: number }) {
+    const parts = [];
+    if (created) parts.push(`${plural(created, "new file")}`);
+    if (replaced) parts.push(replaced === 1 ? "1 file replacing an existing one" : `${replaced} files replacing existing ones`);
+    return parts.join(", ") || "no files";
+  }
+
   const groupOf = (op: OperationInfo) => op.tags[0] ?? "default";
-  const segmentOf = (op: OperationInfo) => op.path.split("/").filter(Boolean)[0]?.replace(/[{}]/g, "") || "root";
 
   const groups = $derived.by(() => {
     const map = new Map<string, OperationInfo[]>();
@@ -136,13 +171,6 @@
   const baseUrlReady = $derived(baseUrlMode === "variable" || fixedBaseUrl.trim() !== "");
   const total = $derived(summary?.operations.length ?? 0);
   const allSelected = $derived(total > 0 && selected.size === total);
-
-  const fileCount = $derived.by(() => {
-    const ops = (summary?.operations ?? []).filter((o) => selected.has(o.id));
-    if (!ops.length) return 0;
-    if (grouping === "single") return 1;
-    return new Set(ops.map(grouping === "tag" ? groupOf : segmentOf)).size;
-  });
 
   async function browseSpec() {
     const picked = await open({ multiple: false, filters: [{ name: "OpenAPI", extensions: ["yaml", "yml", "json"] }] });
@@ -304,11 +332,14 @@
   }
 </script>
 
-<Modal title="Import OpenAPI specification" width="900px" height="640px" onclose={close}>
+<Modal title="Import OpenAPI specification" width="900px" height="720px" onclose={close}>
   {#if step === "source"}
     <div class="source">
       <p class="intro muted">
         Generate standard <span class="mono">.http</span> files from an OpenAPI 3.0 or 3.1 specification (JSON or YAML). Requests stay plain, portable text you can edit anywhere.
+      </p>
+      <p class="intro muted">
+        Required parameters are enabled; optional query parameters and headers are added disabled so you can switch them on when needed. Credentials become variables stored in <span class="mono">http-client.private.env.json</span>.
       </p>
       <SegmentedControl label="Specification source" options={sources} value={kind} onchange={(v) => (kind = v)} />
       {#if kind === "file"}
@@ -468,69 +499,70 @@
           </div>
         </div>
 
-        <div class="options">
-          <h3>Output</h3>
-          <div class="field">
-            <span>Organize files by</span>
-            <SegmentedControl label="Organize files by" options={groupings} value={grouping} onchange={(v) => (grouping = v)} disabled={!!existing?.recorded} />
-            {#if existing?.recorded}<small class="muted">Fixed for an import. Replace is how to change it.</small>{/if}
-          </div>
-          <div class="field">
-            <span>Base URL</span>
-            <SegmentedControl label="Base URL" options={baseUrlModes} value={baseUrlMode} onchange={(v) => (baseUrlMode = v)} />
-            {#if baseUrlMode === "fixed"}
-              {#if serverOptions.length}
-                <Select label="Server" options={serverOptions} value={fixedBaseUrl.trim()} onchange={(v) => (fixedBaseUrl = v)} placeholder="Typed URL" />
-              {/if}
-              <input {...textFieldAttrs} class="input mono" aria-label="Fixed URL" bind:value={fixedBaseUrl} placeholder="https://api.example.com" />
-              <small class="muted">Written as <span class="mono">@{baseVar} = …</span> at the top of each file. No per-server environments.</small>
-            {:else}
-              <small class="muted">Each server's URL goes to an environment in <span class="mono">http-client.env.json</span>.</small>
-            {/if}
-            <label class="var-name">
-              <span class="muted">Variable</span>
-              <input {...textFieldAttrs} class="input mono" aria-label="Base URL variable" bind:value={baseUrlVariable} placeholder="baseUrl" />
-            </label>
-          </div>
-          <div class="field">
-            <span>Parameter descriptions</span>
-            <Toggle checked={paramDescriptions} onchange={(v) => (paramDescriptions = v)} label={paramDescriptions ? "Included" : "Not included"} title="Write each parameter's description, allowed values and default as # @param / # @header comments" />
-            <small class="muted">Shown next to params and headers. Request descriptions are always included.</small>
-          </div>
-          <div class="field">
-            <span>OAuth 2.0</span>
-            <Toggle
-              checked={authConfigurations}
-              onchange={(v) => (authConfigurations = v)}
-              label="Generate Auth configurations"
-              title={'Write an Auth configuration for each oauth2 scheme to http-client.env.json, and have its requests use {{$auth.token("scheme")}}'}
-            />
-            <small class="muted">
-              {#if authConfigurations}
-                Each <span class="mono">oauth2</span> scheme becomes an Auth configuration in every environment, and its requests get their own token with <span class="mono">{'{{$auth.token("scheme")}}'}</span>. Rider reads that; VS Code does not.
+        <section class="options" aria-labelledby="openapi-output-heading">
+          <div class="fields">
+            <h3 id="openapi-output-heading">Output</h3>
+            <div class="field">
+              <span id="openapi-output-dir">Output directory</span>
+              <div class="row">
+                <input {...textFieldAttrs} class="input mono grow" aria-labelledby="openapi-output-dir" bind:value={outputDir} placeholder="Choose a folder" use:tooltip={outputDir} />
+                <button class="btn small" onclick={browseOutput}>Browse…</button>
+              </div>
+            </div>
+            <div class="field">
+              <span>Organize files by</span>
+              <SegmentedControl label="Organize files by" options={groupings} value={grouping} onchange={(v) => (grouping = v)} disabled={!!existing?.recorded} />
+              {#if existing?.recorded}<small class="muted">Fixed for an import. Replace is how to change it.</small>{/if}
+            </div>
+            <div class="field">
+              <span>Base URL</span>
+              <SegmentedControl label="Base URL" options={baseUrlModes} value={baseUrlMode} onchange={(v) => (baseUrlMode = v)} />
+              {#if baseUrlMode === "fixed"}
+                {#if serverOptions.length}
+                  <Select label="Server" options={serverOptions} value={fixedBaseUrl.trim()} onchange={(v) => (fixedBaseUrl = v)} placeholder="Typed URL" />
+                {/if}
+                <input {...textFieldAttrs} class="input mono" aria-label="Fixed URL" bind:value={fixedBaseUrl} placeholder="https://api.example.com" />
+                <small class="muted">Written as <span class="mono">@{baseVar} = …</span> at the top of each file. No per-server environments.</small>
               {:else}
-                Requests of an <span class="mono">oauth2</span> scheme use <span class="mono">{"Bearer {{accessToken}}"}</span>, a token you supply.
+                <small class="muted">One environment per server.</small>
               {/if}
-            </small>
+              <label class="var-name">
+                <span class="muted">Variable</span>
+                <input {...textFieldAttrs} class="input mono" aria-label="Base URL variable" bind:value={baseUrlVariable} placeholder="baseUrl" />
+              </label>
+            </div>
+            <div class="field">
+              <span>Parameter descriptions</span>
+              <Toggle checked={paramDescriptions} onchange={(v) => (paramDescriptions = v)} label={paramDescriptions ? "Included" : "Not included"} title="Write each parameter's description, allowed values and default as # @param / # @header comments, next to its param or header. Request descriptions are always included." />
+            </div>
+            <div class="field">
+              <span>OAuth 2.0</span>
+              <Toggle
+                checked={authConfigurations}
+                onchange={(v) => (authConfigurations = v)}
+                label="Generate Auth configurations"
+                title={'Write an Auth configuration for each oauth2 scheme to http-client.env.json, and have its requests use {{$auth.token("scheme")}}'}
+              />
+              <small class="muted">
+                {#if authConfigurations}
+                  Each <span class="mono">oauth2</span> scheme becomes an Auth configuration in every environment, and its requests get their own token with <span class="mono">{'{{$auth.token("scheme")}}'}</span>. Rider reads that; VS Code does not.
+                {:else}
+                  Requests of an <span class="mono">oauth2</span> scheme use <span class="mono">{"Bearer {{accessToken}}"}</span>, a token you supply.
+                {/if}
+              </small>
+            </div>
           </div>
-          <label class="field">
-            <span>Output directory</span>
-            <input {...textFieldAttrs} class="input mono" bind:value={outputDir} placeholder="Choose a folder" use:tooltip={outputDir} />
-            <button class="btn small browse" onclick={browseOutput}>Browse…</button>
-          </label>
-          {#if updating}
-            <div class="estimate">
-              <Icon name="file" size={14} />
-              <span>This folder holds an OpenAPI import. <strong>Update import</strong> keeps your changes; <strong>Replace</strong> writes the generated files over them.</span>
-            </div>
-          {:else}
-            <div class="estimate">
-              <Icon name="file" size={14} />
-              <span><strong>{selected.size}</strong> operation{selected.size === 1 ? "" : "s"} → <strong>{fileCount}</strong> file{fileCount === 1 ? "" : "s"}</span>
-            </div>
-          {/if}
-          <p class="note muted">Required parameters are enabled; optional query parameters and headers are added disabled so you can switch them on when needed. Credentials become variables stored in <span class="mono">http-client.private.env.json</span>.</p>
-        </div>
+          <div class="estimate" role="status">
+            <Icon name="file" size={14} />
+            {#if updating}
+              <span>This folder holds an OpenAPI import{#if written}{`: ${plural(written.replaced, "existing file")}${written.created ? `, ${written.created} new` : ""}`}{/if}. <strong>Update import</strong> keeps your changes; <strong>Replace</strong> writes over them.</span>
+            {:else if written}
+              <span>{plural(selected.size, "request")} → {writtenSummary(written)}</span>
+            {:else}
+              <span>{plural(selected.size, "request")}</span>
+            {/if}
+          </div>
+        </section>
       </div>
     </div>
   {/if}
@@ -775,14 +807,23 @@
     line-height: 1.6;
   }
   .options {
-    width: 290px;
+    width: 320px;
     flex: none;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--panel-2);
+  }
+  /* The options scroll if they must (a Fixed URL, a narrow window); the summary of what
+     will be written stays in view, above the button. */
+  .fields {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
     padding: 14px 16px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    overflow: auto;
-    background: var(--panel-2);
+    gap: 14px;
   }
   h3 {
     margin: 0;
@@ -800,26 +841,24 @@
   .var-name .input {
     flex: 1;
   }
-  .browse {
-    align-self: flex-start;
-  }
   small {
     font-size: 11.5px;
     line-height: 1.4;
   }
   .estimate {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
+    margin: 0 16px 14px;
     padding: 9px 11px;
+    line-height: 1.4;
     border-radius: var(--radius);
     background: var(--accent-soft);
     color: var(--text-2);
   }
-  .note {
-    margin: 0;
-    font-size: 11.5px;
-    line-height: 1.5;
+  .estimate > :global(svg) {
+    flex: none;
+    margin-top: 2px;
   }
   .spinner {
     width: 12px;

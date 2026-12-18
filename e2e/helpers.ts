@@ -364,6 +364,22 @@ export function mockState<K extends keyof MockState>(page: Page, key: K): Promis
   return page.evaluate((k) => (window as unknown as { __mock: MockState }).__mock[k], key) as Promise<MockState[K]>;
 }
 
+/** The Import wizard's summary of what it will write, which a dry run fills in (#398). */
+export function importSummary(importer: Locator): Locator {
+  return importer.getByRole("region", { name: "Output" }).getByRole("status");
+}
+
+/** Waits for the Import wizard's summary dry run (`text`: what it then says), then forgets the
+ *  generation calls so far, so that a test sees only those its own actions make. */
+export async function importSummaryShown(page: Page, importer: Locator, text: string | RegExp = / file/): Promise<void> {
+  await expect(importSummary(importer)).toContainText(text);
+  await page.evaluate(() => {
+    const mock = (window as unknown as { __mock: Pick<MockState, "openapiCalls" | "openapiOptions"> }).__mock;
+    mock.openapiCalls.length = 0;
+    mock.openapiOptions.length = 0;
+  });
+}
+
 /** The text of the `.http` file at `path`, as the shell would have written it to disk. */
 export function fileText(page: Page, path: string): Promise<string> {
   return page.evaluate((p) => (window as unknown as { __mock: { fileText: (p: string) => string } }).__mock.fileText(p), path);

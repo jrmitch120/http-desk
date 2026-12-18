@@ -2,7 +2,7 @@
 // What the core generates in each mode is covered by crates/httpdesk-core/tests/openapi.rs;
 // the mock's generation mirrors it for the mock's petstore, which has no Secrets.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, fileText, importOpenApiButton, mockState, openApp } from "./helpers";
+import { dialog, fileText, importOpenApiButton, importSummaryShown, mockState, openApp } from "./helpers";
 
 const PET_FILE = "/demo/swagger-petstore/pet.http";
 
@@ -14,6 +14,8 @@ async function loadSpec(page: Page) {
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
   await expect(importer.getByRole("radiogroup", { name: "Base URL" })).toBeVisible();
+  // Its dry run for the summary is done; what a test checks is asked for after it.
+  await importSummaryShown(page, importer);
   return importer;
 }
 
