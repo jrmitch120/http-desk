@@ -373,6 +373,8 @@ export const api = {
   }) => invoke<GenerateReport>("openapi_generate", args),
   /** The OpenAPI import `outputDir` holds, read against the loaded specification; null when it holds none. */
   openapiImportStatus: (source: string, outputDir: string) => invoke<ImportStatus | null>("openapi_import_status", { source, outputDir }),
+  /** The spec source recorded for the import `dir` holds, as a path or URL to load; null when it holds no import record. */
+  openapiImportSource: (dir: string) => invoke<string | null>("openapi_import_source", { dir }),
 };
 
 export function errorMessage(e: unknown): string {

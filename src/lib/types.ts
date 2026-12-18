@@ -212,6 +212,8 @@ export interface TreeNode {
   children?: TreeNode[];
   /** Set on the root only: the tree hit a cap and some files were left out. */
   truncated?: boolean;
+  /** On folders only: it holds an OpenAPI import record (`openapi-import.json`), so the Explorer offers Update import…. */
+  openapiImport?: boolean;
 }
 
 export interface WorkspaceInfo {

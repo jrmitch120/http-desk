@@ -1469,6 +1469,8 @@ const openapiOperations = [
  *  `openapi::update` decides what an update really does to each request. */
 interface MockImport {
   title: string;
+  /** The spec source the record keeps: relative to the workspace, or absolute. */
+  source: string;
   /** The operations picked last time, and those the spec had that were left unpicked. */
   picked: string[];
   unpicked: string[];
@@ -1485,19 +1487,23 @@ const generatedOperation = (id: string) => {
   const op = openapiOperations.find((o) => o.id === id)!;
   return generatedRequest(op.id, op.summary, op.method, op.path);
 };
+/** A spec source as an import record keeps it: relative to the workspace when inside it. */
+const recordedSource = (source: string) => (source.startsWith(`${ROOT}/`) ? source.slice(ROOT.length + 1) : source.trim());
 /** The OpenAPI imports the workspace's folders hold, by folder. */
 const openapiImports: Record<string, MockImport> = {};
 // `?openapiImport=1`: /demo/swagger-petstore holds an import of the specification
 // `openapi_load` returns, made when it had listPets, createPet (since edited by the user),
 // showPetById and deletePet (both left unpicked) and findPetsByStatus (since gone from
 // the spec); getInventory is new. `?openapiImport=other`: the import is of another
-// specification, "Other API".
+// specification, "Other API". `?openapiImport=moved`: the import's recorded source,
+// old/openapi.yaml, can't be read (the spec has moved to openapi.yaml).
 const openapiImportParam = new URLSearchParams(location.search).get("openapiImport");
 if (openapiImportParam) {
   const dir = `${ROOT}/swagger-petstore`;
   const title = openapiImportParam === "other" ? "Other API" : "Swagger Petstore";
   openapiImports[dir] = {
     title,
+    source: openapiImportParam === "moved" ? "old/openapi.yaml" : "openapi.yaml",
     picked: ["listPets", "createPet", "findPetsByStatus"],
     unpicked: ["showPetById", "deletePet"],
     edited: ["createPet"],
@@ -1510,7 +1516,7 @@ if (openapiImportParam) {
   ]);
   files[`${dir}/pet.http`] = invokeCore<HttpFile>("parse_file", { text });
   // Folders come before files, by name.
-  tree.children.splice(2, 0, { name: "swagger-petstore", path: dir, kind: "dir", children: [{ name: "pet.http", path: `${dir}/pet.http`, kind: "file" }] });
+  tree.children.splice(2, 0, { name: "swagger-petstore", path: dir, kind: "dir", openapiImport: true, children: [{ name: "pet.http", path: `${dir}/pet.http`, kind: "file" }] } as never);
 }
 /** The core's report for Request variables of named requests not sent in this Session. */
 function unsentError(names: string[]): Omit<SendError & { kind: "unsentRequest" }, "kind"> {
@@ -2937,6 +2943,8 @@ mockIPC(
       }
       case "openapi_load":
         await delay(300);
+        // A specification file that isn't there (the one an import recorded before it moved).
+        if (args.source.trim() === `${ROOT}/old/openapi.yaml`) throw `Could not read ${args.source.trim()}: No such file or directory (os error 2)`;
         return {
           title: "Swagger Petstore", version: "1.0.0", openapiVersion: "3.0.3", description: null,
           servers: [{ url: "https://petstore.example.com/v1", description: "Production" }],
@@ -2944,6 +2952,11 @@ mockIPC(
           operations: clone(openapiOperations),
           warnings: ["Unresolved external $ref: https://example.com/common.yaml#/Error"],
         };
+      case "openapi_import_source": {
+        const held = openapiImports[args.dir];
+        if (!held) return null;
+        return held.source.startsWith("/") ? held.source : `${ROOT}/${held.source}`;
+      }
       case "openapi_import_status": {
         const held = openapiImports[args.outputDir];
         if (!held) return null;
@@ -2952,7 +2965,7 @@ mockIPC(
           recorded: true,
           title: held.title,
           specVersion: "1.0.0",
-          source: "openapi.yaml",
+          source: held.source,
           options: { grouping: "tag", baseUrlVariable: "baseUrl", singleFileName: null, paramDescriptions: true, authConfigurations: false },
           picked: ids.filter((id) => held.picked.includes(id)),
           new: ids.filter((id) => !held.picked.includes(id) && !held.unpicked.includes(id)),
@@ -2993,7 +3006,7 @@ mockIPC(
             file.requests = file.requests.filter((r) => !removed.includes(nameOfRequest(r)));
             const text = [invokeCore<string>("file_text", { file }).trimEnd() + "\n", ...added.map(generatedOperation)].join("\n");
             files[path] = invokeCore<HttpFile>("parse_file", { text });
-            openapiImports[args.outputDir] = { ...held, picked: [...selection, ...removals.filter((r) => r.edited).map((r) => r.name)], unpicked, newEnvironment: false };
+            openapiImports[args.outputDir] = { ...held, source: recordedSource(args.source), picked: [...selection, ...removals.filter((r) => r.edited).map((r) => r.name)], unpicked, newEnvironment: false };
           }
           return { files: changed ? [path] : [], conflicts: [], written: !args.dryRun, environments: environments.map((e) => e.name), envDir: ROOT, gitignoreUpdated: false, warnings, update };
         }
@@ -3003,7 +3016,7 @@ mockIPC(
         if (written && held) {
           // Replace: the generated file over what was there, and the record anew.
           files[files_[0]] = invokeCore<HttpFile>("parse_file", { text: generatedFile("Swagger Petstore", selection.map(generatedOperation)) });
-          openapiImports[args.outputDir] = { title: "Swagger Petstore", picked: selection, unpicked, edited: [], newEnvironment: false };
+          openapiImports[args.outputDir] = { title: "Swagger Petstore", source: recordedSource(args.source), picked: selection, unpicked, edited: [], newEnvironment: false };
         }
         return { files: files_, conflicts, written, environments: ["production"], envDir: ROOT, gitignoreUpdated: false, warnings };
       }

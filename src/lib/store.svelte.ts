@@ -444,6 +444,9 @@ class AppStore {
   /** Where a Shift-click range starts: the request last clicked or toggled. */
   private selectionAnchor: RequestRef | null = null;
   modal = $state<ModalKind>(null);
+  /** Set by Update import… in the Explorer: the import folder the Import wizard opens on,
+   *  in update mode, loading the spec from the recorded source. The wizard takes it. */
+  openapiUpdateFolder = $state<string | null>(null);
   /** The panel shown below the requests, if any. */
   panel = $state<PanelId | null>(null);
   /** Set to ask the panel area to put focus in the shown panel's list; it clears this. */
@@ -3251,6 +3254,31 @@ class AppStore {
     if (!choice || this.multiEditRefused(scope)) return false;
     const chosen = applied(planAuthorization(this.multiEditTargets(scope), choice.auth), choice.replace, choice.warned);
     return this.multiEditApply(chosen, (req) => setAuthorization(req, choice.auth), choice.auth.kind === "none" ? "Removed authorization from" : "Set authorization on");
+  }
+
+  /**
+   * Why an Update import of the OpenAPI import in `dir` is refused, or null: the Request
+   * files in it with unsaved edits (ADR-0019), listed, as a Terminal run is refused.
+   * Text typed a moment ago counts.
+   */
+  async updateImportRefusal(dir: string): Promise<string | null> {
+    const inFolder = Object.keys(this.docs).filter((p) => dirname(p) === dir);
+    for (const path of inFolder) if (this.texts.waiting(path)) await this.texts.readNow(path);
+    const unsaved = inFolder.filter((p) => this.isDocDirty(p)).map(basename).sort();
+    if (!unsaved.length) return null;
+    return `${joinAnd(unsaved)} ${unsaved.length === 1 ? "has" : "have"} unsaved edits. Save or revert these first.`;
+  }
+
+  /** Update import… on an import folder in the Explorer: the Import wizard in update mode,
+   *  unless the folder's Request files have unsaved edits. */
+  async updateImport(dir: string): Promise<void> {
+    const refusal = await this.updateImportRefusal(dir);
+    if (refusal) {
+      this.toast("error", refusal);
+      return;
+    }
+    this.openapiUpdateFolder = dir;
+    this.modal = "openapi";
   }
 
   /**
