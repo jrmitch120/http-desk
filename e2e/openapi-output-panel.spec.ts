@@ -25,11 +25,11 @@ async function loadSpec(page: Page, query = ""): Promise<Locator> {
 
 const summaryOf = (panel: Locator) => panel.getByRole("status");
 
-test("the Output directory comes first, with its Browse button on the same line", async ({ page }) => {
+test("the Output folder comes first, with its Browse button on the same line", async ({ page }) => {
   const panel = await loadSpec(page);
 
   const headings = await panel.locator(".field > span").allTextContents();
-  expect(headings[0]).toBe("Output directory");
+  expect(headings[0]).toBe("Output folder");
 
   const input = panel.getByPlaceholder("Choose a folder");
   const browse = panel.getByRole("button", { name: "Browse…" });

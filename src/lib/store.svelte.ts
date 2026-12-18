@@ -164,7 +164,7 @@ export type { Runner, RunItem, RunItemState } from "./runner.svelte";
 
 export interface Toast {
   id: string;
-  kind: "info" | "success" | "error";
+  kind: "info" | "success" | "warning" | "error";
   message: string;
   /** A button on the toast that follows up on what it reports ("Show files"); clicking it dismisses the toast. */
   action?: { label: string; run: () => void };
@@ -3540,7 +3540,7 @@ class AppStore {
       else this.toasts = this.toasts.filter((t) => t.id !== id);
     };
     // Longer with something to do on it.
-    setTimeout(expire, kind === "error" || action ? 7000 : 3500);
+    setTimeout(expire, kind === "error" || kind === "warning" || action ? 7000 : 3500);
   }
 
   /** Keeps a toast on screen while the user hovers it or selects its text. */
