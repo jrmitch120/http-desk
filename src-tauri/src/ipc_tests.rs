@@ -439,6 +439,71 @@ fn an_openapi_import_is_recorded_detected_and_updated_over_ipc() {
     assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
 }
 
+#[test]
+fn an_update_changes_only_the_ticked_server_urls_and_removes_only_the_ticked_edited_requests_over_ipc() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+
+    let operation = |id: &str, path: &str| {
+        format!("  {path}:\n    get:\n      operationId: {id}\n      tags: [things]\n      responses: {{'200': {{description: ok}}}}\n")
+    };
+    let spec_text = |host: &str, operations: &[String]| {
+        format!(
+            "openapi: 3.0.3\ninfo: {{title: Mini, version: '1'}}\nservers: [{{url: 'https://{host}.mini.dev', description: Production}}, {{url: 'https://staging-{host}.mini.dev', description: Staging}}]\npaths:\n{}",
+            operations.concat()
+        )
+    };
+    let spec = root.join("mini.yaml");
+    let ops = [operation("listThings", "/things"), operation("oldThing", "/old"), operation("lostThing", "/lost")];
+    std::fs::write(&spec, spec_text("api", &ops)).unwrap();
+    let source = spec.to_string_lossy().to_string();
+    h.ok("openapi_load", json!({ "source": source }));
+    let out_dir = root.join("mini");
+    let args = |dry: bool, choices: serde_json::Value| {
+        json!({ "source": source, "options": { "operationIds": [], "grouping": "tag" }, "outputDir": out_dir,
+                "mode": "update", "choices": choices, "overwrite": false, "dryRun": dry })
+    };
+    let generate = json!({ "source": source, "options": { "operationIds": [], "grouping": "tag" },
+                           "outputDir": out_dir, "mode": "generate", "overwrite": false, "dryRun": false });
+    h.ok("openapi_generate", generate);
+    let things = || std::fs::read_to_string(out_dir.join("things.http")).unwrap();
+    let env = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(root.join("http-client.env.json")).unwrap()).unwrap()
+    };
+
+    // The user edits both requests the spec is about to drop, and the spec moves its servers.
+    let edited = things()
+        .replace("GET {{baseUrl}}/old\n", "GET {{baseUrl}}/old\nX-Mine: 1\n")
+        .replace("GET {{baseUrl}}/lost\n", "GET {{baseUrl}}/lost\nX-Mine: 2\n");
+    std::fs::write(out_dir.join("things.http"), &edited).unwrap();
+    std::fs::write(&spec, spec_text("api2", &ops[..1])).unwrap();
+    h.ok("openapi_load", json!({ "source": source }));
+
+    // The plan reports both server URLs and both edited removals; the dry run writes nothing.
+    let plan = h.ok("openapi_generate", args(true, json!({})));
+    assert_eq!(
+        plan["update"]["serverUrls"],
+        json!([
+            { "environment": "production", "variable": "baseUrl", "mine": "https://api.mini.dev", "spec": "https://api2.mini.dev" },
+            { "environment": "staging", "variable": "baseUrl", "mine": "https://staging-api.mini.dev", "spec": "https://staging-api2.mini.dev" }
+        ])
+    );
+    let removals = &plan["update"]["removals"];
+    assert_eq!((removals[0]["edited"].clone(), removals[1]["edited"].clone()), (json!(true), json!(true)));
+    assert_eq!(env()["production"]["baseUrl"], "https://api.mini.dev");
+
+    // Confirmed with one of each ticked: only those change.
+    let done =
+        h.ok("openapi_generate", args(false, json!({ "serverUrls": ["staging"], "removeAnyway": ["lostThing"] })));
+    assert_eq!(done["written"], true);
+    assert_eq!(env()["production"]["baseUrl"], "https://api.mini.dev");
+    assert_eq!(env()["staging"]["baseUrl"], "https://staging-api2.mini.dev");
+    let now = things();
+    assert!(now.contains("# @name oldThing") && !now.contains("lostThing"), "{now}");
+}
+
 /// Update import… in the Explorer (#400): a folder holding an import gives the
 /// source its record keeps, to load the spec from; a source corrected after it
 /// couldn't be reached is what the record keeps after the update.
