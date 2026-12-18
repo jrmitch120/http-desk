@@ -18,7 +18,6 @@
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import Modal from "./Modal.svelte";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
-  import Select, { type SelectOption } from "./Select.svelte";
   import Toggle from "./Toggle.svelte";
   import { textFieldAttrs } from "../lib/textField";
 
@@ -53,7 +52,7 @@
   let grouping = $state<Grouping>("tag");
   let baseUrlVariable = $state("baseUrl");
   let baseUrlMode = $state<BaseUrlMode>("variable");
-  // Fixed URL: one of the spec's servers (the first, to start with) or typed in.
+  // Fixed URL: the spec's first server to start with, as typed after that.
   let fixedBaseUrl = $state("");
   let paramDescriptions = $state(true);
   // Opt-in (#276): the reference it writes is read by Rider, not by VS Code (ADR-0007).
@@ -294,9 +293,6 @@
   });
 
   const baseVar = $derived(baseUrlVariable.trim() || "baseUrl");
-  const serverOptions = $derived<SelectOption[]>(
-    (summary?.servers ?? []).map((s) => ({ value: s.url, label: s.url, note: s.description ?? undefined })),
-  );
 
   const baseUrlReady = $derived(baseUrlMode === "variable" || fixedBaseUrl.trim() !== "");
   const total = $derived(summary?.operations.length ?? 0);
@@ -625,18 +621,16 @@
               <span>Base URL</span>
               <SegmentedControl label="Base URL" options={baseUrlModes} value={baseUrlMode} onchange={(v) => (baseUrlMode = v)} />
               {#if baseUrlMode === "fixed"}
-                {#if serverOptions.length}
-                  <Select label="Server" options={serverOptions} value={fixedBaseUrl.trim()} onchange={(v) => (fixedBaseUrl = v)} placeholder="Typed URL" />
-                {/if}
                 <input {...textFieldAttrs} class="input mono" aria-label="Fixed URL" bind:value={fixedBaseUrl} placeholder="https://api.example.com" />
-                <small class="muted">Written as <span class="mono">@{baseVar} = …</span> at the top of each file. No per-server environments.</small>
+                <small class="muted">Written into each request. To change it later in one place, use Environment variable.</small>
               {:else}
+                <div class="input boxed mono var-braces">
+                  <label class="input-start" for="base-url-variable" aria-hidden="true">{"{{"}</label>
+                  <input {...textFieldAttrs} id="base-url-variable" aria-label="Base URL variable" bind:value={baseUrlVariable} placeholder="baseUrl" />
+                  <label class="input-end" for="base-url-variable" aria-hidden="true">{"}}"}</label>
+                </div>
                 <small class="muted">One environment per server.</small>
               {/if}
-              <label class="var-name">
-                <span class="muted">Variable</span>
-                <input {...textFieldAttrs} class="input mono" aria-label="Base URL variable" bind:value={baseUrlVariable} placeholder="baseUrl" />
-              </label>
             </div>
             <div class="field">
               <span>Parameter descriptions</span>
@@ -961,14 +955,29 @@
     letter-spacing: 0.06em;
     color: var(--muted);
   }
-  .var-name {
+  .var-braces .input-start,
+  .var-braces .input-end {
+    color: var(--faint);
+    user-select: none;
+    cursor: text;
+  }
+  .var-braces .input-start {
+    flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 12px;
+    height: 100%;
+    padding-left: var(--input-pad-x);
   }
-  .var-name .input {
+  .var-braces .input-end {
     flex: 1;
+    padding-left: 5px;
+  }
+  /* The field is as wide as its name, so the braces hug it. */
+  .var-braces > input {
+    flex: 0 1 auto;
+    field-sizing: content;
+    min-width: 7ch;
+    padding-left: 5px;
   }
   small {
     font-size: 11.5px;

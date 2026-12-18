@@ -1,4 +1,5 @@
-// #396: the OpenAPI import dialog's base URL choice, Environment variable or Fixed URL.
+// #396: the OpenAPI import dialog's base URL choice, Environment variable or Fixed URL,
+// which is written straight into each request.
 // What the core generates in each mode is covered by crates/httpdesk-core/tests/openapi.rs;
 // the mock's generation mirrors it for the mock's petstore, which has no Secrets.
 import { expect, test, type Page } from "@playwright/test";
@@ -23,7 +24,8 @@ test("the base URL is an environment variable by default, one environment per se
   const importer = await loadSpec(page);
   const mode = importer.getByRole("radiogroup", { name: "Base URL" });
   await expect(mode.getByRole("radio", { name: "Environment variable" })).toBeChecked();
-  await expect(importer.getByRole("combobox", { name: "Server" })).toHaveCount(0);
+  await expect(importer.getByRole("textbox", { name: "Fixed URL" })).toHaveCount(0);
+  await expect(importer.getByText("One environment per server.")).toBeVisible();
 
   await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
   await expect(importer).toBeHidden();
@@ -34,28 +36,53 @@ test("the base URL is an environment variable by default, one environment per se
   expect(await fileText(page, PET_FILE)).not.toContain("@baseUrl");
 });
 
-test("Fixed URL offers the spec's servers, writes @baseUrl into the file, and no environment", async ({ page }) => {
+test("the variable's name is typed between the braces, across the panel under the switch", async ({ page }) => {
+  const importer = await loadSpec(page);
+  const mode = await importer.getByRole("radiogroup", { name: "Base URL" }).boundingBox();
+  const name = importer.getByRole("textbox", { name: "Base URL variable" });
+  const box = await importer.locator(".var-braces").boundingBox();
+  const field = await importer.locator(".field:has(.var-braces)").boundingBox();
+  // Right under the switch, across the whole field.
+  expect(Math.abs(box!.x - mode!.x)).toBeLessThan(1);
+  expect(Math.abs(box!.width - field!.width)).toBeLessThan(1);
+  expect(box!.y).toBeGreaterThan(mode!.y + mode!.height);
+  await expect(importer.locator(".var-braces .input-start")).toHaveText("{{");
+  await expect(importer.locator(".var-braces .input-end")).toHaveText("}}");
+  // The braces hug the name.
+  const [open, close, input] = await Promise.all([
+    importer.locator(".var-braces .input-start").boundingBox(),
+    importer.locator(".var-braces .input-end").boundingBox(),
+    name.boundingBox(),
+  ]);
+  expect(open!.x + open!.width).toBeLessThanOrEqual(input!.x + 1);
+  expect(close!.x).toBeGreaterThanOrEqual(input!.x + input!.width - 1);
+  expect(close!.x - (input!.x + input!.width)).toBeLessThan(2);
+
+  await importer.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio", { name: "Fixed URL" }).click();
+  await expect(name).toHaveCount(0);
+});
+
+test("Fixed URL is one field with the spec's first server, written into each request, and no environment", async ({ page }) => {
   const importer = await loadSpec(page);
   await importer.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio", { name: "Fixed URL" }).click();
 
-  // The first server is picked; the others are offered.
   const url = importer.getByRole("textbox", { name: "Fixed URL" });
   await expect(url).toHaveValue("https://petstore.example.com/v1");
-  await importer.getByRole("combobox", { name: "Server" }).click();
-  await page.getByRole("option", { name: /localhost:8080/ }).click();
-  await expect(url).toHaveValue("http://localhost:8080/v1");
+  await expect(importer.getByRole("combobox", { name: "Server" })).toHaveCount(0);
+  await expect(importer.getByText("Written into each request. To change it later in one place, use Environment variable.")).toBeVisible();
 
   await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
   await expect(importer).toBeHidden();
 
   const options = await mockState(page, "openapiOptions");
   expect(options.map((o) => [o.baseUrlMode, o.fixedBaseUrl])).toEqual([
-    ["fixed", "http://localhost:8080/v1"],
-    ["fixed", "http://localhost:8080/v1"],
+    ["fixed", "https://petstore.example.com/v1"],
+    ["fixed", "https://petstore.example.com/v1"],
   ]);
   const text = await fileText(page, PET_FILE);
-  expect(text).toContain("@baseUrl = http://localhost:8080/v1");
-  expect(text).toContain("GET {{baseUrl}}/pets");
+  expect(text).not.toContain("@baseUrl");
+  expect(text).not.toContain("{{baseUrl}}");
+  expect(text).toContain("GET https://petstore.example.com/v1/pets");
   const toast = page.locator(".toast", { hasText: "Generated" });
   await expect(toast).toBeVisible();
   await expect(toast).not.toContainText("environment");
@@ -70,7 +97,7 @@ test("a typed URL is used as it is", async ({ page }) => {
   await expect(importer).toBeHidden();
 
   expect((await mockState(page, "openapiOptions")).at(-1)?.fixedBaseUrl).toBe("https://staging.internal:9000/api");
-  expect(await fileText(page, PET_FILE)).toContain("@baseUrl = https://staging.internal:9000/api");
+  expect(await fileText(page, PET_FILE)).toContain("GET https://staging.internal:9000/api/pets");
 });
 
 test("with Auth configurations, Fixed URL writes the single default environment", async ({ page }) => {

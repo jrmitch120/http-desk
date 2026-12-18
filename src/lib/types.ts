@@ -965,7 +965,7 @@ export interface GenerateOptions {
   grouping: Grouping;
   baseUrlVariable: string;
   baseUrlMode: BaseUrlMode;
-  /** The URL written as `@baseUrl = <url>` into each file with `baseUrlMode` "fixed"; ignored otherwise. */
+  /** The URL written straight into each request with `baseUrlMode` "fixed"; ignored otherwise. */
   fixedBaseUrl: string;
   singleFileName: string | null;
   paramDescriptions: boolean;
