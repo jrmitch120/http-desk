@@ -1822,6 +1822,8 @@ struct UpdateReport {
     server_urls: Vec<update::ServerUrlChange>,
     /// Those of the files it writes that aren't there yet; it rewrites the others.
     new_files: Vec<PathBuf>,
+    /// The title of each request named above, by `# @name`.
+    titles: std::collections::BTreeMap<String, String>,
 }
 
 /// What `openapi_generate` does with the Output directory.
@@ -2082,6 +2084,7 @@ fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdRe
             environments: plan.environments,
             server_urls: plan.server_urls,
             new_files: paths.iter().filter(|p| !p.exists()).cloned().collect(),
+            titles: plan.titles,
         }),
     };
     if *dry_run {

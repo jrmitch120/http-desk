@@ -409,6 +409,11 @@ fn an_openapi_import_is_recorded_detected_and_updated_over_ipc() {
     assert_eq!(update["added"][0]["name"], "newThing");
     assert_eq!((update["updated"].clone(), update["conflicts"].clone()), (json!(["listThings"]), json!([])));
     assert_eq!(update["removals"], json!([{ "name": "oldThing", "file": "things.http", "edited": false }]));
+    // Each request it names, by its title, for the review step.
+    assert_eq!(update["titles"]["listThings"], "All things");
+    // What a Replace would write over: the request the user edited.
+    assert_eq!(status(&h)["changed"], json!([{ "title": "listThings", "file": "things.http" }]));
+    assert_eq!(status(&h)["files"], json!(["things.http"]));
     assert_eq!((things(), record()["specVersion"].clone()), (mine.clone(), json!("1")));
 
     // Confirmed, it writes the files and the record.

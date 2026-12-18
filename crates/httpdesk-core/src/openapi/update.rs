@@ -21,7 +21,7 @@
 //! A folder adopted without a record has no base to merge from: there a request that
 //! exists is left as it is ("yours wins").
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -448,6 +448,21 @@ pub struct ImportStatus {
     pub picked: Vec<String>,
     /// The loaded spec's operations the import has never seen: new, and picked by default.
     pub new: Vec<String>,
+    /// The import's Request files in the folder, by name.
+    pub files: Vec<String>,
+    /// The requests in the import's files that aren't as the import last wrote them: the
+    /// import's requests the user changed, and those the user added. What a Replace
+    /// writes over. Empty without a record: there is no base to tell an edit by.
+    pub changed: Vec<ChangedRequest>,
+}
+
+/// A request in an import's file that isn't as the import last wrote it ([`ImportStatus::changed`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedRequest {
+    /// As the Explorer shows it ([`Request::display_name`]).
+    pub title: String,
+    pub file: String,
 }
 
 /// The import in a folder with `record` and the Request files `files`, read against the
@@ -459,19 +474,39 @@ pub fn status(doc: &OpenApiDoc, record: Option<&ImportRecord>, files: &[ImportFi
     let here = |op: &&SpecOperation| folder.locate(&op.name, None).is_some();
     let ids = |ops: Vec<&SpecOperation>| ops.into_iter().map(|op| op.id.clone()).collect();
     match record {
-        Some(record) => Some(ImportStatus {
-            recorded: true,
-            title: Some(record.title.clone()),
-            spec_version: Some(record.spec_version.clone()),
-            source: Some(record.source.clone()),
-            options: Some(record.options.clone()),
-            picked: ids(spec.operations.iter().filter(|op| record.operations.contains(&op.id)).filter(here).collect()),
-            new: ids(spec
-                .operations
+        Some(record) => {
+            let files: Vec<&FolderFile> =
+                folder.files.iter().filter(|f| record.base.files.iter().any(|b| same_file(&b.name, &f.name))).collect();
+            let changed = files
                 .iter()
-                .filter(|op| !record.operations.contains(&op.id) && !record.unpicked.contains(&op.id))
-                .collect()),
-        }),
+                .flat_map(|f| f.file.requests.iter().map(move |r| (f, r)))
+                .filter(|(_, r)| {
+                    let base = r.request_name().and_then(|n| record.base.requests.iter().find(|b| b.name == n));
+                    base.is_none_or(|b| !same_request(&current_text(r), &b.text))
+                })
+                .map(|(f, r)| ChangedRequest { title: r.display_name(), file: f.name.clone() })
+                .collect();
+            Some(ImportStatus {
+                recorded: true,
+                title: Some(record.title.clone()),
+                spec_version: Some(record.spec_version.clone()),
+                source: Some(record.source.clone()),
+                options: Some(record.options.clone()),
+                picked: ids(spec
+                    .operations
+                    .iter()
+                    .filter(|op| record.operations.contains(&op.id))
+                    .filter(here)
+                    .collect()),
+                new: ids(spec
+                    .operations
+                    .iter()
+                    .filter(|op| !record.operations.contains(&op.id) && !record.unpicked.contains(&op.id))
+                    .collect()),
+                files: files.iter().map(|f| f.name.clone()).collect(),
+                changed,
+            })
+        }
         None => {
             let title = folder.files.iter().find_map(|f| generated_title(&f.file))?;
             Some(ImportStatus {
@@ -482,6 +517,13 @@ pub fn status(doc: &OpenApiDoc, record: Option<&ImportRecord>, files: &[ImportFi
                 options: None,
                 picked: ids(spec.operations.iter().filter(here).collect()),
                 new: ids(spec.operations.iter().filter(|op| !here(op)).collect()),
+                files: folder
+                    .files
+                    .iter()
+                    .filter(|f| generated_title(&f.file).is_some())
+                    .map(|f| f.name.clone())
+                    .collect(),
+                changed: Vec::new(),
             })
         }
     }
@@ -532,6 +574,9 @@ pub struct UpdatePlan {
     /// only if [`UpdateChoices::server_urls`] names its environment.
     pub server_urls: Vec<ServerUrlChange>,
     pub warnings: Vec<String>,
+    /// The title of each request named above, by `# @name`: as the update leaves it
+    /// (keeping the user's), else as the folder has it. What the review step shows.
+    pub titles: BTreeMap<String, String>,
     /// What [`Self::apply`] merges into the environments: only what is new to the import.
     new_environments: Vec<GeneratedEnvironment>,
     record: ImportRecord,
@@ -862,6 +907,15 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
         }
     }
 
+    // Each request's title, as the folder has it, else as generated.
+    let mut titles: BTreeMap<String, String> = BTreeMap::new();
+    let requests = output.files.iter().flat_map(|f| &f.file.requests);
+    for r in requests.chain(folder.files.iter().flat_map(|f| &f.file.requests)) {
+        if let Some(name) = r.request_name() {
+            titles.insert(name.to_string(), r.display_name());
+        }
+    }
+
     let staged = Staged {
         folder,
         existing,
@@ -880,6 +934,20 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
         heads,
     };
     let Finished { files, conflicts, updated, kept } = staged.finish(&UpdateChoices::default());
+    // As the update leaves them, where it rewrites the file.
+    for file in &files {
+        for r in parser::parse(&file.text).requests {
+            if let Some(name) = r.request_name() {
+                titles.insert(name.to_string(), r.display_name());
+            }
+        }
+    }
+    let reported: HashSet<&str> = (updated.iter().chain(&kept).map(String::as_str))
+        .chain(added.iter().map(|a| a.name.as_str()))
+        .chain(removals.iter().map(|r| r.name.as_str()))
+        .chain(conflicts.iter().filter_map(|c| c.request.as_deref()))
+        .collect();
+    titles.retain(|name, _| reported.contains(name.as_str()));
 
     let new_environments = new_to_import(&output.environments, old_base.map(|b| b.environments.as_slice()));
     let environments = new_environments.iter().filter_map(|e| addition(e, input.environments)).collect();
@@ -901,6 +969,7 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
         environments,
         server_urls,
         warnings: output.warnings.clone(),
+        titles,
         new_environments,
         record: spec.record(&options, input.source, &picked, base),
         staged,
