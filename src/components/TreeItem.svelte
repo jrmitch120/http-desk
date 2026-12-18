@@ -74,6 +74,7 @@
     { separator: true },
     { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "folder", path: node.path }) },
     { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "folder", path: node.path }) },
+    ...(node.openapiImport ? [{ separator: true }, { label: "Update import…", icon: "import", action: () => app.updateImport(node.path) }] : []),
     { separator: true },
     ...pathItems(openInTerminal()),
   ];

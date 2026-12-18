@@ -1935,6 +1935,22 @@ async fn openapi_import_status<R: tauri::Runtime>(
     .await
 }
 
+/// The spec source recorded for the import in `dir`, as a source to load (`null` when
+/// `dir` holds no import record): where Update import… in the Explorer loads the spec from.
+#[tauri::command]
+async fn openapi_import_source<R: tauri::Runtime>(app: AppHandle<R>, dir: PathBuf) -> CmdResult<Option<String>> {
+    off_main(app, move |state| {
+        let dir = state.confine(&dir)?;
+        let record = match std::fs::read_to_string(dir.join(update::RECORD_FILE_NAME)) {
+            Ok(text) => update::ImportRecord::parse(&text).map_err(err)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("Could not read {}: {e}", update::RECORD_FILE_NAME)),
+        };
+        Ok(Some(update::resolve_source(&record.source, &state.root()?)))
+    })
+    .await
+}
+
 fn openapi_generate_blocking(state: &AppState, request: &GenerateRequest) -> CmdResult<GenerateReport> {
     let GenerateRequest { source, options, output_dir, overwrite, dry_run, .. } = request;
     let (overwrite, dry_run) = (*overwrite, *dry_run);
@@ -2192,6 +2208,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             openapi_load,
             openapi_generate,
             openapi_import_status,
+            openapi_import_source,
             menu::set_menu,
             menu::set_menu_state,
             layout::load_layout,

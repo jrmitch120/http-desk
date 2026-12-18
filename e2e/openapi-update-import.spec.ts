@@ -6,7 +6,7 @@
 // here holds an import in /demo/swagger-petstore (`?openapiImport=1`) whose pet.http has
 // listPets, createPet (edited by the user) and findPetsByStatus (gone from the spec).
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, importOpenApiButton, importSummaryShown, mockState, openApp, treeItem } from "./helpers";
+import { dialog, fileText, importOpenApiButton, importSummaryShown, mockState, openApp, treeItem, urlBar } from "./helpers";
 
 const IMPORT_DIR = "/demo/swagger-petstore";
 
@@ -270,4 +270,94 @@ test("a folder with no import is grouped as the user likes", async ({ page }) =>
   const grouping = importer.getByRole("radiogroup", { name: "Organize files by" });
   for (const option of await grouping.getByRole("radio").all()) await expect(option).toBeEnabled();
   await expect(importer.getByText("Fixed for an import. Replace is how to change it.")).toHaveCount(0);
+});
+
+// #400: Update import… on an import folder's context menu in the Explorer, the refusal
+// while the import's files have unsaved edits, and a recorded source that can't be reached.
+// The mock's import records its source as `openapi.yaml` in the workspace (/demo); with
+// `?openapiImport=moved` it records `old/openapi.yaml`, which can't be loaded.
+
+/** Right-clicks a row of the Explorer. */
+async function contextMenu(page: Page, label: string): Promise<void> {
+  await treeItem(page, label).click({ button: "right" });
+}
+
+test("Update import… is on the menu of a folder holding an import, and opens update mode with the spec loaded", async ({ page }) => {
+  await openApp(page, "?openapiImport=1");
+
+  // Not on a folder without one.
+  await contextMenu(page, "api");
+  await expect(page.getByRole("menuitem", { name: "New folder" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Update import…" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await contextMenu(page, "swagger-petstore");
+  await page.getByRole("menuitem", { name: "Update import…" }).click();
+
+  const importer = dialog(page, "Import OpenAPI specification");
+  // Loaded from the recorded source, into the import's folder, in update mode.
+  await expect(importer.getByText("Swagger Petstore", { exact: true })).toBeVisible();
+  await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue(IMPORT_DIR);
+  await expect(importer.getByRole("button", { name: "Update import" })).toBeVisible();
+  await expect(importer.getByText("3 of 5 selected")).toBeVisible();
+  await importer.getByRole("button", { name: "Back" }).click();
+  await expect(importer.getByPlaceholder("/path/to/openapi.yaml")).toHaveValue("/demo/openapi.yaml");
+});
+
+test("unsaved edits in the import's files refuse the update, listing them, and nothing is written", async ({ page }) => {
+  await openApp(page, "?openapiImport=1");
+  await treeItem(page, "swagger-petstore").click();
+  await treeItem(page, "pet.http").click();
+  await treeItem(page, "List all pets").dblclick();
+  await urlBar(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("?limit=1");
+  await expect(treeItem(page, "pet.http").getByRole("img", { name: "Unsaved changes" })).toBeVisible();
+  const before = await fileText(page, `${IMPORT_DIR}/pet.http`);
+
+  // From the Explorer: refused before the wizard opens.
+  await contextMenu(page, "swagger-petstore");
+  await page.getByRole("menuitem", { name: "Update import…" }).click();
+  await expect(page.locator(".toast", { hasText: "pet.http has unsaved edits. Save or revert these first." })).toBeVisible();
+  await expect(dialog(page, "Import OpenAPI specification")).toHaveCount(0);
+
+  // From the wizard: refused before the plan is asked for.
+  await importOpenApiButton(page).click();
+  const importer = dialog(page, "Import OpenAPI specification");
+  await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
+  await page.keyboard.press("Enter");
+  await importSummaryShown(page, importer);
+  await importer.getByRole("button", { name: "Update import" }).click();
+  await expect(page.locator(".toast", { hasText: "pet.http has unsaved edits. Save or revert these first." }).first()).toBeVisible();
+  await expect(importer.getByRole("region", { name: "Review update" })).toHaveCount(0);
+
+  expect(await calls(page)).toEqual([]);
+  expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toBe(before);
+});
+
+test("an unreachable recorded source opens on the source step, filled in, with the error; the corrected source is recorded", async ({ page }) => {
+  await openApp(page, "?openapiImport=moved");
+  await contextMenu(page, "swagger-petstore");
+  await page.getByRole("menuitem", { name: "Update import…" }).click();
+
+  const importer = dialog(page, "Import OpenAPI specification");
+  const source = importer.getByPlaceholder("/path/to/openapi.yaml");
+  await expect(source).toHaveValue("/demo/old/openapi.yaml");
+  await expect(importer.getByText(/Could not read \/demo\/old\/openapi\.yaml/)).toBeVisible();
+  await expect(importer.getByRole("button", { name: "Load specification" })).toBeVisible();
+
+  // Fixed, the spec loads into update mode, and the update records the new source.
+  await source.fill("/demo/openapi.yaml");
+  await page.keyboard.press("Enter");
+  await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue(IMPORT_DIR);
+  await importer.getByRole("button", { name: "Update import" }).click();
+  await importer.getByRole("button", { name: "Update import" }).click();
+  await expect(importer).toBeHidden();
+
+  // The next Update import… loads from it.
+  await contextMenu(page, "swagger-petstore");
+  await page.getByRole("menuitem", { name: "Update import…" }).click();
+  await expect(importer.getByText("3 of 5 selected")).toBeVisible();
+  await importer.getByRole("button", { name: "Back" }).click();
+  await expect(source).toHaveValue("/demo/openapi.yaml");
 });

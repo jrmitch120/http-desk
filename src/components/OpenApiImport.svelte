@@ -163,6 +163,35 @@
     return parts.join(", ") || "no files";
   }
 
+  // Opened by Update import… in the Explorer: the import's folder, and its spec loaded from
+  // the recorded source. A source that can't be loaded leaves the source step showing it and the error.
+  const updateFolder = app.openapiUpdateFolder;
+  app.openapiUpdateFolder = null;
+  if (updateFolder) startFromImport(updateFolder);
+
+  async function startFromImport(dir: string) {
+    outputDir = dir;
+    let recorded: string | null;
+    try {
+      recorded = await api.openapiImportSource(dir);
+    } catch (e) {
+      loadError = errorMessage(e);
+      return;
+    }
+    if (!recorded) return;
+    kind = /^https?:\/\//.test(recorded) ? "url" : "file";
+    if (kind === "url") url = recorded;
+    else filePath = recorded;
+    await load();
+  }
+
+  /** Whether the update may go ahead: not while the import's files have unsaved edits. */
+  async function refused(): Promise<boolean> {
+    const refusal = await app.updateImportRefusal(outputDir.trim());
+    if (refusal) app.toast("error", refusal);
+    return !!refusal;
+  }
+
   const groupOf = (op: OperationInfo) => op.tags[0] ?? "default";
 
   const groups = $derived.by(() => {
@@ -306,6 +335,7 @@
   /** Update import, first half: asks what the update will do and shows it. Nothing is written. */
   async function planUpdate() {
     if (!summary || !selected.size || !outputDir.trim() || !baseUrlReady) return;
+    if (await refused()) return;
     generating = true;
     try {
       const plan = await api.openapiGenerate({ source, options: options(), outputDir: outputDir.trim(), mode: "update", overwrite: false, dryRun: true });
@@ -325,6 +355,7 @@
   /** Update import, confirmed in the review step: writes it. */
   async function update() {
     if (!review) return;
+    if (await refused()) return;
     generating = true;
     const dir = outputDir.trim();
     try {
