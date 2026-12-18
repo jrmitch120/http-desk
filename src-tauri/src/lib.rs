@@ -1769,14 +1769,10 @@ fn app_info<R: tauri::Runtime>(app: AppHandle<R>) -> AppInfo {
 
 // ------------------------------------------------------------------ OpenAPI
 
-fn is_url(s: &str) -> bool {
-    s.starts_with("http://") || s.starts_with("https://")
-}
-
 #[tauri::command]
 async fn openapi_load(state: State<'_, AppState>, source: String) -> CmdResult<SpecSummary> {
     let source = source.trim().to_string();
-    let doc = if is_url(&source) {
+    let doc = if update::is_url(&source) {
         OpenApiDoc::load_url(&source).await.map_err(err)?
     } else {
         let path = PathBuf::from(&source);
@@ -1885,7 +1881,7 @@ struct GenerateRequest {
 /// workspace when the file is inside it (ADR-0019).
 fn recorded_source(source: &str, root: &Path) -> String {
     let source = source.trim();
-    if is_url(source) {
+    if update::is_url(source) {
         return source.to_string();
     }
     // As the workspace root is, so a spec reached through a symlink still reads as inside.

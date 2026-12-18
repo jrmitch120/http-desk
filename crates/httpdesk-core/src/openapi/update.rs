@@ -155,7 +155,8 @@ fn base_file(file: &GeneratedFile) -> BaseFile {
     }
 }
 
-fn is_url(source: &str) -> bool {
+/// Whether a spec source is a URL to fetch rather than a file to read.
+pub fn is_url(source: &str) -> bool {
     source.starts_with("http://") || source.starts_with("https://")
 }
 
