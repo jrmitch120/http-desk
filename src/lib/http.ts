@@ -616,6 +616,12 @@ export function counted(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
+/** `names` counted and listed after it, up to three, or two and "…" past that: "4 new environments (a, b, …)". */
+export function countedNames(names: string[], noun: string): string {
+  const listed = names.length > 3 ? [...names.slice(0, 2), "…"] : names;
+  return `${counted(names.length, noun)} (${listed.join(", ")})`;
+}
+
 /** "A", "A and B", "A, B and C". */
 export function joinAnd(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;

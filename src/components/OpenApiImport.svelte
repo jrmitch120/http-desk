@@ -6,7 +6,7 @@
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, errorMessage } from "../lib/api";
-  import { basename, counted, joinAnd, joinPath, slugify } from "../lib/http";
+  import { basename, counted, countedNames, joinAnd, joinPath, slugify } from "../lib/http";
   import { app } from "../lib/store.svelte";
   import type { BaseUrlMode, GenerateOptions, GenerateReport, Grouping, ImportStatus, OperationInfo, SpecSummary, UpdateChoices, UpdateReport } from "../lib/types";
   import Badge from "./Badge.svelte";
@@ -196,15 +196,18 @@
 
   // What the primary action would write, from a dry run (nothing is written) asked again when
   // the files can change (the folder, once its import is read, the operations picked, the
-  // grouping): for Generate, or Replace with another grouping, the files new to the Output
+  // grouping, the base URL mode and Auth configurations, which decide the environments): for Generate, or Replace with another grouping, the files new to the Output
   // directory and those that replace existing ones; for Update import, the files it creates
-  // and those it rewrites, from the update's own plan (story 88).
-  let written = $state<{ created: number; replaced: number } | null>(null);
+  // and those it rewrites, from the update's own plan (story 88). Both also name the
+  // environments the import creates, which the workspace doesn't have yet.
+  let written = $state<Written | null>(null);
   let preview = 0;
   $effect(() => {
     const dir = outputDir.trim();
     const picked = [...selected];
     void grouping;
+    void baseUrlMode;
+    void authConfigurations;
     const mode = existing && !regrouped ? "update" : "generate";
     const run = ++preview;
     if (!summary || detected !== dir || !picked.length) {
@@ -220,24 +223,30 @@
     return () => clearTimeout(timer);
   });
 
-  /** The files a report writes that are new, and those that are there already (not counting the import record). */
-  function filesWritten(report: GenerateReport): { created: number; replaced: number } {
+  type Written = { created: number; replaced: number; environments: string[] };
+
+  /** The files a report writes that are new, those that are there already (not counting the import record), and the environments it creates. */
+  function filesWritten(report: GenerateReport): Written {
     const created = report.update ? report.update.newFiles.length : report.files.filter((f) => !report.conflicts.includes(f)).length;
-    return { created, replaced: report.files.length - created };
+    return { created, replaced: report.files.length - created, environments: report.newEnvironments };
   }
 
-  function writtenSummary({ created, replaced }: { created: number; replaced: number }) {
+  function writtenSummary({ created, replaced, environments }: Written) {
     const parts = [];
     if (created) parts.push(counted(created, "new file"));
     if (replaced) parts.push(replaced === 1 ? "1 file replacing an existing one" : `${replaced} files replacing existing ones`);
-    return parts.join(", ") || "no files";
+    if (!parts.length) parts.push("no files");
+    if (environments.length) parts.push(countedNames(environments, "new environment"));
+    return parts.join(", ");
   }
 
-  function updateSummary({ created, replaced }: { created: number; replaced: number }) {
+  function updateSummary({ created, replaced, environments }: Written) {
     const parts = [];
     if (replaced) parts.push(counted(replaced, "updated file"));
     if (created) parts.push(counted(created, "new file"));
-    return parts.join(", ") || "no file changes";
+    if (!parts.length) parts.push("no file changes");
+    if (environments.length) parts.push(countedNames(environments, "new environment"));
+    return parts.join(", ");
   }
 
   // The folder's import is of another specification: said where the outcome is, below the options, so it moves nothing.
@@ -460,7 +469,7 @@
   }
 </script>
 
-<Modal title="Import OpenAPI specification" width="900px" height="720px" onclose={close}>
+<Modal title="Import OpenAPI specification" width="900px" height="min(800px, calc(100vh - 48px))" onclose={close}>
   {#if step === "source"}
     <div class="source">
       <p class="intro muted">

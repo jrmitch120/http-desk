@@ -993,7 +993,10 @@ export interface GenerateReport {
   files: string[];
   conflicts: string[];
   written: boolean;
+  /** The environments written to; for an update, those it adds something to. */
   environments: string[];
+  /** Those of `environments` the workspace doesn't have yet: the ones the import creates. */
+  newEnvironments: string[];
   envDir: string;
   gitignoreUpdated: boolean;
   warnings: string[];

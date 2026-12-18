@@ -137,5 +137,5 @@ test("the OpenAPI importer's switches are the same radiogroup", async ({ page })
 
   const grouping = importer.getByRole("radiogroup", { name: "Organize files by" });
   expect(await pick(grouping, "Single file")).toBe(look);
-  await expect(importer.getByText(/→ 1 new file$/)).toBeVisible();
+  await expect(importer.getByText(/→ 1 new file,/)).toBeVisible();
 });

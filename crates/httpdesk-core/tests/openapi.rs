@@ -352,6 +352,36 @@ fn environments_hold_servers_and_secrets() {
     assert_eq!((env.name.as_str(), env.variables[0].1.as_str()), ("default", "http://localhost"));
 }
 
+fn environment_names(servers: &str) -> Vec<String> {
+    let text = format!("openapi: 3.0.0\ninfo: {{title: t, version: '1'}}\nservers:\n{servers}paths: {{}}\n");
+    let doc = OpenApiDoc::parse(&text, None).unwrap();
+    doc.generate(&GenerateOptions::default()).environments.into_iter().map(|e| e.name).collect()
+}
+
+#[test]
+fn servers_without_a_description_are_named_after_their_host() {
+    // As httpbin's spec has them: https and http, on two hosts, none described.
+    let httpbin = "  - url: https://httpbin.org\n  - url: http://httpbin.org\n  - url: https://eu.httpbin.org\n  - url: http://eu.httpbin.org\n";
+    assert_eq!(
+        environment_names(httpbin),
+        ["httpbin.org", "httpbin.org-http", "eu.httpbin.org", "eu.httpbin.org-http"]
+    );
+
+    // A port is part of the host; a path tells servers on one host apart.
+    let paths = "  - url: https://api.example.com/v1\n  - url: https://api.example.com/v2\n  - url: http://localhost:8080/api\n";
+    assert_eq!(environment_names(paths), ["api.example.com-v1", "api.example.com-v2", "localhost:8080"]);
+
+    // A description still names its server, and a lone undescribed server is `default`.
+    let mixed = "  - url: https://api.example.com\n    description: Production\n  - url: http://localhost:8080\n";
+    assert_eq!(environment_names(mixed), ["production", "localhost:8080"]);
+    assert_eq!(environment_names("  - url: https://api.example.com\n"), ["default"]);
+    // The same URL twice is still two environments.
+    assert_eq!(
+        environment_names("  - url: https://api.example.com\n  - url: https://api.example.com\n"),
+        ["api.example.com", "api.example.com-2"]
+    );
+}
+
 #[test]
 fn generated_files_serialize_and_reparse() {
     for doc in [petstore(), library()] {

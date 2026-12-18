@@ -1794,6 +1794,9 @@ struct GenerateReport {
     written: bool,
     /// The environments written to; for an update, those it adds something to.
     environments: Vec<String>,
+    /// Those of [`Self::environments`] the workspace doesn't have yet: the ones the
+    /// import creates, which the Output panel's summary names.
+    new_environments: Vec<String>,
     env_dir: PathBuf,
     gitignore_updated: bool,
     warnings: Vec<String>,
@@ -1979,11 +1982,19 @@ fn openapi_generate_blocking(state: &AppState, request: &GenerateRequest) -> Cmd
     let record_path = state.confine_write(&output_dir.join(update::RECORD_FILE_NAME))?;
     // An import's record is written over too: a Replace is confirmed even when its files are new (another grouping).
     let conflicts: Vec<PathBuf> = files.iter().chain([&record_path]).filter(|p| p.exists()).cloned().collect();
+    // Unreadable env files fail the write, not the dry run's summary.
+    let existing = env::load(&env_dir).unwrap_or_default();
     let mut report = GenerateReport {
         files,
         conflicts,
         written: false,
         environments: output.environments.iter().map(|e| e.name.clone()).collect(),
+        new_environments: output
+            .environments
+            .iter()
+            .filter(|e| !existing.environments.iter().any(|x| x.name == e.name))
+            .map(|e| e.name.clone())
+            .collect(),
         env_dir: env_dir.clone(),
         gitignore_updated: false,
         warnings: output.warnings.clone(),
@@ -2058,6 +2069,7 @@ fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdRe
         conflicts: Vec::new(),
         written: false,
         environments: plan.environments.iter().map(|e| e.name.clone()).collect(),
+        new_environments: plan.environments.iter().filter(|e| e.created).map(|e| e.name.clone()).collect(),
         env_dir: env_dir.clone(),
         gitignore_updated: false,
         warnings: plan.warnings.clone(),

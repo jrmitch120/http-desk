@@ -1432,3 +1432,54 @@ fn the_grouping_stays_the_imports_whatever_the_update_is_given() {
     assert_eq!(folder.names("items.http"), ["listItems", "getItem", "deleteItem"]);
     assert_eq!(folder.record.as_ref().unwrap().options.grouping, Grouping::Tag);
 }
+
+/// The servers of httpbin's spec, none described.
+const HTTPBIN_SERVERS: &str = "servers: [{url: 'https://httpbin.org'}, {url: 'http://httpbin.org'}, {url: 'https://eu.httpbin.org'}, {url: 'http://eu.httpbin.org'}]";
+
+fn environment_names(set: &EnvironmentSet) -> Vec<&str> {
+    set.environments.iter().map(|e| e.name.as_str()).collect()
+}
+
+#[test]
+fn an_import_whose_undescribed_servers_were_named_server1_and_on_keeps_those_names() {
+    let httpbin = |v: String| v.replace("servers: [{url: 'https://api.shop.dev'}]", HTTPBIN_SERVERS);
+    let mut folder = Folder::generate(&httpbin(v1()), &GenerateOptions::default());
+    assert_eq!(
+        environment_names(&folder.environments),
+        ["httpbin.org", "httpbin.org-http", "eu.httpbin.org", "eu.httpbin.org-http"]
+    );
+    // As HttpDesk named them before servers without a description were named after their host.
+    let old = |i: usize| format!("server{}", i + 1);
+    for (i, e) in folder.environments.environments.iter_mut().enumerate() {
+        e.name = old(i);
+    }
+    for (i, e) in folder.record.as_mut().unwrap().base.environments.iter_mut().enumerate() {
+        e.name = old(i);
+    }
+
+    // Nothing new to the spec: nothing to add, and no environment under a new name.
+    let plan = folder.update(&httpbin(v1()));
+    assert_eq!(plan.environments, []);
+    assert_eq!(environment_names(&folder.environments), ["server1", "server2", "server3", "server4"]);
+
+    // What the spec adds goes to the environment of the server's URL, under its old name.
+    let plan = folder.update(&httpbin(format!("{}{SECURED}", v1())));
+    let additions: Vec<_> =
+        plan.environments.iter().map(|e| (e.name.as_str(), e.created, e.secrets.join(","))).collect();
+    assert_eq!(
+        additions,
+        [
+            ("server1", false, "key".into()),
+            ("server2", false, "key".into()),
+            ("server3", false, "key".into()),
+            ("server4", false, "key".into())
+        ]
+    );
+    assert_eq!(environment_names(&folder.environments), ["server1", "server2", "server3", "server4"]);
+    assert_eq!(variables(&folder.environments, "server2")[0], ("baseUrl".into(), "http://httpbin.org".into(), false));
+    assert_eq!(
+        folder.plan(&httpbin(format!("{}{SECURED}", v1()))).environments,
+        [],
+        "and the record keeps the old names"
+    );
+}
