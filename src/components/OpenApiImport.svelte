@@ -91,6 +91,7 @@
   // Loading the recorded source failed: the source step says so as the import's (#5.3).
   let recordedUnreadable = $state(false);
   let sourceInput = $state<HTMLInputElement | null>(null);
+  let outputInput = $state<HTMLInputElement | null>(null);
 
   // The OpenAPI import the Output folder holds, if any: what puts the wizard in update mode.
   let existing = $state<ImportStatus | null>(null);
@@ -874,7 +875,16 @@
             <div class="field">
               <span id="openapi-output-dir">Output folder</span>
               <div class="row">
-                <input {...textFieldAttrs} class="input mono grow" aria-labelledby="openapi-output-dir" bind:value={outputText} placeholder="Choose a folder" use:tooltip={outputDir} />
+                <!-- Its tooltip, the whole path, only while the path is cut off and the field isn't being typed in: it would cover the note below (N6). -->
+                <input
+                  {...textFieldAttrs}
+                  class="input mono grow"
+                  aria-labelledby="openapi-output-dir"
+                  bind:this={outputInput}
+                  bind:value={outputText}
+                  placeholder="Choose a folder"
+                  use:tooltip={() => (outputInput && document.activeElement !== outputInput && outputInput.scrollWidth > outputInput.clientWidth ? outputDir : null)}
+                />
                 <button class="btn small" onclick={browseOutput}>Browse…</button>
               </div>
               <!-- A line always there, so what it says once the folder's import is read moves nothing (stable layout). -->

@@ -72,6 +72,31 @@ test("the Output folder is shown relative to the workspace, and one outside it i
   await expect(importer.getByRole("button", { name: "Choose an output folder" })).toBeDisabled();
 });
 
+// N6: the field's tooltip repeats its text, so it is only there while the text is cut off
+// and the field isn't being typed in, and never covers the note under it.
+test("the Output folder's tooltip shows only a path cut off, and not while it is typed in", async ({ page }) => {
+  const { panel } = await loadSpec(page);
+  const folder = folderOf(panel);
+  await folder.fill("/tmp/petstore");
+  await expect(panel.getByText("Choose a folder inside this workspace")).toBeVisible();
+  await page.waitForTimeout(700);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await folder.hover();
+  await page.waitForTimeout(700);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+  // A path too long for the field: its whole text on hover, once focus has left it.
+  const long = "/demo/apis/a/folder/name/long/enough/to/be/cut/off/in/the/field/petstore";
+  await folder.fill(long);
+  await folder.hover();
+  await page.waitForTimeout(700);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await panel.getByRole("heading", { name: "Output" }).click();
+  await page.mouse.move(0, 0);
+  await folder.hover();
+  await expect(page.getByRole("tooltip")).toHaveText(long);
+});
+
 test("what the Output folder's note says moves nothing", async ({ page }) => {
   const { panel } = await loadSpec(page);
   const folder = folderOf(panel);
