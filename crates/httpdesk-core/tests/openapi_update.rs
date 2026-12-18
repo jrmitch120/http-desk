@@ -86,13 +86,16 @@ impl Folder {
     }
 
     fn write(&mut self, plan: &UpdatePlan) {
-        let outcome = plan.apply(&UpdateChoices::default());
+        self.write_choosing(plan, &UpdateChoices::default());
+    }
+
+    /// Update import, confirmed with `choices` made in the review step.
+    fn write_choosing(&mut self, plan: &UpdatePlan, choices: &UpdateChoices) {
+        let outcome = plan.apply(choices);
         for f in &outcome.files {
             self.files.insert(f.name.clone(), f.text.clone());
         }
-        for e in &outcome.environments {
-            e.merge_into(&mut self.environments);
-        }
+        outcome.write_environments(&mut self.environments);
         self.record = Some(outcome.record);
     }
 
@@ -585,7 +588,7 @@ fn a_conflict_takes_the_specs_part_when_the_choices_say_so() {
     folder.edit("items.http", "GET {{baseUrl}}/items\n#~ &limit=20", "GET {{baseUrl}}/items?limit=5");
     let plan = folder.plan(&v1().replace("example: 20", "example: 50"));
 
-    let choices = UpdateChoices { take_spec: vec!["listItems/query:limit/value".into()] };
+    let choices = UpdateChoices { take_spec: vec!["listItems/query:limit/value".into()], ..Default::default() };
     let outcome = plan.apply(&choices);
 
     assert_eq!(outcome.files.len(), 1);
@@ -801,6 +804,37 @@ fn a_request_whose_operation_is_gone_is_removed_when_unedited_and_kept_when_edit
 }
 
 #[test]
+fn an_edited_request_whose_operation_is_gone_is_removed_when_the_user_says_remove_anyway() {
+    let mut folder = generated();
+    folder.edit("items.http", "GET {{baseUrl}}/items/{{itemId}}", "GET {{baseUrl}}/items/{{itemId}}\nX-Mine: 1");
+    folder.edit("items.http", "GET {{baseUrl}}/items\n", "GET {{baseUrl}}/items\nX-Mine: 2\n");
+    let v2 = spec("2", GET_ORDER);
+    let plan = folder.plan(&v2);
+    let removals: Vec<_> = plan.removals.iter().map(|r| (r.name.as_str(), r.edited)).collect();
+    assert_eq!(removals, [("listItems", true), ("getItem", true)]);
+
+    // Only the one ticked goes; the other is kept, and still the import's.
+    folder.write_choosing(&plan, &UpdateChoices { remove_anyway: vec!["getItem".into()], ..Default::default() });
+
+    assert_eq!(folder.names("items.http"), ["listItems"]);
+    assert_eq!(folder.base_names(), ["getOrder", "listItems"]);
+    let again = folder.plan(&v2);
+    assert_eq!(again.removals.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["listItems"]);
+}
+
+#[test]
+fn remove_anyway_names_only_edited_removals_and_an_unedited_one_goes_regardless() {
+    let mut folder = generated();
+    let plan = folder.plan(&spec("2", GET_ORDER));
+    assert!(plan.removals.iter().all(|r| !r.edited));
+
+    folder.write_choosing(&plan, &UpdateChoices { remove_anyway: vec!["getOrder".into()], ..Default::default() });
+
+    assert_eq!(folder.names("items.http"), Vec::<String>::new());
+    assert_eq!(folder.names("orders.http"), ["getOrder"], "a request still in the spec isn't a removal");
+}
+
+#[test]
 fn what_stood_above_a_removed_request_stays() {
     let mut folder = generated();
     folder.edit("items.http", "### Get an item", "###\n# notes about items\n\n### Get an item");
@@ -1007,6 +1041,46 @@ fn an_update_adds_to_the_environments_and_never_changes_a_value() {
         variables(&folder.environments, "staging"),
         [("baseUrl".into(), "https://staging.shop.dev".into(), false), ("key".into(), String::new(), true)]
     );
+}
+
+#[test]
+fn a_changed_server_url_is_reported_and_changes_its_environment_only_when_ticked() {
+    let moved = |v: &str| v.replace("https://api.shop.dev", "https://api2.shop.dev");
+    let mut folder = generated();
+    let plan = folder.plan(&moved(&v1()));
+
+    let changes: Vec<_> = plan
+        .server_urls
+        .iter()
+        .map(|c| (c.environment.as_str(), c.variable.as_str(), c.mine.as_str(), c.spec.as_str()))
+        .collect();
+    assert_eq!(changes, [("default", "baseUrl", "https://api.shop.dev", "https://api2.shop.dev")]);
+
+    // Unticked: the environment keeps its value.
+    let mut unticked = generated();
+    unticked.write(&unticked.plan(&moved(&v1())));
+    assert_eq!(variables(&unticked.environments, "default"), [("baseUrl".into(), "https://api.shop.dev".into(), false)]);
+    assert_eq!(unticked.plan(&moved(&v1())).server_urls, [], "asked once");
+
+    // Ticked: it takes the spec's.
+    folder.write_choosing(&plan, &UpdateChoices { server_urls: vec!["default".into()], ..Default::default() });
+    assert_eq!(variables(&folder.environments, "default"), [("baseUrl".into(), "https://api2.shop.dev".into(), false)]);
+}
+
+#[test]
+fn a_server_url_change_shows_the_users_value_and_isnt_reported_when_it_already_matches() {
+    let moved = v1().replace("https://api.shop.dev", "https://api2.shop.dev");
+    let mut folder = generated();
+    folder.environments.environments[0].variables[0].value = "http://localhost:8080".into();
+    let mine: Vec<_> = folder.plan(&moved).server_urls.iter().map(|c| c.mine.clone()).collect();
+    assert_eq!(mine, ["http://localhost:8080"]);
+
+    folder.environments.environments[0].variables[0].value = "https://api2.shop.dev".into();
+    assert_eq!(folder.plan(&moved).server_urls, []);
+
+    // An environment the user removed has nothing to update.
+    folder.environments.environments.clear();
+    assert_eq!(folder.plan(&moved).server_urls, []);
 }
 
 #[test]
