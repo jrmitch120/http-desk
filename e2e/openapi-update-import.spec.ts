@@ -6,7 +6,7 @@
 // here holds an import in /demo/swagger-petstore (`?openapiImport=1`) whose pet.http has
 // listPets, createPet (edited by the user) and findPetsByStatus (gone from the spec).
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, importOpenApiButton, importSummary, importSummaryShown, mockState, openApp, treeItem, urlBar } from "./helpers";
+import { dialog, fileText, importWizard, importOpenApiButton, importSummary, importSummaryShown, mockState, openApp, treeItem, urlBar } from "./helpers";
 
 const IMPORT_DIR = "/demo/swagger-petstore";
 
@@ -14,7 +14,7 @@ const IMPORT_DIR = "/demo/swagger-petstore";
 async function loadSpec(page: Page, query: string): Promise<Locator> {
   await openApp(page, query);
   await importOpenApiButton(page).click();
-  const importer = dialog(page, "Import OpenAPI specification");
+  const importer = importWizard(page);
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
@@ -47,6 +47,7 @@ test("an Output directory holding an import switches to update mode, with last t
 
   // The default Output folder is the import's folder, relative to the workspace.
   await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue("swagger-petstore");
+  await expect(dialog(page, "Update import")).toHaveAccessibleDescription("swagger-petstore");
   await expect(importer.getByRole("button", { name: "Update import" })).toBeVisible();
   await expect(importer.getByRole("button", { name: "Replace" })).toBeVisible();
   await expect(importer.getByRole("button", { name: /^Generate/ })).toHaveCount(0);
@@ -69,6 +70,7 @@ test("an Output directory holding an import switches to update mode, with last t
   await importer.getByPlaceholder("Choose a folder").fill("/demo/elsewhere");
   await expect(importer.getByRole("button", { name: /^Generate 5 requests$/ })).toBeVisible();
   await expect(importer.getByText("New", { exact: true })).toHaveCount(0);
+  await expect(dialog(page, "Import OpenAPI specification")).toBeVisible();
 });
 
 // Stable layout (docs/controls.md): what appears once the Output directory's import is read
@@ -118,24 +120,29 @@ test("the review step shows what the update will do, and nothing is written unti
   // updated here), and the files to write.
   await expect(review.getByRole("status")).toHaveText("2 requests in pet.http will change.");
   await expect(rowsOf(review)).toHaveText([
-    "1 request is new in the specification, and is added.",
-    "1 request is gone from the specification or no longer picked, and is removed.",
-    "1 request differs from what the specification generates now, and is kept as yours.",
+    "1 request is added (new in the specification).",
+    "1 request is removed (gone from the specification, or unpicked).",
+    "1 request is kept as yours.",
     // #399: what both the user and the spec changed is counted, and kept as the user's.
-    "1 conflict keeps yours unless you take the specification's below.",
+    "1 conflict keeps yours unless you choose below.",
     // Environment additions.
-    "staging is added, with baseUrl.",
+    "staging environment is added, with baseUrl.",
   ]);
+  // The folder is in the title, not repeated in the intro.
+  await expect(review.getByText(IMPORT_DIR)).toHaveCount(0);
   await expect(review.getByRole("list", { name: "Files to write" })).toHaveText("swagger-petstore/pet.httpUpdated");
-  await expect(review.getByText("Header `Accept`: value")).toBeVisible();
-  await expect(review.getByRole("group", { name: "createPet: Header `Accept`: value" }).getByRole("radio", { name: "Keep mine" })).toBeChecked();
-  // Each count opens its requests' names.
+  // The part is plain text, its name in monospace (#5.5), and the request is named by its title.
+  const accept = review.getByRole("group", { name: "Create a pet: Header Accept: value" });
+  await expect(accept.locator(".part")).toHaveText("Header Accept: value");
+  await expect(accept.locator(".part .mono")).toHaveText("Accept");
+  await expect(accept.getByRole("radio", { name: "Mine" })).toBeChecked();
+  // Each count opens its requests, by title.
   await row(review, "is added").getByRole("button", { name: "1 request" }).click();
-  await expect(row(review, "is added").getByRole("group", { name: "1 request" })).toHaveText("getInventory");
+  await expect(row(review, "is added").getByRole("group", { name: "1 request" })).toHaveText("Returns pet inventories");
   await row(review, "is removed").getByRole("button", { name: "1 request" }).click();
-  await expect(row(review, "is removed").getByRole("group", { name: "1 request" })).toHaveText("findPetsByStatus");
+  await expect(row(review, "is removed").getByRole("group", { name: "1 request" })).toHaveText("Finds pets by status");
   await row(review, "kept as yours").getByRole("button", { name: "1 request" }).click();
-  await expect(row(review, "kept as yours").getByRole("group", { name: "1 request" })).toHaveText("createPet");
+  await expect(row(review, "kept as yours").getByRole("group", { name: "1 request" })).toHaveText("Create a pet");
 
   // Only the plan was asked for.
   expect(await calls(page)).toEqual(["update (dry run)"]);
@@ -147,6 +154,23 @@ test("the review step shows what the update will do, and nothing is written unti
   expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toBe(before);
 });
 
+test("Escape in the review step goes back to the operations, keeping the wizard open (#5.9)", async ({ page }) => {
+  const importer = await loadSpec(page, "?openapiImport=review");
+  await importer.getByRole("button", { name: "Update import" }).click();
+  const review = importer.getByRole("region", { name: "Review update" });
+  await review.getByRole("group", { name: "Create a pet: Body" }).getByRole("radio", { name: "Specification" }).click();
+
+  await page.keyboard.press("Escape");
+
+  await expect(review).toHaveCount(0);
+  await expect(importer).toBeVisible();
+  await expect(importer.getByText("3 of 5 selected")).toBeVisible();
+  // A second Escape closes the wizard, as anywhere else.
+  await page.keyboard.press("Escape");
+  await expect(importer).toBeHidden();
+  expect(await calls(page)).toEqual(["update (dry run)"]);
+});
+
 test("an update adds and removes operations, and an open tab of an updated file shows the new contents", async ({ page }) => {
   await openApp(page, "?openapiImport=1");
   // A request of the import is open in a tab.
@@ -156,7 +180,7 @@ test("an update adds and removes operations, and an open tab of an updated file 
   await treeItem(page, "List all pets").dblclick();
 
   await importOpenApiButton(page).click();
-  const importer = dialog(page, "Import OpenAPI specification");
+  const importer = importWizard(page);
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
@@ -169,6 +193,8 @@ test("an update adds and removes operations, and an open tab of an updated file 
   await expect(importer).toBeHidden();
   expect(await calls(page)).toEqual(["update (dry run)", "update"]);
   await expect(page.getByText("Import updated: 1 added, 1 removed, 1 kept as yours.")).toBeVisible();
+  // The first request it added opens, as Generate opens its first (#5.10).
+  await expect(page.getByRole("tab", { name: /Returns pet inventories/ })).toBeVisible();
   // The file in the Explorer, read again: the new operation's request is there, the removed one gone.
   await expect(treeItem(page, "Returns pet inventories")).toBeVisible();
   await expect(treeItem(page, "Finds pets by status")).toHaveCount(0);
@@ -193,9 +219,12 @@ test("Replace is the secondary action: it asks before overwriting, then generate
   const importer = await loadSpec(page, "?openapiImport=1");
 
   await importer.getByRole("button", { name: "Replace" }).click();
-  const overwrite = dialog(page, "Overwrite existing files?");
-  await expect(overwrite).toBeVisible();
-  await overwrite.getByRole("button", { name: "Overwrite" }).click();
+  // What Replace throws away, in its own words, and not the import's record file (#5.11).
+  const confirm = dialog(page, "Replace the import in swagger-petstore?");
+  await expect(confirm).toContainText("The import's files are written again from the specification, and your changes to 1 request are lost.");
+  await expect(confirm).not.toContainText("openapi-import.json");
+  await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await confirm.getByRole("button", { name: "Replace" }).click();
 
   await expect(importer).toBeHidden();
   expect(await calls(page)).toEqual(["generate (dry run)", "generate"]);
@@ -211,29 +240,34 @@ test("the review step shows each conflict side by side and every removal, and de
   await importer.getByRole("button", { name: "Update import" }).click();
   const review = importer.getByRole("region", { name: "Review update" });
 
-  const accept = review.getByRole("group", { name: "createPet: Header `Accept`: value" });
+  const accept = review.getByRole("group", { name: "Create a pet: Header Accept: value" });
   await expect(accept.getByText("text/plain", { exact: true })).toBeVisible();
   await expect(accept.getByText("application/json", { exact: true })).toBeVisible();
-  await expect(accept.getByRole("radio", { name: "Keep mine" })).toBeChecked();
-  await expect(accept.getByRole("radio", { name: "Take the specification's" })).not.toBeChecked();
-  const body = review.getByRole("group", { name: "createPet: Body" });
-  await expect(body.getByRole("radio", { name: "Keep mine" })).toBeChecked();
+  await expect(accept.getByRole("radio", { name: "Mine" })).toBeChecked();
+  await expect(accept.getByRole("radio", { name: "Specification" })).not.toBeChecked();
+  // The side that is kept says so; both stay readable (#5.7).
+  await expect(accept.locator(".side.chosen")).toContainText("Will keep");
+  await expect(accept.locator(".side.chosen")).toContainText("text/plain");
+  const body = review.getByRole("group", { name: "Create a pet: Body" });
+  await expect(body.getByRole("radio", { name: "Mine" })).toBeChecked();
 
   // Every removal is listed: the unedited one as removed, the edited one with Remove anyway, off.
   await row(review, "is removed").getByRole("button", { name: "1 request" }).click();
-  await expect(row(review, "is removed").getByRole("group", { name: "1 request" })).toHaveText("findPetsByStatus");
-  const edited = row(review, "findPetsByTag");
-  await expect(edited).toHaveText("findPetsByTag is gone from the specification or no longer picked, but you changed it: it is kept. Remove anyway");
+  await expect(row(review, "is removed").getByRole("group", { name: "1 request" })).toHaveText("Finds pets by status");
+  const edited = row(review, "Finds pets by tag");
+  await expect(edited).toHaveText("Finds pets by tag is gone or unpicked, but you changed it, so it's kept. Remove anyway");
   await expect(edited.getByRole("checkbox", { name: "Remove anyway" })).not.toBeChecked();
   await expect(review.getByRole("checkbox", { name: "Remove anyway" })).toHaveCount(1);
 
-  // The changed server URL, with its checkbox off.
-  const server = row(review, /^production/);
-  await expect(server).toContainText("baseUrl: the specification changed https://petstore.example.com/v1 to https://api.petstore.example.com/v1; yours is kept.");
-  await expect(server.getByRole("checkbox", { name: "Update baseUrl in production" })).not.toBeChecked();
+  // The changed server URL, whole, as a choice of its own, keeping the environment's (#5.8).
+  await expect(row(review, "server URL")).toHaveText("1 server URL changed in the specification: yours is kept unless you choose below.");
+  const server = review.getByRole("group", { name: "production · baseUrl" });
+  await expect(server.getByText("https://petstore.example.com/v1", { exact: true })).toBeVisible();
+  await expect(server.getByText("https://api.petstore.example.com/v1", { exact: true })).toBeVisible();
+  await expect(server.getByRole("radio", { name: "Mine" })).toBeChecked();
 
-  await expect(row(review, "kept as yours")).toHaveText("1 request differs from what the specification generates now, and is kept as yours.");
-  await expect(row(review, "conflict")).toHaveText("2 conflicts keep yours unless you take the specification's below.");
+  await expect(row(review, "kept as yours")).toHaveText("1 request is kept as yours.");
+  await expect(row(review, "conflict")).toHaveText("2 conflicts keep yours unless you choose below.");
 });
 
 test("the choices made in the review step go to the update, one conflict at a time", async ({ page }) => {
@@ -241,20 +275,22 @@ test("the choices made in the review step go to the update, one conflict at a ti
   await importer.getByRole("button", { name: "Update import" }).click();
   const review = importer.getByRole("region", { name: "Review update" });
 
-  const accept = review.getByRole("group", { name: "createPet: Header `Accept`: value" });
-  await accept.getByRole("radio", { name: "Take the specification's" }).click();
-  await expect(accept.getByRole("radio", { name: "Take the specification's" })).toBeChecked();
-  await expect(accept.getByRole("radio", { name: "Keep mine" })).not.toBeChecked();
+  const accept = review.getByRole("group", { name: "Create a pet: Header Accept: value" });
+  await accept.getByRole("radio", { name: "Specification" }).click();
+  await expect(accept.getByRole("radio", { name: "Specification" })).toBeChecked();
+  await expect(accept.getByRole("radio", { name: "Mine" })).not.toBeChecked();
+  await expect(accept.locator(".side.chosen")).toContainText("application/json");
   // The other conflict is still the user's.
-  await expect(review.getByRole("group", { name: "createPet: Body" }).getByRole("radio", { name: "Keep mine" })).toBeChecked();
+  await expect(review.getByRole("group", { name: "Create a pet: Body" }).getByRole("radio", { name: "Mine" })).toBeChecked();
   await review.getByRole("checkbox", { name: "Remove anyway" }).click();
-  await review.getByRole("checkbox", { name: "Update baseUrl in production" }).click();
-  await expect(row(review, "findPetsByTag")).toContainText("but you changed it: it is removed.");
-  await expect(row(review, /^production/)).toContainText("; it takes the specification's.");
+  await review.getByRole("group", { name: "production · baseUrl" }).getByRole("radio", { name: "Specification" }).click();
+  await expect(row(review, "Finds pets by tag")).toHaveText("Finds pets by tag is gone or unpicked, and is removed although you changed it. Remove anyway");
 
   await importer.getByRole("button", { name: "Update import" }).click();
 
   await expect(importer).toBeHidden();
+  // The toast says what was decided (#5.10).
+  await expect(page.getByText("Import updated: 1 added, 2 removed, 1 kept as yours, 1 conflict took the specification's, production's baseUrl updated.")).toBeVisible();
   const sent = (await mockState(page, "openapiCalls")).map((c) => c.choices);
   expect(sent.at(-1)).toEqual({ takeSpec: ["createPet/header:Accept/value"], removeAnyway: ["findPetsByTag"], serverUrls: ["production"] });
   const text = await fileText(page, `${IMPORT_DIR}/pet.http`);
@@ -278,9 +314,9 @@ test("cancelling the review step writes nothing, whatever was chosen", async ({ 
   const before = await fileText(page, `${IMPORT_DIR}/pet.http`);
   await importer.getByRole("button", { name: "Update import" }).click();
   const review = importer.getByRole("region", { name: "Review update" });
-  await review.getByRole("group", { name: "createPet: Header `Accept`: value" }).getByRole("radio", { name: "Take the specification's" }).click();
+  await review.getByRole("group", { name: "Create a pet: Header Accept: value" }).getByRole("radio", { name: "Specification" }).click();
   await review.getByRole("checkbox", { name: "Remove anyway" }).click();
-  await review.getByRole("checkbox", { name: "Update baseUrl in production" }).click();
+  await review.getByRole("group", { name: "production · baseUrl" }).getByRole("radio", { name: "Specification" }).click();
 
   await importer.getByRole("button", { name: "Cancel" }).click();
 
@@ -309,9 +345,9 @@ test("in update mode a changed grouping leaves only Replace, which applies it (s
 
   // Its files are all new, but it writes over the import's record: still confirmed (story 80).
   await importer.getByRole("button", { name: "Replace" }).click();
-  const overwrite = dialog(page, "Overwrite existing files?");
-  await expect(overwrite).toContainText("1 file already exists: openapi-import.json.");
-  await overwrite.getByRole("button", { name: "Overwrite" }).click();
+  const confirm = dialog(page, "Replace the import in swagger-petstore?");
+  await expect(confirm).toContainText("The import's files are written again from the specification. pet.http is left as it is.");
+  await confirm.getByRole("button", { name: "Replace" }).click();
   await expect(importer).toBeHidden();
   // The write, the last call, is grouped by path.
   expect(await calls(page)).toContain("generate");
@@ -323,7 +359,7 @@ test("Replace cancelled at its confirmation writes nothing", async ({ page }) =>
   const importer = await loadSpec(page, "?openapiImport=1");
   await importer.getByRole("radiogroup", { name: "Organize files by" }).getByRole("radio", { name: "Single file" }).click();
   await importer.getByRole("button", { name: "Replace" }).click();
-  await dialog(page, "Overwrite existing files?").getByRole("button", { name: "Cancel" }).click();
+  await dialog(page, "Replace the import in swagger-petstore?").getByRole("button", { name: "Cancel" }).click();
 
   await expect(importer).toBeVisible();
   expect(await calls(page)).not.toContain("generate");
@@ -360,7 +396,7 @@ test("Update import… is on the menu of a folder holding an import, and opens u
   await contextMenu(page, "swagger-petstore");
   await page.getByRole("menuitem", { name: "Update import…" }).click();
 
-  const importer = dialog(page, "Import OpenAPI specification");
+  const importer = importWizard(page);
   // Loaded from the recorded source, into the import's folder, in update mode.
   await expect(importer.getByText("Swagger Petstore", { exact: true })).toBeVisible();
   await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue("swagger-petstore");
@@ -385,22 +421,41 @@ test("unsaved edits in the import's files refuse the update, listing them, and n
   await contextMenu(page, "swagger-petstore");
   await page.getByRole("menuitem", { name: "Update import…" }).click();
   await expect(page.locator(".toast", { hasText: "pet.http has unsaved edits. Save or revert these first." })).toBeVisible();
-  await expect(dialog(page, "Import OpenAPI specification")).toHaveCount(0);
+  await expect(importWizard(page)).toHaveCount(0);
 
   // From the wizard: refused before the plan is asked for.
   await importOpenApiButton(page).click();
-  const importer = dialog(page, "Import OpenAPI specification");
+  const importer = importWizard(page);
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
   await importSummaryShown(page, importer);
-  await importer.getByRole("button", { name: "Update import" }).click();
-  await expect(page.locator(".toast", { hasText: "pet.http has unsaved edits. Save or revert these first." }).first()).toBeVisible();
+  // Said at the button as soon as the folder is read (#5.4), not after it is pressed.
+  await expect(importer.getByRole("button", { name: "Save pet.http first" })).toBeDisabled();
+  await expect(importer.getByRole("button", { name: "Update import" })).toHaveCount(0);
   await expect(importer.getByRole("region", { name: "Review update" })).toHaveCount(0);
 
   expect(await calls(page)).toEqual([]);
   expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toBe(before);
+});
+
+test("the Explorer's refusal offers Save all, after which Update import… opens", async ({ page }) => {
+  await openApp(page, "?openapiImport=1");
+  await treeItem(page, "swagger-petstore").click();
+  await treeItem(page, "pet.http").click();
+  await treeItem(page, "List all pets").dblclick();
+  await urlBar(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("?limit=1");
+  await contextMenu(page, "swagger-petstore");
+  await page.getByRole("menuitem", { name: "Update import…" }).click();
+
+  await page.locator(".toast", { hasText: "pet.http has unsaved edits." }).getByRole("button", { name: "Save all" }).click();
+  await expect(treeItem(page, "pet.http").getByRole("img", { name: "Unsaved changes" })).toHaveCount(0);
+  await contextMenu(page, "swagger-petstore");
+  await page.getByRole("menuitem", { name: "Update import…" }).click();
+  await expect(dialog(page, "Update import")).toBeVisible();
 });
 
 // The backend takes the Output directory relative to the workspace and without its
@@ -418,7 +473,7 @@ for (const typed of [`${IMPORT_DIR}/`, "swagger-petstore", "/demo/api/../swagger
     const before = await fileText(page, `${IMPORT_DIR}/pet.http`);
 
     await importOpenApiButton(page).click();
-    const importer = dialog(page, "Import OpenAPI specification");
+    const importer = importWizard(page);
     // The source is a URL by default; these load the mock's spec file.
     await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
     await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
@@ -426,9 +481,7 @@ for (const typed of [`${IMPORT_DIR}/`, "swagger-petstore", "/demo/api/../swagger
     await importSummaryShown(page, importer);
     await importer.getByPlaceholder("Choose a folder").fill(typed);
     await importSummaryShown(page, importer, "Update import →");
-    await importer.getByRole("button", { name: "Update import" }).click();
-
-    await expect(page.locator(".toast", { hasText: "pet.http has unsaved edits. Save or revert these first." })).toBeVisible();
+    await expect(importer.getByRole("button", { name: "Save pet.http first" })).toBeDisabled();
     await expect(importer.getByRole("region", { name: "Review update" })).toHaveCount(0);
     expect((await calls(page)).filter((c) => !c.endsWith("(dry run)"))).toEqual([]);
     expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toBe(before);
@@ -440,10 +493,15 @@ test("an unreachable recorded source opens on the source step, filled in, with t
   await contextMenu(page, "swagger-petstore");
   await page.getByRole("menuitem", { name: "Update import…" }).click();
 
-  const importer = dialog(page, "Import OpenAPI specification");
+  const importer = importWizard(page);
   const source = importer.getByPlaceholder("/path/to/openapi.yaml");
   await expect(source).toHaveValue("/demo/old/openapi.yaml");
-  await expect(importer.getByText("Can't find /demo/old/openapi.yaml.")).toBeVisible();
+  // Said as the import's source, with what to do (#5.3); the system's error stays readable.
+  const banner = importer.getByRole("alert");
+  await expect(banner).toContainText("Can't read this import's specification.");
+  await expect(banner).toContainText("It was imported from old/openapi.yaml, which can't be read now. Choose where it is now; the import will remember it.");
+  await expect(banner).toContainText(/Could not read \/demo\/old\/openapi\.yaml/);
+  await expect(source).toBeFocused();
   await expect(importer.getByRole("button", { name: "Load specification" })).toBeVisible();
 
   // Fixed, the spec loads into update mode, and the update records the new source.

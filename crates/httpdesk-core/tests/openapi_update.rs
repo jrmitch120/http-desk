@@ -252,6 +252,47 @@ fn update_mode_starts_with_last_times_picks_and_marks_new_operations() {
     assert_eq!(status.new, ["deleteItem"], "getItem was left unpicked, so it isn't new");
 }
 
+#[test]
+fn the_status_lists_the_imports_files_and_the_requests_a_replace_would_write_over() {
+    let mut folder = generated();
+    let status = folder.status(&v1()).unwrap();
+    assert_eq!(status.files, ["items.http", "orders.http"]);
+    assert_eq!(status.changed, [], "nothing is changed right after generating");
+
+    // A request the user edited, and one the user added, are what a Replace loses.
+    folder.edit("items.http", "GET {{baseUrl}}/items/{{itemId}}\n", "GET {{baseUrl}}/items/{{itemId}}\nX-Mine: 1\n");
+    folder.edit("orders.http", "# @name getOrder\n", "# @name getOrder\n");
+    let mine = format!("{}\n### My own\nGET https://example.com\n", folder.text("orders.http"));
+    folder.files.insert("orders.http".into(), mine);
+    let changed: Vec<_> = folder.status(&v1()).unwrap().changed.into_iter().map(|c| (c.title, c.file)).collect();
+    assert_eq!(
+        changed,
+        [("Get an item".to_string(), "items.http".to_string()), ("My own".into(), "orders.http".into())]
+    );
+
+    // A file of the user's own in the folder isn't the import's.
+    folder.files.insert("notes.http".into(), "### Note\nGET https://example.com\n".into());
+    assert_eq!(folder.status(&v1()).unwrap().files, ["items.http", "orders.http"]);
+}
+
+#[test]
+fn the_plan_names_each_request_it_reports_by_its_title() {
+    let mut folder = generated();
+    // The user retitles a request; the spec drops one and adds one.
+    folder.edit("items.http", "### List items\n", "### All my items\n");
+    let v2 = spec(
+        "2",
+        &[LIST_ITEMS, DELETE_ITEM.replace("    delete:", "  /items/{itemId}:\n    delete:").as_str(), GET_ORDER]
+            .concat(),
+    );
+
+    let plan = folder.plan(&v2);
+
+    assert_eq!(plan.titles.get("listItems").map(String::as_str), Some("All my items"), "as the user has it");
+    assert_eq!(plan.titles.get("deleteItem").map(String::as_str), Some("Delete an item"), "as the spec generates it");
+    assert_eq!(plan.titles.get("getItem").map(String::as_str), Some("Get an item"), "a removal, as in the folder");
+}
+
 // ---------------------------------------------------------------- operations added
 
 #[test]

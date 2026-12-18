@@ -76,7 +76,8 @@ test("Fixed URL is one field with the spec's first server, written into each req
   await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
   await expect(importer).toBeHidden();
 
-  const options = await mockState(page, "openapiOptions");
+  // Generate's dry run and write, the last two calls: the outcome's dry run for Fixed URL may come first.
+  const options = (await mockState(page, "openapiOptions")).slice(-2);
   expect(options.map((o) => [o.baseUrlMode, o.fixedBaseUrl])).toEqual([
     ["fixed", "https://petstore.example.com/v1"],
     ["fixed", "https://petstore.example.com/v1"],

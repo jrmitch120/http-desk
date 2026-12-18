@@ -3266,15 +3266,20 @@ class AppStore {
    * Text typed a moment ago counts.
    */
   async updateImportRefusal(dir: string): Promise<string | null> {
+    const unsaved = await this.unsavedInImport(dir);
+    if (!unsaved.length) return null;
+    return `${joinAnd(unsaved)} ${unsaved.length === 1 ? "has" : "have"} unsaved edits. Save or revert these first.`;
+  }
+
+  /** The names of the Request files directly in `dir` that are open with unsaved edits, sorted: what refuses an Update import there. */
+  async unsavedInImport(dir: string): Promise<string[]> {
     const open = Object.keys(this.docs);
     // The folder as the update resolves it: relative to the workspace, through symlinks,
     // however it is typed. An open document is in it when it is the file of its name there.
     const resolved = open.length ? await api.resolvePaths([...open, ...open.map((p) => joinPath(dir, basename(p)))]) : [];
     const inFolder = open.filter((p, i) => resolved[i] !== null && resolved[i] === resolved[open.length + i]);
     for (const path of inFolder) if (this.texts.waiting(path)) await this.texts.readNow(path);
-    const unsaved = inFolder.filter((p) => this.isDocDirty(p)).map(basename).sort();
-    if (!unsaved.length) return null;
-    return `${joinAnd(unsaved)} ${unsaved.length === 1 ? "has" : "have"} unsaved edits. Save or revert these first.`;
+    return inFolder.filter((p) => this.isDocDirty(p)).map(basename).sort();
   }
 
   /** Update import… on an import folder in the Explorer: the Import wizard in update mode,
@@ -3282,7 +3287,7 @@ class AppStore {
   async updateImport(dir: string): Promise<void> {
     const refusal = await this.updateImportRefusal(dir);
     if (refusal) {
-      this.toast("error", refusal);
+      this.toast("error", refusal, { label: "Save all", run: () => void this.saveAll() });
       return;
     }
     this.openapiUpdateFolder = dir;

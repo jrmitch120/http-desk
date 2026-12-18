@@ -45,6 +45,7 @@ test("turned on, it says the reference is not for VS Code, asks for Auth configu
   await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
   await expect(importer).toBeHidden();
 
-  expect((await mockState(page, "openapiOptions")).map((o) => o.authConfigurations)).toEqual([true, true]);
+  // Generate's dry run and write, the last two calls: the outcome's dry run for the switch may come first.
+  expect((await mockState(page, "openapiOptions")).slice(-2).map((o) => o.authConfigurations)).toEqual([true, true]);
   await expect(page.getByText(/1 warning: Auth configuration "petstore_auth" signs in through the redirect URL http:\/\/localhost:8765\/callback/)).toBeVisible();
 });

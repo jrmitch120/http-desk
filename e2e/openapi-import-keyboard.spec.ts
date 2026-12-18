@@ -4,14 +4,14 @@
 // (`use:rovingList`). After Generate the workspace uses an environment the import wrote,
 // so the first Send goes to the import's server, and the toast says so with an Undo.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, importOpenApiButton, importSummaryShown, openApp, treeItem } from "./helpers";
+import { importOpenApiButton, importWizard, importSummaryShown, openApp, treeItem } from "./helpers";
 
 const SUBMIT = "Meta+Enter"; // openApp's platform is mac
 
 async function openImporter(page: Page, query = ""): Promise<Locator> {
   await openApp(page, query);
   await importOpenApiButton(page).click();
-  return dialog(page, "Import OpenAPI specification");
+  return importWizard(page);
 }
 
 /** Loads the mock's specification file from the keyboard, up to the operations. */

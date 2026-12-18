@@ -1525,6 +1525,12 @@ function generatedFiles(ids: string[], grouping: string): { name: string; ids: s
   }
   return out;
 }
+/** The titles of the requests of the mock's imports, by `# @name`. */
+const mockTitles: Record<string, string> = {
+  ...Object.fromEntries(openapiOperations.map((o) => [o.id, o.summary])),
+  findPetsByStatus: "Finds pets by status",
+  findPetsByTag: "Finds pets by tag",
+};
 /** A spec source as an import record keeps it: relative to the workspace when inside it. */
 const recordedSource = (source: string) => (source.startsWith(`${ROOT}/`) ? source.slice(ROOT.length + 1) : source.trim());
 /** The OpenAPI imports the workspace's folders hold, by folder. */
@@ -3026,6 +3032,8 @@ mockIPC(
           options: { grouping: "tag", baseUrlVariable: "baseUrl", singleFileName: null, paramDescriptions: true, authConfigurations: false },
           picked: ids.filter((id) => held.picked.includes(id)),
           new: ids.filter((id) => !held.picked.includes(id) && !held.unpicked.includes(id)),
+          files: ["pet.http"],
+          changed: held.edited.map((name) => ({ title: mockTitles[name] ?? name, file: "pet.http" })),
         };
       }
       case "openapi_generate": {
@@ -3061,6 +3069,7 @@ mockIPC(
             environments,
             serverUrls: held.serverUrls ?? [],
             newFiles: [],
+            titles: mockTitles,
           };
           const changed = added.length + removed.length > 0;
           if (!args.dryRun) {
