@@ -5,6 +5,7 @@
 //! resolved lazily with cycle detection; relative-file external refs are
 //! inlined at load time. See `docs/ARCHITECTURE.md` §6.
 
+mod diff3;
 mod example;
 mod generate;
 mod merge;

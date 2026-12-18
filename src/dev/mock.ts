@@ -19,7 +19,7 @@ import type { BodyFetchView } from "../lib/api";
 import { currentOS, forceOS } from "../lib/platform";
 import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
-import type { AgentInstructionsPlan, AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie, UpdateConflict } from "../lib/types";
+import type { AgentInstructionsPlan, AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie, ServerUrlChange, UpdateConflict } from "../lib/types";
 import type { ForwardedCommand } from "../lib/terminalCommands.svelte";
 import { withoutPrompt } from "../lib/askAgent";
 
@@ -872,7 +872,7 @@ const runOptions: Record<string, unknown>[] = [];
 /** The options each OpenAPI generation got, dry runs included, in order. */
 const openapiOptions: Record<string, unknown>[] = [];
 /** How each OpenAPI generation was asked for, dry runs included, in order. */
-const openapiCalls: { mode: string; dryRun: boolean; overwrite: boolean }[] = [];
+const openapiCalls: { mode: string; dryRun: boolean; overwrite: boolean; choices?: unknown }[] = [];
 /** Like the Session's Global variables: what scripts stored with `client.global.set`, by name. Opening a workspace empties them. */
 let sessionGlobals = new Map<string, string>();
 /** Like the core's script engine, roughly: each `client.global.set("name", "value")` in
@@ -1478,6 +1478,8 @@ interface MockImport {
   newEnvironment: boolean;
   /** The parts of its requests both the user and the spec changed (until an update settles them). */
   conflicts: UpdateConflict[];
+  /** The server URLs the spec changed since the import (until an update settles them). */
+  serverUrls?: ServerUrlChange[];
 }
 /** A request as the importer generates it, roughly. */
 const generatedRequest = (name: string, summary: string, method: string, path: string, more = "") =>
@@ -1493,7 +1495,9 @@ const openapiImports: Record<string, MockImport> = {};
 // `openapi_load` returns, made when it had listPets, createPet (since edited by the user),
 // showPetById and deletePet (both left unpicked) and findPetsByStatus (since gone from
 // the spec); getInventory is new. `?openapiImport=other`: the import is of another
-// specification, "Other API".
+// specification, "Other API". `?openapiImport=review` is `1` with more to decide in the
+// review step: a second conflict, findPetsByTag (gone from the spec, and edited by the
+// user) and production's server URL, changed by the spec.
 const openapiImportParam = new URLSearchParams(location.search).get("openapiImport");
 if (openapiImportParam) {
   const dir = `${ROOT}/swagger-petstore`;
@@ -1506,10 +1510,19 @@ if (openapiImportParam) {
     newEnvironment: true,
     conflicts: [{ id: "createPet/header:Accept/value", request: "createPet", file: "pet.http", part: "Header `Accept`: value", mine: "text/plain", spec: "application/json" }],
   };
+  const review = openapiImportParam === "review";
+  if (review) {
+    const held = openapiImports[dir];
+    held.picked.push("findPetsByTag");
+    held.edited.push("findPetsByTag");
+    held.conflicts.push({ id: "createPet/body", request: "createPet", file: "pet.http", part: "Body", mine: '{\n  "name": "Rex"\n}', spec: '{\n  "name": "Bello"\n}' });
+    held.serverUrls = [{ environment: "production", variable: "baseUrl", mine: "https://petstore.example.com/v1", spec: "https://api.petstore.example.com/v1" }];
+  }
   const text = generatedFile(title, [
     generatedOperation("listPets"),
     generatedRequest("createPet", "Create a pet", "POST", "/pets", "X-Mine: 1\n"),
     generatedRequest("findPetsByStatus", "Finds pets by status", "GET", "/pets/findByStatus"),
+    ...(review ? [generatedRequest("findPetsByTag", "Finds pets by tag", "GET", "/pets/findByTag", "X-Mine: 2\n")] : []),
   ]);
   files[`${dir}/pet.http`] = invokeCore<HttpFile>("parse_file", { text });
   // Folders come before files, by name.
@@ -2966,7 +2979,7 @@ mockIPC(
       }
       case "openapi_generate": {
         const mode: string = args.mode ?? "generate";
-        openapiCalls.push({ mode, dryRun: args.dryRun, overwrite: args.overwrite });
+        openapiCalls.push({ mode, dryRun: args.dryRun, overwrite: args.overwrite, ...(args.choices ? { choices: clone(args.choices) } : {}) });
         openapiOptions.push(clone(args.options ?? {}));
         // As the core warns for a generated authorization-code configuration (openapi/generate.rs).
         const warnings = args.options?.authConfigurations
@@ -2983,7 +2996,8 @@ mockIPC(
           const added = selection.filter((id) => !held.picked.includes(id));
           const gone = held.picked.filter((id) => !selection.includes(id));
           const removals = gone.map((name) => ({ name, file: "pet.http", edited: held.edited.includes(name) }));
-          const removed = removals.filter((r) => !r.edited).map((r) => r.name);
+          const removeAnyway: string[] = args.choices?.removeAnyway ?? [];
+          const removed = removals.filter((r) => !r.edited || removeAnyway.includes(r.name)).map((r) => r.name);
           const environments = held.newEnvironment ? [{ name: "staging", created: true, variables: ["baseUrl"], secrets: [], authConfigurations: [] }] : [];
           const update = {
             updated: [],
@@ -2992,6 +3006,7 @@ mockIPC(
             kept: held.edited.filter((name) => selection.includes(name)),
             conflicts: held.conflicts.filter((c) => c.request !== null && selection.includes(c.request)),
             environments,
+            serverUrls: held.serverUrls ?? [],
           };
           const changed = added.length + removed.length > 0;
           if (!args.dryRun) {
@@ -3000,7 +3015,8 @@ mockIPC(
             file.requests = file.requests.filter((r) => !removed.includes(nameOfRequest(r)));
             const text = [invokeCore<string>("file_text", { file }).trimEnd() + "\n", ...added.map(generatedOperation)].join("\n");
             files[path] = invokeCore<HttpFile>("parse_file", { text });
-            openapiImports[args.outputDir] = { ...held, picked: [...selection, ...removals.filter((r) => r.edited).map((r) => r.name)], unpicked, newEnvironment: false, conflicts: [] };
+            const keptEdited = removals.filter((r) => !removed.includes(r.name)).map((r) => r.name);
+            openapiImports[args.outputDir] = { ...held, picked: [...selection, ...keptEdited], unpicked, newEnvironment: false, conflicts: [], serverUrls: [] };
           }
           return { files: changed ? [path] : [], conflicts: [], written: !args.dryRun, environments: environments.map((e) => e.name), envDir: ROOT, gitignoreUpdated: false, warnings, update };
         }

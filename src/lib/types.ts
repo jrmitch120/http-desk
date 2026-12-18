@@ -1044,10 +1044,27 @@ export interface UpdateReport {
   conflicts: UpdateConflict[];
   /** What each environment gains. Existing values are never changed. */
   environments: { name: string; created: boolean; variables: string[]; secrets: string[]; authConfigurations: string[] }[];
+  /** The server URLs the specification changed: each changes its environment only if `UpdateChoices.serverUrls` names it. */
+  serverUrls: ServerUrlChange[];
+}
+
+/** A server URL the specification changed since the import, in an environment that has the base URL variable (core `openapi::update::ServerUrlChange`). */
+export interface ServerUrlChange {
+  environment: string;
+  /** The base URL variable's name. */
+  variable: string;
+  /** Its value in the environment now. */
+  mine: string;
+  /** The specification's new URL. */
+  spec: string;
 }
 
 /** The user's choices in an update's review step (core `openapi::update::UpdateChoices`). */
 export interface UpdateChoices {
   /** The ids of the conflicts that take the specification's part; every other keeps the user's. */
   takeSpec?: string[];
+  /** The `# @name`s of the edited removals to remove anyway; every other edited one is kept. */
+  removeAnyway?: string[];
+  /** The environments whose base URL takes the specification's changed server URL. */
+  serverUrls?: string[];
 }

@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize};
 use super::generate::{collect_operations, request_name};
 pub use super::merge::Conflict;
 use super::merge::{same_model, Merger};
-use super::{GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, OpenApiDoc, OpenApiError};
+use super::{
+    BaseUrlMode, GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, OpenApiDoc, OpenApiError,
+};
 use crate::env::EnvironmentSet;
 use crate::model::{HttpFile, Request, Variable};
 use crate::{parser, serializer};
@@ -359,8 +361,11 @@ impl Folder {
 
         let mut merger = Merger::for_file(&name, take_spec);
         // A variable the spec no longer has stays: a request of the user's may read it.
+        // Except a fixed base URL the user left alone, once the import reads it from an
+        // environment: left in the file, it would hide the environment's.
+        let removable = |v: &Variable| head.removable.as_deref() == Some(v.name.as_str());
         let variables =
-            merger.variables((&head.base.variables, &file.header.variables, &head.spec.variables), &|_| false);
+            merger.variables((&head.base.variables, &file.header.variables, &head.spec.variables), &removable);
         conflicts.append(&mut merger.conflicts);
         file.header.variables = variables;
     }
@@ -471,7 +476,8 @@ pub struct UpdateInput<'a> {
     /// The loaded specification.
     pub doc: &'a OpenApiDoc,
     /// This run's options. Its `operation_ids` are the operations picked, as the user
-    /// left them in the wizard (which starts from [`status`]).
+    /// left them in the wizard (which starts from [`status`]). Its grouping is ignored
+    /// when there is a record: an import keeps the grouping it was generated with.
     pub options: &'a GenerateOptions,
     /// The spec's source as the record keeps it ([`recorded_source`]).
     pub source: &'a str,
@@ -504,6 +510,9 @@ pub struct UpdatePlan {
     pub conflicts: Vec<Conflict>,
     /// What the update adds to the environments. Existing values are never changed.
     pub environments: Vec<EnvironmentAddition>,
+    /// The server URLs the spec changed, in environments that have them: each changes
+    /// only if [`UpdateChoices::server_urls`] names its environment.
+    pub server_urls: Vec<ServerUrlChange>,
     pub warnings: Vec<String>,
     /// What [`Self::apply`] merges into the environments: only what is new to the import.
     new_environments: Vec<GeneratedEnvironment>,
@@ -555,13 +564,32 @@ pub struct EnvironmentAddition {
     pub auth_configurations: Vec<String>,
 }
 
-/// The user's choices in the review step.
+/// A server URL the spec changed since the import generated it, in an environment that
+/// still has the import's base URL variable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerUrlChange {
+    pub environment: String,
+    /// The base URL variable's name.
+    pub variable: String,
+    /// Its value in the environment now.
+    pub mine: String,
+    /// The spec's new URL.
+    pub spec: String,
+}
+
+/// The user's choices in the review step. What none names keeps the user's.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UpdateChoices {
     /// The ids of the conflicts ([`Conflict::id`]) that take the spec's part. Every
     /// other conflict keeps the user's.
     pub take_spec: Vec<String>,
+    /// The `# @name`s of the edited removals ([`Removal::edited`]) to remove anyway.
+    pub remove_anyway: Vec<String>,
+    /// The environments ([`ServerUrlChange::environment`]) whose base URL takes the
+    /// spec's changed server URL.
+    pub server_urls: Vec<String>,
 }
 
 /// What an update writes: the files, the record, and what to merge into the environments
@@ -571,15 +599,50 @@ pub struct UpdateOutcome {
     pub files: Vec<PlannedFile>,
     pub record: ImportRecord,
     pub environments: Vec<GeneratedEnvironment>,
+    /// The server URL changes the user took.
+    pub server_urls: Vec<ServerUrlChange>,
+}
+
+impl UpdateOutcome {
+    /// Adds [`Self::environments`] to `set`, never changing a value it has, and sets
+    /// the base URLs the user chose to update.
+    pub fn write_environments(&self, set: &mut EnvironmentSet) {
+        for e in &self.environments {
+            e.merge_into(set);
+        }
+        for change in &self.server_urls {
+            let env = set.environments.iter_mut().find(|e| e.name == change.environment);
+            let var = env.and_then(|e| e.variables.iter_mut().find(|v| v.name == change.variable));
+            if let Some(var) = var {
+                var.value = change.spec.clone();
+            }
+        }
+    }
+
+    /// Whether [`Self::write_environments`] changes anything.
+    pub fn changes_environments(&self) -> bool {
+        !self.environments.is_empty() || !self.server_urls.is_empty()
+    }
 }
 
 impl UpdatePlan {
     /// The plan with the user's choices made: the final texts and the record to write.
     pub fn apply(&self, choices: &UpdateChoices) -> UpdateOutcome {
+        let removed = |name: &str| {
+            choices.remove_anyway.iter().any(|n| n == name) && self.removals.iter().any(|r| r.edited && r.name == name)
+        };
+        let mut record = self.record.clone();
+        record.base.requests.retain(|r| !removed(&r.name));
         UpdateOutcome {
             files: self.staged.finish(choices).files,
-            record: self.record.clone(),
+            record,
             environments: self.new_environments.clone(),
+            server_urls: self
+                .server_urls
+                .iter()
+                .filter(|c| choices.server_urls.contains(&c.environment))
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -589,8 +652,14 @@ impl UpdatePlan {
 pub fn plan(input: &UpdateInput) -> UpdatePlan {
     let spec = Spec::read(input.doc);
     let picked = spec.picked(input.options);
-    let options =
+    let mut options =
         GenerateOptions { operation_ids: picked.iter().map(|op| op.id.clone()).collect(), ..input.options.clone() };
+    // The grouping is the import's: changing it would move requests between files, which
+    // is a Replace. Every other option is this run's, and its effect merges as a spec change.
+    if let Some(record) = input.record {
+        options.grouping = record.options.grouping;
+        options.single_file_name = record.options.single_file_name.clone();
+    }
     let output = input.doc.generate(&options);
     // Each generated request by its `# @name`, with the file its grouping puts it in.
     let generated = |name: &str| {
@@ -609,6 +678,8 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
     let (mut added, mut removals) = (Vec::new(), Vec::new());
     let mut existing: Vec<Existing> = Vec::new();
     let mut to_remove: Vec<Place> = Vec::new();
+    // The edited ones, which go only if the user says so.
+    let mut to_remove_anyway: Vec<(String, Place)> = Vec::new();
     let mut to_add: Vec<(&GeneratedFile, &Request)> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
 
@@ -679,6 +750,7 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
                 if edited {
                     // Kept, and still the import's, so the next update reports it again.
                     base.requests.push(BaseRequest { file: file.clone(), ..old.clone() });
+                    to_remove_anyway.push((old.name.clone(), place));
                 } else {
                     to_remove.push(place);
                 }
@@ -692,6 +764,7 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
                 if let Some(place) = folder.locate(&op.name, None) {
                     let file = folder.files[place.0].name.clone();
                     removals.push(Removal { name: op.name.clone(), file, edited: true });
+                    to_remove_anyway.push((op.name.clone(), place));
                 }
             }
         }
@@ -701,10 +774,15 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
     // its base is then what the spec generates. Any other is as it was recorded, or as it
     // is when adopting, or as generated.
     let mut heads: Vec<Head> = Vec::new();
+    let fixed_base_url = input
+        .record
+        .map(|r| &r.options)
+        .filter(|o| o.base_url_mode == BaseUrlMode::Fixed)
+        .map(|o| o.base_url_variable.clone());
     for file in &output.files {
         let generated = base_file(file);
         if let (Some(old), Some(_)) = (old_file(&file.relative_path), folder.file(&file.relative_path)) {
-            heads.push(Head { base: old.clone(), spec: generated.clone() });
+            heads.push(Head { base: old.clone(), spec: generated.clone(), removable: fixed_base_url.clone() });
             base.files.push(generated);
             continue;
         }
@@ -742,6 +820,7 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
         folder,
         existing,
         removals: to_remove,
+        edited_removals: to_remove_anyway,
         additions: to_add
             .into_iter()
             .map(|(file, request)| Addition {
@@ -758,6 +837,12 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
 
     let new_environments = new_to_import(&output.environments, old_base.map(|b| b.environments.as_slice()));
     let environments = new_environments.iter().filter_map(|e| addition(e, input.environments)).collect();
+    let server_urls = server_url_changes(
+        &output.environments,
+        old_base.map(|b| b.environments.as_slice()),
+        &options.base_url_variable,
+        input.environments,
+    );
     base.environments = output.environments.clone();
 
     UpdatePlan {
@@ -768,6 +853,7 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
         updated,
         conflicts,
         environments,
+        server_urls,
         warnings: output.warnings.clone(),
         new_environments,
         record: spec.record(&options, input.source, &picked, base),
@@ -785,6 +871,9 @@ struct Staged {
     /// The picked operations' requests the folder has, in the spec's order.
     existing: Vec<Existing>,
     removals: Vec<Place>,
+    /// The edited requests whose operation is gone or unpicked, by `# @name`: removed only
+    /// when [`UpdateChoices::remove_anyway`] names them.
+    edited_removals: Vec<(String, Place)>,
     additions: Vec<Addition>,
     heads: Vec<Head>,
 }
@@ -818,6 +907,9 @@ struct Addition {
 struct Head {
     base: BaseFile,
     spec: BaseFile,
+    /// The file variable that goes when the spec side no longer has it and the user
+    /// left it alone: the fixed base URL of an import switched to an environment variable.
+    removable: Option<String>,
 }
 
 struct Finished {
@@ -854,7 +946,11 @@ impl Staged {
                 kept.push(request.name.clone());
             }
         }
-        folder.remove(self.removals.clone());
+        let mut removals = self.removals.clone();
+        removals.extend(
+            self.edited_removals.iter().filter(|(name, _)| choices.remove_anyway.contains(name)).map(|(_, p)| *p),
+        );
+        folder.remove(removals);
         for addition in &self.additions {
             folder.append(addition);
         }
@@ -906,6 +1002,32 @@ fn new_to_import(
             }
         })
         .filter(|e| !(e.variables.is_empty() && e.secrets.is_empty() && e.auth_configurations.is_empty()))
+        .collect()
+}
+
+/// The base URLs the spec changed since the import generated them (`base`), in the
+/// environments of `set` that still have the variable, and not already at the new URL.
+fn server_url_changes(
+    generated: &[GeneratedEnvironment],
+    base: Option<&[GeneratedEnvironment]>,
+    variable: &str,
+    set: &EnvironmentSet,
+) -> Vec<ServerUrlChange> {
+    let url = |e: &GeneratedEnvironment| e.variables.iter().find(|(n, _)| n == variable).map(|(_, v)| v.clone());
+    generated
+        .iter()
+        .filter_map(|now| {
+            let spec = url(now)?;
+            let before = base?.iter().find(|b| b.name == now.name).and_then(url)?;
+            let env = set.environments.iter().find(|e| e.name == now.name)?;
+            let mine = env.variables.iter().find(|v| v.name == variable)?.value.clone();
+            (before != spec && mine != spec).then(|| ServerUrlChange {
+                environment: now.name.clone(),
+                variable: variable.to_string(),
+                mine,
+                spec,
+            })
+        })
         .collect()
 }
 

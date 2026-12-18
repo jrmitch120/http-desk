@@ -8,7 +8,7 @@
   import { api, errorMessage } from "../lib/api";
   import { joinPath, slugify } from "../lib/http";
   import { app } from "../lib/store.svelte";
-  import type { BaseUrlMode, GenerateOptions, GenerateReport, Grouping, ImportStatus, OperationInfo, SpecSummary, UpdateReport } from "../lib/types";
+  import type { BaseUrlMode, GenerateOptions, GenerateReport, Grouping, ImportStatus, OperationInfo, SpecSummary, UpdateChoices, UpdateReport } from "../lib/types";
   import Badge from "./Badge.svelte";
   import Banner from "./Banner.svelte";
   import Checkbox from "./Checkbox.svelte";
@@ -66,10 +66,28 @@
   // The update's plan, shown in the review step before anything is written.
   let review = $state<UpdateReport | null>(null);
   let reviewFiles = $state<string[]>([]);
+  // The choices made in the review step (#402). Each defaults to keeping what is the user's.
+  let takeSpec = $state(new Set<string>());
+  let removeAnyway = $state(new Set<string>());
+  let serverUrls = $state(new Set<string>());
   const removed = $derived(review?.removals.filter((r) => !r.edited) ?? []);
-  const keptEdited = $derived(review?.removals.filter((r) => r.edited) ?? []);
-  const keptCount = $derived((review?.kept.length ?? 0) + keptEdited.length);
-  const nothingToDo = $derived(!!review && !review.updated.length && !review.added.length && !review.removals.length && !review.environments.length);
+  const editedRemovals = $derived(review?.removals.filter((r) => r.edited) ?? []);
+  const removedCount = $derived(removed.length + editedRemovals.filter((r) => removeAnyway.has(r.name)).length);
+  const keptCount = $derived((review?.kept.length ?? 0) + editedRemovals.filter((r) => !removeAnyway.has(r.name)).length);
+  const nothingToDo = $derived(
+    !!review && !review.updated.length && !review.added.length && !review.removals.length && !review.environments.length && !review.serverUrls.length,
+  );
+  const choices = (): UpdateChoices => ({ takeSpec: [...takeSpec], removeAnyway: [...removeAnyway], serverUrls: [...serverUrls] });
+  const toggled = (set: Set<string>, key: string, on: boolean) => {
+    const next = new Set(set);
+    if (on) next.add(key);
+    else next.delete(key);
+    return next;
+  };
+  const conflictOptions = [
+    { value: "mine", label: "Keep mine" },
+    { value: "spec", label: "Take spec's" },
+  ] as const;
 
   // Reads the Output directory's import whenever the directory (or the loaded spec)
   // changes, and starts from it: last time's operations and options, plus what is new.
@@ -291,6 +309,9 @@
       const plan = await api.openapiGenerate({ source, options: options(), outputDir: outputDir.trim(), mode: "update", overwrite: false, dryRun: true });
       review = plan.update ?? null;
       reviewFiles = plan.files;
+      takeSpec = new Set();
+      removeAnyway = new Set();
+      serverUrls = new Set();
       if (review) step = "review";
     } catch (e) {
       app.toast("error", `Update failed: ${errorMessage(e)}`);
@@ -305,14 +326,15 @@
     generating = true;
     const dir = outputDir.trim();
     try {
-      const report = await api.openapiGenerate({ source, options: options(), outputDir: dir, mode: "update", choices: {}, overwrite: false, dryRun: false });
+      const report = await api.openapiGenerate({ source, options: options(), outputDir: dir, mode: "update", choices: choices(), overwrite: false, dryRun: false });
       await showWritten(report, dir);
       const done = report.update ?? review;
-      const kept = done.kept.length + done.removals.filter((r) => r.edited).length;
+      const removedAnyway = (r: { name: string; edited: boolean }) => r.edited && removeAnyway.has(r.name);
+      const kept = done.kept.length + done.removals.filter((r) => r.edited && !removedAnyway(r)).length;
       const counts = [
         [done.updated.length, "updated"],
         [done.added.length, "added"],
-        [done.removals.filter((r) => !r.edited).length, "removed"],
+        [done.removals.filter((r) => !r.edited || removedAnyway(r)).length, "removed"],
         [kept, "kept as yours"],
       ].filter(([n]) => n);
       app.toast("success", counts.length ? `Import updated: ${counts.map(([n, what]) => `${n} ${what}`).join(", ")}.` : "The import is up to date.");
@@ -368,7 +390,7 @@
       <div class="counts">
         <div class="count"><strong>{review.updated.length}</strong><span>Updated</span></div>
         <div class="count"><strong>{review.added.length}</strong><span>Added</span></div>
-        <div class="count"><strong>{removed.length}</strong><span>Removed</span></div>
+        <div class="count"><strong>{removedCount}</strong><span>Removed</span></div>
         <div class="count"><strong>{keptCount}</strong><span>Kept as yours</span></div>
         <div class="count"><strong>{review.conflicts.length}</strong><span>Conflicts</span></div>
       </div>
@@ -387,10 +409,31 @@
       {#if review.conflicts.length}
         <div class="change">
           <h3>Conflicts</h3>
-          <p class="muted">You and the specification both changed these. Yours are kept.</p>
-          <ul class="selectable">
-            {#each review.conflicts as c (c.id)}<li><span class="mono">{c.request ?? c.file}</span> <span class="muted">{c.part}</span></li>{/each}
-          </ul>
+          <p class="muted">You and the specification both changed these. Choose which to keep for each.</p>
+          {#each review.conflicts as c (c.id)}
+            {@const who = c.request ?? c.file}
+            <div class="conflict" role="group" aria-label="{who}: {c.part}">
+              <div class="conflict-head">
+                <span><span class="mono">{who}</span> <span class="muted">{c.part}</span></span>
+                <SegmentedControl
+                  label="Keep for {who}: {c.part}"
+                  options={conflictOptions}
+                  value={takeSpec.has(c.id) ? "spec" : "mine"}
+                  onchange={(v) => (takeSpec = toggled(takeSpec, c.id, v === "spec"))}
+                />
+              </div>
+              <div class="sides">
+                <div class="side" class:chosen={!takeSpec.has(c.id)}>
+                  <span class="side-label">Mine</span>
+                  {#if c.mine}<pre class="mono selectable">{c.mine}</pre>{:else}<span class="muted">(none)</span>{/if}
+                </div>
+                <div class="side" class:chosen={takeSpec.has(c.id)}>
+                  <span class="side-label">Specification's</span>
+                  {#if c.spec}<pre class="mono selectable">{c.spec}</pre>{:else}<span class="muted">(none)</span>{/if}
+                </div>
+              </div>
+            </div>
+          {/each}
         </div>
       {/if}
       {#if review.added.length}
@@ -405,17 +448,46 @@
         <div class="change">
           <h3>Removed</h3>
           <p class="muted">No longer in the specification or no longer picked, and unchanged since they were generated.</p>
-          <ul class="selectable">
+          <ul class="selectable" aria-label="Removed">
             {#each removed as r (r.name)}<li><span class="mono">{r.name}</span> <span class="muted">from {r.file}</span></li>{/each}
           </ul>
         </div>
       {/if}
-      {#if keptCount}
+      {#if editedRemovals.length}
+        <div class="change">
+          <h3>Changed by you, gone from the specification</h3>
+          <p class="muted">No longer in the specification or no longer picked, but you changed them since they were generated. They are kept unless you remove them.</p>
+          <ul class="choices" aria-label="Changed by you, gone from the specification">
+            {#each editedRemovals as r (r.name)}
+              <li>
+                <span><span class="mono selectable">{r.name}</span> <span class="muted">in {r.file}</span></span>
+                <Checkbox checked={removeAnyway.has(r.name)} onchange={(on) => (removeAnyway = toggled(removeAnyway, r.name, on))}>Remove anyway</Checkbox>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+      {#if review.kept.length}
         <div class="change">
           <h3>Kept as yours</h3>
           <ul class="selectable">
             {#each review.kept as name (name)}<li><span class="mono">{name}</span> <span class="muted">differs from what the specification generates now</span></li>{/each}
-            {#each keptEdited as r (r.name)}<li><span class="mono">{r.name}</span> <span class="muted">in {r.file}: no longer in the specification or no longer picked, but you changed it</span></li>{/each}
+          </ul>
+        </div>
+      {/if}
+      {#if review.serverUrls.length}
+        <div class="change">
+          <h3>Changed server URLs</h3>
+          <p class="muted">The specification changed these servers' URLs. Your environments keep theirs unless you tick them.</p>
+          <ul class="choices" aria-label="Changed server URLs">
+            {#each review.serverUrls as u (u.environment)}
+              <li>
+                <Checkbox checked={serverUrls.has(u.environment)} onchange={(on) => (serverUrls = toggled(serverUrls, u.environment, on))}>
+                  Update <span class="mono">{u.variable}</span> in <strong>{u.environment}</strong>
+                </Checkbox>
+                <span class="url-change selectable"><span class="mono">{u.mine}</span> <span class="muted">→</span> <span class="mono">{u.spec}</span></span>
+              </li>
+            {/each}
           </ul>
         </div>
       {/if}
@@ -824,6 +896,66 @@
     margin: 0;
     padding-left: 18px;
     line-height: 1.6;
+  }
+  .change ul.choices {
+    list-style: none;
+    padding-left: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .choices li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .url-change {
+    font-size: 12px;
+  }
+  .conflict {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .conflict-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .sides {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--panel-2);
+    opacity: 0.6;
+  }
+  .side.chosen {
+    opacity: 1;
+    border-color: var(--accent);
+  }
+  .side-label {
+    font-size: 11px;
+    color: var(--text-2);
+  }
+  .side pre {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 12px;
   }
   .options {
     width: 320px;
