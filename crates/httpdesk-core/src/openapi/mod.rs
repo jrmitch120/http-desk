@@ -7,6 +7,7 @@
 
 mod example;
 mod generate;
+mod merge;
 mod refs;
 pub mod update;
 
