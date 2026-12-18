@@ -148,3 +148,20 @@ test("Replace is the secondary action: it asks before overwriting, then generate
   const text = await fileText(page, `${IMPORT_DIR}/pet.http`);
   expect(text).not.toContain("X-Mine: 1");
 });
+
+test("the grouping can't be changed in update mode, and points to Replace", async ({ page }) => {
+  const importer = await loadSpec(page, "?openapiImport=1");
+  const grouping = importer.getByRole("radiogroup", { name: "Organize files by" });
+
+  await expect(importer.getByRole("button", { name: "Update import" })).toBeVisible();
+  for (const option of await grouping.getByRole("radio").all()) await expect(option).toBeDisabled();
+  await expect(importer.getByText("Fixed for an import. Replace is how to change it.")).toBeVisible();
+  // The other options stay open: their effect is merged like a spec change.
+  await expect(importer.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio").first()).toBeEnabled();
+
+  // A folder with no import: a new one, grouped as the user likes.
+  await importer.getByPlaceholder("Choose a folder").fill("/demo/elsewhere");
+  await expect(importer.getByRole("button", { name: /^Generate 5 requests$/ })).toBeVisible();
+  for (const option of await grouping.getByRole("radio").all()) await expect(option).toBeEnabled();
+  await expect(importer.getByText("Fixed for an import. Replace is how to change it.")).toHaveCount(0);
+});
