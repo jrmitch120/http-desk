@@ -36,8 +36,15 @@
      * checks for itself whether it can apply.
      */
     onsubmit?: () => void;
+    /**
+     * Called as it closes, for a form whose action opened something to work on next (the
+     * OpenAPI import's opened request): it moves focus there and returns true, so focus
+     * doesn't go back to the button that opened the form. Returning false, or unset, focus
+     * returns to where it was.
+     */
+    focusOnClose?: () => boolean;
   }
-  let { title, target, heading, onclose, width = "560px", size, height, children, footer, note, anchor = "center", onsubmit }: Props = $props();
+  let { title, target, heading, onclose, width = "560px", size, height, children, footer, note, anchor = "center", onsubmit, focusOnClose }: Props = $props();
   const targetId = $props.id();
 
   let box: HTMLDivElement | undefined = $state();
@@ -46,9 +53,11 @@
   $effect(trackModal);
 
   // Focus goes back to where it was when the modal opened, or to the stand-in of an
-  // element that has left the page meanwhile (`handFocusOver`).
+  // element that has left the page meanwhile (`handFocusOver`); or where `focusOnClose` says.
   const returnTo = document.activeElement;
-  onDestroy(() => returnFocus(returnTo));
+  onDestroy(() => {
+    if (!focusOnClose?.()) returnFocus(returnTo);
+  });
 
   /**
    * Blurs a focused field inside the modal before closing, so a field that

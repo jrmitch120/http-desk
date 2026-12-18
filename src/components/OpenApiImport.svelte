@@ -524,6 +524,7 @@
         await app.openRequest(report.files[0], { index: 0 });
         revealOpened(report.files[0]);
       }
+      focusOpened();
       const message = generatedMessage({ requests: selected.size, folder: basename(dir), newEnvironments: report.newEnvironments, fixed, switchedTo: switchTo });
       app.toast("success", message, switchTo ? { label: "Undo", run: () => void app.selectEnvironment(was) } : undefined);
       app.modal = null;
@@ -598,6 +599,23 @@
     if (index < 0) return;
     await app.openRequest(path, { index });
     revealOpened(path);
+    focusOpened();
+  }
+
+  // Once the import opened a request, focus goes on to it as the wizard closes, not back to
+  // the Import OpenAPI button (docs/controls.md "Modal and Dialog": `focusOnClose`). Read
+  // as the Modal is destroyed, so not state: a prop's last change may not reach it then.
+  let opened: string | null = null;
+  /** The active tab, the request the import just opened, takes focus as the wizard closes. */
+  function focusOpened() {
+    const tab = app.activeTab;
+    if (tab?.kind === "request") opened = tab.id;
+  }
+  /** The Modal's `focusOnClose`: focus to the opened request's editor (its URL), if there is one. */
+  function focusOnClose(): boolean {
+    if (!opened) return false;
+    app.editorFocusWanted = opened;
+    return true;
   }
 
   /** The Explorer shows the request Generate opened: its folders expanded, its row selected and scrolled into view. */
@@ -658,6 +676,7 @@
   width={step === "source" ? "640px" : "900px"}
   height={step === "source" ? undefined : "min(800px, calc(100vh - 48px))"}
   anchor={step === "source" ? "top" : "center"}
+  {focusOnClose}
   onclose={close}
   onsubmit={submit}
 >

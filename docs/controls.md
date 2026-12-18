@@ -905,7 +905,7 @@ request/response split.
 Instructions, Ask agent, About and Keyboard Shortcuts: props `title` (also its accessible name), `target?`, `heading?` (a
 snippet the header shows in place of `title`, which still names the dialog: Keyboard
 Shortcuts' title with its key caps), `onclose`, `width?`, `size?`, `height?`, `children`,
-`footer?`, `note?`, `anchor?`, `onsubmit?`. `target` is what the form acts on, shown
+`footer?`, `note?`, `anchor?`, `onsubmit?`, `focusOnClose?`. `target` is what the form acts on, shown
 muted after the title ("Set header · api/ and below", "Rename variable · baseUrl") and
 read out as the dialog's description; don't repeat it in the body. `size="form"` is the
 one width (`--modal-w-form`) of the forms that edit across files: Set authorization…,
@@ -927,7 +927,13 @@ and footer are. Escape closes it (unless a field inside it took the key, e.g. to
 `{{` list), Tab stays inside it, and focus returns to where it was. If that element
 has left the page meanwhile, whatever took its place can take focus instead: before it
 goes, its owner calls `handFocusOver(el, focus)` (`src/lib/modal.svelte.ts`), as the
-Explorer does for a row that Show all files turned off removes.
+Explorer does for a row that Show all files turned off removes. The one exception is a
+form whose action opens something to work on next: its `focusOnClose` (called as the
+modal closes) moves focus there and returns true, and focus doesn't go back. The OpenAPI
+import's Generate and Update import do, to the request they opened (its URL, or its
+`.http` source while that is shown, through `app.editorFocusWanted`), rather than to the
+Explorer's Import OpenAPI button, whose tooltip would show; Cancel and Escape still return
+focus to that button (`e2e/openapi-import-keyboard.spec.ts`).
 Closing it (Escape, the backdrop, the close button) blurs the focused field first, so a
 field that applies on blur keeps what was typed.
 Popups opened inside a modal close first on Escape, and a modal opened from another (New

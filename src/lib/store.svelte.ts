@@ -494,6 +494,10 @@ class AppStore {
   /** A Find usages result asked to show this field of the tab's request: its
    *  request editor switches to it and clears this. */
   fieldWanted = $state<{ tabId: string; field: UsageField } | null>(null);
+  /** A tab whose request editor takes focus, where its editing starts (the URL, or the .http
+   *  source while that is shown), as the OpenAPI import leaves the request it opened: its
+   *  request editor focuses and clears this. */
+  editorFocusWanted = $state<string | null>(null);
   private renameForm = new PendingForm<Renaming, RenameChoice>();
   /** The Rename variable form on screen (`RenameVariable.svelte`), if any. */
   get renaming(): Renaming | null {

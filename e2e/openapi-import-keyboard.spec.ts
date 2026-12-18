@@ -4,7 +4,7 @@
 // (`use:rovingList`). After Generate the workspace uses an environment the import wrote,
 // so the first Send goes to the import's server, and the toast says so with an Undo.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { importOpenApiButton, importWizard, importSummaryShown, openApp, treeItem } from "./helpers";
+import { importOpenApiButton, importWizard, importSummaryShown, openApp, treeItem, urlBar } from "./helpers";
 
 const SUBMIT = "Meta+Enter"; // openApp's platform is mac
 
@@ -119,6 +119,24 @@ test("after Generate the Explorer shows the request it opened, in the new folder
   await expect(opened).toHaveAttribute("aria-selected", "true");
 });
 
+// Focus goes on to the request Generate opened, the work to do next, not back to the
+// Explorer's Import OpenAPI button (whose tooltip would show): docs/controls.md "Modal and Dialog".
+test("after Generate focus is in the opened request's URL, not on the Import OpenAPI button", async ({ page }) => {
+  const importer = await loadSpec(page);
+  await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
+  await expect(importer).toBeHidden();
+  await expect(page.getByRole("tab", { name: /List all pets/ })).toBeVisible();
+  await expect(urlBar(page)).toBeFocused();
+  await expect(importOpenApiButton(page)).not.toBeFocused();
+});
+
+test("closing the wizard without generating returns focus to the Import OpenAPI button", async ({ page }) => {
+  const importer = await openImporter(page);
+  await page.keyboard.press("Escape");
+  await expect(importer).toBeHidden();
+  await expect(importOpenApiButton(page)).toBeFocused();
+});
+
 test("an import's warnings come as a warning toast", async ({ page }) => {
   const importer = await loadSpec(page);
   await importer.getByRole("switch", { name: "Generate Auth configurations" }).click();
@@ -144,4 +162,14 @@ test("a failed Generate says so plainly", async ({ page }) => {
   const importer = await loadSpec(page, "?openapiWriteFails=1");
   await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
   await expect(page.locator(".toast.error", { hasText: "Couldn't generate: Could not write /demo/swagger-petstore/pet.http: Permission denied" })).toBeVisible();
+});
+
+test("after Update import focus is in the URL of the request it added", async ({ page }) => {
+  const importer = await loadSpec(page, "?openapiImport=1");
+  await page.keyboard.press(SUBMIT);
+  await expect(importer.getByRole("region", { name: "Review update" })).toBeVisible();
+  await page.keyboard.press(SUBMIT);
+  await expect(importer).toBeHidden();
+  await expect(page.getByRole("tab", { name: /Returns pet inventories/ })).toBeVisible();
+  await expect(urlBar(page)).toBeFocused();
 });
