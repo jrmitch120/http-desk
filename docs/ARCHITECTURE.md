@@ -625,6 +625,39 @@ unsupported security schemes.
 
 The output is ordinary `.http` text produced by the same serializer the editor uses.
 
+### Update import
+
+An OpenAPI import remembers itself ([ADR-0019](adr/0019-openapi-imports-keep-their-generated-base-and-update-by-three-way-merge.md)): Generate
+and Replace write `openapi-import.json` (`openapi::update::ImportRecord`) into the import's
+folder, holding the spec's source (relative to the workspace when it is inside it), its
+title and version, the options, the operations picked and left unpicked, and the *base*:
+each generated request's `# @name`, file and text, each file's generated header and File
+variables, and the generated environments.
+
+`openapi::update` brings the import up to date and never touches the disk:
+
+* `status` says whether a folder holds an import (a record, or files HttpDesk generated
+  before records existed) and which of the loaded spec's operations the wizard starts
+  with: those picked last time whose request is still there, and those new to the spec.
+* `plan` takes the loaded spec, the run's options and picked operations, the record (or
+  none, to adopt), the text of the Request files directly in the folder and the
+  workspace's environments. It returns the files to write, the requests added, the
+  removals, those kept as the user's, the environment additions and the new record.
+* `UpdatePlan::apply` takes the user's choices and returns the final texts, the record and
+  what to merge into the environments.
+
+A request belongs to its operation through its `# @name`; of several with one name, the
+copy in the file the base names is the import's. For now an existing request is left as it
+is: picked operations with no request are appended to the file their grouping puts them
+in, a request whose operation is gone or unpicked is removed when it still reads as its
+base and kept otherwise, and a request missing from the files leaves its operation
+unpicked. Environments are only added to, and only by what is new to the import. Requests
+no step changes are written back from their text as read, so they keep their bytes.
+
+`openapi_import_status` and `openapi_generate`'s `mode: "update"` are the app's side: the
+dry run is the plan the wizard's review step shows, and the write puts the changed files,
+the record and the environment additions on disk, inside the workspace.
+
 ---
 
 ## 7. Filesystem change detection and synchronization

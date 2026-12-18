@@ -356,7 +356,8 @@ fn an_openapi_import_is_recorded_detected_and_updated_over_ipc() {
     };
     std::fs::create_dir(root.join("specs")).unwrap();
     let spec = root.join("specs").join("mini.yaml");
-    std::fs::write(&spec, spec_text("1", &[operation("listThings", "/things"), operation("oldThing", "/old")])).unwrap();
+    std::fs::write(&spec, spec_text("1", &[operation("listThings", "/things"), operation("oldThing", "/old")]))
+        .unwrap();
     let source = spec.to_string_lossy().to_string();
     h.ok("openapi_load", json!({ "source": source }));
 
@@ -391,7 +392,8 @@ fn an_openapi_import_is_recorded_detected_and_updated_over_ipc() {
     // The user edits a request; the spec drops an operation and gains one.
     let mine = things().replace("GET {{baseUrl}}/things\n", "GET {{baseUrl}}/things\nX-Mine: 1\n");
     std::fs::write(out_dir.join("things.http"), &mine).unwrap();
-    std::fs::write(&spec, spec_text("2", &[operation("listThings", "/things"), operation("newThing", "/new")])).unwrap();
+    std::fs::write(&spec, spec_text("2", &[operation("listThings", "/things"), operation("newThing", "/new")]))
+        .unwrap();
     h.ok("openapi_load", json!({ "source": source }));
     assert_eq!(status(&h)["new"], json!(["newThing"]));
 
@@ -409,7 +411,10 @@ fn an_openapi_import_is_recorded_detected_and_updated_over_ipc() {
     let done = h.ok("openapi_generate", args("update", false, false));
     assert_eq!((done["written"].clone(), done["update"]["added"][0]["name"].clone()), (json!(true), json!("newThing")));
     let updated = things();
-    assert!(updated.contains("X-Mine: 1") && updated.contains("# @name newThing") && !updated.contains("oldThing"), "{updated}");
+    assert!(
+        updated.contains("X-Mine: 1") && updated.contains("# @name newThing") && !updated.contains("oldThing"),
+        "{updated}"
+    );
     assert_eq!(record()["specVersion"], "2");
     assert_eq!(record()["operations"], json!(["listThings", "newThing"]));
     // Environments are only added to: the one generated first is as it was.

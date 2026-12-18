@@ -989,4 +989,39 @@ export interface GenerateReport {
   envDir: string;
   gitignoreUpdated: boolean;
   warnings: string[];
+  /** What an Update import does (ADR-0019), for its review step; absent for a Generate or a Replace. */
+  update?: UpdateReport;
 }
+
+/** What `openapi_generate` does with the Output directory: "generate" writes the generated files (Replace, with `overwrite`), "update" is Update import. */
+export type ImportMode = "generate" | "update";
+
+/** The OpenAPI import an Output directory holds (the core's `openapi::update::ImportStatus`), read against the loaded specification. */
+export interface ImportStatus {
+  /** It has a record (`openapi-import.json`). Without one its files were generated before records existed, and the first update adopts them. */
+  recorded: boolean;
+  /** The title of the specification the import was made from. */
+  title: string | null;
+  specVersion: string | null;
+  source: string | null;
+  options: GenerateOptions | null;
+  /** The loaded spec's operations picked last time whose request is still there. */
+  picked: string[];
+  /** The loaded spec's operations the import has never seen. */
+  new: string[];
+}
+
+/** An update's plan, by what happens to each request, named by its `# @name`. */
+export interface UpdateReport {
+  updated: string[];
+  added: { name: string; operation: string; file: string }[];
+  /** Requests whose operation is no longer picked or in the spec: an edited one is kept, an unedited one removed. */
+  removals: { name: string; file: string; edited: boolean }[];
+  /** Requests kept as the user's although the spec now generates them differently. */
+  kept: string[];
+  /** What each environment gains. Existing values are never changed. */
+  environments: { name: string; created: boolean; variables: string[]; secrets: string[]; authConfigurations: string[] }[];
+}
+
+/** The user's choices in an update's review step (none yet). */
+export type UpdateChoices = Record<string, never>;

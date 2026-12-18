@@ -1,11 +1,13 @@
 <script lang="ts">
   // OpenAPI → .http generation wizard: pick a spec, select operations, generate.
+  // An Output directory that already holds an OpenAPI import puts it in update mode
+  // (ADR-0019): Update import, through a review step, with Replace as the other choice.
   import { open } from "@tauri-apps/plugin-dialog";
   import { SvelteSet } from "svelte/reactivity";
   import { api, errorMessage } from "../lib/api";
   import { joinPath, slugify } from "../lib/http";
   import { app } from "../lib/store.svelte";
-  import type { Grouping, OperationInfo, SpecSummary } from "../lib/types";
+  import type { GenerateOptions, GenerateReport, Grouping, ImportStatus, OperationInfo, SpecSummary, UpdateReport } from "../lib/types";
   import Badge from "./Badge.svelte";
   import Banner from "./Banner.svelte";
   import Checkbox from "./Checkbox.svelte";
@@ -26,7 +28,7 @@
     { value: "single", label: "Single file" },
   ];
 
-  let step = $state<"source" | "select">("source");
+  let step = $state<"source" | "select" | "review">("source");
   let kind = $state<"file" | "url">("file");
   let filePath = $state("");
   let url = $state("");
@@ -47,6 +49,53 @@
   let authConfigurations = $state(false);
   let outputDir = $state("");
   let generating = $state(false);
+
+  // The OpenAPI import the Output directory holds, if any: what puts the wizard in update mode.
+  let existing = $state<ImportStatus | null>(null);
+  const updating = $derived(existing !== null);
+  const isNew = $derived(new Set(existing?.new ?? []));
+  // The update's plan, shown in the review step before anything is written.
+  let review = $state<UpdateReport | null>(null);
+  let reviewFiles = $state<string[]>([]);
+  const removed = $derived(review?.removals.filter((r) => !r.edited) ?? []);
+  const keptEdited = $derived(review?.removals.filter((r) => r.edited) ?? []);
+  const keptCount = $derived((review?.kept.length ?? 0) + keptEdited.length);
+  const nothingToDo = $derived(!!review && !review.updated.length && !review.added.length && !review.removals.length && !review.environments.length);
+
+  // Reads the Output directory's import whenever the directory (or the loaded spec)
+  // changes, and starts from it: last time's operations and options, plus what is new.
+  // Leaving an import's folder for one without picks every operation again, as a new import does.
+  let detection = 0;
+  $effect(() => {
+    const dir = outputDir.trim();
+    const spec = summary;
+    const src = source;
+    if (!spec || !dir) {
+      existing = null;
+      return;
+    }
+    const run = ++detection;
+    const timer = setTimeout(async () => {
+      const found = await api.openapiImportStatus(src, dir).catch(() => null);
+      if (run !== detection) return;
+      const was = existing;
+      existing = found;
+      if (found) {
+        selected.clear();
+        for (const id of [...found.picked, ...found.new]) selected.add(id);
+        if (found.options) {
+          grouping = found.options.grouping;
+          baseUrlVariable = found.options.baseUrlVariable;
+          paramDescriptions = found.options.paramDescriptions;
+          authConfigurations = found.options.authConfigurations;
+        }
+      } else if (was) {
+        selected.clear();
+        for (const op of spec.operations) selected.add(op.id);
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  });
 
   const groupOf = (op: OperationInfo) => op.tags[0] ?? "default";
   const segmentOf = (op: OperationInfo) => op.path.split("/").filter(Boolean)[0]?.replace(/[{}]/g, "") || "root";
@@ -125,32 +174,46 @@
     if (on) for (const op of summary?.operations ?? []) selected.add(op.id);
   }
 
-  async function generate() {
-    if (!summary || !selected.size || !outputDir.trim()) return;
-    generating = true;
-    const dir = outputDir.trim();
-    const options = {
-      operationIds: allSelected ? [] : summary.operations.filter((o) => selected.has(o.id)).map((o) => o.id),
+  function options(): GenerateOptions {
+    return {
+      operationIds: allSelected ? [] : (summary?.operations ?? []).filter((o) => selected.has(o.id)).map((o) => o.id),
       grouping,
       baseUrlVariable: baseUrlVariable.trim() || "baseUrl",
       singleFileName: null,
       paramDescriptions,
       authConfigurations,
     };
+  }
+
+  /** After a write: the Explorer, the open tabs of the files written and the environments show what is on disk now. */
+  async function showWritten(report: GenerateReport, dir: string) {
+    await app.refreshTree();
+    // Open documents among them (unsaved edits included, as confirmed) now show the new contents.
+    await app.reloadOpen(report.files);
+    await app.loadEnvironments();
+    app.expanded[dir] = true;
+    if (report.gitignoreUpdated) app.gitignoreUpdated("");
+    if (report.warnings.length) {
+      // The core lists a redirect URL to register first, so it is among the three shown.
+      app.toast("info", `${report.warnings.length} warning${report.warnings.length === 1 ? "" : "s"}: ${report.warnings.slice(0, 3).join("; ")}${report.warnings.length > 3 ? "…" : ""}`);
+    }
+  }
+
+  /** Generate, or Replace in update mode: the generated files, over those that exist once that is confirmed. */
+  async function generate() {
+    if (!summary || !selected.size || !outputDir.trim()) return;
+    generating = true;
+    const dir = outputDir.trim();
     try {
-      const preview = await api.openapiGenerate({ source, options, outputDir: dir, overwrite: false, dryRun: true });
+      const preview = await api.openapiGenerate({ source, options: options(), outputDir: dir, overwrite: false, dryRun: true });
       const overwrite = preview.conflicts.length > 0;
       if (overwrite && !(await app.confirmOverwrite(preview.conflicts))) return;
-      const report = await api.openapiGenerate({ source, options, outputDir: dir, overwrite, dryRun: false });
+      const report = await api.openapiGenerate({ source, options: options(), outputDir: dir, overwrite, dryRun: false });
       if (!report.written) {
         app.toast("error", "Nothing was written — the target files already exist.");
         return;
       }
-      await app.refreshTree();
-      // Open documents among them (unsaved edits included, as confirmed) now show the new contents.
-      await app.reloadOpen(report.files);
-      await app.loadEnvironments();
-      app.expanded[dir] = true;
+      await showWritten(report, dir);
       if (!app.envName && report.environments[0]) await app.selectEnvironment(report.environments[0]);
       if (report.files[0]) {
         app.expanded[report.files[0]] = true;
@@ -161,11 +224,6 @@
         ? ` Base URL${report.environments.length > 1 ? "s" : ""} added to environment${report.environments.length > 1 ? "s" : ""} ${report.environments.join(", ")}; credentials go to http-client.private.env.json.`
         : "";
       app.toast("success", `Generated ${n} request${n === 1 ? "" : "s"} in ${report.files.length} file${report.files.length === 1 ? "" : "s"}.${envNote}`);
-      if (report.gitignoreUpdated) app.gitignoreUpdated("");
-      if (report.warnings.length) {
-        // The core lists a redirect URL to register first, so it is among the three shown.
-        app.toast("info", `${report.warnings.length} warning${report.warnings.length === 1 ? "" : "s"}: ${report.warnings.slice(0, 3).join("; ")}${report.warnings.length > 3 ? "…" : ""}`);
-      }
       app.modal = null;
     } catch (e) {
       app.toast("error", `Generation failed: ${errorMessage(e)}`);
@@ -173,6 +231,49 @@
       generating = false;
     }
   }
+
+  /** Update import, first half: asks what the update will do and shows it. Nothing is written. */
+  async function planUpdate() {
+    if (!summary || !selected.size || !outputDir.trim()) return;
+    generating = true;
+    try {
+      const plan = await api.openapiGenerate({ source, options: options(), outputDir: outputDir.trim(), mode: "update", overwrite: false, dryRun: true });
+      review = plan.update ?? null;
+      reviewFiles = plan.files;
+      if (review) step = "review";
+    } catch (e) {
+      app.toast("error", `Update failed: ${errorMessage(e)}`);
+    } finally {
+      generating = false;
+    }
+  }
+
+  /** Update import, confirmed in the review step: writes it. */
+  async function update() {
+    if (!review) return;
+    generating = true;
+    const dir = outputDir.trim();
+    try {
+      const report = await api.openapiGenerate({ source, options: options(), outputDir: dir, mode: "update", choices: {}, overwrite: false, dryRun: false });
+      await showWritten(report, dir);
+      const done = report.update ?? review;
+      const kept = done.kept.length + done.removals.filter((r) => r.edited).length;
+      const counts = [
+        [done.updated.length, "updated"],
+        [done.added.length, "added"],
+        [done.removals.filter((r) => !r.edited).length, "removed"],
+        [kept, "kept as yours"],
+      ].filter(([n]) => n);
+      app.toast("success", counts.length ? `Import updated: ${counts.map(([n, what]) => `${n} ${what}`).join(", ")}.` : "The import is up to date.");
+      app.modal = null;
+    } catch (e) {
+      app.toast("error", `Update failed: ${errorMessage(e)}`);
+    } finally {
+      generating = false;
+    }
+  }
+
+  const basename = (path: string) => path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 
   function close() {
     if (app.dialog) return;
@@ -205,6 +306,62 @@
         <Banner severity="error" inline><span class="selectable">{loadError}</span></Banner>
       {/if}
     </div>
+  {:else if step === "review" && review}
+    <section class="review" aria-label="Review update">
+      <p class="intro muted">
+        Updating the OpenAPI import in <span class="mono">{outputDir.trim()}</span>. Requests you have are left as they are. Nothing is written until you choose Update import.
+      </p>
+      <div class="counts">
+        <div class="count"><strong>{review.updated.length}</strong><span>Updated</span></div>
+        <div class="count"><strong>{review.added.length}</strong><span>Added</span></div>
+        <div class="count"><strong>{removed.length}</strong><span>Removed</span></div>
+        <div class="count"><strong>{keptCount}</strong><span>Kept as yours</span></div>
+      </div>
+      {#if nothingToDo}
+        <p class="muted">The import is up to date with the specification: there is nothing to add or remove.</p>
+      {/if}
+      {#if review.added.length}
+        <div class="change">
+          <h3>Added</h3>
+          <ul class="selectable">
+            {#each review.added as r (r.name)}<li><span class="mono">{r.name}</span> <span class="muted">in {r.file}</span></li>{/each}
+          </ul>
+        </div>
+      {/if}
+      {#if removed.length}
+        <div class="change">
+          <h3>Removed</h3>
+          <p class="muted">No longer in the specification or no longer picked, and unchanged since they were generated.</p>
+          <ul class="selectable">
+            {#each removed as r (r.name)}<li><span class="mono">{r.name}</span> <span class="muted">from {r.file}</span></li>{/each}
+          </ul>
+        </div>
+      {/if}
+      {#if keptCount}
+        <div class="change">
+          <h3>Kept as yours</h3>
+          <ul class="selectable">
+            {#each review.kept as name (name)}<li><span class="mono">{name}</span> <span class="muted">differs from what the specification generates now</span></li>{/each}
+            {#each keptEdited as r (r.name)}<li><span class="mono">{r.name}</span> <span class="muted">in {r.file}: no longer in the specification or no longer picked, but you changed it</span></li>{/each}
+          </ul>
+        </div>
+      {/if}
+      {#if review.environments.length}
+        <div class="change">
+          <h3>Environments</h3>
+          <p class="muted">Added only. Values you already have are never changed.</p>
+          <ul class="selectable">
+            {#each review.environments as e (e.name)}
+              {@const names = [...e.variables, ...e.secrets, ...e.authConfigurations.map((c) => `Auth configuration ${c}`)]}
+              <li><span class="mono">{e.name}</span><span class="muted">{e.created ? " (new): " : ": "}</span><span class="mono">{names.join(", ")}</span></li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+      {#if reviewFiles.length}
+        <p class="muted small-text">Files to write: <span class="mono">{reviewFiles.map(basename).join(", ")}</span></p>
+      {/if}
+    </section>
   {:else if summary}
     <div class="select">
       <div class="spec-head">
@@ -221,6 +378,11 @@
           </div>
         {/if}
       </div>
+      {#if existing?.title && existing.title !== summary.title}
+        <Banner severity="warning">
+          This folder holds an OpenAPI import of “{existing.title}”, and the loaded specification is “{summary.title}”. Choose another folder to keep them apart.
+        </Banner>
+      {/if}
       {#if summary.warnings.length}
         <Banner severity="warning">
           <button class="warn-toggle" onclick={() => (showWarnings = !showWarnings)}>
@@ -271,6 +433,7 @@
                       <Badge method={op.method}>{op.method}</Badge>
                       <span class="path mono ellipsis" use:tooltip={op.path}>{op.path}</span>
                       <span class="summary muted ellipsis" use:tooltip={op.summary ?? op.operationId}>{op.summary ?? op.operationId ?? ""}</span>
+                      {#if isNew.has(op.id)}<span class="new">New</span>{/if}
                       {#if op.deprecated}<span class="dep">deprecated</span>{/if}
                     </Checkbox>
                   {/each}
@@ -286,7 +449,8 @@
           <h3>Output</h3>
           <div class="field">
             <span>Organize files by</span>
-            <SegmentedControl label="Organize files by" options={groupings} value={grouping} onchange={(v) => (grouping = v)} />
+            <SegmentedControl label="Organize files by" options={groupings} value={grouping} onchange={(v) => (grouping = v)} disabled={!!existing?.recorded} />
+            {#if existing?.recorded}<small class="muted">Fixed for an import. Replace is how to change it.</small>{/if}
           </div>
           <label class="field">
             <span>Base URL variable</span>
@@ -323,10 +487,17 @@
             <input {...textFieldAttrs} class="input mono" bind:value={outputDir} placeholder="Choose a folder" use:tooltip={outputDir} />
             <button class="btn small browse" onclick={browseOutput}>Browse…</button>
           </label>
-          <div class="estimate">
-            <Icon name="file" size={14} />
-            <span><strong>{selected.size}</strong> operation{selected.size === 1 ? "" : "s"} → <strong>{fileCount}</strong> file{fileCount === 1 ? "" : "s"}</span>
-          </div>
+          {#if updating}
+            <div class="estimate">
+              <Icon name="file" size={14} />
+              <span>This folder holds an OpenAPI import. <strong>Update import</strong> keeps your changes; <strong>Replace</strong> writes the generated files over them.</span>
+            </div>
+          {:else}
+            <div class="estimate">
+              <Icon name="file" size={14} />
+              <span><strong>{selected.size}</strong> operation{selected.size === 1 ? "" : "s"} → <strong>{fileCount}</strong> file{fileCount === 1 ? "" : "s"}</span>
+            </div>
+          {/if}
           <p class="note muted">Required parameters are enabled; optional query parameters and headers are added disabled so you can switch them on when needed. Credentials become variables stored in <span class="mono">http-client.private.env.json</span>.</p>
         </div>
       </div>
@@ -336,12 +507,23 @@
   {#snippet footer()}
     {#if step === "select"}
       <button class="btn ghost" onclick={() => (step = "source")} disabled={generating}>Back</button>
+    {:else if step === "review"}
+      <button class="btn ghost" onclick={() => (step = "select")} disabled={generating}>Back</button>
     {/if}
     <div class="spacer"></div>
     <button class="btn" onclick={close}>Cancel</button>
     {#if step === "source"}
       <button class="btn primary" onclick={load} disabled={loading || !(kind === "file" ? filePath : url).trim()}>
         {#if loading}<span class="spinner"></span>Loading…{:else}Load specification{/if}
+      </button>
+    {:else if step === "review"}
+      <button class="btn primary" onclick={update} disabled={generating}>
+        {#if generating}<span class="spinner"></span>Updating…{:else}Update import{/if}
+      </button>
+    {:else if updating}
+      <button class="btn" onclick={generate} disabled={generating || !selected.size || !outputDir.trim()} use:tooltip={"Write the generated files over what is there"}>Replace</button>
+      <button class="btn primary" onclick={planUpdate} disabled={generating || !selected.size || !outputDir.trim()}>
+        {#if generating}<span class="spinner"></span>Reading…{:else}Update import{/if}
       </button>
     {:else}
       <button class="btn primary" onclick={generate} disabled={generating || !selected.size || !outputDir.trim()}>
@@ -506,6 +688,60 @@
     background: color-mix(in srgb, var(--warning) 18%, transparent);
     color: var(--warning);
     flex: none;
+  }
+  .new {
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    flex: none;
+  }
+  .review {
+    padding: 22px 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow: auto;
+    height: 100%;
+  }
+  .review p {
+    margin: 0;
+    line-height: 1.5;
+  }
+  .counts {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .count {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--panel-2);
+  }
+  .count strong {
+    font-size: 20px;
+  }
+  .count span {
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .change {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .change ul {
+    margin: 0;
+    padding-left: 18px;
+    line-height: 1.6;
   }
   .options {
     width: 290px;

@@ -1902,8 +1902,7 @@ fn read_import(dir: &Path) -> CmdResult<(Option<update::ImportRecord>, Vec<updat
         let path = entry.map_err(err)?.path();
         if path.is_file() && workspace::is_http_file(&path) {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let text =
-                std::fs::read_to_string(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
             files.push(update::ImportFile { name, text });
         }
     }
@@ -2022,11 +2021,8 @@ fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdRe
         })
     };
     let outcome = plan.apply(choices);
-    let paths = outcome
-        .files
-        .iter()
-        .map(|f| state.confine_write(&output_dir.join(&f.name)))
-        .collect::<CmdResult<Vec<_>>>()?;
+    let paths =
+        outcome.files.iter().map(|f| state.confine_write(&output_dir.join(&f.name))).collect::<CmdResult<Vec<_>>>()?;
     let mut report = GenerateReport {
         files: paths,
         conflicts: Vec::new(),
