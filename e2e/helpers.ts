@@ -131,6 +131,8 @@ export interface MockState {
   runOptions: { skipScripts?: boolean; delayMs?: number; stopOnFailure?: boolean }[];
   /** The options each OpenAPI generation got, dry runs included, in order. */
   openapiOptions: { authConfigurations?: boolean; paramDescriptions?: boolean; grouping?: string; baseUrlMode?: string; fixedBaseUrl?: string }[];
+  /** How each OpenAPI generation was asked for, dry runs included, in order: `mode` is "generate" (Replace too, with `overwrite`) or "update". */
+  openapiCalls: { mode: string; dryRun: boolean; overwrite: boolean }[];
   /** How many times the page asked what Add Agent Instructions… would write (`agent_instructions_plan`). */
   agentInstructionsPlanned: number;
   /** Each plan Add Agent Instructions… wrote (`add_agent_instructions`), in order. */

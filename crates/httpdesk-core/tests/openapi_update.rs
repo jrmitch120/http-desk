@@ -1,0 +1,651 @@
+//! Update import (ADR-0019), as a user meets it: generate an OpenAPI import, edit its
+//! Request files as text, change the specification, update, and read the files.
+//!
+//! This slice leaves an existing request as it is ("yours wins"); the three-way merge
+//! comes on top of the same plan and apply steps.
+
+use std::collections::BTreeMap;
+
+use httpdesk_core::env::{EnvVar, Environment, EnvironmentSet};
+use httpdesk_core::openapi::update::{self, ImportFile, ImportRecord, UpdateChoices, UpdateInput, UpdatePlan};
+use httpdesk_core::openapi::*;
+use httpdesk_core::*;
+
+/// An OpenAPI import's folder as the app keeps it on disk, with the workspace's environments.
+#[derive(Default)]
+struct Folder {
+    files: BTreeMap<String, String>,
+    record: Option<ImportRecord>,
+    environments: EnvironmentSet,
+}
+
+const SOURCE: &str = "specs/shop.yaml";
+
+impl Folder {
+    /// Generate (or Replace): the generated files and the record, as the app writes them.
+    fn generate(spec: &str, options: &GenerateOptions) -> Folder {
+        let mut folder = Folder::default();
+        folder.replace(spec, options);
+        folder
+    }
+
+    fn replace(&mut self, spec: &str, options: &GenerateOptions) {
+        let doc = OpenApiDoc::parse(spec, None).expect("the spec parses");
+        let output = doc.generate(options);
+        for f in &output.files {
+            self.files.insert(f.relative_path.clone(), try_serialize(&f.file).unwrap());
+        }
+        for e in &output.environments {
+            e.merge_into(&mut self.environments);
+        }
+        self.record = Some(ImportRecord::of_generation(&doc, options, SOURCE, &output));
+    }
+
+    fn input(&self) -> Vec<ImportFile> {
+        self.files.iter().map(|(name, text)| ImportFile { name: name.clone(), text: text.clone() }).collect()
+    }
+
+    /// What the wizard shows for this folder with `spec` loaded.
+    fn status(&self, spec: &str) -> Option<update::ImportStatus> {
+        let doc = OpenApiDoc::parse(spec, None).expect("the spec parses");
+        update::status(&doc, self.record.as_ref(), &self.input())
+    }
+
+    /// The plan of an update with the operations the wizard has picked by default.
+    fn plan(&self, spec: &str) -> UpdatePlan {
+        let status = self.status(spec).expect("the folder holds an import");
+        let picked: Vec<String> = status.picked.iter().chain(&status.new).cloned().collect();
+        self.plan_picking(spec, &picked.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    fn plan_picking(&self, spec: &str, picked: &[&str]) -> UpdatePlan {
+        let doc = OpenApiDoc::parse(spec, None).expect("the spec parses");
+        let recorded = self.record.as_ref().map(|r| r.options.clone()).unwrap_or_default();
+        let options = GenerateOptions { operation_ids: picked.iter().map(|p| p.to_string()).collect(), ..recorded };
+        update::plan(&UpdateInput {
+            doc: &doc,
+            options: &options,
+            source: SOURCE,
+            record: self.record.as_ref(),
+            files: &self.input(),
+            environments: &self.environments,
+        })
+    }
+
+    /// Update import, confirmed: the plan applied and written.
+    fn update(&mut self, spec: &str) -> UpdatePlan {
+        let plan = self.plan(spec);
+        self.write(&plan);
+        plan
+    }
+
+    fn update_picking(&mut self, spec: &str, picked: &[&str]) -> UpdatePlan {
+        let plan = self.plan_picking(spec, picked);
+        self.write(&plan);
+        plan
+    }
+
+    fn write(&mut self, plan: &UpdatePlan) {
+        let outcome = plan.apply(&UpdateChoices::default());
+        for f in &outcome.files {
+            self.files.insert(f.name.clone(), f.text.clone());
+        }
+        for e in &outcome.environments {
+            e.merge_into(&mut self.environments);
+        }
+        self.record = Some(outcome.record);
+    }
+
+    fn text(&self, name: &str) -> &str {
+        self.files.get(name).unwrap_or_else(|| panic!("no {name} among {:?}", self.files.keys()))
+    }
+
+    /// The user edits a file as text.
+    fn edit(&mut self, name: &str, from: &str, to: &str) {
+        let text = self.text(name).to_string();
+        assert!(text.contains(from), "{name} has no {from:?}:\n{text}");
+        self.files.insert(name.to_string(), text.replacen(from, to, 1));
+    }
+
+    /// The `# @name`s in a file, in order.
+    fn names(&self, name: &str) -> Vec<String> {
+        parse(self.text(name)).requests.iter().filter_map(|r| r.request_name().map(str::to_string)).collect()
+    }
+
+    /// One request's block, as written in the file.
+    fn block(&self, file: &str, name: &str) -> String {
+        let parsed = parse(self.text(file));
+        let req = parsed.requests.iter().find(|r| r.request_name() == Some(name));
+        req.unwrap_or_else(|| panic!("no {name} in {file}")).raw.clone().unwrap()
+    }
+
+    fn base_names(&self) -> Vec<&str> {
+        self.record.as_ref().unwrap().base.requests.iter().map(|r| r.name.as_str()).collect()
+    }
+}
+
+/// A small specification: `operations` is YAML for its `paths`.
+fn spec(version: &str, paths: &str) -> String {
+    format!(
+        "openapi: 3.0.3\ninfo: {{title: Shop, version: '{version}'}}\nservers: [{{url: 'https://api.shop.dev'}}]\npaths:\n{paths}"
+    )
+}
+
+const LIST_ITEMS: &str = "  /items:\n    get:\n      operationId: listItems\n      summary: List items\n      tags: [items]\n      parameters:\n        - {name: limit, in: query, schema: {type: integer, example: 20}}\n      responses: {'200': {description: ok}}\n";
+const GET_ITEM: &str = "  /items/{itemId}:\n    get:\n      operationId: getItem\n      summary: Get an item\n      tags: [items]\n      parameters:\n        - {name: itemId, in: path, required: true, schema: {type: integer, example: 7}}\n      responses: {'200': {description: ok}}\n";
+const DELETE_ITEM: &str = "    delete:\n      operationId: deleteItem\n      summary: Delete an item\n      tags: [items]\n      parameters:\n        - {name: itemId, in: path, required: true, schema: {type: integer, example: 7}}\n      responses: {'204': {description: gone}}\n";
+const GET_ORDER: &str = "  /orders/{orderId}:\n    get:\n      operationId: getOrder\n      summary: Get an order\n      tags: [orders]\n      parameters:\n        - {name: orderId, in: path, required: true, schema: {type: integer, example: 3}}\n      responses: {'200': {description: ok}}\n";
+
+fn v1() -> String {
+    spec("1", &[LIST_ITEMS, GET_ITEM, GET_ORDER].concat())
+}
+
+fn generated() -> Folder {
+    Folder::generate(&v1(), &GenerateOptions::default())
+}
+
+// ---------------------------------------------------------------- the record
+
+#[test]
+fn generating_records_the_import_with_each_request_as_generated() {
+    let folder = generated();
+    let record = folder.record.as_ref().unwrap();
+
+    assert_eq!(record.version, 1);
+    assert_eq!((record.source.as_str(), record.title.as_str(), record.spec_version.as_str()), (SOURCE, "Shop", "1"));
+    assert_eq!(record.options.grouping, Grouping::Tag);
+    assert_eq!(record.operations, ["listItems", "getItem", "getOrder"]);
+    let base: Vec<_> = record.base.requests.iter().map(|r| (r.name.as_str(), r.file.as_str())).collect();
+    assert_eq!(base, [("listItems", "items.http"), ("getItem", "items.http"), ("getOrder", "orders.http")]);
+    assert_eq!(record.base.requests[1].text, "### Get an item\n# @name getItem\nGET {{baseUrl}}/items/{{itemId}}\n");
+    let items = &record.base.files[0];
+    assert_eq!(
+        (items.name.as_str(), items.header.as_slice()),
+        ("items.http", &["# Generated by HttpDesk from \"Shop\" 1".to_string()][..])
+    );
+    assert_eq!(items.variables, [Variable { name: "itemId".into(), value: "7".into() }]);
+}
+
+#[test]
+fn the_record_is_json_that_reads_back_as_written() {
+    let record = generated().record.unwrap();
+    let json = record.to_json();
+    assert!(json.starts_with("{\n  \"version\": 1,\n  \"source\": \"specs/shop.yaml\","), "{json}");
+    assert_eq!(ImportRecord::parse(&json).unwrap(), record);
+
+    let newer = json.replacen("\"version\": 1", "\"version\": 99", 1);
+    let refused = ImportRecord::parse(&newer).unwrap_err().to_string();
+    assert!(refused.contains("newer version of HttpDesk"), "{refused}");
+}
+
+#[test]
+fn the_spec_source_is_recorded_relative_to_the_workspace_when_inside_it() {
+    use std::path::Path;
+    let root = Path::new("/work/api");
+    assert_eq!(update::recorded_source("/work/api/specs/shop.yaml", root), "specs/shop.yaml");
+    assert_eq!(update::recorded_source("https://shop.dev/openapi.json", root), "https://shop.dev/openapi.json");
+    assert_eq!(update::recorded_source("/elsewhere/shop.yaml", root), "/elsewhere/shop.yaml");
+
+    assert_eq!(update::resolve_source("specs/shop.yaml", root), "/work/api/specs/shop.yaml");
+    assert_eq!(update::resolve_source("https://shop.dev/openapi.json", root), "https://shop.dev/openapi.json");
+    assert_eq!(update::resolve_source("/elsewhere/shop.yaml", root), "/elsewhere/shop.yaml");
+}
+
+// ---------------------------------------------------------------- the wizard's start
+
+#[test]
+fn a_folder_with_no_import_has_no_status() {
+    let mut folder = Folder::default();
+    assert_eq!(folder.status(&v1()), None);
+    folder.files.insert("mine.http".into(), "### Mine\nGET https://example.com\n".into());
+    assert_eq!(folder.status(&v1()), None, "a Request file HttpDesk didn't generate is no import");
+}
+
+#[test]
+fn update_mode_starts_with_last_times_picks_and_marks_new_operations() {
+    let v1 = spec("1", &[LIST_ITEMS, GET_ITEM, GET_ORDER].concat());
+    let folder = Folder::generate(
+        &v1,
+        &GenerateOptions { operation_ids: vec!["listItems".into(), "getOrder".into()], ..Default::default() },
+    );
+    assert_eq!(folder.record.as_ref().unwrap().unpicked, ["getItem"]);
+
+    let v2 = spec("2", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM, GET_ORDER].concat());
+    let status = folder.status(&v2).unwrap();
+    assert!(status.recorded);
+    assert_eq!((status.title.as_deref(), status.spec_version.as_deref()), (Some("Shop"), Some("1")));
+    assert_eq!(status.source.as_deref(), Some(SOURCE));
+    assert_eq!(status.picked, ["listItems", "getOrder"]);
+    assert_eq!(status.new, ["deleteItem"], "getItem was left unpicked, so it isn't new");
+}
+
+// ---------------------------------------------------------------- operations added
+
+#[test]
+fn a_new_operation_is_appended_to_the_file_its_grouping_puts_it_in() {
+    let mut folder = generated();
+    let before = folder.text("items.http").to_string();
+    let v2 = spec("2", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM, GET_ORDER].concat());
+
+    let plan = folder.update(&v2);
+
+    assert_eq!(
+        plan.added.iter().map(|a| (a.name.as_str(), a.file.as_str())).collect::<Vec<_>>(),
+        [("deleteItem", "items.http")]
+    );
+    assert_eq!(plan.files.iter().map(|f| (f.name.as_str(), f.created)).collect::<Vec<_>>(), [("items.http", false)]);
+    let after = folder.text("items.http");
+    assert_eq!(
+        after,
+        format!("{before}\n### Delete an item\n# @name deleteItem\nDELETE {{{{baseUrl}}}}/items/{{{{itemId}}}}\n"),
+        "what was there is kept, and the new request follows it"
+    );
+    assert_eq!(folder.base_names(), ["listItems", "getItem", "deleteItem", "getOrder"]);
+    assert_eq!(folder.record.as_ref().unwrap().spec_version, "2");
+}
+
+#[test]
+fn a_new_operation_of_a_new_group_gets_a_new_file_with_its_variables() {
+    let mut folder = Folder::generate(&spec("1", LIST_ITEMS), &GenerateOptions::default());
+    let v2 = spec("2", &[LIST_ITEMS, GET_ORDER].concat());
+
+    let plan = folder.update(&v2);
+
+    assert_eq!(plan.files.iter().map(|f| (f.name.as_str(), f.created)).collect::<Vec<_>>(), [("orders.http", true)]);
+    assert_eq!(
+        folder.text("orders.http"),
+        "# Generated by HttpDesk from \"Shop\" 2\n@orderId = 3\n\n### Get an order\n# @name getOrder\nGET {{baseUrl}}/orders/{{orderId}}\n"
+    );
+}
+
+#[test]
+fn an_added_request_brings_the_file_variable_it_reads() {
+    let mut folder = Folder::generate(&spec("1", LIST_ITEMS), &GenerateOptions::default());
+    folder.update(&spec("2", &[LIST_ITEMS, GET_ITEM].concat()));
+    assert!(
+        folder.text("items.http").starts_with("# Generated by HttpDesk from \"Shop\" 1\n@itemId = 7\n"),
+        "{}",
+        folder.text("items.http")
+    );
+
+    // A variable the import already wrote isn't written again once the user has removed it.
+    folder.edit("items.http", "@itemId = 7\n", "");
+    folder.update(&spec("3", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM].concat()));
+    assert!(!folder.text("items.http").contains("@itemId"), "{}", folder.text("items.http"));
+    assert_eq!(folder.names("items.http"), ["listItems", "getItem", "deleteItem"]);
+}
+
+#[test]
+fn an_update_with_nothing_to_do_writes_no_file() {
+    let folder = generated();
+    let plan = folder.plan(&v1());
+    assert_eq!(plan.files, []);
+    assert!(plan.added.is_empty() && plan.removals.is_empty() && plan.kept.is_empty() && plan.environments.is_empty());
+    assert_eq!(&plan.apply(&UpdateChoices::default()).record, folder.record.as_ref().unwrap());
+}
+
+#[test]
+fn an_operation_left_unpicked_stays_unpicked() {
+    let mut folder = Folder::generate(
+        &v1(),
+        &GenerateOptions { operation_ids: vec!["listItems".into(), "getOrder".into()], ..Default::default() },
+    );
+    let plan = folder.update(&spec("2", &[LIST_ITEMS, GET_ITEM, GET_ORDER].concat()));
+    assert_eq!(plan.added, []);
+    assert_eq!(folder.names("items.http"), ["listItems"]);
+    assert_eq!(folder.record.as_ref().unwrap().unpicked, ["getItem"]);
+}
+
+// ---------------------------------------------------------------- existing requests
+
+#[test]
+fn an_edited_request_is_kept_as_the_users_and_its_base_stays_as_generated() {
+    let mut folder = generated();
+    folder.edit("items.http", "#~ &limit=20", "&limit=5");
+    let mine = folder.block("items.http", "listItems");
+    // The spec changes the same request.
+    let v2 = v1().replace("example: 20", "example: 50");
+
+    let plan = folder.update(&v2);
+
+    assert_eq!(plan.kept, ["listItems"]);
+    assert_eq!(plan.files, [], "yours wins: nothing is rewritten");
+    assert_eq!(folder.block("items.http", "listItems"), mine);
+    let base = &folder.record.as_ref().unwrap().base.requests[0];
+    assert!(base.text.contains("#~ &limit=20"), "the base is what the import generated: {}", base.text);
+}
+
+#[test]
+fn requests_no_step_changes_keep_their_bytes_and_so_does_everything_around_them() {
+    let mut folder = generated();
+    // Edits as a user makes them in a text editor: odd spacing, a comment block between
+    // requests, a request of their own, text after the last request.
+    let mine = "# Generated by HttpDesk from \"Shop\" 1\n# my notes\n@itemId   =   42\n@token = abc\n\n\n\
+        ###    List items   \n# @name listItems\nGET   {{baseUrl}}/items\n    ?limit=20\nX-Mine: 1\n\n\n\n\
+        ### Mine\nPOST {{baseUrl}}/mine\n\n{ \"a\":1 }\n\n\
+        ###\n# a comment block of its own\n\n\
+        ### Get an item\n# @name getItem\nGET {{baseUrl}}/items/{{itemId}}\n\n> {% client.log(1) %}\n\n\
+        ###\n# closing notes";
+    folder.files.insert("items.http".into(), mine.into());
+    let v2 = spec("2", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM, GET_ORDER].concat());
+
+    folder.update(&v2);
+
+    let after = folder.text("items.http");
+    assert_eq!(
+        after,
+        format!("{mine}\n\n### Delete an item\n# @name deleteItem\nDELETE {{{{baseUrl}}}}/items/{{{{itemId}}}}\n"),
+        "every byte that was there still is, in place"
+    );
+}
+
+#[test]
+fn a_crlf_file_stays_crlf() {
+    let mut folder = generated();
+    let crlf = folder.text("items.http").replace('\n', "\r\n");
+    folder.files.insert("items.http".into(), crlf.clone());
+
+    folder.update(&spec("2", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM, GET_ORDER].concat()));
+
+    let after = folder.text("items.http");
+    assert!(after.starts_with(&crlf), "{after:?}");
+    assert!(
+        after.ends_with("\r\n### Delete an item\r\n# @name deleteItem\r\nDELETE {{baseUrl}}/items/{{itemId}}\r\n"),
+        "{after:?}"
+    );
+}
+
+#[test]
+fn a_request_the_user_added_or_renamed_is_theirs() {
+    let mut folder = generated();
+    // A fork: the generated request renamed, and edited.
+    folder.edit("orders.http", "# @name getOrder", "# @name myOrder");
+    folder.files.get_mut("orders.http").unwrap().push_str("\n### Mine\n# @name mine\nGET https://example.com/mine\n");
+    let before = folder.text("orders.http").to_string();
+
+    // The spec drops the order operation altogether.
+    let plan = folder.update(&spec("2", &[LIST_ITEMS, GET_ITEM].concat()));
+
+    assert_eq!(folder.text("orders.http"), before);
+    assert_eq!(plan.removals, [], "getOrder has no request any more, and the others aren't the import's");
+    assert_eq!(folder.base_names(), ["listItems", "getItem"]);
+}
+
+// ---------------------------------------------------------------- operations removed
+
+#[test]
+fn a_request_whose_operation_is_gone_is_removed_when_unedited_and_kept_when_edited() {
+    let mut folder = generated();
+    folder.edit("items.http", "GET {{baseUrl}}/items/{{itemId}}", "GET {{baseUrl}}/items/{{itemId}}\nX-Mine: 1");
+    let mine = folder.block("items.http", "getItem");
+    // listItems (unedited) and getItem (edited) both go.
+    let v2 = spec("2", GET_ORDER);
+
+    let plan = folder.update(&v2);
+
+    let removals: Vec<_> = plan.removals.iter().map(|r| (r.name.as_str(), r.file.as_str(), r.edited)).collect();
+    assert_eq!(removals, [("listItems", "items.http", false), ("getItem", "items.http", true)]);
+    assert_eq!(folder.names("items.http"), ["getItem"]);
+    assert_eq!(folder.block("items.http", "getItem"), mine);
+    assert_eq!(
+        folder.text("items.http"),
+        format!("# Generated by HttpDesk from \"Shop\" 1\n@itemId = 7\n\n{mine}"),
+        "the header and the kept request are as they were"
+    );
+    // Still the import's, so the next update reports it again.
+    assert_eq!(folder.base_names(), ["getOrder", "getItem"]);
+    let again = folder.update(&v2);
+    assert_eq!(again.removals.iter().map(|r| (r.name.as_str(), r.edited)).collect::<Vec<_>>(), [("getItem", true)]);
+    assert_eq!(again.files, []);
+}
+
+#[test]
+fn what_stood_above_a_removed_request_stays() {
+    let mut folder = generated();
+    folder.edit("items.http", "### Get an item", "###\n# notes about items\n\n### Get an item");
+
+    folder.update(&spec("2", &[LIST_ITEMS, GET_ORDER].concat()));
+
+    assert_eq!(
+        folder.text("items.http"),
+        "# Generated by HttpDesk from \"Shop\" 1\n@itemId = 7\n\n### List items\n# @name listItems\nGET {{baseUrl}}/items\n#~ &limit=20\n\n###\n# notes about items\n\n"
+    );
+}
+
+#[test]
+fn a_deleted_request_stays_deleted_until_its_operation_is_picked_again() {
+    let mut folder = generated();
+    let whole = folder.text("items.http").to_string();
+    let get_item = folder.block("items.http", "getItem");
+    folder.edit("items.http", &get_item, "");
+
+    // The wizard no longer has it picked, and it isn't marked new.
+    let status = folder.status(&v1()).unwrap();
+    assert_eq!(
+        (status.picked.as_slice(), status.new.is_empty()),
+        (&["listItems".to_string(), "getOrder".to_string()][..], true)
+    );
+    let plan = folder.update(&v1());
+    assert_eq!((plan.added.len(), plan.removals.len(), plan.files.len()), (0, 0, 0));
+    assert_eq!(folder.names("items.http"), ["listItems"]);
+    assert_eq!(folder.base_names(), ["listItems", "getOrder"]);
+    assert_eq!(folder.record.as_ref().unwrap().unpicked, ["getItem"]);
+
+    // And so on every later update, whatever the spec does.
+    folder.update(&v1().replace("example: 7", "example: 8"));
+    assert_eq!(folder.names("items.http"), ["listItems"]);
+
+    // Picked again, it comes back.
+    let plan = folder.update_picking(&v1(), &["listItems", "getItem", "getOrder"]);
+    assert_eq!(plan.added.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["getItem"]);
+    assert_eq!(folder.text("items.http").trim_end(), whole.trim_end());
+}
+
+#[test]
+fn a_deleted_file_takes_its_requests_with_it() {
+    let mut folder = generated();
+    folder.files.remove("orders.http");
+
+    let plan = folder.update(&v1());
+
+    assert_eq!(plan.files, []);
+    assert!(!folder.files.contains_key("orders.http"));
+    assert_eq!(folder.base_names(), ["listItems", "getItem"]);
+}
+
+// ---------------------------------------------------------------- matching
+
+#[test]
+fn a_moved_request_and_a_renamed_file_are_still_matched() {
+    let mut folder = generated();
+    // getItem moves into a file of the user's, and orders.http is renamed.
+    let get_item = folder.block("items.http", "getItem");
+    folder.edit("items.http", &get_item, "");
+    folder.files.insert("favourites.http".into(), format!("### Mine\nGET https://example.com\n\n{get_item}"));
+    let orders = folder.files.remove("orders.http").unwrap();
+    folder.files.insert("purchases.http".into(), orders);
+    let before = folder.files.clone();
+
+    let status = folder.status(&v1()).unwrap();
+    assert_eq!(status.picked, ["listItems", "getItem", "getOrder"], "none of them reads as deleted");
+    let plan = folder.update(&v1());
+
+    assert_eq!((plan.added.len(), plan.removals.len(), plan.files.len()), (0, 0, 0));
+    assert_eq!(folder.files, before);
+    let base: Vec<_> =
+        folder.record.as_ref().unwrap().base.requests.iter().map(|r| (r.name.as_str(), r.file.as_str())).collect();
+    assert_eq!(base, [("listItems", "items.http"), ("getItem", "favourites.http"), ("getOrder", "purchases.http")]);
+
+    // Their operations go: the unedited requests are removed where they now are.
+    let plan = folder.update(&spec("2", LIST_ITEMS));
+    let removals: Vec<_> = plan.removals.iter().map(|r| (r.name.as_str(), r.file.as_str(), r.edited)).collect();
+    assert_eq!(removals, [("getItem", "favourites.http", false), ("getOrder", "purchases.http", false)]);
+    assert_eq!(folder.text("favourites.http"), "### Mine\nGET https://example.com\n\n");
+    assert_eq!(folder.names("purchases.http"), Vec::<String>::new());
+}
+
+#[test]
+fn of_two_requests_with_one_name_the_copy_in_the_file_the_base_names_is_the_imports() {
+    let mut folder = generated();
+    // A scratch file sorted before the generated one holds a copy, edited.
+    let copy = folder.block("items.http", "getItem").replace("/items/{{itemId}}", "/items/{{itemId}}?debug=1");
+    folder.files.insert("a-scratch.http".into(), copy.clone());
+
+    // The operation goes: the import's copy is unedited and removed, the scratch one is the user's.
+    let plan = folder.update(&spec("2", &[LIST_ITEMS, GET_ORDER].concat()));
+
+    let removals: Vec<_> = plan.removals.iter().map(|r| (r.name.as_str(), r.file.as_str(), r.edited)).collect();
+    assert_eq!(removals, [("getItem", "items.http", false)]);
+    assert_eq!(folder.names("items.http"), ["listItems"]);
+    assert_eq!(folder.text("a-scratch.http"), copy);
+}
+
+#[test]
+fn a_request_of_the_users_named_like_a_new_operation_isnt_taken_for_it() {
+    let mut folder = generated();
+    let scratch = "### Try deleting\n# @name deleteItem\nDELETE https://example.com/items/1\n";
+    folder.files.insert("a-scratch.http".into(), scratch.into());
+
+    let plan = folder.update(&spec("2", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM, GET_ORDER].concat()));
+
+    assert_eq!(
+        plan.added.iter().map(|a| (a.name.as_str(), a.file.as_str())).collect::<Vec<_>>(),
+        [("deleteItem", "items.http")]
+    );
+    assert_eq!(folder.names("items.http"), ["listItems", "getItem", "deleteItem"]);
+    assert_eq!(folder.text("a-scratch.http"), scratch);
+}
+
+// ---------------------------------------------------------------- adoption
+
+/// A folder as HttpDesk generated it before import records existed.
+fn unrecorded() -> Folder {
+    Folder { record: None, ..generated() }
+}
+
+#[test]
+fn a_folder_generated_without_a_record_is_recognized_by_its_files() {
+    let folder = unrecorded();
+    let v2 = spec("2", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM, GET_ORDER].concat());
+    let status = folder.status(&v2).unwrap();
+    assert!(!status.recorded);
+    assert_eq!(status.title.as_deref(), Some("Shop"));
+    assert_eq!(status.picked, ["listItems", "getItem", "getOrder"]);
+    assert_eq!(status.new, ["deleteItem"]);
+}
+
+#[test]
+fn adopting_a_folder_leaves_its_requests_alone_adds_new_operations_and_writes_the_record() {
+    let mut folder = unrecorded();
+    folder.edit("items.http", "#~ &limit=20", "&limit=5");
+    let mine = folder.block("items.http", "listItems");
+    let orders = folder.text("orders.http").to_string();
+    // The spec adds an operation and drops getOrder.
+    let v2 = spec("2", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM].concat());
+
+    let plan = folder.update(&v2);
+
+    assert_eq!(plan.added.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["deleteItem"]);
+    assert_eq!(plan.removals, [], "without a base nothing is removed");
+    assert_eq!(folder.names("items.http"), ["listItems", "getItem", "deleteItem"]);
+    assert_eq!(folder.block("items.http", "listItems"), mine);
+    assert_eq!(folder.text("orders.http"), orders);
+
+    let record = folder.record.as_ref().unwrap();
+    assert_eq!((record.title.as_str(), record.spec_version.as_str(), record.source.as_str()), ("Shop", "2", SOURCE));
+    assert_eq!(folder.base_names(), ["listItems", "getItem", "deleteItem"]);
+    assert_eq!(record.base.requests[0].text, mine, "each existing request's current text is its base");
+    assert_eq!(record.base.files[0].variables, [Variable { name: "itemId".into(), value: "7".into() }]);
+
+    // From here on it is an import like any other: an unedited request whose operation goes is removed.
+    let plan = folder.update(&spec("3", &[LIST_ITEMS, DELETE_ITEM].concat()));
+    assert_eq!(plan.removals.iter().map(|r| (r.name.as_str(), r.edited)).collect::<Vec<_>>(), [("getItem", false)]);
+    assert_eq!(folder.names("items.http"), ["listItems", "deleteItem"]);
+}
+
+// ---------------------------------------------------------------- environments
+
+fn variables(set: &EnvironmentSet, env: &str) -> Vec<(String, String, bool)> {
+    let env = set.environments.iter().find(|e| e.name == env).unwrap_or_else(|| panic!("no environment {env}"));
+    env.variables.iter().map(|v| (v.name.clone(), v.value.clone(), v.secret)).collect()
+}
+
+const SECURED: &str =
+    "components:\n  securitySchemes:\n    key: {type: apiKey, in: header, name: X-Api-Key}\nsecurity: [{key: []}]\n";
+
+#[test]
+fn an_update_adds_to_the_environments_and_never_changes_a_value() {
+    let mut folder = generated();
+    assert_eq!(variables(&folder.environments, "default"), [("baseUrl".into(), "https://api.shop.dev".into(), false)]);
+    // The user points the environment at their own server.
+    folder.environments.environments[0].variables[0].value = "http://localhost:8080".into();
+
+    // The spec moves its server, adds a second one, and starts asking for an API key.
+    let v2 = format!("{}{SECURED}", v1())
+        .replace("servers: [{url: 'https://api.shop.dev'}]", "servers: [{url: 'https://api2.shop.dev', description: Production}, {url: 'https://staging.shop.dev', description: Staging}]");
+    let plan = folder.plan(&v2);
+
+    let additions: Vec<_> = plan
+        .environments
+        .iter()
+        .map(|e| (e.name.as_str(), e.created, e.variables.join(","), e.secrets.join(",")))
+        .collect();
+    assert_eq!(
+        additions,
+        [
+            ("production", true, "baseUrl".to_string(), "key".to_string()),
+            ("staging", true, "baseUrl".to_string(), "key".to_string())
+        ]
+    );
+    // Nothing is added before the plan is applied.
+    assert_eq!(folder.environments.environments.len(), 1);
+
+    folder.write(&plan);
+    assert_eq!(variables(&folder.environments, "default"), [("baseUrl".into(), "http://localhost:8080".into(), false)]);
+    assert_eq!(
+        variables(&folder.environments, "staging"),
+        [("baseUrl".into(), "https://staging.shop.dev".into(), false), ("key".into(), String::new(), true)]
+    );
+}
+
+#[test]
+fn an_environment_the_user_removed_isnt_brought_back() {
+    let mut folder = generated();
+    folder.environments.environments.clear();
+    folder.environments.environments.push(Environment {
+        name: "local".into(),
+        variables: vec![EnvVar { name: "baseUrl".into(), value: "http://localhost".into(), ..Default::default() }],
+        ..Default::default()
+    });
+
+    let plan = folder.update(&spec("2", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM, GET_ORDER].concat()));
+
+    assert_eq!(plan.environments, []);
+    assert_eq!(folder.environments.environments.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["local"]);
+
+    // A Secret new to the spec is still added, to the environment the spec's server has.
+    let plan = folder.update(&format!("{}{SECURED}", v1()));
+    let additions: Vec<_> =
+        plan.environments.iter().map(|e| (e.name.as_str(), e.variables.len(), e.secrets.join(","))).collect();
+    assert_eq!(additions, [("default", 0, "key".to_string())]);
+}
+
+#[test]
+fn picking_nothing_the_spec_has_adds_nothing() {
+    let mut folder = generated();
+    folder.edit("items.http", "#~ &limit=20", "&limit=5");
+
+    // Not "every operation", which is what naming none means to generation.
+    let plan = folder.update_picking(&v1(), &["noSuchOperation"]);
+
+    assert_eq!(plan.added, []);
+    let removals: Vec<_> = plan.removals.iter().map(|r| (r.name.as_str(), r.edited)).collect();
+    assert_eq!(removals, [("listItems", true), ("getItem", false), ("getOrder", false)]);
+    assert_eq!(folder.names("items.http"), ["listItems"]);
+    assert_eq!(plan.environments, []);
+    assert_eq!(
+        folder.record.as_ref().unwrap().base.environments.len(),
+        1,
+        "what the import generated is still on record"
+    );
+}

@@ -8,6 +8,7 @@
 mod example;
 mod generate;
 mod refs;
+pub mod update;
 
 use std::path::{Path, PathBuf};
 
@@ -99,10 +100,11 @@ pub enum BaseUrlMode {
     Fixed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GenerateOptions {
     /// Operation ids (`OperationInfo::id`) to generate; empty means all.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub operation_ids: Vec<String>,
     pub grouping: Grouping,
     pub base_url_variable: String,
@@ -142,7 +144,7 @@ pub struct GeneratedFile {
     pub file: HttpFile,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedEnvironment {
     pub name: String,

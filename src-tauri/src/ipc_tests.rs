@@ -337,6 +337,104 @@ fn environments_and_openapi_over_ipc() {
     assert!(env.contains("https://api.mini.dev"), "{env}");
 }
 
+/// Update import over IPC (ADR-0019): the record written next to the generated files,
+/// an existing import detected from the Output directory, the dry-run plan against the
+/// write, and Replace. What an update does to each request is the core's to test
+/// (`crates/httpdesk-core/tests/openapi_update.rs`).
+#[test]
+fn an_openapi_import_is_recorded_detected_and_updated_over_ipc() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+
+    let operation = |id: &str, path: &str| {
+        format!("  {path}:\n    get:\n      operationId: {id}\n      tags: [things]\n      responses: {{'200': {{description: ok}}}}\n")
+    };
+    let spec_text = |version: &str, operations: &[String]| {
+        format!("openapi: 3.0.3\ninfo: {{title: Mini, version: '{version}'}}\nservers: [{{url: 'https://api.mini.dev'}}]\npaths:\n{}", operations.concat())
+    };
+    std::fs::create_dir(root.join("specs")).unwrap();
+    let spec = root.join("specs").join("mini.yaml");
+    std::fs::write(&spec, spec_text("1", &[operation("listThings", "/things"), operation("oldThing", "/old")]))
+        .unwrap();
+    let source = spec.to_string_lossy().to_string();
+    h.ok("openapi_load", json!({ "source": source }));
+
+    let out_dir = root.join("mini");
+    let status = |h: &Harness| h.ok("openapi_import_status", json!({ "source": source, "outputDir": out_dir }));
+    let args = |mode: &str, dry: bool, overwrite: bool| {
+        json!({ "source": source, "options": { "operationIds": [], "grouping": "tag" }, "outputDir": out_dir,
+                "mode": mode, "overwrite": overwrite, "dryRun": dry })
+    };
+    let record = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("openapi-import.json")).unwrap()).unwrap()
+    };
+    let things = || std::fs::read_to_string(out_dir.join("things.http")).unwrap();
+
+    // Nothing there yet: no import, and a dry run writes no record.
+    assert_eq!(status(&h), json!(null));
+    h.ok("openapi_generate", args("generate", true, false));
+    assert!(!out_dir.exists());
+
+    // Generate writes the record next to the files, with the source relative to the workspace.
+    let done = h.ok("openapi_generate", args("generate", false, false));
+    assert_eq!(done["written"], true);
+    assert_eq!(record()["source"], "specs/mini.yaml");
+    assert_eq!(record()["operations"], json!(["listThings", "oldThing"]));
+    assert_eq!(record()["base"]["requests"][0]["file"], "things.http");
+
+    // The folder now holds an import, which the wizard is told about.
+    let found = status(&h);
+    assert_eq!((found["recorded"].clone(), found["title"].clone()), (json!(true), json!("Mini")));
+    assert_eq!(found["picked"], json!(["listThings", "oldThing"]));
+
+    // The user edits a request; the spec drops an operation and gains one.
+    let mine = things().replace("GET {{baseUrl}}/things\n", "GET {{baseUrl}}/things\nX-Mine: 1\n");
+    std::fs::write(out_dir.join("things.http"), &mine).unwrap();
+    std::fs::write(&spec, spec_text("2", &[operation("listThings", "/things"), operation("newThing", "/new")]))
+        .unwrap();
+    h.ok("openapi_load", json!({ "source": source }));
+    assert_eq!(status(&h)["new"], json!(["newThing"]));
+
+    // The dry run is the plan, and writes nothing.
+    let plan = h.ok("openapi_generate", args("update", true, false));
+    assert_eq!(plan["written"], false);
+    assert_eq!(plan["files"], json!([out_dir.join("things.http")]));
+    assert_eq!(plan["conflicts"], json!([]));
+    let update = &plan["update"];
+    assert_eq!(update["added"][0]["name"], "newThing");
+    assert_eq!(update["removals"], json!([{ "name": "oldThing", "file": "things.http", "edited": false }]));
+    assert_eq!((things(), record()["specVersion"].clone()), (mine.clone(), json!("1")));
+
+    // Confirmed, it writes the files and the record.
+    let done = h.ok("openapi_generate", args("update", false, false));
+    assert_eq!((done["written"].clone(), done["update"]["added"][0]["name"].clone()), (json!(true), json!("newThing")));
+    let updated = things();
+    assert!(
+        updated.contains("X-Mine: 1") && updated.contains("# @name newThing") && !updated.contains("oldThing"),
+        "{updated}"
+    );
+    assert_eq!(record()["specVersion"], "2");
+    assert_eq!(record()["operations"], json!(["listThings", "newThing"]));
+    // Environments are only added to: the one generated first is as it was.
+    let env = std::fs::read_to_string(root.join("http-client.env.json")).unwrap();
+    assert!(env.contains("https://api.mini.dev"), "{env}");
+
+    // Replace writes the generated files over what's there, and the record again.
+    let replaced = h.ok("openapi_generate", args("generate", false, true));
+    assert_eq!(replaced["written"], true);
+    assert!(!things().contains("X-Mine"), "{}", things());
+    assert!(record()["base"]["requests"][0]["text"].as_str().unwrap().contains("GET {{baseUrl}}/things"));
+
+    // Updates stay inside the workspace, like generation.
+    let outside = tempfile::tempdir().unwrap();
+    let mut escaping = args("update", false, false);
+    escaping["outputDir"] = json!(outside.path());
+    assert!(h.call("openapi_generate", escaping).is_err());
+    assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
+}
+
 /// ⌘Q and Dock Quit always go through the window's close flow, which asks the
 /// frontend (the source of truth for unsaved edits) and closes at once when
 /// nothing is unsaved. So a lost or late `set_unsaved` can't skip the prompt.
