@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 
 use super::example::{is_binary, schema_type, Ctx};
 use super::{
-    GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, Grouping, OpenApiDoc, OperationInfo,
-    ServerInfo,
+    BaseUrlMode, GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, Grouping, OpenApiDoc,
+    OperationInfo, ServerInfo,
 };
 use crate::auth::config as auth;
 use crate::env::AuthConfigurationEntry;
@@ -130,6 +130,14 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
     if !configurations.is_empty() {
         push_secret(&mut secrets, CLIENT_SECRET);
     }
+    let servers = doc.servers();
+    let fixed_url = match opts.base_url_mode {
+        BaseUrlMode::Variable => None,
+        BaseUrlMode::Fixed => Some(match opts.fixed_base_url.trim() {
+            "" => servers.first().map_or_else(|| "http://localhost".to_string(), |s| s.url.clone()),
+            url => url.to_string(),
+        }),
+    };
     let mut files = Vec::new();
     let mut used_names: Vec<String> = Vec::new();
     for (key, list) in groups {
@@ -156,6 +164,9 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
                 file.header.comments.push(format!("# {key}: {desc}"));
             }
         }
+        if let Some(url) = &fixed_url {
+            file.header.variables.push(Variable { name: base_var.to_string(), value: url.clone() });
+        }
         for op in list {
             let vars = &mut file.header.variables;
             let req = build_request(&ctx, op, base_var, opts.param_descriptions, vars, &mut secrets, &oauth);
@@ -164,7 +175,10 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
         files.push(GeneratedFile { relative_path: file_name, file });
     }
 
-    let environments = environments(&doc.servers(), base_var, &secrets, &configurations);
+    let environments = match fixed_url {
+        None => environments(&servers, base_var, &secrets, &configurations),
+        Some(_) => credentials_environment(&secrets, &configurations).into_iter().collect(),
+    };
     // First, so the import's summary of its warnings can't cut it off: without the
     // redirect URL registered, the first sign-in fails at the identity provider.
     let mut warnings: Vec<String> = configurations
@@ -229,6 +243,25 @@ fn environments(
             }
         })
         .collect()
+}
+
+/// With a fixed base URL: the `default` environment holding only the Secrets, `clientId`
+/// and Auth configurations, or none when there are none of those. Auth configurations
+/// can't live in `$shared`, so they need a named environment.
+fn credentials_environment(
+    secrets: &[String],
+    configurations: &[AuthConfigurationEntry],
+) -> Option<GeneratedEnvironment> {
+    if secrets.is_empty() && configurations.is_empty() {
+        return None;
+    }
+    let variables = if configurations.is_empty() { Vec::new() } else { vec![(CLIENT_ID.to_string(), String::new())] };
+    Some(GeneratedEnvironment {
+        name: "default".into(),
+        variables,
+        secrets: secrets.iter().map(|s| (s.clone(), String::new())).collect(),
+        auth_configurations: configurations.to_vec(),
+    })
 }
 
 fn unique_env(stem: &str, used: &mut Vec<String>) -> String {

@@ -957,10 +957,16 @@ export interface SpecSummary {
 
 export type Grouping = "tag" | "path" | "single";
 
+/** Where generated requests get `{{baseUrl}}` from: an environment per server, or an `@baseUrl` file variable in each file. */
+export type BaseUrlMode = "variable" | "fixed";
+
 export interface GenerateOptions {
   operationIds: string[];
   grouping: Grouping;
   baseUrlVariable: string;
+  baseUrlMode: BaseUrlMode;
+  /** The URL written as `@baseUrl = <url>` into each file with `baseUrlMode` "fixed"; ignored otherwise. */
+  fixedBaseUrl: string;
   singleFileName: string | null;
   paramDescriptions: boolean;
   /** Generate an Auth configuration for each `oauth2` scheme, used as `{{$auth.token("scheme")}}`. Off: output as before the choice existed. */
@@ -1013,17 +1019,37 @@ export interface ImportStatus {
   new: string[];
 }
 
+/** A part of a request (or a file's variable) both the user and the specification changed, each differently (core `openapi::update::Conflict`). */
+export interface UpdateConflict {
+  /** The same for the same part every time the update is planned: what a choice refers to. */
+  id: string;
+  /** The request's `# @name`; null for a file's own variable. */
+  request: string | null;
+  file: string;
+  /** The part, as shown: ``Query parameter `limit`: value``. */
+  part: string;
+  /** The part as the user has it and as the specification now generates it; empty for an item that side doesn't have. */
+  mine: string;
+  spec: string;
+}
+
 /** An update's plan, by what happens to each request, named by its `# @name`. */
 export interface UpdateReport {
+  /** Requests the merge changes: they take changes of the specification's. */
   updated: string[];
   added: { name: string; operation: string; file: string }[];
   /** Requests whose operation is no longer picked or in the spec: an edited one is kept, an unedited one removed. */
   removals: { name: string; file: string; edited: boolean }[];
-  /** Requests kept as the user's although the spec now generates them differently. */
+  /** Requests the update leaves as they are although the spec generates them differently: they carry the user's changes. */
   kept: string[];
+  /** The parts both sides changed. Each is kept as the user's unless `UpdateChoices.takeSpec` names it. */
+  conflicts: UpdateConflict[];
   /** What each environment gains. Existing values are never changed. */
   environments: { name: string; created: boolean; variables: string[]; secrets: string[]; authConfigurations: string[] }[];
 }
 
-/** The user's choices in an update's review step (none yet). */
-export type UpdateChoices = Record<string, never>;
+/** The user's choices in an update's review step (core `openapi::update::UpdateChoices`). */
+export interface UpdateChoices {
+  /** The ids of the conflicts that take the specification's part; every other keeps the user's. */
+  takeSpec?: string[];
+}

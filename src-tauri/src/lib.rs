@@ -1815,6 +1815,8 @@ struct UpdateReport {
     added: Vec<update::PlannedRequest>,
     removals: Vec<update::Removal>,
     kept: Vec<String>,
+    /// The parts both the user and the spec changed: each is kept as the user's.
+    conflicts: Vec<update::Conflict>,
     environments: Vec<update::EnvironmentAddition>,
 }
 
@@ -2054,6 +2056,7 @@ fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdRe
             added: plan.added,
             removals: plan.removals,
             kept: plan.kept,
+            conflicts: plan.conflicts,
             environments: plan.environments,
         }),
     };
