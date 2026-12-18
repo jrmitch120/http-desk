@@ -363,16 +363,35 @@
   {:else if step === "review" && review}
     <section class="review" aria-label="Review update">
       <p class="intro muted">
-        Updating the OpenAPI import in <span class="mono">{outputDir.trim()}</span>. Requests you have are left as they are. Nothing is written until you choose Update import.
+        Updating the OpenAPI import in <span class="mono">{outputDir.trim()}</span>. What the specification changed is merged into your requests, and what you changed is kept. Nothing is written until you choose Update import.
       </p>
       <div class="counts">
         <div class="count"><strong>{review.updated.length}</strong><span>Updated</span></div>
         <div class="count"><strong>{review.added.length}</strong><span>Added</span></div>
         <div class="count"><strong>{removed.length}</strong><span>Removed</span></div>
         <div class="count"><strong>{keptCount}</strong><span>Kept as yours</span></div>
+        <div class="count"><strong>{review.conflicts.length}</strong><span>Conflicts</span></div>
       </div>
       {#if nothingToDo}
-        <p class="muted">The import is up to date with the specification: there is nothing to add or remove.</p>
+        <p class="muted">The import is up to date with the specification: there is nothing to update, add or remove.</p>
+      {/if}
+      {#if review.updated.length}
+        <div class="change">
+          <h3>Updated</h3>
+          <p class="muted">Changes in the specification are merged in. Your own changes stay.</p>
+          <ul class="selectable">
+            {#each review.updated as name (name)}<li><span class="mono">{name}</span></li>{/each}
+          </ul>
+        </div>
+      {/if}
+      {#if review.conflicts.length}
+        <div class="change">
+          <h3>Conflicts</h3>
+          <p class="muted">You and the specification both changed these. Yours are kept.</p>
+          <ul class="selectable">
+            {#each review.conflicts as c (c.id)}<li><span class="mono">{c.request ?? c.file}</span> <span class="muted">{c.part}</span></li>{/each}
+          </ul>
+        </div>
       {/if}
       {#if review.added.length}
         <div class="change">
@@ -777,7 +796,7 @@
   }
   .counts {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     gap: 10px;
   }
   .count {

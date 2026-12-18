@@ -77,9 +77,13 @@ test("the review step shows what the update will do, and nothing is written unti
   await expect(review.locator(".count", { hasText: "Added" })).toContainText("1");
   await expect(review.locator(".count", { hasText: "Removed" })).toContainText("1");
   await expect(review.locator(".count", { hasText: "Kept as yours" })).toContainText("1");
+  // #399: what both the user and the spec changed is counted, and kept as the user's.
+  await expect(review.locator(".count", { hasText: "Conflicts" })).toContainText("1");
+  await expect(review.getByText("Header `Accept`: value")).toBeVisible();
+  await expect(review.getByText("Yours are kept.")).toBeVisible();
   await expect(review.getByText("getInventory")).toBeVisible();
   await expect(review.getByText("findPetsByStatus")).toBeVisible();
-  await expect(review.getByText("createPet")).toBeVisible();
+  await expect(review.getByText("createPet").first()).toBeVisible();
   // Environment additions.
   await expect(review.getByText("staging")).toBeVisible();
   await expect(review.getByText("baseUrl")).toBeVisible();
