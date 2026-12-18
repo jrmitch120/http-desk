@@ -1,4 +1,4 @@
-// #397: Update import in the Import wizard (ADR-0019). Choosing an Output directory that
+// #397: Update import in the Import wizard (ADR-0019). Choosing an Output folder that
 // already holds an OpenAPI import switches the wizard to update mode: last time's
 // operations are picked again, new ones are marked, a review step shows what the update
 // will do before anything is written, and Replace stays available. What an update does
@@ -45,8 +45,8 @@ test("a folder with no import generates as before", async ({ page }) => {
 test("an Output directory holding an import switches to update mode, with last time's operations picked and new ones marked", async ({ page }) => {
   const importer = await loadSpec(page, "?openapiImport=1");
 
-  // The default Output directory is the import's folder.
-  await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue(IMPORT_DIR);
+  // The default Output folder is the import's folder, relative to the workspace.
+  await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue("swagger-petstore");
   await expect(importer.getByRole("button", { name: "Update import" })).toBeVisible();
   await expect(importer.getByRole("button", { name: "Replace" })).toBeVisible();
   await expect(importer.getByRole("button", { name: /^Generate/ })).toHaveCount(0);
@@ -63,7 +63,7 @@ test("an Output directory holding an import switches to update mode, with last t
   await expect(importer.getByText("3 of 5 selected")).toBeVisible();
 
   // The same spec: nothing to warn about.
-  await expect(importer.getByText(/holds an OpenAPI import of/)).toHaveCount(0);
+  await expect(importer.getByText(/Holds “/)).toHaveCount(0);
 
   // Another folder: a new import again, with every operation picked.
   await importer.getByPlaceholder("Choose a folder").fill("/demo/elsewhere");
@@ -101,8 +101,8 @@ for (const query of ["?openapiImport=1", "?openapiImport=other"]) {
     await folder.fill(IMPORT_DIR);
     await expect(importer.getByRole("button", { name: "Update import" })).toBeVisible();
     await expect(importer.getByText("New", { exact: true })).toHaveCount(1);
-    await expect(importSummary(importer)).toContainText("the import's grouping");
-    if (query.endsWith("other")) await expect(importer.getByText(/holds an OpenAPI import of “Other API”/)).toBeVisible();
+    await expect(importSummary(importer)).toContainText("Update import →");
+    if (query.endsWith("other")) await expect(importer.getByText(/Holds “Other API”/)).toBeVisible();
     expect(await boxes()).toEqual(before);
   });
 }
@@ -182,7 +182,7 @@ test("an update adds and removes operations, and an open tab of an updated file 
 test("a specification with another title warns and suggests another folder, without blocking", async ({ page }) => {
   const importer = await loadSpec(page, "?openapiImport=other");
 
-  await expect(importer.getByText("This folder holds an OpenAPI import of “Other API”, and the loaded specification is “Swagger Petstore”. Choose another folder to keep them apart.")).toBeVisible();
+  await expect(importer.getByText("Holds “Other API” · choose another folder")).toBeVisible();
   const update = importer.getByRole("button", { name: "Update import" });
   await expect(update).toBeEnabled();
   await update.click();
@@ -297,12 +297,13 @@ test("in update mode a changed grouping leaves only Replace, which applies it (s
   // The import's grouping, and Update import keeps it.
   await expect(grouping.getByRole("radio", { name: "Tag" })).toBeChecked();
   await expect(update).toBeEnabled();
-  await expect(importSummary(importer)).toContainText("Update import → 1 updated file, 1 new environment (staging), keeping your changes and the import's grouping");
+  await expect(importSummary(importer)).toHaveText("Update import → 1 file updated · staging added");
 
   // Another grouping: only Replace can write it.
   await grouping.getByRole("radio", { name: "Path" }).click();
   await expect(update).toBeDisabled();
-  await expect(importSummary(importer)).toHaveText("This folder holds an OpenAPI import. Update import keeps the import's grouping; Replace applies this one → 2 new files, 3 new environments (production, local-development, eu.petstore.example.com).");
+  await expect(importSummary(importer)).toHaveText("Replace → 2 files · 3 environments");
+  await expect(importer.getByText("Grouped by Tag · to regroup, use Replace")).toBeVisible();
   // The other options stay open: their effect is merged like a spec change.
   await expect(importer.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio").first()).toBeEnabled();
 
@@ -334,7 +335,7 @@ test("a folder with no import is grouped as the user likes", async ({ page }) =>
   await expect(importer.getByRole("button", { name: /^Generate 5 requests$/ })).toBeVisible();
   const grouping = importer.getByRole("radiogroup", { name: "Organize files by" });
   for (const option of await grouping.getByRole("radio").all()) await expect(option).toBeEnabled();
-  await expect(importSummary(importer)).not.toContainText("grouping");
+  await expect(importSummary(importer)).toHaveText("5 requests → 2 files · 3 environments");
 });
 
 // #400: Update import… on an import folder's context menu in the Explorer, the refusal
@@ -362,7 +363,7 @@ test("Update import… is on the menu of a folder holding an import, and opens u
   const importer = dialog(page, "Import OpenAPI specification");
   // Loaded from the recorded source, into the import's folder, in update mode.
   await expect(importer.getByText("Swagger Petstore", { exact: true })).toBeVisible();
-  await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue(IMPORT_DIR);
+  await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue("swagger-petstore");
   await expect(importer.getByRole("button", { name: "Update import" })).toBeVisible();
   await expect(importer.getByText("3 of 5 selected")).toBeVisible();
   await importer.getByRole("button", { name: "Back" }).click();
@@ -424,7 +425,7 @@ for (const typed of [`${IMPORT_DIR}/`, "swagger-petstore", "/demo/api/../swagger
     await page.keyboard.press("Enter");
     await importSummaryShown(page, importer);
     await importer.getByPlaceholder("Choose a folder").fill(typed);
-    await importSummaryShown(page, importer, /holds an OpenAPI import/);
+    await importSummaryShown(page, importer, "Update import →");
     await importer.getByRole("button", { name: "Update import" }).click();
 
     await expect(page.locator(".toast", { hasText: "pet.http has unsaved edits. Save or revert these first." })).toBeVisible();
@@ -442,13 +443,13 @@ test("an unreachable recorded source opens on the source step, filled in, with t
   const importer = dialog(page, "Import OpenAPI specification");
   const source = importer.getByPlaceholder("/path/to/openapi.yaml");
   await expect(source).toHaveValue("/demo/old/openapi.yaml");
-  await expect(importer.getByText(/Could not read \/demo\/old\/openapi\.yaml/)).toBeVisible();
+  await expect(importer.getByText("Can't find /demo/old/openapi.yaml.")).toBeVisible();
   await expect(importer.getByRole("button", { name: "Load specification" })).toBeVisible();
 
   // Fixed, the spec loads into update mode, and the update records the new source.
   await source.fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
-  await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue(IMPORT_DIR);
+  await expect(importer.getByPlaceholder("Choose a folder")).toHaveValue("swagger-petstore");
   await importer.getByRole("button", { name: "Update import" }).click();
   await importer.getByRole("button", { name: "Update import" }).click();
   await expect(importer).toBeHidden();

@@ -364,9 +364,9 @@ export function mockState<K extends keyof MockState>(page: Page, key: K): Promis
   return page.evaluate((k) => (window as unknown as { __mock: MockState }).__mock[k], key) as Promise<MockState[K]>;
 }
 
-/** The Import wizard's summary of what it will write, which a dry run fills in (#398). */
+/** The Import wizard's one-line outcome in its footer: what it will write, which a dry run fills in (#398). */
 export function importSummary(importer: Locator): Locator {
-  return importer.getByRole("region", { name: "Output" }).getByRole("status");
+  return importer.locator("footer").getByRole("status");
 }
 
 /** Waits for the Import wizard's summary dry run (`text`: what it then says), then forgets the

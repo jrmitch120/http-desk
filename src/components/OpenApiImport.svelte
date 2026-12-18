@@ -6,13 +6,15 @@
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, errorMessage } from "../lib/api";
-  import { basename, counted, countedNames, joinAnd, joinPath, slugify } from "../lib/http";
+  import { basename, counted, joinAnd, joinPath, slugify } from "../lib/http";
   import { app } from "../lib/store.svelte";
   import type { BaseUrlMode, GenerateOptions, GenerateReport, Grouping, ImportStatus, OperationInfo, SpecSummary, UpdateChoices, UpdateReport } from "../lib/types";
   import Badge from "./Badge.svelte";
   import Banner from "./Banner.svelte";
   import Checkbox from "./Checkbox.svelte";
   import Icon from "./Icon.svelte";
+  import InfoTip from "./InfoTip.svelte";
+  import { friendlyLoadError, outputFolder, shownFolder } from "../lib/openapiImport";
   import Summary, { type SummaryRow } from "./Summary.svelte";
   import { verb } from "./MultiEditPlan.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
@@ -57,7 +59,10 @@
   let paramDescriptions = $state(true);
   // Opt-in (#276): the reference it writes is read by Rider, not by VS Code (ADR-0007).
   let authConfigurations = $state(false);
-  let outputDir = $state("");
+  // The Output folder as typed, relative to the workspace or absolute; `outputDir` is the folder it names.
+  let outputText = $state("");
+  const folder = $derived(outputFolder(app.root, outputText));
+  const outputDir = $derived(folder.path);
   let generating = $state(false);
 
   // The OpenAPI import the Output directory holds, if any: what puts the wizard in update mode.
@@ -164,7 +169,7 @@
     const spec = summary;
     const src = source;
     detected = null;
-    if (!spec || !dir) {
+    if (!spec || !dir || !folder.inside) {
       existing = null;
       return;
     }
@@ -210,10 +215,13 @@
     void authConfigurations;
     const mode = existing && !regrouped ? "update" : "generate";
     const run = ++preview;
-    if (!summary || detected !== dir || !picked.length) {
+    if (!summary || !folder.inside || !picked.length) {
       written = null;
       return;
     }
+    // While it is asked again, the last outcome of the same action stays, so the line doesn't flicker.
+    if (untrack(() => written?.mode) !== mode) written = null;
+    if (detected !== dir) return;
     const request = { source, options: untrack(options), outputDir: dir, mode, overwrite: false, dryRun: true } as const;
     const timer = setTimeout(async () => {
       const report = await api.openapiGenerate(request).catch(() => null);
@@ -223,34 +231,55 @@
     return () => clearTimeout(timer);
   });
 
-  type Written = { created: number; replaced: number; environments: string[] };
+  type Written = { created: number; replaced: number; environments: string[]; mode: "update" | "generate" };
 
   /** The files a report writes that are new, those that are there already (not counting the import record), and the environments it creates. */
   function filesWritten(report: GenerateReport): Written {
     const created = report.update ? report.update.newFiles.length : report.files.filter((f) => !report.conflicts.includes(f)).length;
-    return { created, replaced: report.files.length - created, environments: report.newEnvironments };
+    return { created, replaced: report.files.length - created, environments: report.newEnvironments, mode: report.update ? "update" : "generate" };
   }
 
-  function writtenSummary({ created, replaced, environments }: Written) {
-    const parts = [];
-    if (created) parts.push(counted(created, "new file"));
-    if (replaced) parts.push(replaced === 1 ? "1 file replacing an existing one" : `${replaced} files replacing existing ones`);
-    if (!parts.length) parts.push("no files");
-    if (environments.length) parts.push(countedNames(environments, "new environment"));
-    return parts.join(", ");
+  /** The files part of the footer's outcome: "2 files", "2 files (1 replaced)"; for Update import, "1 file updated, 1 new". */
+  function filesOutcome({ created, replaced }: Written, update: boolean) {
+    if (update) {
+      const parts = [];
+      if (replaced) parts.push(`${counted(replaced, "file")} updated`);
+      if (created) parts.push(replaced ? `${created} new` : counted(created, "new file"));
+      return parts.join(", ") || "no file changes";
+    }
+    const all = created + replaced;
+    if (!all) return "no files";
+    if (replaced === all) return `${counted(all, "file")} replaced`;
+    return replaced ? `${counted(all, "file")} (${replaced} replaced)` : counted(all, "file");
   }
 
-  function updateSummary({ created, replaced, environments }: Written) {
-    const parts = [];
-    if (replaced) parts.push(counted(replaced, "updated file"));
-    if (created) parts.push(counted(created, "new file"));
-    if (!parts.length) parts.push("no file changes");
-    if (environments.length) parts.push(countedNames(environments, "new environment"));
-    return parts.join(", ");
-  }
+  // What the primary action writes, on one line in the footer (the Output panel keeps its
+  // height for the options): "5 requests → 2 files · 3 environments", the environments'
+  // names in a tooltip; one environment is named.
+  const outcome = $derived.by(() => {
+    const update = updating && !regrouped;
+    const lead = !updating ? counted(selected.size, "request") : update ? "Update import" : "Replace";
+    if (!written) return { lead, files: null, environments: null };
+    const envs = written.environments;
+    const environments =
+      envs.length === 0
+        ? null
+        : envs.length === 1
+          ? { text: update ? `${envs[0]} added` : `${envs[0]} environment`, names: null }
+          : { text: update ? `${envs.length} environments added` : counted(envs.length, "environment"), names: `New environments: ${envs.join(", ")}` };
+    return { lead, files: filesOutcome(written, update), environments };
+  });
 
-  // The folder's import is of another specification: said where the outcome is, below the options, so it moves nothing.
+  // The folder's import is of another specification: said under the Output folder.
   const otherTitle = $derived(existing?.title && summary && existing.title !== summary.title ? existing.title : null);
+  // What the Output folder holds, or what is wrong with it, on the line reserved under it.
+  const folderNote = $derived.by((): { text: string; warning?: boolean } | null => {
+    if (outputText.trim() && !folder.inside) return { text: "Choose a folder inside this workspace", warning: true };
+    if (otherTitle) return { text: `Holds “${otherTitle}” · choose another folder`, warning: true };
+    if (regrouped) return { text: `Grouped by ${groupings.find((g) => g.value === existing?.options?.grouping)?.label ?? ""} · to regroup, use Replace` };
+    if (updating) return { text: "Already imported · your changes are kept" };
+    return null;
+  });
 
   // Opened by Update import… in the Explorer: the import's folder, and its spec loaded from
   // the recorded source. A source that can't be loaded leaves the source step showing it and the error.
@@ -259,7 +288,7 @@
   if (updateFolder) startFromImport(updateFolder);
 
   async function startFromImport(dir: string) {
-    outputDir = dir;
+    outputText = shownFolder(app.root, dir);
     let recorded: string | null;
     try {
       recorded = await api.openapiImportSource(dir);
@@ -306,6 +335,18 @@
   const baseUrlReady = $derived(baseUrlMode === "variable" || fixedBaseUrl.trim() !== "");
   const total = $derived(summary?.operations.length ?? 0);
   const allSelected = $derived(total > 0 && selected.size === total);
+  // While a filter is set, Select all and Clear act on the operations it shows.
+  const filtering = $derived(filter.trim() !== "");
+  const shown = $derived(filtered.flatMap((g) => g.ops));
+  const allShownSelected = $derived(shown.length > 0 && shown.every((o) => selected.has(o.id)));
+  const someShownSelected = $derived(shown.some((o) => selected.has(o.id)));
+  // In update mode, while the selection is the one the folder's import started it with.
+  const asLastTime = $derived.by(() => {
+    if (!existing) return null;
+    const picks = new Set([...existing.picked, ...existing.new]);
+    if (picks.size !== selected.size || ![...selected].every((id) => picks.has(id))) return null;
+    return existing.new.length ? `As last time, plus ${existing.new.length} new` : "As last time";
+  });
 
   async function browseSpec() {
     const picked = await open({ multiple: false, filters: [{ name: "OpenAPI", extensions: ["yaml", "yml", "json"] }] });
@@ -314,7 +355,7 @@
 
   async function browseOutput() {
     const picked = await open({ directory: true, defaultPath: outputDir || app.root || undefined });
-    if (typeof picked === "string") outputDir = picked;
+    if (typeof picked === "string") outputText = shownFolder(app.root, picked);
   }
 
   async function load() {
@@ -330,7 +371,7 @@
       for (const op of s.operations) selected.add(op.id);
       collapsed = {};
       filter = "";
-      if (!outputDir && app.root) outputDir = joinPath(app.root, slugify(s.title));
+      if (!outputText.trim() && app.root) outputText = slugify(s.title);
       fixedBaseUrl = s.servers[0]?.url ?? "http://localhost";
       step = "select";
     } catch (e) {
@@ -350,8 +391,7 @@
   }
 
   function selectAll(on: boolean) {
-    selected.clear();
-    if (on) for (const op of summary?.operations ?? []) selected.add(op.id);
+    for (const op of filtering ? shown : (summary?.operations ?? [])) on ? selected.add(op.id) : selected.delete(op.id);
   }
 
   function options(): GenerateOptions {
@@ -383,7 +423,7 @@
 
   /** Generate, or Replace in update mode: the generated files, over those that exist once that is confirmed. */
   async function generate() {
-    if (!summary || !selected.size || !outputDir.trim() || !baseUrlReady) return;
+    if (!summary || !selected.size || !folder.inside || !baseUrlReady) return;
     generating = true;
     const dir = outputDir.trim();
     try {
@@ -420,7 +460,7 @@
 
   /** Update import, first half: asks what the update will do and shows it. Nothing is written. */
   async function planUpdate() {
-    if (!summary || !selected.size || !outputDir.trim() || !baseUrlReady) return;
+    if (!summary || !selected.size || !folder.inside || !baseUrlReady) return;
     if (await refused()) return;
     generating = true;
     try {
@@ -469,32 +509,41 @@
   }
 </script>
 
-<Modal title="Import OpenAPI specification" width="900px" height="min(800px, calc(100vh - 48px))" onclose={close}>
+<!-- The source step is as tall as its content, held at the top so a load error grows it downward; the specification's steps take the room they need. -->
+<Modal
+  title="Import OpenAPI specification"
+  width={step === "source" ? "640px" : "900px"}
+  height={step === "source" ? undefined : "min(800px, calc(100vh - 48px))"}
+  anchor={step === "source" ? "top" : "center"}
+  onclose={close}
+>
   {#if step === "source"}
     <div class="source">
-      <p class="intro muted">
-        Generate standard <span class="mono">.http</span> files from an OpenAPI 3.0 or 3.1 specification (JSON or YAML). Requests stay plain, portable text you can edit anywhere.
+      <p class="intro">
+        Turn an OpenAPI 3.0 or 3.1 specification into plain <span class="mono">.http</span> files you can edit anywhere.
+        <InfoTip
+          label="About the generated requests"
+          text={"JSON or YAML.\nRequired parameters are enabled; optional query parameters and headers are added disabled, to switch on when needed.\nCredentials become variables stored in http-client.private.env.json."}
+        />
       </p>
-      <p class="intro muted">
-        Required parameters are enabled; optional query parameters and headers are added disabled so you can switch them on when needed. Credentials become variables stored in <span class="mono">http-client.private.env.json</span>.
-      </p>
-      <SegmentedControl label="Specification source" options={sources} value={kind} onchange={(v) => (kind = v)} />
+      <SegmentedControl label="Specification source" options={sources} value={kind} onchange={(v) => ((kind = v), (loadError = null))} />
       {#if kind === "file"}
         <label class="field">
           <span>Specification file</span>
           <div class="row">
-            <input {...textFieldAttrs} class="input mono grow" placeholder="/path/to/openapi.yaml" bind:value={filePath} onkeydown={(e) => e.key === "Enter" && load()} />
+            <input {...textFieldAttrs} class="input mono grow" placeholder="/path/to/openapi.yaml" bind:value={filePath} oninput={() => (loadError = null)} onkeydown={(e) => e.key === "Enter" && load()} />
             <button class="btn" onclick={browseSpec}>Browse…</button>
           </div>
         </label>
       {:else}
         <label class="field">
           <span>Specification URL</span>
-          <input {...textFieldAttrs} class="input mono" placeholder="https://petstore3.swagger.io/api/v3/openapi.json" bind:value={url} onkeydown={(e) => e.key === "Enter" && load()} />
+          <input {...textFieldAttrs} class="input mono" placeholder="https://petstore3.swagger.io/api/v3/openapi.json" bind:value={url} oninput={() => (loadError = null)} onkeydown={(e) => e.key === "Enter" && load()} />
         </label>
       {/if}
       {#if loadError}
-        <Banner severity="error" inline><span class="selectable">{loadError}</span></Banner>
+        {@const friendly = friendlyLoadError(loadError)}
+        <Banner severity="error" inline><span class="selectable" use:tooltip={friendly === loadError ? null : loadError}>{friendly}</span></Banner>
       {/if}
     </div>
   {:else if step === "review" && review}
@@ -571,10 +620,16 @@
               <Icon name="search" size={13} />
               <input {...textFieldAttrs} class="input" placeholder="Filter operations" bind:value={filter} />
             </div>
+            {#if asLastTime && !filtering}<span class="muted small-text ellipsis last-time" use:tooltip={asLastTime}>{asLastTime}</span>{/if}
             <div class="spacer"></div>
-            <span class="muted small-text">{selected.size} of {total} selected</span>
-            <button class="btn small ghost" onclick={() => selectAll(true)} disabled={allSelected}>Select all</button>
-            <button class="btn small ghost" onclick={() => selectAll(false)} disabled={!selected.size}>None</button>
+            <span class="muted small-text count"><span>{selected.size} of {total} selected</span>{#if filtering}<span>{` · ${shown.length} shown`}</span>{/if}</span>
+            {#if filtering}
+              <button class="btn small ghost" onclick={() => selectAll(true)} disabled={allShownSelected}>Select {shown.length} shown</button>
+              <button class="btn small ghost" onclick={() => selectAll(false)} disabled={!someShownSelected}>Clear {shown.length} shown</button>
+            {:else}
+              <button class="btn small ghost" onclick={() => selectAll(true)} disabled={allSelected}>Select all</button>
+              <button class="btn small ghost" onclick={() => selectAll(false)} disabled={!selected.size}>None</button>
+            {/if}
           </div>
           <div class="op-list">
             {#each filtered as g (g.name)}
@@ -596,7 +651,12 @@
                 </div>
                 {#if !collapsed[g.name]}
                   {#each g.ops as op (op.id)}
-                    <Checkbox class="op{op.deprecated ? ' deprecated' : ''}" checked={selected.has(op.id)} onchange={() => toggleOp(op.id)}>
+                    <Checkbox
+                      class="op{op.deprecated ? ' deprecated' : ''}"
+                      checked={selected.has(op.id)}
+                      onchange={() => toggleOp(op.id)}
+                      tooltip={existing && !existing.picked.includes(op.id) && !isNew.has(op.id) ? "Not picked in the last import" : undefined}
+                    >
                       <Badge method={op.method}>{op.method}</Badge>
                       <span class="path mono ellipsis" use:tooltip={op.path}>{op.path}</span>
                       <span class="summary muted ellipsis" use:tooltip={op.summary ?? op.operationId}>{op.summary ?? op.operationId ?? ""}</span>
@@ -616,11 +676,15 @@
           <div class="fields">
             <h3 id="openapi-output-heading">Output</h3>
             <div class="field">
-              <span id="openapi-output-dir">Output directory</span>
+              <span id="openapi-output-dir">Output folder</span>
               <div class="row">
-                <input {...textFieldAttrs} class="input mono grow" aria-labelledby="openapi-output-dir" bind:value={outputDir} placeholder="Choose a folder" use:tooltip={outputDir} />
+                <input {...textFieldAttrs} class="input mono grow" aria-labelledby="openapi-output-dir" bind:value={outputText} placeholder="Choose a folder" use:tooltip={outputDir} />
                 <button class="btn small" onclick={browseOutput}>Browse…</button>
               </div>
+              <!-- A line always there, so what it says once the folder's import is read moves nothing (stable layout). -->
+              <small class="folder-note ellipsis" class:warning={folderNote?.warning} role="status" use:tooltip={folderNote?.text}>
+                {#if folderNote?.warning}<Icon name="alert" size={12} />{/if}{folderNote?.text ?? ""}
+              </small>
             </div>
             <div class="field">
               <span>Organize files by</span>
@@ -662,20 +726,6 @@
               </small>
             </div>
           </div>
-          <div class="estimate" class:warning={!!otherTitle} role="status">
-            <Icon name={otherTitle ? "alert" : "file"} size={14} />
-            {#if updating}
-              <!-- What the folder's import decides is said here, below the options, so its arrival moves none of them (stable layout). -->
-              <span>
-                {#if otherTitle}This folder holds an OpenAPI import of “{otherTitle}”, and the loaded specification is “{summary.title}”. Choose another folder to keep them apart.{:else}This folder holds an OpenAPI import.{/if}
-                {#if regrouped}Update import keeps the import's grouping; Replace applies this one{written ? ` → ${writtenSummary(written)}` : ""}.{:else if written}Update import → {updateSummary(written)}, keeping your changes and the import's grouping; Replace writes over them.{:else}Update import keeps your changes and the import's grouping; Replace writes over them.{/if}
-              </span>
-            {:else if written}
-              <span>{counted(selected.size, "request")} → {writtenSummary(written)}</span>
-            {:else}
-              <span>{counted(selected.size, "request")}</span>
-            {/if}
-          </div>
         </section>
       </div>
     </div>
@@ -684,6 +734,10 @@
   {#snippet footer()}
     {#if step === "select"}
       <button class="btn ghost" onclick={() => (step = "source")} disabled={generating}>Back</button>
+      <!-- What the primary action writes, from the dry run: one line, so it covers no option and its updates move nothing. -->
+      <span class="outcome ellipsis" role="status">
+        {outcome.lead}{#if outcome.files}{` → ${outcome.files}`}{/if}{#if outcome.environments}{" · "}<span class:names={!!outcome.environments.names} use:tooltip={outcome.environments.names}>{outcome.environments.text}</span>{/if}
+      </span>
     {:else if step === "review"}
       <button class="btn ghost" onclick={() => (step = "select")} disabled={generating}>Back</button>
     {/if}
@@ -698,13 +752,13 @@
         {#if generating}<span class="spinner"></span>Updating…{:else}Update import{/if}
       </button>
     {:else if updating}
-      <button class="btn" onclick={generate} disabled={generating || !selected.size || !outputDir.trim() || !baseUrlReady} use:tooltip={"Write the generated files over what is there"}>Replace</button>
-      <button class="btn primary" onclick={planUpdate} disabled={generating || regrouped || !selected.size || !outputDir.trim() || !baseUrlReady}>
+      <button class="btn" onclick={generate} disabled={generating || !selected.size || !folder.inside || !baseUrlReady} use:tooltip={"Write the generated files over what is there"}>Replace</button>
+      <button class="btn primary" onclick={planUpdate} disabled={generating || regrouped || !selected.size || !folder.inside || !baseUrlReady}>
         {#if generating}<span class="spinner"></span>Reading…{:else}Update import{/if}
       </button>
     {:else}
-      <button class="btn primary" onclick={generate} disabled={generating || !selected.size || !outputDir.trim() || !baseUrlReady}>
-        {#if generating}<span class="spinner"></span>Generating…{:else}Generate {selected.size} request{selected.size === 1 ? "" : "s"}{/if}
+      <button class="btn primary" onclick={generate} disabled={generating || !selected.size || !folder.inside || !baseUrlReady}>
+        {#if generating}<span class="spinner"></span>Generating…{:else if !outputText.trim()}Choose an output folder{:else}Generate {selected.size} request{selected.size === 1 ? "" : "s"}{/if}
       </button>
     {/if}
   {/snippet}
@@ -712,11 +766,10 @@
 
 <style>
   .source {
-    padding: 22px 26px;
+    padding: 22px 26px 26px;
     display: flex;
     flex-direction: column;
     gap: 16px;
-    max-width: 640px;
   }
   .intro {
     margin: 0;
@@ -756,7 +809,7 @@
     flex-wrap: wrap;
     gap: 4px 14px;
     margin-top: 6px;
-    font-size: 12px;
+    font-size: 12.5px;
   }
   .desc {
     font-family: var(--font);
@@ -806,7 +859,7 @@
   }
   .filter .input {
     height: 26px;
-    width: 220px;
+    width: 150px;
   }
   .small-text {
     font-size: 12px;
@@ -843,12 +896,12 @@
   .path {
     flex: none;
     max-width: 50%;
-    font-size: 12px;
+    font-size: 13px;
   }
   .summary {
     flex: 1;
     min-width: 0;
-    font-size: 12px;
+    font-size: 13px;
   }
   /* Always there, so a New mark appearing once the folder's import is read moves nothing. */
   .mark-slot {
@@ -952,14 +1005,14 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 14px 16px;
+    padding: 12px 16px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 11px;
   }
   h3 {
     margin: 0;
-    font-size: 11px;
+    font-size: 12px;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--muted);
@@ -989,29 +1042,43 @@
     padding-left: 5px;
   }
   small {
-    font-size: 11.5px;
+    font-size: 12px;
     line-height: 1.4;
   }
 
-  /* Neutral: an outcome, not an alert. */
-  .estimate {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    margin: 0 16px 14px;
-    padding: 9px 11px;
-    line-height: 1.4;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--panel);
+  /* The outcome, in the footer after Back: one line, cut off with an ellipsis rather than
+     wrapping, so the buttons beside it never move. */
+  .outcome {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 13px;
     color: var(--text-2);
   }
-  .estimate.warning > :global(svg) {
+  .outcome .names {
+    text-decoration: underline dotted var(--faint);
+    text-underline-offset: 3px;
+  }
+  /* The Output folder's note: one line, always there. */
+  .folder-note {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 1.4em;
+    color: var(--muted);
+  }
+  .folder-note.warning {
     color: var(--warning);
   }
-  .estimate > :global(svg) {
+  .folder-note > :global(svg) {
     flex: none;
-    margin-top: 2px;
+  }
+  .count {
+    flex: none;
+    white-space: nowrap;
+  }
+  .last-time {
+    min-width: 0;
+    line-height: 16px;
   }
   .spinner {
     width: 12px;
