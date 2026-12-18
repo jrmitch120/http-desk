@@ -59,9 +59,15 @@ impl Folder {
     }
 
     fn plan_picking(&self, spec: &str, picked: &[&str]) -> UpdatePlan {
+        self.plan_with(spec, picked, |_| {})
+    }
+
+    /// The plan of an update with the wizard's options changed by `change`.
+    fn plan_with(&self, spec: &str, picked: &[&str], change: impl FnOnce(&mut GenerateOptions)) -> UpdatePlan {
         let doc = OpenApiDoc::parse(spec, None).expect("the spec parses");
         let recorded = self.record.as_ref().map(|r| r.options.clone()).unwrap_or_default();
-        let options = GenerateOptions { operation_ids: picked.iter().map(|p| p.to_string()).collect(), ..recorded };
+        let mut options = GenerateOptions { operation_ids: picked.iter().map(|p| p.to_string()).collect(), ..recorded };
+        change(&mut options);
         update::plan(&UpdateInput {
             doc: &doc,
             options: &options,
@@ -75,6 +81,15 @@ impl Folder {
     /// Update import, confirmed: the plan applied and written.
     fn update(&mut self, spec: &str) -> UpdatePlan {
         let plan = self.plan(spec);
+        self.write(&plan);
+        plan
+    }
+
+    /// Update import with the options changed in the wizard.
+    fn update_with(&mut self, spec: &str, change: impl FnOnce(&mut GenerateOptions)) -> UpdatePlan {
+        let status = self.status(spec).expect("the folder holds an import");
+        let picked: Vec<String> = status.picked.iter().chain(&status.new).cloned().collect();
+        let plan = self.plan_with(spec, &picked.iter().map(String::as_str).collect::<Vec<_>>(), change);
         self.write(&plan);
         plan
     }
@@ -635,6 +650,82 @@ fn bodies_descriptions_and_scripts_take_the_side_that_changed_them() {
     assert_eq!(folder.text("items.http"), mine);
 }
 
+// ---------------------------------------------------------------- line by line: bodies, descriptions, scripts
+
+#[test]
+fn an_edited_example_value_and_a_field_the_spec_added_both_land() {
+    let mut folder = searching();
+    folder.edit("items.http", "\"Rex\"", "\"Mine\"");
+    let v2 = SEARCH.replace("example: Rex}", "example: Rex}, age: {type: integer, example: 3}");
+
+    let plan = folder.update(&spec("1", &v2));
+
+    assert_eq!((plan.updated.as_slice(), plan.conflicts.len()), (&["search".to_string()][..], 0));
+    insta::assert_snapshot!("update_body_line_merge", folder.text("items.http"));
+}
+
+#[test]
+fn a_note_the_user_added_to_a_description_survives_a_changed_spec_description() {
+    let mut folder = searching();
+    folder.edit("items.http", "# Finds items.\n", "# Finds items.\n# Needs a login on staging.\n");
+
+    let plan = folder.update(&spec("1", &SEARCH.replace("Finds items.", "Finds items, fast.")));
+
+    assert_eq!(plan.conflicts, []);
+    assert!(
+        folder
+            .text("items.http")
+            .contains("### Search\n# Finds items, fast.\n# Needs a login on staging.\n# @name search\n"),
+        "{}",
+        folder.text("items.http")
+    );
+}
+
+#[test]
+fn scripts_the_user_added_survive_an_update() {
+    let mut folder = searching();
+    folder.edit(
+        "items.http",
+        "POST {{baseUrl}}/search",
+        "< {%\n  request.variables.set(\"q\", \"boots\");\n%}\nPOST {{baseUrl}}/search",
+    );
+    folder.edit(
+        "items.http",
+        "  \"name\": \"Rex\"\n}\n",
+        "  \"name\": \"Rex\"\n}\n\n> {%\n  client.log(response.status);\n%}\n",
+    );
+
+    let plan =
+        folder.update(&spec("1", &SEARCH.replace("example: Rex}", "example: Rex}, age: {type: integer, example: 3}")));
+
+    assert_eq!((plan.updated.as_slice(), plan.conflicts.len()), (&["search".to_string()][..], 0));
+    insta::assert_snapshot!("update_scripts_survive", folder.text("items.http"));
+}
+
+#[test]
+fn overlapping_line_edits_are_one_conflict_and_the_rest_lands_either_way() {
+    let v1 = SEARCH.replace("example: Rex}", "example: Rex}, tag: {type: string, example: t1}");
+    let mut folder = Folder::generate(&spec("1", &v1), &GenerateOptions::default());
+    folder.edit("items.http", "\"Rex\"", "\"Mine\"");
+    folder.edit("items.http", "\"t1\"", "\"t2\"");
+    // The spec renames the example on the user's line, and adds a field.
+    let v2 = v1
+        .replace("example: Rex", "example: Bello")
+        .replace("example: t1}", "example: t1}, age: {type: integer, example: 3}");
+
+    let plan = folder.plan(&spec("1", &v2));
+
+    let kept = "{\n  \"name\": \"Mine\",\n  \"tag\": \"t2\",\n  \"age\": 3\n}";
+    let taken = "{\n  \"name\": \"Bello\",\n  \"tag\": \"t2\",\n  \"age\": 3\n}";
+    assert_eq!(Folder::conflicts(&plan), [("search/body", kept, taken)]);
+    // Kept as mine by default, the spec's other change in it.
+    folder.write(&plan);
+    assert!(folder.text("items.http").contains(kept), "{}", folder.text("items.http"));
+    // Taking the spec's settles the overlap the spec's way; the user's other line stays.
+    let outcome = plan.apply(&UpdateChoices { take_spec: vec!["search/body".into()] });
+    assert!(outcome.files[0].text.contains(taken), "{}", outcome.files[0].text);
+}
+
 #[test]
 fn a_section_or_a_body_turned_off_stays_off() {
     let mut folder = searching();
@@ -1126,4 +1217,132 @@ fn picking_nothing_the_spec_has_adds_nothing() {
         1,
         "what the import generated is still on record"
     );
+}
+
+// ---------------------------------------------------------------- options changed on update
+
+#[test]
+fn turning_descriptions_off_removes_the_param_lines_the_user_left_alone() {
+    let mut folder = searching();
+    folder.edit("items.http", "# @param q: What to find. Required.", "# @param q: The search terms.");
+
+    let plan = folder.update_with(&spec("1", SEARCH), |o| o.param_descriptions = false);
+
+    // As if the spec had dropped the descriptions: the user's edit is asked about once,
+    // kept unless they take the spec's.
+    assert_eq!(Folder::conflicts(&plan), [("search/query:q/description", "The search terms.", "")]);
+    let text = folder.text("items.http");
+    assert!(text.contains("# @param q: The search terms.\n"), "an edited line is kept: {text}");
+    assert!(!text.contains("@header"), "an unedited line goes: {text}");
+    assert!(!folder.record.as_ref().unwrap().options.param_descriptions, "the record has the new options");
+    // And nothing is left to merge.
+    assert_eq!(folder.plan(&spec("1", SEARCH)).files, []);
+}
+
+const OAUTH: &str = "components:\n  securitySchemes:\n    shop:\n      type: oauth2\n      flows:\n        clientCredentials: {tokenUrl: 'https://auth.shop.dev/token', scopes: {}}\nsecurity: [{shop: []}]\n";
+
+fn auth_configurations(set: &EnvironmentSet, env: &str) -> Vec<String> {
+    let env = set.environments.iter().find(|e| e.name == env).unwrap_or_else(|| panic!("no environment {env}"));
+    env.auth_configurations.iter().map(|c| c.name.clone()).collect()
+}
+
+#[test]
+fn turning_auth_configurations_on_and_off_merges_the_auth_lines_and_adds_to_the_environments() {
+    let oauth = format!("{}{OAUTH}", v1());
+    let mut folder = Folder::generate(&oauth, &GenerateOptions::default());
+    // The user points the environment at their own server and turns a parameter on.
+    folder.environments.environments[0].variables[0].value = "http://localhost:8080".into();
+    folder.edit("items.http", "GET {{baseUrl}}/items\n#~ &limit=20", "GET {{baseUrl}}/items?limit=5");
+    let before = folder.text("orders.http").to_string();
+
+    let plan = folder.update_with(&oauth, |o| o.auth_configurations = true);
+
+    assert_eq!(plan.conflicts, []);
+    assert_eq!(
+        folder.block("items.http", "listItems").trim_end(),
+        "### List items\n# @name listItems\nGET {{baseUrl}}/items?limit=5\nAuthorization: Bearer {{$auth.token(\"shop\")}}"
+    );
+    assert!(folder.text("orders.http").contains("Authorization: Bearer {{$auth.token(\"shop\")}}\n"));
+    let additions: Vec<_> = plan
+        .environments
+        .iter()
+        .map(|e| (e.name.as_str(), e.variables.join(","), e.auth_configurations.join(",")))
+        .collect();
+    assert_eq!(additions, [("default", "clientId".to_string(), "shop".to_string())]);
+    assert_eq!(auth_configurations(&folder.environments, "default"), ["shop"]);
+    assert_eq!(
+        variables(&folder.environments, "default")[0],
+        ("baseUrl".into(), "http://localhost:8080".into(), false)
+    );
+    assert!(folder.record.as_ref().unwrap().options.auth_configurations);
+
+    // And off again: the requests read the token Secret again, the environments keep what they have.
+    let plan = folder.update_with(&oauth, |o| o.auth_configurations = false);
+
+    assert_eq!(plan.conflicts, []);
+    assert_eq!(folder.text("orders.http"), before);
+    assert_eq!(plan.environments, []);
+    assert_eq!(auth_configurations(&folder.environments, "default"), ["shop"]);
+}
+
+#[test]
+fn switching_to_a_fixed_url_adds_the_file_variable_and_no_environment() {
+    let mut folder = generated();
+    folder.edit("items.http", "@itemId = 7", "@itemId = 1234");
+
+    let plan = folder.update_with(&v1(), |o| {
+        o.base_url_mode = BaseUrlMode::Fixed;
+        o.fixed_base_url = "https://staging.shop.dev".into();
+    });
+
+    assert_eq!(plan.conflicts, []);
+    assert_eq!(
+        folder.text("items.http"),
+        "# Generated by HttpDesk from \"Shop\" 1\n@itemId = 1234\n@baseUrl = https://staging.shop.dev\n\n### List items\n# @name listItems\nGET {{baseUrl}}/items\n#~ &limit=20\n\n### Get an item\n# @name getItem\nGET {{baseUrl}}/items/{{itemId}}\n"
+    );
+    assert!(folder.text("orders.http").contains("@baseUrl = https://staging.shop.dev\n"));
+    assert_eq!(plan.environments, []);
+    assert_eq!(variables(&folder.environments, "default"), [("baseUrl".into(), "https://api.shop.dev".into(), false)]);
+    let options = &folder.record.as_ref().unwrap().options;
+    assert_eq!(
+        (options.base_url_mode, options.fixed_base_url.as_str()),
+        (BaseUrlMode::Fixed, "https://staging.shop.dev")
+    );
+    assert_eq!(folder.plan(&v1()).files, [], "nothing is left to merge");
+}
+
+#[test]
+fn switching_to_an_environment_variable_removes_the_file_variable_and_adds_the_servers_environments() {
+    let fixed = GenerateOptions { base_url_mode: BaseUrlMode::Fixed, ..Default::default() };
+    let mut folder = Folder::generate(&v1(), &fixed);
+    assert_eq!(folder.environments.environments.len(), 0);
+    // The user pointed one file at their own server.
+    folder.edit("orders.http", "@baseUrl = https://api.shop.dev", "@baseUrl = http://localhost:8080");
+
+    let plan = folder.update_with(&v1(), |o| o.base_url_mode = BaseUrlMode::Variable);
+
+    assert!(!folder.text("items.http").contains("@baseUrl"), "{}", folder.text("items.http"));
+    // An edited one is the user's: asked about as a part the spec removed, and kept.
+    assert_eq!(Folder::conflicts(&plan), [("orders.http/variable:baseUrl/removed", "http://localhost:8080", "")]);
+    assert!(folder.text("orders.http").contains("@baseUrl = http://localhost:8080\n"));
+    let additions: Vec<_> =
+        plan.environments.iter().map(|e| (e.name.as_str(), e.created, e.variables.join(","))).collect();
+    assert_eq!(additions, [("default", true, "baseUrl".to_string())]);
+    assert_eq!(variables(&folder.environments, "default"), [("baseUrl".into(), "https://api.shop.dev".into(), false)]);
+    assert_eq!(folder.record.as_ref().unwrap().options.base_url_mode, BaseUrlMode::Variable);
+}
+
+#[test]
+fn the_grouping_stays_the_imports_whatever_the_update_is_given() {
+    let mut folder = generated();
+
+    let plan = folder.update_with(&spec("1", &[LIST_ITEMS, GET_ITEM, DELETE_ITEM, GET_ORDER].concat()), |o| {
+        o.grouping = Grouping::Single;
+        o.single_file_name = Some("all.http".into());
+    });
+
+    // Changing it is a Replace: the update adds to the files the import has.
+    assert_eq!(plan.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["items.http"]);
+    assert_eq!(folder.names("items.http"), ["listItems", "getItem", "deleteItem"]);
+    assert_eq!(folder.record.as_ref().unwrap().options.grouping, Grouping::Tag);
 }
