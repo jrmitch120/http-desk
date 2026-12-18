@@ -24,7 +24,7 @@
   import Toggle from "./Toggle.svelte";
   import { textFieldAttrs } from "../lib/textField";
   import { rovingList } from "../lib/rovingList";
-  import { environmentAfterImport, generatedMessage } from "../lib/openapiGenerated";
+  import { environmentAfterImport, generatedMessage, importWarnings } from "../lib/openapiGenerated";
 
   const sources: SegmentedOption<"file" | "url">[] = [
     { value: "url", label: "URL", icon: "globe" },
@@ -480,8 +480,8 @@
     app.expanded[dir] = true;
     if (report.gitignoreUpdated) app.gitignoreUpdated("");
     if (report.warnings.length) {
-      // The core lists a redirect URL to register first, so it is among the three shown.
-      app.toast("warning", `${report.warnings.length} warning${report.warnings.length === 1 ? "" : "s"}: ${report.warnings.slice(0, 3).join("; ")}${report.warnings.length > 3 ? "…" : ""}`);
+      // The core lists a redirect URL to register first, so it is the one shown.
+      app.toast("warning", importWarnings(report.warnings));
     }
   }
 

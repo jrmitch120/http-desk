@@ -2,7 +2,7 @@
 // to use, and the toast that says what was written (demo polish of #395, findings 4.1, 4.2,
 // N2, N3 and N4).
 import { describe, expect, it } from "vitest";
-import { environmentAfterImport, generatedMessage } from "./openapiGenerated";
+import { environmentAfterImport, generatedMessage, importWarnings } from "./openapiGenerated";
 
 describe("the environment the toast offers after an import", () => {
   const written = ["production", "local-development"];
@@ -70,5 +70,18 @@ describe("the toast after Replace", () => {
 
   it("leaves out environments when none is new", () => {
     expect(generatedMessage({ requests: 1, folder: "pets", newEnvironments: [], fixed: false, replaced: true })).toBe("Replaced the import in pets: 1 request.");
+  });
+});
+
+describe("the warning toast after an import", () => {
+  const redirect = 'Auth configuration "petstore_auth" signs in through the redirect URL http://localhost:8765/callback: register it with the identity provider';
+
+  it("is the one warning itself, with no count in front", () => {
+    expect(importWarnings([redirect])).toBe(redirect + ".");
+  });
+
+  it("with several, is the first, and how many more", () => {
+    expect(importWarnings([redirect, "Two", "Three"])).toBe(`${redirect}. And 2 more warnings.`);
+    expect(importWarnings([redirect, "Two"])).toBe(`${redirect}. And 1 more warning.`);
   });
 });

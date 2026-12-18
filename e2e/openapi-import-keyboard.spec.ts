@@ -164,7 +164,7 @@ test("an import's warnings come as a warning toast", async ({ page }) => {
   await importer.getByRole("switch", { name: "Generate Auth configurations" }).click();
   await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
   await expect(importer).toBeHidden();
-  const warning = page.locator(".toast.warning", { hasText: "1 warning: Auth configuration" });
+  const warning = page.locator(".toast.warning", { hasText: "Auth configuration \"petstore_auth\" signs in" });
   await expect(warning).toBeVisible();
 });
 

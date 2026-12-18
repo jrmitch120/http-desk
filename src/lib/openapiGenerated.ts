@@ -42,3 +42,14 @@ export function generatedMessage({ requests, folder, newEnvironments, fixed, rep
   const lead = replaced ? `Replaced the import in ${folder}: ${counted(requests, "request")}` : `Generated ${counted(requests, "request")} in ${folder}`;
   return `${lead}${envs}.`;
 }
+
+/**
+ * The warning toast after an import wrote its files (`warnings` non-empty): the first warning
+ * as a sentence, then how many more. The core lists the one to act on first (the redirect
+ * URL to register), so it is the one shown.
+ */
+export function importWarnings(warnings: readonly string[]): string {
+  const first = /[.!?]$/.test(warnings[0]) ? warnings[0] : `${warnings[0]}.`;
+  const more = warnings.length - 1;
+  return more ? `${first} And ${more} more ${more === 1 ? "warning" : "warnings"}.` : first;
+}
