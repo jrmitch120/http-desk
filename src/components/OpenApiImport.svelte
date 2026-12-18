@@ -300,7 +300,7 @@
   // What the primary action writes, on one line in the footer (the Output panel keeps its
   // height for the options): "5 requests → 2 files · 3 environments", the environments'
   // names in a tooltip on a button (the keyboard reaches it, and it holds them as its
-  // description, outside the status line); one environment is named.
+  // description, outside the status line); one environment is named. In an import's folder (Update import, Replace) they read "sandbox added", as its toast says them.
   const envNamesId = $props.id();
   const outcome = $derived.by(() => {
     const update = updating && !regrouped;
@@ -311,8 +311,8 @@
       envs.length === 0
         ? null
         : envs.length === 1
-          ? { text: update ? `${envs[0]} added` : `${envs[0]} environment`, names: null }
-          : { text: update ? `${envs.length} environments added` : counted(envs.length, "environment"), names: `New environments: ${envs.join(", ")}` };
+          ? { text: updating ? `${envs[0]} added` : `${envs[0]} environment`, names: null }
+          : { text: updating ? `${envs.length} environments added` : counted(envs.length, "environment"), names: `New environments: ${envs.join(", ")}` };
     return { lead, files: filesOutcome(written, update), environments };
   });
 

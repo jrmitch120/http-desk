@@ -3059,7 +3059,7 @@ mockIPC(
           const removals = gone.map((name) => ({ name, file: "pet.http", edited: held.edited.includes(name) }));
           const removeAnyway: string[] = args.choices?.removeAnyway ?? [];
           const removed = removals.filter((r) => !r.edited || removeAnyway.includes(r.name)).map((r) => r.name);
-          const environments = held.newEnvironment ? [{ name: "staging", created: true, variables: ["baseUrl"], secrets: [], authConfigurations: [] }] : [];
+          const environments = held.newEnvironment ? [{ name: "sandbox", created: true, variables: ["baseUrl"], secrets: [], authConfigurations: [] }] : [];
           const update = {
             updated: [],
             added: added.map((id) => ({ name: id, operation: id, file: "pet.http" })),
@@ -3100,12 +3100,16 @@ mockIPC(
           }
         }
         // One environment per server, as the core names them (openapi/generate.rs): by description, else by host.
-        const environments = fixed ? (args.options?.authConfigurations ? ["default"] : []) : ["production", "local-development", "eu.petstore.example.com"];
-        const newEnvironments = environments.filter((name) => !envSet.environments.some((e) => e.name === name));
+        // A held import's spec has a sandbox server too (`newEnvironment`), which the workspace lacks; its other environments came with that import,
+        // so, as the core counts against the workspace's environments, only sandbox is new.
+        const servers = ["production", "local-development", "eu.petstore.example.com", ...(held?.newEnvironment ? ["sandbox"] : [])];
+        const environments = fixed ? (args.options?.authConfigurations ? ["default"] : []) : servers;
+        const imported = held ? ["production", "local-development", "eu.petstore.example.com"] : [];
+        const newEnvironments = environments.filter((name) => !imported.includes(name) && !envSet.environments.some((e) => e.name === name));
         if (written) {
           // As the core writes them to the workspace's env file: each server's URL in its environment
           // (with a fixed URL, `default` holds only the Auth configurations, not modelled here).
-          const urls = ["https://petstore.example.com/v1", "http://localhost:8080/v1", "https://eu.petstore.example.com/v1"];
+          const urls = ["https://petstore.example.com/v1", "http://localhost:8080/v1", "https://eu.petstore.example.com/v1", "https://sandbox.petstore.example.com/v1"];
           const variable = args.options?.baseUrlVariable || "baseUrl";
           environments.forEach((name, i) => {
             let env = envSet.environments.find((e) => e.name === name) as Environment | undefined;

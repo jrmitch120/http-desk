@@ -126,7 +126,7 @@ test("the review step shows what the update will do, and nothing is written unti
     // #399: what both the user and the spec changed is counted, and kept as the user's.
     "1 conflict keeps yours unless you choose below.",
     // Environment additions.
-    "staging environment is added, with baseUrl.",
+    "sandbox environment is added, with baseUrl.",
   ]);
   // The folder is in the title, not repeated in the intro.
   await expect(review.getByText(IMPORT_DIR)).toHaveCount(0);
@@ -230,6 +230,8 @@ test("Replace is the secondary action: it asks before overwriting, then generate
   expect(await calls(page)).toEqual(["generate (dry run)", "generate"]);
   const text = await fileText(page, `${IMPORT_DIR}/pet.http`);
   expect(text).not.toContain("X-Mine: 1");
+  // Said as a Replace, counting only the environment that is new, as the footer did (N3).
+  await expect(page.locator(".toast.success")).toHaveText("Replaced the import in swagger-petstore: 3 requests · sandbox added. Use production");
 });
 
 // #402: the review step lets the user decide. `?openapiImport=review` adds to the import
@@ -333,12 +335,12 @@ test("in update mode a changed grouping leaves only Replace, which applies it (s
   // The import's grouping, and Update import keeps it.
   await expect(grouping.getByRole("radio", { name: "Tag" })).toBeChecked();
   await expect(update).toBeEnabled();
-  await expect(importSummary(importer)).toHaveText("Update import → 1 file updated · staging added");
+  await expect(importSummary(importer)).toHaveText("Update import → 1 file updated · sandbox added");
 
   // Another grouping: only Replace can write it.
   await grouping.getByRole("radio", { name: "Path" }).click();
   await expect(update).toBeDisabled();
-  await expect(importSummary(importer)).toHaveText("Replace → 2 files · 3 environments");
+  await expect(importSummary(importer)).toHaveText("Replace → 2 files · sandbox added");
   await expect(importer.getByText("Grouped by Tag · to regroup, use Replace")).toBeVisible();
   // The other options stay open: their effect is merged like a spec change.
   await expect(importer.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio").first()).toBeEnabled();

@@ -195,7 +195,7 @@ test("the outcome says how many files replace existing ones, from the dry run", 
 test("in update mode the outcome counts the files the update changes, from the update's dry run", async ({ page }) => {
   const { importer, panel } = await loadSpec(page, "?openapiImport=1");
   // The mock's update adds getInventory to pet.http and removes findPetsByStatus from it.
-  await expect(importSummary(importer)).toHaveText("Update import → 1 file updated · staging added");
+  await expect(importSummary(importer)).toHaveText("Update import → 1 file updated · sandbox added");
   await expect(panel.getByText("Already imported · your changes are kept")).toBeVisible();
   expect((await mockState(page, "openapiCalls")).at(-1)).toEqual({ mode: "update", dryRun: true, overwrite: false });
 });
@@ -205,7 +205,7 @@ test("in update mode with another grouping the outcome says what Replace writes,
   // Once the folder's import is read, with its grouping.
   await expect(importSummary(importer)).toContainText("Update import →");
   await panel.getByRole("radiogroup", { name: "Organize files by" }).getByRole("radio", { name: "Path" }).click();
-  await expect(importSummary(importer)).toHaveText("Replace → 2 files · 3 environments");
+  await expect(importSummary(importer)).toHaveText("Replace → 2 files · sandbox added");
   await expect(panel.getByText("Grouped by Tag · to regroup, use Replace")).toBeVisible();
 });
 
