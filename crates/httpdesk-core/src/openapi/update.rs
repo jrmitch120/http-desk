@@ -176,12 +176,17 @@ pub fn recorded_source(source: &str, workspace: &Path) -> String {
 }
 
 /// A recorded source ([`recorded_source`]) as a source to load: the URL, or the path
-/// with a relative one resolved against `workspace`.
+/// with a relative one resolved against `workspace`. A relative source is recorded with
+/// `/` between its parts: it is joined a part at a time, so the path has the platform's
+/// separators (`C:\ws\specs\shop.yaml` on Windows, not `C:\ws\specs/shop.yaml`).
 pub fn resolve_source(recorded: &str, workspace: &Path) -> String {
-    if is_url(recorded) || Path::new(recorded).is_absolute() {
+    let path = Path::new(recorded);
+    if is_url(recorded) || path.is_absolute() || path.has_root() {
         return recorded.to_string();
     }
-    workspace.join(recorded).to_string_lossy().into_owned()
+    let resolved =
+        recorded.split('/').filter(|part| !part.is_empty()).fold(workspace.to_path_buf(), |p, part| p.join(part));
+    resolved.to_string_lossy().into_owned()
 }
 
 // ------------------------------------------------------------------ the specification

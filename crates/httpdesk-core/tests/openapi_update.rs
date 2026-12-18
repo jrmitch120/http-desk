@@ -223,7 +223,9 @@ fn the_spec_source_is_recorded_relative_to_the_workspace_when_inside_it() {
     assert_eq!(update::recorded_source("https://shop.dev/openapi.json", root), "https://shop.dev/openapi.json");
     assert_eq!(update::recorded_source("/elsewhere/shop.yaml", root), "/elsewhere/shop.yaml");
 
-    assert_eq!(update::resolve_source("specs/shop.yaml", root), "/work/api/specs/shop.yaml");
+    // With the platform's separators (`/work/api\specs\shop.yaml` on Windows).
+    let shop = root.join("specs").join("shop.yaml");
+    assert_eq!(update::resolve_source("specs/shop.yaml", root), shop.to_string_lossy());
     assert_eq!(update::resolve_source("https://shop.dev/openapi.json", root), "https://shop.dev/openapi.json");
     assert_eq!(update::resolve_source("/elsewhere/shop.yaml", root), "/elsewhere/shop.yaml");
 }
