@@ -34,6 +34,8 @@ test("an error banner in the response viewer is exposed as an alert", async ({ p
 test("the OpenAPI importer's warnings banner is exposed as a status", async ({ page }) => {
   await openApp(page);
   await importOpenApiButton(page).click();
+  // The source is a URL by default; these load the mock's spec file.
+  await page.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await page.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
   await page.keyboard.press("Enter");
 

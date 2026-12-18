@@ -410,6 +410,7 @@ describe("Prompt variables", () => {
   });
 });
 
+
 describe("misc", () => {
   it("computes relative paths", () => {
     expect(relativePath("/w/api", "/w/api/files/a.json")).toBe("./files/a.json");

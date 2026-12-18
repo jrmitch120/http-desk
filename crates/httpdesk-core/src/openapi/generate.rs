@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 
 use super::example::{is_binary, schema_type, Ctx};
 use super::{
-    GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, Grouping, OpenApiDoc, OperationInfo,
-    ServerInfo,
+    BaseUrlMode, GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, Grouping, OpenApiDoc,
+    OperationInfo, ServerInfo,
 };
 use crate::auth::config as auth;
 use crate::env::AuthConfigurationEntry;
@@ -89,10 +89,7 @@ pub(crate) fn collect_operations(root: &Value) -> Vec<Op<'_>> {
 pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOutput {
     let root = doc.value();
     let ctx = Ctx::new(root);
-    let base_var = match opts.base_url_variable.trim() {
-        "" => "baseUrl",
-        v => v,
-    };
+    let base_var = opts.base_url_variable_name();
     let summary_title = root.pointer("/info/title").and_then(Value::as_str).unwrap_or("API");
     let summary_version = root.pointer("/info/version").and_then(Value::as_str).unwrap_or("");
 
@@ -130,6 +127,19 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
     if !configurations.is_empty() {
         push_secret(&mut secrets, CLIENT_SECRET);
     }
+    let servers = doc.servers();
+    let fixed_url = match opts.base_url_mode {
+        BaseUrlMode::Variable => None,
+        BaseUrlMode::Fixed => Some(match opts.fixed_base_url.trim() {
+            "" => servers.first().map_or_else(|| "http://localhost".to_string(), |s| s.url.clone()),
+            url => url.to_string(),
+        }),
+    };
+    // What each request's URL starts with: the variable, or the fixed URL itself.
+    let base = match &fixed_url {
+        None => format!("{{{{{base_var}}}}}"),
+        Some(url) => url.trim_end_matches('/').to_string(),
+    };
     let mut files = Vec::new();
     let mut used_names: Vec<String> = Vec::new();
     for (key, list) in groups {
@@ -158,13 +168,16 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
         }
         for op in list {
             let vars = &mut file.header.variables;
-            let req = build_request(&ctx, op, base_var, opts.param_descriptions, vars, &mut secrets, &oauth);
+            let req = build_request(&ctx, op, &base, opts.param_descriptions, vars, &mut secrets, &oauth);
             file.requests.push(req);
         }
         files.push(GeneratedFile { relative_path: file_name, file });
     }
 
-    let environments = environments(&doc.servers(), base_var, &secrets, &configurations);
+    let environments = match fixed_url {
+        None => environments(&servers, base_var, &secrets, &configurations),
+        Some(_) => credentials_environment(&secrets, &configurations).into_iter().collect(),
+    };
     // First, so the import's summary of its warnings can't cut it off: without the
     // redirect URL registered, the first sign-in fails at the identity provider.
     let mut warnings: Vec<String> = configurations
@@ -211,15 +224,17 @@ fn environments(
             auth_configurations: configurations.to_vec(),
         }];
     }
+    let described = |s: &ServerInfo| s.description.as_deref().map(slug).filter(|d| !d.is_empty() && d != "api");
+    let undescribed: Vec<&ServerInfo> = servers.iter().filter(|s| described(s).is_none()).collect();
     let mut used = Vec::new();
     servers
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let stem = match s.description.as_deref().map(slug).filter(|d| !d.is_empty() && d != "api") {
+            let stem = match described(s) {
                 Some(d) => d,
                 None if servers.len() == 1 => "default".into(),
-                None => format!("server{}", i + 1),
+                None => host_name(&s.url, &undescribed).unwrap_or_else(|| format!("server{}", i + 1)),
             };
             GeneratedEnvironment {
                 name: unique_env(&stem, &mut used),
@@ -229,6 +244,53 @@ fn environments(
             }
         })
         .collect()
+}
+
+/// With a fixed base URL: the `default` environment holding only the Secrets, `clientId`
+/// and Auth configurations, or none when there are none of those. Auth configurations
+/// can't live in `$shared`, so they need a named environment.
+fn credentials_environment(
+    secrets: &[String],
+    configurations: &[AuthConfigurationEntry],
+) -> Option<GeneratedEnvironment> {
+    if secrets.is_empty() && configurations.is_empty() {
+        return None;
+    }
+    let variables = if configurations.is_empty() { Vec::new() } else { vec![(CLIENT_ID.to_string(), String::new())] };
+    Some(GeneratedEnvironment {
+        name: "default".into(),
+        variables,
+        secrets: secrets.iter().map(|s| (s.clone(), String::new())).collect(),
+        auth_configurations: configurations.to_vec(),
+    })
+}
+
+/// The name of an environment for a server without a description: its host (with its
+/// port), and, when other undescribed servers share the host, what tells it from them:
+/// its scheme unless that is `https`, and its path when theirs differ (`httpbin.org`,
+/// `httpbin.org-http`, `api.example.com-v1`). `None` for a URL with no host.
+fn host_name(url: &str, undescribed: &[&ServerInfo]) -> Option<String> {
+    let parts = |url: &str| -> Option<(String, String, String)> {
+        let url = url::Url::parse(url).ok()?;
+        let host = url.host_str().filter(|h| !h.is_empty())?.to_ascii_lowercase();
+        let host = match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host,
+        };
+        let path = url.path().trim_matches('/');
+        let path = if path.is_empty() { String::new() } else { slug(path) };
+        Some((host, url.scheme().to_string(), path))
+    };
+    let (host, scheme, path) = parts(url)?;
+    let others: Vec<_> = undescribed.iter().filter_map(|s| parts(&s.url)).filter(|(h, ..)| *h == host).collect();
+    let mut name = host;
+    if others.iter().any(|(_, s, _)| *s != scheme) && scheme != "https" {
+        name = format!("{name}-{scheme}");
+    }
+    if others.iter().any(|(.., p)| *p != path) && !path.is_empty() {
+        name = format!("{name}-{path}");
+    }
+    Some(name)
 }
 
 fn unique_env(stem: &str, used: &mut Vec<String>) -> String {
@@ -444,10 +506,17 @@ fn merged_parameters<'a>(ctx: &Ctx<'a>, op: &Op<'a>) -> Vec<&'a Value> {
     out
 }
 
+/// The `# @name` an operation's request is generated with: its operationId, or a name
+/// derived from its method and path. It is what ties a request to its operation
+/// (ADR-0019).
+pub(crate) fn request_name(info: &OperationInfo) -> String {
+    info.operation_id.as_deref().map(sanitize_ident).unwrap_or_else(|| derived_operation_id(&info.method, &info.path))
+}
+
 fn build_request<'a>(
     ctx: &Ctx<'a>,
     op: &Op<'a>,
-    base_var: &str,
+    base: &str,
     with_docs: bool,
     file_vars: &mut Vec<Variable>,
     secrets: &mut Vec<String>,
@@ -475,12 +544,7 @@ fn build_request<'a>(
             req.comments.push(crate::serializer::description_line(l).into_owned());
         }
     }
-    let id = info
-        .operation_id
-        .as_deref()
-        .map(sanitize_ident)
-        .unwrap_or_else(|| derived_operation_id(&info.method, &info.path));
-    req.directives.push(Directive { name: "name".into(), value: id });
+    req.directives.push(Directive { name: "name".into(), value: request_name(info) });
 
     // ---- URL + path params ----
     let params = merged_parameters(ctx, op);
@@ -511,7 +575,7 @@ fn build_request<'a>(
             file_vars.push(Variable { name: var, value: if value.is_empty() { name.clone() } else { value } });
         }
     }
-    req.url = format!("{{{{{base_var}}}}}{path}");
+    req.url = format!("{base}{path}");
 
     // ---- query / header / cookie params ----
     let mut param_headers: Vec<KeyValue> = Vec::new();

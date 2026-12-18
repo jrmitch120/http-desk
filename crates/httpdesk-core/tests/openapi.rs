@@ -352,6 +352,36 @@ fn environments_hold_servers_and_secrets() {
     assert_eq!((env.name.as_str(), env.variables[0].1.as_str()), ("default", "http://localhost"));
 }
 
+fn environment_names(servers: &str) -> Vec<String> {
+    let text = format!("openapi: 3.0.0\ninfo: {{title: t, version: '1'}}\nservers:\n{servers}paths: {{}}\n");
+    let doc = OpenApiDoc::parse(&text, None).unwrap();
+    doc.generate(&GenerateOptions::default()).environments.into_iter().map(|e| e.name).collect()
+}
+
+#[test]
+fn servers_without_a_description_are_named_after_their_host() {
+    // As httpbin's spec has them: https and http, on two hosts, none described.
+    let httpbin = "  - url: https://httpbin.org\n  - url: http://httpbin.org\n  - url: https://eu.httpbin.org\n  - url: http://eu.httpbin.org\n";
+    assert_eq!(
+        environment_names(httpbin),
+        ["httpbin.org", "httpbin.org-http", "eu.httpbin.org", "eu.httpbin.org-http"]
+    );
+
+    // A port is part of the host; a path tells servers on one host apart.
+    let paths = "  - url: https://api.example.com/v1\n  - url: https://api.example.com/v2\n  - url: http://localhost:8080/api\n";
+    assert_eq!(environment_names(paths), ["api.example.com-v1", "api.example.com-v2", "localhost:8080"]);
+
+    // A description still names its server, and a lone undescribed server is `default`.
+    let mixed = "  - url: https://api.example.com\n    description: Production\n  - url: http://localhost:8080\n";
+    assert_eq!(environment_names(mixed), ["production", "localhost:8080"]);
+    assert_eq!(environment_names("  - url: https://api.example.com\n"), ["default"]);
+    // The same URL twice is still two environments.
+    assert_eq!(
+        environment_names("  - url: https://api.example.com\n  - url: https://api.example.com\n"),
+        ["api.example.com", "api.example.com-2"]
+    );
+}
+
 #[test]
 fn generated_files_serialize_and_reparse() {
     for doc in [petstore(), library()] {
@@ -877,4 +907,98 @@ components:
     assert_eq!(requests.len(), 1);
     assert_eq!(basic(&requests[0]), Some(("my-client".to_string(), "s3cr3t".to_string())));
     assert_eq!(form(&requests[0]), pairs(&[("grant_type", "client_credentials"), ("scope", "reports:read audit")]));
+}
+
+// ---------------------------------------------------------------- Fixed base URL (#396)
+
+/// The spec generated with the base URL fixed to `url`.
+fn with_fixed_url(doc: &OpenApiDoc, url: &str) -> GenerationOutput {
+    doc.generate(&GenerateOptions {
+        base_url_mode: BaseUrlMode::Fixed,
+        fixed_base_url: url.into(),
+        ..Default::default()
+    })
+}
+
+/// A spec with no security schemes at all.
+fn open_spec() -> OpenApiDoc {
+    let spec = "openapi: 3.0.0\ninfo: {title: Open, version: '1'}\nservers:\n  - url: https://open.example.com\n\
+                paths:\n  /things:\n    get:\n      operationId: listThings\n      responses: {'200': {description: OK}}\n";
+    OpenApiDoc::parse(spec, None).unwrap()
+}
+
+#[test]
+fn the_base_url_is_an_environment_variable_unless_asked_otherwise() {
+    let options = serde_json::from_str::<GenerateOptions>("{}").unwrap();
+    assert_eq!(options.base_url_mode, BaseUrlMode::Variable);
+    let fixed = serde_json::from_str::<GenerateOptions>(r#"{"baseUrlMode":"fixed","fixedBaseUrl":"http://x"}"#);
+    let fixed = fixed.unwrap();
+    assert_eq!((fixed.base_url_mode, fixed.fixed_base_url.as_str()), (BaseUrlMode::Fixed, "http://x"));
+
+    // A fixed URL given without the mode changes nothing.
+    let ignored =
+        petstore().generate(&GenerateOptions { fixed_base_url: "http://ignored".into(), ..Default::default() });
+    let names: Vec<_> = ignored.environments.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["production", "local-development"]);
+    assert!(ignored.files.iter().all(|f| f.file.header.variables.iter().all(|v| v.name != "baseUrl")));
+}
+
+#[test]
+fn a_fixed_url_is_written_straight_into_each_request() {
+    let out = with_fixed_url(&petstore(), "http://localhost:8080/v1");
+    assert_eq!(out.files.len(), 3);
+    for f in &out.files {
+        let names: Vec<_> = f.file.header.variables.iter().map(|v| v.name.as_str()).collect();
+        assert!(!names.contains(&"baseUrl"), "no base URL variable in {}: {names:?}", f.relative_path);
+        assert!(f.file.requests.iter().all(|r| r.url.starts_with("http://localhost:8080/v1/")), "{}", f.relative_path);
+    }
+    insta::assert_snapshot!("petstore_pet_fixed_url", serialize(file(&out, "pet.http")));
+
+    // The variable's name plays no part, and a trailing slash doesn't double up.
+    let custom = petstore().generate(&GenerateOptions {
+        base_url_mode: BaseUrlMode::Fixed,
+        fixed_base_url: "https://petstore.example.com/v1/".into(),
+        base_url_variable: "petstoreUrl".into(),
+        ..Default::default()
+    });
+    let pet = file(&custom, "pet.http");
+    assert!(pet.header.variables.iter().all(|v| v.name != "petstoreUrl"), "{:?}", pet.header.variables);
+    assert_eq!(pet.requests[0].url, "https://petstore.example.com/v1/pets");
+}
+
+#[test]
+fn with_a_fixed_url_secrets_live_in_a_single_default_environment_without_a_base_url() {
+    let out = with_fixed_url(&petstore(), "https://petstore.example.com/v1");
+    assert_eq!(out.environments.len(), 1, "no environment per server");
+    let env = &out.environments[0];
+    assert_eq!(env.name, "default");
+    assert!(env.variables.is_empty(), "{:?}", env.variables);
+    let secrets: Vec<_> = env.secrets.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(secrets, ["token", "username", "password", "api_key"]);
+
+    let oauth = oauth_spec().generate(&GenerateOptions {
+        base_url_mode: BaseUrlMode::Fixed,
+        fixed_base_url: "https://reports.example.com".into(),
+        auth_configurations: true,
+        ..Default::default()
+    });
+    assert_eq!(oauth.environments.len(), 1);
+    let env = &oauth.environments[0];
+    assert_eq!(env.name, "default");
+    assert_eq!(env.variables, pairs(&[("clientId", "")]), "only the client id, no base URL");
+    assert_eq!(env.secrets, pairs(&[("clientSecret", ""), ("accessToken", "")]));
+    assert_eq!(env.auth_configurations, expected_configurations());
+}
+
+#[test]
+fn with_a_fixed_url_a_spec_with_no_secrets_or_auth_configurations_writes_no_environment() {
+    let out = with_fixed_url(&open_spec(), "https://open.example.com");
+    assert!(out.environments.is_empty(), "{:?}", out.environments);
+    assert_eq!(out.files[0].file.header.variables, []);
+    assert_eq!(out.files[0].file.requests[0].url, "https://open.example.com/things");
+
+    // The same spec with the default mode still has its environment.
+    let variable = open_spec().generate(&GenerateOptions::default());
+    assert_eq!(variable.environments.len(), 1);
+    assert_eq!(variable.environments[0].variables, pairs(&[("baseUrl", "https://open.example.com")]));
 }

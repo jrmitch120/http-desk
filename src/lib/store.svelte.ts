@@ -164,12 +164,17 @@ export type { Runner, RunItem, RunItemState } from "./runner.svelte";
 
 export interface Toast {
   id: string;
-  kind: "info" | "success" | "error";
+  kind: "info" | "success" | "warning" | "error";
   message: string;
   /** A button on the toast that follows up on what it reports ("Show files"); clicking it dismisses the toast. */
   action?: { label: string; run: () => void };
   /** Hovered or has selected text: not auto-dismissed (see `holdToast`). */
   held?: boolean;
+}
+
+/** An error or a warning: something to act on. It shows the alert icon, stays longer, and stays when a modal opens. */
+export function isAlert(kind: Toast["kind"]): boolean {
+  return kind === "error" || kind === "warning";
 }
 
 /**
@@ -444,6 +449,9 @@ class AppStore {
   /** Where a Shift-click range starts: the request last clicked or toggled. */
   private selectionAnchor: RequestRef | null = null;
   modal = $state<ModalKind>(null);
+  /** Set by Update import… in the Explorer: the import folder the Import wizard opens on,
+   *  in update mode, loading the spec from the recorded source. The wizard takes it. */
+  openapiUpdateFolder = $state<string | null>(null);
   /** The panel shown below the requests, if any. */
   panel = $state<PanelId | null>(null);
   /** Set to ask the panel area to put focus in the shown panel's list; it clears this. */
@@ -491,6 +499,10 @@ class AppStore {
   /** A Find usages result asked to show this field of the tab's request: its
    *  request editor switches to it and clears this. */
   fieldWanted = $state<{ tabId: string; field: UsageField } | null>(null);
+  /** A tab whose request editor takes focus, where its editing starts (the URL, or the .http
+   *  source while that is shown), as the OpenAPI import leaves the request it opened: its
+   *  request editor focuses and clears this. */
+  editorFocusWanted = $state<string | null>(null);
   private renameForm = new PendingForm<Renaming, RenameChoice>();
   /** The Rename variable form on screen (`RenameVariable.svelte`), if any. */
   get renaming(): Renaming | null {
@@ -928,7 +940,11 @@ class AppStore {
   /** Re-reads documents that are already open after the app itself rewrote
    *  them (e.g. OpenAPI regeneration); our own writes produce no watcher event. */
   async reloadOpen(paths: string[]) {
-    for (const p of paths) if (this.docs[p]) await this.reload(p);
+    const written = new Set(paths);
+    const open = Object.keys(this.docs);
+    // The paths a command names are resolved (symlinked folders); the documents', as the tree has them.
+    const resolved = open.length ? await api.resolvePaths(open).catch(() => open) : [];
+    for (const [i, p] of open.entries()) if (written.has(p) || written.has(resolved[i] ?? "")) await this.reload(p);
   }
 
   /** A request tab's request (a file view has none). */
@@ -3254,6 +3270,47 @@ class AppStore {
   }
 
   /**
+   * Why an Update import of the OpenAPI import in `dir` is refused, or null: the Request
+   * files in it with unsaved edits (ADR-0019), listed, as a Terminal run is refused.
+   * Text typed a moment ago counts.
+   */
+  async updateImportRefusal(dir: string): Promise<string | null> {
+    const unsaved = await this.unsavedInImport(dir);
+    return unsaved.length ? unsavedEdits(unsaved) : null;
+  }
+
+  /** The names of the Request files directly in `dir` that are open with unsaved edits, sorted: what refuses an Update import there. */
+  async unsavedInImport(dir: string): Promise<string[]> {
+    return (await this.unsavedImportFiles(dir)).map(basename).sort();
+  }
+
+  /** The paths of the Request files directly in `dir` that are open with unsaved edits. */
+  private async unsavedImportFiles(dir: string): Promise<string[]> {
+    const open = Object.keys(this.docs);
+    // The folder as the update resolves it: relative to the workspace, through symlinks,
+    // however it is typed. An open document is in it when it is the file of its name there.
+    const resolved = open.length ? await api.resolvePaths([...open, ...open.map((p) => joinPath(dir, basename(p)))]) : [];
+    const inFolder = open.filter((p, i) => resolved[i] !== null && resolved[i] === resolved[open.length + i]);
+    for (const path of inFolder) if (this.texts.waiting(path)) await this.texts.readNow(path);
+    return inFolder.filter((p) => this.isDocDirty(p));
+  }
+
+  /** Update import… on an import folder in the Explorer: the Import wizard in update mode,
+   *  unless the folder's Request files have unsaved edits. */
+  async updateImport(dir: string): Promise<void> {
+    const unsaved = await this.unsavedImportFiles(dir);
+    if (unsaved.length) {
+      const names = unsaved.map(basename).sort();
+      // The action saves the files it names, not every unsaved file in the workspace.
+      const label = `Save ${names.length === 1 ? names[0] : counted(names.length, "file")}`;
+      this.toast("error", unsavedEdits(names), { label, run: () => void Promise.all(unsaved.map((p) => this.save(p))) });
+      return;
+    }
+    this.openapiUpdateFolder = dir;
+    this.modal = "openapi";
+  }
+
+  /**
    * Set header… on `scope` (GLOSSARY "Multi-request edit"): as Set authorization…, for one
    * header. Asks for Set or Remove, the name and, for Set, the value and whether to replace
    * another value (`SetHeader.svelte`, which shows the plan), then makes the change in each
@@ -3499,7 +3556,7 @@ class AppStore {
       else this.toasts = this.toasts.filter((t) => t.id !== id);
     };
     // Longer with something to do on it.
-    setTimeout(expire, kind === "error" || action ? 7000 : 3500);
+    setTimeout(expire, isAlert(kind) || action ? 7000 : 3500);
   }
 
   /** Keeps a toast on screen while the user hovers it or selects its text. */
@@ -3559,3 +3616,9 @@ class AppStore {
 }
 
 export const app = new AppStore();
+
+/** Why Update import waits on `names`, files with unsaved edits: "pet.http has unsaved edits. Save or revert it first." */
+export function unsavedEdits(names: string[]): string {
+  const one = names.length === 1;
+  return `${joinAnd(names)} ${one ? "has" : "have"} unsaved edits. Save or revert ${one ? "it" : "them"} first.`;
+}

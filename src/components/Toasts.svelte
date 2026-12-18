@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { app } from "../lib/store.svelte";
+  import { app, isAlert } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import { openModals, topmostModal } from "../lib/modal.svelte";
+  import { untrack } from "svelte";
 
   // A toast stays while hovered or while text in it is selected.
   const hovered = new Set<string>();
@@ -14,6 +16,46 @@
     else hovered.delete(id);
     sync(id);
   }
+
+  // Toasts never cover an open modal's footer (docs/controls.md "Toast"): a modal that
+  // opens clears the success and info toasts shown before it (they report what came
+  // before it; errors and warnings stay), and while one is open the stack sits above the
+  // topmost modal's footer, where its buttons are, when it would overlap it.
+  // Where the stack sits, here only: the overlap check below measures against them.
+  const BOTTOM = 36;
+  const RIGHT = 16;
+  const WIDTH = 440;
+  let lift = $state<number | null>(null);
+  let modals = 0;
+  $effect(() => {
+    const n = openModals();
+    const opened = n > modals;
+    modals = n;
+    if (opened) untrack(() => (app.toasts = app.toasts.filter((t) => isAlert(t.kind))));
+    if (!n) {
+      lift = null;
+      return;
+    }
+    const box = topmostModal();
+    if (!box) return;
+    const measure = () => {
+      const footer = box.querySelector(":scope > footer");
+      const r = footer?.getBoundingClientRect();
+      const overlaps = !!r && r.right > window.innerWidth - RIGHT - WIDTH && r.bottom > window.innerHeight - BOTTOM - 1;
+      lift = overlaps ? Math.max(BOTTOM, window.innerHeight - r!.top + 12) : null;
+    };
+    measure();
+    // Again once the modal's opening animation (a scale) is over, as it grows, and with the window.
+    const resized = new ResizeObserver(measure);
+    resized.observe(box);
+    box.addEventListener("animationend", measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      resized.disconnect();
+      box.removeEventListener("animationend", measure);
+      window.removeEventListener("resize", measure);
+    };
+  });
 
   function onSelectionChange() {
     const sel = document.getSelection();
@@ -30,7 +72,7 @@
 
 <svelte:document onselectionchange={onSelectionChange} />
 
-<div class="toasts">
+<div class="toasts" style:right="{RIGHT}px" style:bottom="{lift ?? BOTTOM}px" style:max-width="{WIDTH}px">
   {#each app.toasts as t (t.id)}
     <div
       class="toast {t.kind}"
@@ -39,7 +81,7 @@
       onmouseenter={() => hover(t.id, true)}
       onmouseleave={() => hover(t.id, false)}
     >
-      <Icon name={t.kind === "error" ? "alert" : "check"} />
+      <Icon name={isAlert(t.kind) ? "alert" : "check"} />
       <span class="selectable">{t.message}</span>
       {#if t.action}
         <button class="btn small action" onclick={() => (t.action!.run(), dismiss(t.id))}>{t.action.label}</button>
@@ -54,13 +96,10 @@
 <style>
   .toasts {
     position: fixed;
-    right: 16px;
-    bottom: 36px;
     display: flex;
     flex-direction: column;
     gap: 8px;
     z-index: 200;
-    max-width: 440px;
   }
   .toast {
     display: flex;
@@ -72,12 +111,20 @@
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow);
     line-height: 1.45;
+    /* The first line's height: the Dismiss button's. The icon and the text's first line are
+       centred in it, so a one-line toast's icon, text and ✕ share one centre, and a longer
+       message keeps its icon beside its first line. */
+    --row: var(--control-h-icon);
     animation: slide 0.16s ease-out;
     word-break: break-word;
   }
   .toast span {
     flex: 1;
-    padding-top: 1px;
+    padding-top: calc((var(--row) - 1.45em) / 2);
+  }
+  .toast > :global(svg) {
+    flex: none;
+    margin-top: calc((var(--row) - 16px) / 2);
   }
   .toast .action {
     flex: none;
@@ -85,10 +132,13 @@
   }
   .toast.error { border-left: 3px solid var(--danger); }
   /* The leading icon only (a child of the toast), not Dismiss's. */
-  .toast.error > :global(svg) { color: var(--danger); flex: none; margin-top: 2px; }
+  .toast.error > :global(svg) { color: var(--danger); }
   .toast.success { border-left: 3px solid var(--success); }
-  .toast.success > :global(svg), .toast.info > :global(svg) { color: var(--success); flex: none; margin-top: 2px; }
+  .toast.success > :global(svg), .toast.info > :global(svg) { color: var(--success); }
   .toast.info { border-left: 3px solid var(--info); }
+  /* Something to act on, not a failure (an import's warnings). */
+  .toast.warning { border-left: 3px solid var(--warning); }
+  .toast.warning > :global(svg) { color: var(--warning); }
   @keyframes slide {
     from { transform: translateY(8px); opacity: 0; }
   }

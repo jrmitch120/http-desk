@@ -293,7 +293,8 @@ spinners.
 ### Input with an end slot
 
 Global classes in `src/app.css`: a text field with something inside its end, such as
-NumberField's unit or the TLS paths' Clear ✕.
+NumberField's unit or the TLS paths' Clear ✕, or its start, such as the `{{` before the
+Import wizard's base URL variable.
 
 ```svelte
 <div class="input boxed">
@@ -309,6 +310,8 @@ NumberField's unit or the TLS paths' Clear ✕.
 - `.input-end` is the slot, the input's flex sibling: muted text (a unit), a
   `--space-1` gap after the field's text and `--input-pad-x` after it. Make it a
   `<label for>` the field when pressing on it should focus the field.
+- `.input-start` is the same slot before the field: muted text, `--input-pad-x` before
+  it and a `--space-1` gap before the field's text. A `<label for>` the field, too.
 - `.input-end.button` holds an `.icon-btn`, inset as far from the box's end as from its
   top and bottom. It's always as wide as the button, so render the slot whether or not
   the button is shown and nothing moves when it appears.
@@ -760,8 +763,9 @@ variables, form-urlencoded fields, multipart parts and environment variables.
 shown in its form before anything is written: a bordered card (`--panel-2`) with a row
 per group of things that isn't empty, a heading only where there is a total worth adding
 up, and, for a rename's preview, the files below them ([FileCounts](#filecounts),
-`flush`). The Multi-request edits' forms (through `MultiEditPlan.svelte`) and both
-renames' Update references use it.
+`flush`). The Multi-request edits' forms (through `MultiEditPlan.svelte`), both
+renames' Update references and the Import wizard's review step (Update import, with the
+files it writes below) use it.
 
 - Props: `heading?` (the total, "3 requests in 2 files will change."; a `status`), `tone?`
   (`muted` while nothing will change), `rows?`, `files?` (`{ files, label }`, FileCounts'
@@ -904,7 +908,7 @@ request/response split.
 Instructions, Ask agent, About and Keyboard Shortcuts: props `title` (also its accessible name), `target?`, `heading?` (a
 snippet the header shows in place of `title`, which still names the dialog: Keyboard
 Shortcuts' title with its key caps), `onclose`, `width?`, `size?`, `height?`, `children`,
-`footer?`, `note?`, `anchor?`, `onsubmit?`. `target` is what the form acts on, shown
+`footer?`, `note?`, `anchor?`, `onsubmit?`, `focusOnClose?`. `target` is what the form acts on, shown
 muted after the title ("Set header · api/ and below", "Rename variable · baseUrl") and
 read out as the dialog's description; don't repeat it in the body. `size="form"` is the
 one width (`--modal-w-form`) of the forms that edit across files: Set authorization…,
@@ -926,7 +930,13 @@ and footer are. Escape closes it (unless a field inside it took the key, e.g. to
 `{{` list), Tab stays inside it, and focus returns to where it was. If that element
 has left the page meanwhile, whatever took its place can take focus instead: before it
 goes, its owner calls `handFocusOver(el, focus)` (`src/lib/modal.svelte.ts`), as the
-Explorer does for a row that Show all files turned off removes.
+Explorer does for a row that Show all files turned off removes. The one exception is a
+form whose action opens something to work on next: its `focusOnClose` (called as the
+modal closes) moves focus there and returns true, and focus doesn't go back. The OpenAPI
+import's Generate and Update import do, to the request they opened (its URL, or its
+`.http` source while that is shown, through `app.editorFocusWanted`), rather than to the
+Explorer's Import OpenAPI button, whose tooltip would show; Cancel and Escape still return
+focus to that button (`e2e/openapi-import-keyboard.spec.ts`).
 Closing it (Escape, the backdrop, the close button) blurs the focused field first, so a
 field that applies on blur keeps what was typed.
 Popups opened inside a modal close first on Escape, and a modal opened from another (New
@@ -1096,6 +1106,23 @@ nothing ([stable layout](#stable-layout)); `e2e/agent-instructions-hint.spec.ts`
 - For the outcome of an action ("Saved", "Could not save settings"), use a toast
   instead.
 
+### Toast
+
+`Toasts.svelte`, raised with `app.toast(kind, message, action?)`: the outcome of something
+the user just did, in the window's bottom-right corner above the Bottom bar.
+
+- `kind`: `success`, `info`, `warning` (something to act on, not a failure) or `error`
+  (`role="alert"`; the others are `role="status"`).
+- One line where it can be: what happened, not how. Detail the user can look up elsewhere
+  stays there.
+- `action?` is one button that follows up on what the toast reports, named for what it
+  does ("Show files", "Save pet.http"), never a bare "Undo" whose object is
+  unclear. Clicking it dismisses the toast.
+- **Toasts never cover an open modal's footer.** While a modal or dialog is open, the stack
+  sits above the topmost one's footer when it would overlap it, so the footer's buttons
+  take the next click (`e2e/toast-modal.spec.ts`). Opening a modal clears the success and
+  info toasts shown before it, which report what came before it; errors and warnings stay.
+
 ### Bottom bar
 
 `BottomBar.svelte`. The strip along the bottom of the window (a `<footer>`, role
@@ -1261,7 +1288,13 @@ keyboard handling, the open flag and focus. See the comments in `popup.ts` and
 - It shows after 400 ms on hover or keyboard focus. Any key, a scroll or leaving the
   window hides it; Escape hides it without being consumed.
 - A tooltip on an element that can't take focus (a span) is only reachable with a
-  pointer, so don't put anything essential only there.
+  pointer, so don't put anything essential only there. Where a word in a line of text holds more
+  (the OpenAPI import footer's "3 environments", whose tooltip names them), make that
+  word a `<button type="button">` set as the line's text (`all: unset`, a dotted
+  underline, the focus ring inside it, from the focus marks): in the Tab order, the tooltip shows on focus and
+  at once on a click (`revealTooltip`), and the text is its description through
+  `aria-describedby` on a hidden node outside any `role="status"` line, as
+  [InfoTip](#infotip) does.
 
 ### InfoTip
 

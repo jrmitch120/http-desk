@@ -307,6 +307,18 @@ textarea.input {
   padding: 0 var(--input-pad-x) 0 var(--space-1);
   color: var(--muted);
 }
+/* Text before the field (a prefix): the field's inset before it, a small gap after. */
+.input-start {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding-left: var(--input-pad-x);
+  color: var(--muted);
+}
+.input.boxed > .input-start + input {
+  padding-left: var(--space-1);
+}
 .input.boxed > input:disabled + .input-end {
   opacity: 0.5;
 }

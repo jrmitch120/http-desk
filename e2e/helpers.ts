@@ -130,7 +130,9 @@ export interface MockState {
   /** The options each run got, in order. */
   runOptions: { skipScripts?: boolean; delayMs?: number; stopOnFailure?: boolean }[];
   /** The options each OpenAPI generation got, dry runs included, in order. */
-  openapiOptions: { authConfigurations?: boolean; paramDescriptions?: boolean; grouping?: string }[];
+  openapiOptions: { authConfigurations?: boolean; paramDescriptions?: boolean; grouping?: string; baseUrlMode?: string; fixedBaseUrl?: string }[];
+  /** How each OpenAPI generation was asked for, dry runs included, in order: `mode` is "generate" (Replace too, with `overwrite`) or "update". */
+  openapiCalls: { mode: string; dryRun: boolean; overwrite: boolean; choices?: unknown }[];
   /** How many times the page asked what Add Agent Instructions… would write (`agent_instructions_plan`). */
   agentInstructionsPlanned: number;
   /** Each plan Add Agent Instructions… wrote (`add_agent_instructions`), in order. */
@@ -362,6 +364,22 @@ export function mockState<K extends keyof MockState>(page: Page, key: K): Promis
   return page.evaluate((k) => (window as unknown as { __mock: MockState }).__mock[k], key) as Promise<MockState[K]>;
 }
 
+/** The Import wizard's one-line outcome in its footer: what it will write, which a dry run fills in (#398). */
+export function importSummary(importer: Locator): Locator {
+  return importer.locator("footer").getByRole("status");
+}
+
+/** Waits for the Import wizard's summary dry run (`text`: what it then says), then forgets the
+ *  generation calls so far, so that a test sees only those its own actions make. */
+export async function importSummaryShown(page: Page, importer: Locator, text: string | RegExp = / file/): Promise<void> {
+  await expect(importSummary(importer)).toContainText(text);
+  await page.evaluate(() => {
+    const mock = (window as unknown as { __mock: Pick<MockState, "openapiCalls" | "openapiOptions"> }).__mock;
+    mock.openapiCalls.length = 0;
+    mock.openapiOptions.length = 0;
+  });
+}
+
 /** The text of the `.http` file at `path`, as the shell would have written it to disk. */
 export function fileText(page: Page, path: string): Promise<string> {
   return page.evaluate((p) => (window as unknown as { __mock: { fileText: (p: string) => string } }).__mock.fileText(p), path);
@@ -476,6 +494,11 @@ export function tab(page: Page, name: string): Locator {
 /** A confirm/prompt dialog (or any modal) by its title. */
 export function dialog(page: Page, title: string): Locator {
   return page.getByRole("dialog", { name: title, exact: true });
+}
+
+/** The Import wizard: titled "Update import" while its Output folder holds an OpenAPI import. */
+export function importWizard(page: Page): Locator {
+  return page.getByRole("dialog", { name: /^(Import OpenAPI specification|Update import)$/ });
 }
 
 /** Waits for a dialog's opening animation (it scales in), so its boxes can be measured. */

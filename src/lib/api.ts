@@ -18,6 +18,9 @@ import type {
   FolderEnvironments,
   GenerateOptions,
   GenerateReport,
+  ImportMode,
+  ImportStatus,
+  UpdateChoices,
   AgentInstructionsPlan,
   HistoryEntry,
   HistoryQuery,
@@ -362,9 +365,18 @@ export const api = {
     source: string;
     options: GenerateOptions;
     outputDir: string;
+    /** "update" is Update import; left out, it generates (Replace, with `overwrite`). */
+    mode?: ImportMode;
+    choices?: UpdateChoices;
     overwrite: boolean;
     dryRun: boolean;
   }) => invoke<GenerateReport>("openapi_generate", args),
+  /** The OpenAPI import `outputDir` holds, read against the loaded specification; null when it holds none. */
+  openapiImportStatus: (source: string, outputDir: string) => invoke<ImportStatus | null>("openapi_import_status", { source, outputDir }),
+  /** The spec source recorded for the import `dir` holds, as a path or URL to load; null when it holds no import record. */
+  openapiImportSource: (dir: string) => invoke<string | null>("openapi_import_source", { dir }),
+  /** Each path as the commands that write resolve it (relative to the workspace, through symlinked folders), or null outside it. */
+  resolvePaths: (paths: string[]) => invoke<(string | null)[]>("resolve_paths", { paths }),
 };
 
 export function errorMessage(e: unknown): string {

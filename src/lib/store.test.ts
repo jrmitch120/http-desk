@@ -59,6 +59,7 @@ const api = vi.hoisted(() => ({
   fileText: vi.fn(),
   workspaceProblems: vi.fn(),
   fileProblems: vi.fn(),
+  resolvePaths: vi.fn(),
 }));
 const {
   readHttpFile,
@@ -129,6 +130,8 @@ beforeEach(() => {
   api.releaseResponse.mockResolvedValue(undefined);
   api.workspaceProblems.mockResolvedValue([]);
   api.fileProblems.mockResolvedValue(null);
+  // As the backend resolves them in a workspace with no symlinks.
+  api.resolvePaths.mockImplementation(async (paths: string[]) => paths);
   app.dialog = null;
   app.toasts = [];
   app.tree = null;
@@ -165,6 +168,39 @@ describe("reloadOpen", () => {
     expect(app.docs[PATH].file.requests.map((r) => r.name)).toEqual(["List", "New"]);
     expect(app.requestFor(app.tabs[0])?.name).toBe("List");
     expect(readHttpFile).toHaveBeenCalledTimes(2); // not-open.http isn't read
+  });
+
+  it("refreshes an open document the app rewrote under its resolved path, as through a symlinked folder", async () => {
+    // /ws/api is a symlink to /ws/real/api: the backend names the files it writes by where they are.
+    const linked = (p: string) => p.replace("/ws/api/", "/ws/real/api/");
+    api.resolvePaths.mockImplementation(async (paths: string[]) => paths.map(linked));
+    readHttpFile.mockResolvedValueOnce(file("List", "Old"));
+    await app.openRequest(PATH, { index: 0 });
+
+    readHttpFile.mockResolvedValueOnce(file("List", "New"));
+    await app.reloadOpen([linked(PATH)]);
+
+    expect(app.docs[PATH].file.requests.map((r) => r.name)).toEqual(["List", "New"]);
+  });
+});
+
+describe("updateImportRefusal", () => {
+  it("lists the import's files with unsaved edits however its folder is named, and only those", async () => {
+    // As the backend resolves paths: relative to /ws, without a trailing slash, through the /ws/link symlink to /ws/api.
+    api.resolvePaths.mockImplementation(async (paths: string[]) =>
+      paths.map((p) => (p.startsWith("/") ? p : `/ws/${p}`).replace(/\/+$/, "").replace("//", "/").replace("/ws/link/", "/ws/api/")),
+    );
+    readHttpFile.mockResolvedValueOnce(file("List"));
+    await app.openRequest(PATH, { index: 0 });
+    readHttpFile.mockResolvedValueOnce(file("Other"));
+    await app.openRequest("/ws/other/books.http", { index: 0 });
+    for (const path of [PATH, "/ws/other/books.http"]) app.docs[path].file.requests[0].url = "https://example.com/edited";
+    expect(app.dirtyDocs().sort()).toEqual([PATH, "/ws/other/books.http"]);
+
+    for (const dir of ["/ws/api", "/ws/api/", "api", "/ws/link"]) {
+      expect(await app.updateImportRefusal(dir)).toBe("books.http has unsaved edits. Save or revert it first.");
+    }
+    expect(await app.updateImportRefusal("/ws/elsewhere")).toBeNull();
   });
 });
 

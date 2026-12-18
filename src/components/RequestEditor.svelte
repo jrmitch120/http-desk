@@ -215,6 +215,11 @@
   let panel = $state<HTMLElement>();
 
   $effect(() => {
+    if (app.editorFocusWanted !== tab.id || !req) return;
+    app.editorFocusWanted = null;
+    tick().then(() => (showSource ? sourceEditor : urlInput)?.focus());
+  });
+  $effect(() => {
     const want = app.fieldWanted;
     if (want?.tabId !== tab.id || !req) return;
     app.fieldWanted = null;

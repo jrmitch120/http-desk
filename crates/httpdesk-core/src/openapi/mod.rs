@@ -5,9 +5,12 @@
 //! resolved lazily with cycle detection; relative-file external refs are
 //! inlined at load time. See `docs/ARCHITECTURE.md` §6.
 
+mod diff3;
 mod example;
 mod generate;
+mod merge;
 mod refs;
+pub mod update;
 
 use std::path::{Path, PathBuf};
 
@@ -84,13 +87,35 @@ pub enum Grouping {
     Single,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Where generated requests get their base URL from: an environment variable,
+/// `{{baseUrl}}` (or [`GenerateOptions::base_url_variable`]), or the URL itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BaseUrlMode {
+    /// An environment variable: one environment per spec server holds it.
+    #[default]
+    Variable,
+    /// [`GenerateOptions::fixed_base_url`] written straight into each request's URL
+    /// (`GET https://api.example.com/pets`), with no variable to change it by. No
+    /// per-server environment is written; a single `default` one holds the Secrets,
+    /// `clientId` and Auth configurations, if any. An earlier Fixed URL wrote a
+    /// file variable, `@baseUrl = <url>`, instead; an update takes such a folder over.
+    Fixed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GenerateOptions {
     /// Operation ids (`OperationInfo::id`) to generate; empty means all.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub operation_ids: Vec<String>,
     pub grouping: Grouping,
+    /// The environment variable's name with [`BaseUrlMode::Variable`]; unused otherwise.
     pub base_url_variable: String,
+    pub base_url_mode: BaseUrlMode,
+    /// The URL written into each request with [`BaseUrlMode::Fixed`]; ignored otherwise.
+    /// Blank means the spec's first server (or `http://localhost`).
+    pub fixed_base_url: String,
     pub single_file_name: Option<String>,
     /// Write parameter descriptions as `# @param` / `# @header` lines.
     pub param_descriptions: bool,
@@ -101,12 +126,24 @@ pub struct GenerateOptions {
     pub auth_configurations: bool,
 }
 
+impl GenerateOptions {
+    /// [`Self::base_url_variable`], or `baseUrl` when it is blank.
+    pub fn base_url_variable_name(&self) -> &str {
+        match self.base_url_variable.trim() {
+            "" => "baseUrl",
+            name => name,
+        }
+    }
+}
+
 impl Default for GenerateOptions {
     fn default() -> Self {
         GenerateOptions {
             operation_ids: Vec::new(),
             grouping: Grouping::Tag,
             base_url_variable: "baseUrl".into(),
+            base_url_mode: BaseUrlMode::Variable,
+            fixed_base_url: String::new(),
             single_file_name: None,
             param_descriptions: true,
             auth_configurations: false,
@@ -121,7 +158,7 @@ pub struct GeneratedFile {
     pub file: HttpFile,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedEnvironment {
     pub name: String,

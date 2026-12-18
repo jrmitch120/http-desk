@@ -565,7 +565,14 @@ unsupported security schemes.
   `enum` value) becomes an environment in `http-client.env.json` whose `baseUrl` variable
   is that server's URL. Environments are named from the server description. A spec with
   no servers gets one `default` environment pointing at `http://localhost`. URLs are
-  written as `{{baseUrl}}/pets/{{petId}}`.
+  written as `{{baseUrl}}/pets/{{petId}}` (the variable's name is the dialog's,
+  `GenerateOptions::base_url_variable`). That is the dialog's **Environment variable**
+  choice; with **Fixed URL** (`BaseUrlMode::Fixed`, #396) the URL the dialog shows, the
+  spec's first server to start with, is written straight into each request
+  (`GET https://petstore.example.com/v1/pets/{{petId}}`): no variable, and no environment
+  per server, only a `default` one for the Secrets, `clientId` and Auth configurations,
+  when there are any. A base URL that is to change later is the Environment variable's
+  job.
 * **Path parameters:** `{petId}` becomes `{{petId}}`. A File variable `@petId = 1` (from
   the parameter's example, its schema's example, or a type-derived placeholder) is
   declared at the top of the file.
@@ -624,6 +631,95 @@ unsupported security schemes.
   so it isn't read back as a directive.
 
 The output is ordinary `.http` text produced by the same serializer the editor uses.
+
+### Update import
+
+An OpenAPI import remembers itself ([ADR-0019](adr/0019-openapi-imports-keep-their-generated-base-and-update-by-three-way-merge.md)): Generate
+and Replace write `openapi-import.json` (`openapi::update::ImportRecord`) into the import's
+folder, holding the spec's source (relative to the workspace when it is inside it), its
+title and version, the options, the operations picked and left unpicked, and the *base*:
+each generated request's `# @name`, file and text, each file's generated header and File
+variables, and the generated environments.
+
+`openapi::update` brings the import up to date and never touches the disk:
+
+* `status` says whether a folder holds an import (a record, or files HttpDesk generated
+  before records existed) and which of the loaded spec's operations the wizard starts
+  with: those picked last time whose request is still there, and those new to the spec.
+* `plan` takes the loaded spec, the run's options and picked operations, the record (or
+  none, to adopt), the text of the Request files directly in the folder and the
+  workspace's environments. It returns the files to write, the requests updated and
+  added, the removals (each marked `edited` when the user changed it), those kept as the
+  user's, the conflicts, the environment additions, the changed server URLs
+  (`ServerUrlChange`) and the new record.
+* `UpdatePlan::apply` takes the user's choices (`UpdateChoices`: `take_spec`, the ids of
+  the conflicts that take the spec's part; `remove_anyway`, the edited removals to remove
+  all the same; `server_urls`, the environments whose base URL takes the spec's changed
+  server URL) and returns the final texts, the record, what to merge into the
+  environments and the server URL changes taken. What no choice names stays the user's.
+
+A request belongs to its operation through its `# @name`; of several with one name, the
+copy in the file the base names is the import's. Picked operations with no request are
+appended to the file their grouping puts them in, a request whose operation is gone or
+unpicked is removed when it still reads as its base and kept otherwise (unless the
+choices remove it anyway), and a request missing from the files leaves its operation
+unpicked. Environments gain what is new to the import, and a value they have changes in one
+case only: a `ServerUrlChange`, a server URL the spec changed since the base, in an
+environment whose base URL variable doesn't hold the new URL yet, taken only when
+`UpdateChoices::server_urls` names the environment.
+
+An existing request is merged in three ways (`openapi::merge`) from its base, the request
+in the user's file and the request the spec generates now, all three as parsed requests,
+never as text:
+
+* A part only the spec changed takes the spec's, a part only the user changed stays, and
+  the same change on both sides is no conflict. A part both changed differently is a
+  `Conflict` (an id, the request, the part, mine and the spec's): it stays the user's
+  unless the choices name its id.
+* A query parameter or header is its switch and its value, each merged on its own; its
+  description (`# @param` / `# @header`) merges by name. The query section, the headers
+  section, the body and the authorization have a switch too.
+* Items (parameters, headers, directives, variables) match by name, then among namesakes
+  by value and position. A name whose number of items both sides changed is one conflict.
+  The user's order is kept; an item new in the spec goes after the item before it in the
+  generated order, or first.
+* The request line is one part, as are the description, the body, the pre-request script
+  and the response handler (merged whole for now).
+* A file's head merges too: its "Generated by HttpDesk from …" line takes the new one,
+  and its File variables merge by name (one the spec no longer has stays). Only a file
+  under the name the import generated it with has its head merged.
+* Changing the base URL's choice or the Fixed URL merges like any spec change: a request
+  line the user left alone takes the new URL, an edited one is a conflict.
+* An import made when Fixed URL wrote a File variable (`@baseUrl = <url>` in each file,
+  read by each request) is taken over by its next update: each request merges as if it
+  read the URL itself, the base with the base's value and the user's with the file's, so
+  a URL the user put in the File variable stays in the requests that read it. The File
+  variable then goes once nothing in its file reads it (a request of the user's own may),
+  and whatever reads it when the import reads an environment variable of that name: left
+  in the file, it would hide the environment's.
+
+A request the merge changes is written in the usual layout. Every other request is written
+back from its text as read, so it keeps its bytes. A merged request's base becomes what the
+spec generates now, whichever way its conflicts went, so a conflict is asked once. A
+folder adopted without a record has no base: there an existing request is left as it is.
+
+`openapi_import_status` and `openapi_generate`'s `mode: "update"` are the app's side: the
+dry run is the plan the wizard's review step shows (with `newFiles`, the files it would
+create, for the wizard's summary), and the write puts the changed files, the record and the
+environment changes on disk, inside the workspace. A Generate into a folder holding a
+record counts the record among its conflicts, so Replace is always confirmed. Every
+`openapi_generate` report names the environments the import would create in
+`newEnvironments`: for a Generate or a Replace those the workspace doesn't have yet (a
+Fixed URL's `default` among them), for an update those its plan creates. The wizard's
+footer counts them, naming them in a tooltip ("5 requests → 2 files · 3 environments"), or
+names the one; the success toast after Generate or Replace counts the same ones ("Replaced
+the import in swagger-petstore: 3 requests · staging added."). The active environment is
+left as it is, and the toast offers no other: switching would leave other files' variables
+undefined (`src/lib/openapiGenerated.ts`). The window
+refuses an update while a Request file of the folder has unsaved edits, and reloads the
+open tabs of the files it wrote; it matches its documents to the folder and to those files
+through `resolve_paths`, which resolves paths as the writing commands do (relative to the
+workspace, through symlinked folders), whatever way the Output folder is typed.
 
 ---
 
@@ -2323,7 +2419,14 @@ Decisions made during implementation, beyond the plan above:
 * **OpenAPI:**
   * Relative server URLs resolve against the spec URL (or `http://localhost`).
   * Each environment is named after the server description; a single server
-    without a description is named `default`, and several are `server1`, `server2`, ….
+    without a description is named `default`, and several are named after their host
+    (with its port: `localhost:8080`). Undescribed servers on one host are told apart by
+    their scheme, unless it is `https`, and by their path when theirs differ:
+    `httpbin.org`, `httpbin.org-http`, `api.example.com-v1`. Imports made before this
+    named such servers `server1`, `server2`, …; an Update import or a Replace of one
+    gives a generated environment the recorded environment's name with the same server
+    URL (`update::keep_recorded_names`), so it goes on adding to those and creates none
+    under the new names.
   * Generated files start with a `# Generated by HttpDesk from "<title>" <version>`
     comment.
   * Existing files are never overwritten without confirmation: generation first

@@ -12,7 +12,7 @@ use httpdesk_core::cookies::StoredCookie;
 use httpdesk_core::env::{self, EnvironmentSet, SaveReport};
 use httpdesk_core::exec::{self, ExecError, ExecSettings, HttpResponse};
 use httpdesk_core::json_filter::{FilterResult, JsonDocument, Shape};
-use httpdesk_core::openapi::{GenerateOptions, OpenApiDoc, SpecSummary};
+use httpdesk_core::openapi::{update, GenerateOptions, OpenApiDoc, SpecSummary};
 use httpdesk_core::run::{self, RequestReport, RunEvent};
 use httpdesk_core::script::ScriptFiles;
 use httpdesk_core::send::{self, Outgoing, Scripts, SendContext, Sent};
@@ -1769,14 +1769,10 @@ fn app_info<R: tauri::Runtime>(app: AppHandle<R>) -> AppInfo {
 
 // ------------------------------------------------------------------ OpenAPI
 
-fn is_url(s: &str) -> bool {
-    s.starts_with("http://") || s.starts_with("https://")
-}
-
 #[tauri::command]
 async fn openapi_load(state: State<'_, AppState>, source: String) -> CmdResult<SpecSummary> {
     let source = source.trim().to_string();
-    let doc = if is_url(&source) {
+    let doc = if update::is_url(&source) {
         OpenApiDoc::load_url(&source).await.map_err(err)?
     } else {
         let path = PathBuf::from(&source);
@@ -1792,26 +1788,83 @@ async fn openapi_load(state: State<'_, AppState>, source: String) -> CmdResult<S
 struct GenerateReport {
     /// Files that would be / were written.
     files: Vec<PathBuf>,
-    /// Target files that already exist.
+    /// Target files that already exist, the import record among them (never any for an
+    /// update, which keeps them).
     conflicts: Vec<PathBuf>,
     written: bool,
+    /// The environments written to; for an update, those it adds something to.
     environments: Vec<String>,
+    /// Those of [`Self::environments`] the workspace doesn't have yet: the ones the
+    /// import creates, which the Output panel's summary names.
+    new_environments: Vec<String>,
     env_dir: PathBuf,
     gitignore_updated: bool,
     warnings: Vec<String>,
+    /// What an Update import does (ADR-0019), for its review step; `None` for a
+    /// Generate or a Replace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<UpdateReport>,
 }
 
+/// An update's plan, as the review step shows it: the requests by what happens to
+/// them, and what the environments gain.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateReport {
+    updated: Vec<String>,
+    added: Vec<update::PlannedRequest>,
+    removals: Vec<update::Removal>,
+    kept: Vec<String>,
+    /// The parts both the user and the spec changed: each is kept as the user's.
+    conflicts: Vec<update::Conflict>,
+    environments: Vec<update::EnvironmentAddition>,
+    /// The server URLs the spec changed: each changes its environment only if ticked.
+    server_urls: Vec<update::ServerUrlChange>,
+    /// Those of the files it writes that aren't there yet; it rewrites the others.
+    new_files: Vec<PathBuf>,
+    /// The title of each request named above, by `# @name`.
+    titles: std::collections::BTreeMap<String, String>,
+}
+
+/// What `openapi_generate` does with the Output folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ImportMode {
+    /// Writes the generated files, over those that exist only with `overwrite`
+    /// (Replace), and the import record.
+    #[default]
+    Generate,
+    /// Update import: brings the folder's import up to date, keeping the user's changes.
+    Update,
+}
+
+// Each argument is a field of the IPC call (`openapiGenerate` in src/lib/api.ts); `GenerateRequest` groups them.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn openapi_generate<R: tauri::Runtime>(
     app: AppHandle<R>,
     source: String,
     options: GenerateOptions,
     output_dir: PathBuf,
+    mode: Option<ImportMode>,
+    choices: Option<update::UpdateChoices>,
     overwrite: bool,
     dry_run: bool,
 ) -> CmdResult<GenerateReport> {
-    let request = GenerateRequest { source, options, output_dir, overwrite, dry_run };
-    off_main(app, move |state| openapi_generate_blocking(state, &request)).await
+    let request = GenerateRequest {
+        source,
+        options,
+        output_dir,
+        mode: mode.unwrap_or_default(),
+        choices: choices.unwrap_or_default(),
+        overwrite,
+        dry_run,
+    };
+    off_main(app, move |state| match request.mode {
+        ImportMode::Generate => openapi_generate_blocking(state, &request),
+        ImportMode::Update => openapi_update_blocking(state, &request),
+    })
+    .await
 }
 
 /// The arguments of `openapi_generate`.
@@ -1820,37 +1873,142 @@ struct GenerateRequest {
     source: String,
     options: GenerateOptions,
     output_dir: PathBuf,
+    mode: ImportMode,
+    /// The choices made in an update's review step.
+    choices: update::UpdateChoices,
     /// Replace files that already exist; otherwise they are only reported.
     overwrite: bool,
     /// Report what would be written without writing anything.
     dry_run: bool,
 }
 
-fn openapi_generate_blocking(state: &AppState, request: &GenerateRequest) -> CmdResult<GenerateReport> {
-    let GenerateRequest { source, options, output_dir, overwrite, dry_run } = request;
-    let (overwrite, dry_run) = (*overwrite, *dry_run);
-    let output = {
+/// The loaded specification's source as an import record keeps it: relative to the
+/// workspace when the file is inside it (ADR-0019).
+fn recorded_source(source: &str, root: &Path) -> String {
+    let source = source.trim();
+    if update::is_url(source) {
+        return source.to_string();
+    }
+    // As the workspace root is, so a spec reached through a symlink still reads as inside.
+    let path = paths::canonicalize(Path::new(source)).unwrap_or_else(|_| PathBuf::from(source));
+    update::recorded_source(&path.to_string_lossy(), root)
+}
+
+/// The OpenAPI import in `dir`, as it is on disk: its record, if it has one, and the
+/// Request files directly in it (not in its subfolders), by name.
+fn read_import(dir: &Path) -> CmdResult<(Option<update::ImportRecord>, Vec<update::ImportFile>)> {
+    let record = match std::fs::read_to_string(dir.join(update::RECORD_FILE_NAME)) {
+        Ok(text) => Some(update::ImportRecord::parse(&text).map_err(err)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("Could not read {}: {e}", update::RECORD_FILE_NAME)),
+    };
+    let mut files = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((record, files)),
+        Err(e) => return Err(format!("Could not read {}: {e}", dir.display())),
+    };
+    for entry in entries {
+        let path = entry.map_err(err)?.path();
+        if path.is_file() && workspace::is_http_file(&path) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+            files.push(update::ImportFile { name, text });
+        }
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok((record, files))
+}
+
+/// The OpenAPI import the Output folder holds, read against the loaded specification
+/// (`null` when it holds none): what switches the Import wizard to update mode, with the
+/// operations to start from and the recorded title to compare.
+#[tauri::command]
+async fn openapi_import_status<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    source: String,
+    output_dir: PathBuf,
+) -> CmdResult<Option<update::ImportStatus>> {
+    off_main(app, move |state| {
+        let output_dir = state.confine(&output_dir)?;
+        let (record, files) = read_import(&output_dir)?;
         let specs = state.specs.lock().unwrap();
         let doc = specs.get(source.trim()).ok_or("Load the specification first")?;
-        doc.generate(options)
-    };
+        Ok(update::status(doc, record.as_ref(), &files))
+    })
+    .await
+}
+
+/// Each path as the commands that write resolve it ([`confine::within`]: relative to the
+/// workspace, its folders' symlinks resolved), or `null` outside the workspace: how the
+/// window matches its open documents to the files a command names, which are resolved.
+#[tauri::command]
+fn resolve_paths(state: State<'_, AppState>, paths: Vec<PathBuf>) -> Vec<Option<PathBuf>> {
+    paths.iter().map(|p| state.confine(p).ok()).collect()
+}
+
+/// The spec source recorded for the import in `dir`, as a source to load (`null` when
+/// `dir` holds no import record): where Update import… in the Explorer loads the spec from.
+#[tauri::command]
+async fn openapi_import_source<R: tauri::Runtime>(app: AppHandle<R>, dir: PathBuf) -> CmdResult<Option<String>> {
+    off_main(app, move |state| {
+        let dir = state.confine(&dir)?;
+        let record = match std::fs::read_to_string(dir.join(update::RECORD_FILE_NAME)) {
+            Ok(text) => update::ImportRecord::parse(&text).map_err(err)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("Could not read {}: {e}", update::RECORD_FILE_NAME)),
+        };
+        Ok(Some(update::resolve_source(&record.source, &state.root()?)))
+    })
+    .await
+}
+
+fn openapi_generate_blocking(state: &AppState, request: &GenerateRequest) -> CmdResult<GenerateReport> {
+    let GenerateRequest { source, options, output_dir, overwrite, dry_run, .. } = request;
+    let (overwrite, dry_run) = (*overwrite, *dry_run);
+    // Output is confined to the workspace, so environments always go to its root.
+    let env_dir = state.root()?;
     let output_dir = state.confine(output_dir)?;
+    // A Replace keeps the names the import it writes over gave its environments, as Update
+    // import does (a record that can't be read names nothing: it is written over).
+    let replaced = std::fs::read_to_string(output_dir.join(update::RECORD_FILE_NAME))
+        .ok()
+        .and_then(|text| update::ImportRecord::parse(&text).ok());
+    let (output, record) = {
+        let specs = state.specs.lock().unwrap();
+        let doc = specs.get(source.trim()).ok_or("Load the specification first")?;
+        let mut output = doc.generate(options);
+        if let Some(old) = &replaced {
+            update::keep_recorded_names(&mut output.environments, old, options.base_url_variable_name());
+        }
+        let record = update::ImportRecord::of_generation(doc, options, &recorded_source(source, &env_dir), &output);
+        (output, record)
+    };
     let files = output
         .files
         .iter()
         .map(|f| state.confine_write(&output_dir.join(&f.relative_path)))
         .collect::<CmdResult<Vec<_>>>()?;
-    let conflicts: Vec<PathBuf> = files.iter().filter(|p| p.exists()).cloned().collect();
-    // Output is confined to the workspace, so environments always go to its root.
-    let env_dir = state.root()?;
+    let record_path = state.confine_write(&output_dir.join(update::RECORD_FILE_NAME))?;
+    // An import's record is written over too: a Replace is confirmed even when its files are new (another grouping).
+    let conflicts: Vec<PathBuf> = files.iter().chain([&record_path]).filter(|p| p.exists()).cloned().collect();
+    // Unreadable env files fail the write, not the dry run's summary.
+    let existing = env::load(&env_dir).unwrap_or_default();
     let mut report = GenerateReport {
         files,
         conflicts,
         written: false,
         environments: output.environments.iter().map(|e| e.name.clone()).collect(),
+        new_environments: output
+            .environments
+            .iter()
+            .filter(|e| !existing.environments.iter().any(|x| x.name == e.name))
+            .map(|e| e.name.clone())
+            .collect(),
         env_dir: env_dir.clone(),
         gitignore_updated: false,
         warnings: output.warnings.clone(),
+        update: None,
     };
     if dry_run || (!overwrite && !report.conflicts.is_empty()) {
         return Ok(report);
@@ -1866,12 +2024,90 @@ fn openapi_generate_blocking(state: &AppState, request: &GenerateRequest) -> Cmd
     for (text, path) in texts.iter().zip(&report.files) {
         state.write_file(path, text)?;
     }
-    if !output.environments.is_empty() {
+    state.write_file(&record_path, &record.to_json())?;
+    report.gitignore_updated = merge_environments(state, &env_dir, &output.environments)?;
+    report.written = true;
+    Ok(report)
+}
+
+/// Adds the generated environments to the workspace's (never changing what one has)
+/// and saves them, once. Returns whether `.gitignore` was updated.
+fn merge_environments(
+    state: &AppState,
+    env_dir: &Path,
+    environments: &[httpdesk_core::openapi::GeneratedEnvironment],
+) -> CmdResult<bool> {
+    if environments.is_empty() {
+        return Ok(false);
+    }
+    // Merged first and saved once, so each env file is written (and recorded) once.
+    let mut set = env::load(env_dir).map_err(err)?;
+    for e in environments {
+        e.merge_into(&mut set);
+    }
+    let saved = env::save_folder(env_dir, env_dir, &set, state.recording_env_writes()).map_err(err)?;
+    Ok(saved.gitignore_updated)
+}
+
+/// Update import (ADR-0019): plans the update of the import in the Output folder
+/// from what is on disk now, and, unless this is the dry run the review step shows,
+/// writes the files it changes, the record and the environment additions.
+fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdResult<GenerateReport> {
+    let GenerateRequest { source, options, output_dir, choices, dry_run, .. } = request;
+    let env_dir = state.root()?;
+    let output_dir = state.confine(output_dir)?;
+    let record_path = state.confine_write(&output_dir.join(update::RECORD_FILE_NAME))?;
+    let (record, files) = read_import(&output_dir)?;
+    let environments = env::load(&env_dir).map_err(err)?;
+    let plan = {
+        let specs = state.specs.lock().unwrap();
+        let doc = specs.get(source.trim()).ok_or("Load the specification first")?;
+        update::plan(&update::UpdateInput {
+            doc,
+            options,
+            source: &recorded_source(source, &env_dir),
+            record: record.as_ref(),
+            files: &files,
+            environments: &environments,
+        })
+    };
+    let outcome = plan.apply(choices);
+    let paths =
+        outcome.files.iter().map(|f| state.confine_write(&output_dir.join(&f.name))).collect::<CmdResult<Vec<_>>>()?;
+    let mut report = GenerateReport {
+        files: paths.clone(),
+        conflicts: Vec::new(),
+        written: false,
+        environments: plan.environments.iter().map(|e| e.name.clone()).collect(),
+        new_environments: plan.environments.iter().filter(|e| e.created).map(|e| e.name.clone()).collect(),
+        env_dir: env_dir.clone(),
+        gitignore_updated: false,
+        warnings: plan.warnings.clone(),
+        update: Some(UpdateReport {
+            // With the user's choices made, so a write reports what it did (a dry run's are the defaults).
+            updated: outcome.updated.clone(),
+            added: plan.added,
+            removals: plan.removals,
+            kept: outcome.kept.clone(),
+            conflicts: plan.conflicts,
+            environments: plan.environments,
+            server_urls: plan.server_urls,
+            new_files: paths.iter().filter(|p| !p.exists()).cloned().collect(),
+            titles: plan.titles,
+        }),
+    };
+    if *dry_run {
+        return Ok(report);
+    }
+    std::fs::create_dir_all(&output_dir).map_err(err)?;
+    for (file, path) in outcome.files.iter().zip(&report.files) {
+        state.write_file(path, &file.text)?;
+    }
+    state.write_file(&record_path, &outcome.record.to_json())?;
+    if outcome.changes_environments() {
         // Merged first and saved once, so each env file is written (and recorded) once.
         let mut set = env::load(&env_dir).map_err(err)?;
-        for e in &output.environments {
-            e.merge_into(&mut set);
-        }
+        outcome.write_environments(&mut set);
         let saved = env::save_folder(&env_dir, &env_dir, &set, state.recording_env_writes()).map_err(err)?;
         report.gitignore_updated = saved.gitignore_updated;
     }
@@ -2004,6 +2240,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             app_info,
             openapi_load,
             openapi_generate,
+            openapi_import_status,
+            openapi_import_source,
+            resolve_paths,
             menu::set_menu,
             menu::set_menu_state,
             layout::load_layout,

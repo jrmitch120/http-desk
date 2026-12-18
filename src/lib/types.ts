@@ -212,6 +212,8 @@ export interface TreeNode {
   children?: TreeNode[];
   /** Set on the root only: the tree hit a cap and some files were left out. */
   truncated?: boolean;
+  /** On folders only: it holds an OpenAPI import record (`openapi-import.json`), so the Explorer offers Update import…. */
+  openapiImport?: boolean;
 }
 
 export interface WorkspaceInfo {
@@ -955,10 +957,16 @@ export interface SpecSummary {
 
 export type Grouping = "tag" | "path" | "single";
 
+/** Where generated requests get `{{baseUrl}}` from: an environment per server, or an `@baseUrl` file variable in each file. */
+export type BaseUrlMode = "variable" | "fixed";
+
 export interface GenerateOptions {
   operationIds: string[];
   grouping: Grouping;
   baseUrlVariable: string;
+  baseUrlMode: BaseUrlMode;
+  /** The URL written straight into each request with `baseUrlMode` "fixed"; ignored otherwise. */
+  fixedBaseUrl: string;
   singleFileName: string | null;
   paramDescriptions: boolean;
   /** Generate an Auth configuration for each `oauth2` scheme, used as `{{$auth.token("scheme")}}`. Off: output as before the choice existed. */
@@ -985,8 +993,91 @@ export interface GenerateReport {
   files: string[];
   conflicts: string[];
   written: boolean;
+  /** The environments written to; for an update, those it adds something to. */
   environments: string[];
+  /** Those of `environments` the workspace doesn't have yet: the ones the import creates. */
+  newEnvironments: string[];
   envDir: string;
   gitignoreUpdated: boolean;
   warnings: string[];
+  /** What an Update import does (ADR-0019), for its review step; absent for a Generate or a Replace. */
+  update?: UpdateReport;
+}
+
+/** What `openapi_generate` does with the Output folder: "generate" writes the generated files (Replace, with `overwrite`), "update" is Update import. */
+export type ImportMode = "generate" | "update";
+
+/** The OpenAPI import an Output folder holds (the core's `openapi::update::ImportStatus`), read against the loaded specification. */
+export interface ImportStatus {
+  /** It has a record (`openapi-import.json`). Without one its files were generated before records existed, and the first update adopts them. */
+  recorded: boolean;
+  /** The title of the specification the import was made from. */
+  title: string | null;
+  specVersion: string | null;
+  source: string | null;
+  options: GenerateOptions | null;
+  /** The loaded spec's operations picked last time whose request is still there. */
+  picked: string[];
+  /** The loaded spec's operations the import has never seen. */
+  new: string[];
+  /** The import's Request files in the folder, by name. */
+  files: string[];
+  /** The requests in the import's files that aren't as the import last wrote them (changed or added by the user): what a Replace writes over. Empty without a record. */
+  changed: { title: string; file: string }[];
+}
+
+/** A part of a request (or a file's variable) both the user and the specification changed, each differently (core `openapi::update::Conflict`). */
+export interface UpdateConflict {
+  /** The same for the same part every time the update is planned: what a choice refers to. */
+  id: string;
+  /** The request's `# @name`; null for a file's own variable. */
+  request: string | null;
+  file: string;
+  /** The part, as shown: ``Query parameter `limit`: value``. */
+  part: string;
+  /** The part as the user has it and as the specification now generates it; empty for an item that side doesn't have. */
+  mine: string;
+  spec: string;
+}
+
+/** An update's plan, by what happens to each request, named by its `# @name`. */
+export interface UpdateReport {
+  /** Requests the merge changes: they take changes of the specification's. */
+  updated: string[];
+  added: { name: string; operation: string; file: string }[];
+  /** Requests whose operation is no longer picked or in the spec: an edited one is kept, an unedited one removed. */
+  removals: { name: string; file: string; edited: boolean }[];
+  /** Requests the update leaves as they are although the spec generates them differently: they carry the user's changes. */
+  kept: string[];
+  /** The parts both sides changed. Each is kept as the user's unless `UpdateChoices.takeSpec` names it. */
+  conflicts: UpdateConflict[];
+  /** What each environment gains. Existing values are never changed. */
+  environments: { name: string; created: boolean; variables: string[]; secrets: string[]; authConfigurations: string[] }[];
+  /** The server URLs the specification changed: each changes its environment only if `UpdateChoices.serverUrls` names it. */
+  serverUrls: ServerUrlChange[];
+  /** Those of the files it writes (`GenerateReport.files`) that aren't there yet; it rewrites the others. */
+  newFiles: string[];
+  /** The title of each request named above, by `# @name`, as the update leaves it. */
+  titles: Record<string, string>;
+}
+
+/** A server URL the specification changed since the import, in an environment that has the base URL variable (core `openapi::update::ServerUrlChange`). */
+export interface ServerUrlChange {
+  environment: string;
+  /** The base URL variable's name. */
+  variable: string;
+  /** Its value in the environment now. */
+  mine: string;
+  /** The specification's new URL. */
+  spec: string;
+}
+
+/** The user's choices in an update's review step (core `openapi::update::UpdateChoices`). */
+export interface UpdateChoices {
+  /** The ids of the conflicts that take the specification's part; every other keeps the user's. */
+  takeSpec?: string[];
+  /** The `# @name`s of the edited removals to remove anyway; every other edited one is kept. */
+  removeAnyway?: string[];
+  /** The environments whose base URL takes the specification's changed server URL. */
+  serverUrls?: string[];
 }

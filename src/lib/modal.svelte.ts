@@ -12,6 +12,17 @@ export function modalOpen(): boolean {
   return open > 0;
 }
 
+/** How many modals and dialogs are on screen (a dialog opened from a modal makes two). */
+export function openModals(): number {
+  return open;
+}
+
+/** The topmost modal or dialog box on screen (the last opened), or null. */
+export function topmostModal(): HTMLElement | null {
+  const all = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
+  return all[all.length - 1] ?? null;
+}
+
 /**
  * Counts a modal as on screen until the returned function is called
  * (Modal.svelte, from an effect: the count isn't one of its dependencies).

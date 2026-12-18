@@ -235,6 +235,20 @@ The bottom panel that holds the workspace's Terminals, one tab each.
 Hiding it leaves its Terminals running.
 _Avoid_: terminal drawer, console
 
+### OpenAPI
+
+**OpenAPI import**:
+The Request files generated from one OpenAPI specification into one folder, together with what produced them: the spec's source, the import's options and the operations picked.
+A folder holds at most one; its Request files are those directly in it, not in its subfolders.
+Each generated request belongs to its operation through its `# @name`; a request whose name the user changed, or that the user added, belongs to the user, not to the import.
+_Avoid_: collection, generated set, sync, re-import
+
+**Update import**:
+Bringing an OpenAPI import up to date with its specification while keeping what the user has changed: what only the spec changed is updated, what only the user changed is kept, and where both changed the same thing the user decides.
+It is distinct from **Replace**, which writes the generated files again over whatever is there.
+When the folder's import was made from a specification of another title, the wizard warns, naming both, and suggests another folder; it doesn't block the update, since a renamed specification is still the same API.
+_Avoid_: re-import, regenerate, sync, refresh
+
 ### Help
 
 **Keyboard Shortcuts**:
