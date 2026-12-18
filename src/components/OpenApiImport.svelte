@@ -6,13 +6,15 @@
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, errorMessage } from "../lib/api";
-  import { joinPath, slugify } from "../lib/http";
+  import { basename, counted, joinAnd, joinPath, slugify } from "../lib/http";
   import { app } from "../lib/store.svelte";
   import type { BaseUrlMode, GenerateOptions, GenerateReport, Grouping, ImportStatus, OperationInfo, SpecSummary, UpdateChoices, UpdateReport } from "../lib/types";
   import Badge from "./Badge.svelte";
   import Banner from "./Banner.svelte";
   import Checkbox from "./Checkbox.svelte";
   import Icon from "./Icon.svelte";
+  import Summary, { type SummaryRow } from "./Summary.svelte";
+  import { verb } from "./MultiEditPlan.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import Modal from "./Modal.svelte";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
@@ -68,6 +70,7 @@
   // The update's plan, shown in the review step before anything is written.
   let review = $state<UpdateReport | null>(null);
   let reviewFiles = $state<string[]>([]);
+  let reviewDir = $state("");
   // The choices made in the review step (#402). Each defaults to keeping what is the user's.
   let takeSpec = $state(new Set<string>());
   let removeAnyway = $state(new Set<string>());
@@ -76,6 +79,66 @@
   const editedRemovals = $derived(review?.removals.filter((r) => r.edited) ?? []);
   const removedCount = $derived(removed.length + editedRemovals.filter((r) => removeAnyway.has(r.name)).length);
   const keptCount = $derived((review?.kept.length ?? 0) + editedRemovals.filter((r) => !removeAnyway.has(r.name)).length);
+  /** The names of `requests`, by the file of the import's they are in: what a row's count opens. */
+  const byFile = (requests: readonly { name: string; file: string }[]) => {
+    const files = new Map<string, string[]>();
+    for (const r of requests) files.set(r.file, [...(files.get(r.file) ?? []), r.name]);
+    return [...files].map(([file, names]) => ({ path: joinPath(reviewDir, file), names }));
+  };
+  /** What the update will do, as the review step's Summary shows it (docs/controls.md): a row per group that isn't empty. */
+  const reviewRows = $derived.by((): SummaryRow[] => {
+    if (!review) return [];
+    const rows: SummaryRow[] = [];
+    const group = (key: string, n: number, one: string, many: string, more: Partial<SummaryRow> = {}) => {
+      if (n) rows.push({ key, count: counted(n, "request"), text: verb(n, one, many), ...more });
+    };
+    const updated = review.updated;
+    group("updated", updated.length, "takes the specification's changes, and keeps yours.", "take the specification's changes, and keep yours.", { items: [{ path: reviewDir, names: updated }] });
+    group("added", review.added.length, "is new in the specification, and is added.", "are new in the specification, and are added.", { items: byFile(review.added) });
+    group("removed", removed.length, "is gone from the specification or no longer picked, and is removed.", "are gone from the specification or no longer picked, and are removed.", { items: byFile(removed) });
+    for (const r of editedRemovals) {
+      const on = removeAnyway.has(r.name);
+      rows.push({
+        key: `edited:${r.name}`,
+        count: r.name,
+        text: `is gone from the specification or no longer picked, but you changed it: it is ${on ? "removed" : "kept"}.`,
+        tone: on ? undefined : "muted",
+        detail: `In ${r.file}`,
+        option: { label: "Remove anyway", checked: on, onchange: (v) => (removeAnyway = toggled(removeAnyway, r.name, v)) },
+      });
+    }
+    group("kept", review.kept.length, "differs from what the specification generates now, and is kept as yours.", "differ from what the specification generates now, and are kept as yours.", { tone: "muted", items: [{ path: reviewDir, names: review.kept }] });
+    const n = review.conflicts.length;
+    if (n) rows.push({ key: "conflicts", count: counted(n, "conflict"), text: verb(n, "keeps yours unless you take the specification's below.", "keep yours unless you take the specification's below."), tone: "warning" });
+    for (const u of review.serverUrls) {
+      const on = serverUrls.has(u.environment);
+      const text = `${u.variable}: the specification changed ${u.mine} to ${u.spec}; ${on ? "it takes the specification's" : "yours is kept"}.`;
+      rows.push({
+        key: `server:${u.environment}`,
+        count: u.environment,
+        text,
+        tone: on ? undefined : "muted",
+        detail: text,
+        option: { label: `Update ${u.variable} in ${u.environment}`, checked: on, onchange: (v) => (serverUrls = toggled(serverUrls, u.environment, v)) },
+      });
+    }
+    for (const e of review.environments) {
+      const names = [...e.variables, ...e.secrets, ...e.authConfigurations.map((c) => `Auth configuration ${c}`)];
+      const text = `${e.created ? "is added, with" : "gets"} ${joinAnd(names)}.`;
+      rows.push({ key: `env:${e.name}`, count: e.name, text, detail: text });
+    }
+    return rows;
+  });
+  /** The total, where several groups of requests change. */
+  const reviewHeading = $derived.by(() => {
+    if (!review) return null;
+    if (nothingToDo) return "The import is up to date with the specification: there is nothing to update, add or remove.";
+    const changing = [review.updated.length, review.added.length, removedCount].filter((n) => n);
+    if (changing.length < 2) return null;
+    const into = reviewFiles.length === 1 ? basename(reviewFiles[0]) : counted(reviewFiles.length, "file");
+    return `${counted(changing.reduce((a, b) => a + b, 0), "request")} in ${into} will change.`;
+  });
+  const newFiles = $derived(new Set(review?.newFiles ?? []));
   const nothingToDo = $derived(
     !!review && !review.updated.length && !review.added.length && !review.removals.length && !review.environments.length && !review.serverUrls.length,
   );
@@ -88,7 +151,7 @@
   };
   const conflictOptions = [
     { value: "mine", label: "Keep mine" },
-    { value: "spec", label: "Take spec's" },
+    { value: "spec", label: "Take the specification's" },
   ] as const;
 
   // Reads the Output directory's import whenever the directory (or the loaded spec)
@@ -132,36 +195,54 @@
     return () => clearTimeout(timer);
   });
 
-  // What generating would write, from a dry run (nothing is written): the files new to the
-  // Output directory and those that replace existing ones. Asked again when the files can
-  // change (the folder, once its import is read, the operations picked, the grouping).
+  // What the primary action would write, from a dry run (nothing is written) asked again when
+  // the files can change (the folder, once its import is read, the operations picked, the
+  // grouping): for Generate, or Replace with another grouping, the files new to the Output
+  // directory and those that replace existing ones; for Update import, the files it creates
+  // and those it rewrites, from the update's own plan (story 88).
   let written = $state<{ created: number; replaced: number } | null>(null);
   let preview = 0;
   $effect(() => {
     const dir = outputDir.trim();
     const picked = [...selected];
     void grouping;
+    const mode = existing && !regrouped ? "update" : "generate";
     const run = ++preview;
     if (!summary || detected !== dir || !picked.length) {
       written = null;
       return;
     }
-    const request = { source, options: untrack(options), outputDir: dir, overwrite: false, dryRun: true };
+    const request = { source, options: untrack(options), outputDir: dir, mode, overwrite: false, dryRun: true } as const;
     const timer = setTimeout(async () => {
       const report = await api.openapiGenerate(request).catch(() => null);
       if (run !== preview) return;
-      written = report && { created: report.files.length - report.conflicts.length, replaced: report.conflicts.length };
+      written = report && filesWritten(report);
     }, 150);
     return () => clearTimeout(timer);
   });
 
-  const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  /** The files a report writes that are new, and those that are there already (not counting the import record). */
+  function filesWritten(report: GenerateReport): { created: number; replaced: number } {
+    const created = report.update ? report.update.newFiles.length : report.files.filter((f) => !report.conflicts.includes(f)).length;
+    return { created, replaced: report.files.length - created };
+  }
+
   function writtenSummary({ created, replaced }: { created: number; replaced: number }) {
     const parts = [];
-    if (created) parts.push(`${plural(created, "new file")}`);
+    if (created) parts.push(counted(created, "new file"));
     if (replaced) parts.push(replaced === 1 ? "1 file replacing an existing one" : `${replaced} files replacing existing ones`);
     return parts.join(", ") || "no files";
   }
+
+  function updateSummary({ created, replaced }: { created: number; replaced: number }) {
+    const parts = [];
+    if (replaced) parts.push(counted(replaced, "updated file"));
+    if (created) parts.push(counted(created, "new file"));
+    return parts.join(", ") || "no file changes";
+  }
+
+  // The folder's import is of another specification: said where the outcome is, below the options, so it moves nothing.
+  const otherTitle = $derived(existing?.title && summary && existing.title !== summary.title ? existing.title : null);
 
   // Opened by Update import… in the Explorer: the import's folder, and its spec loaded from
   // the recorded source. A source that can't be loaded leaves the source step showing it and the error.
@@ -317,13 +398,13 @@
       }
       const n = selected.size;
       const envs = report.environments;
-      const plural = envs.length > 1 ? "s" : "";
+      const s = envs.length > 1 ? "s" : "";
       const envNote = !envs.length
         ? ""
         : baseUrlMode === "fixed"
-          ? ` Credentials added to environment${plural} ${envs.join(", ")}; secrets go to http-client.private.env.json.`
-          : ` Base URL${plural} added to environment${plural} ${envs.join(", ")}; credentials go to http-client.private.env.json.`;
-      app.toast("success", `Generated ${n} request${n === 1 ? "" : "s"} in ${report.files.length} file${report.files.length === 1 ? "" : "s"}.${envNote}`);
+          ? ` Credentials added to environment${s} ${envs.join(", ")}; secrets go to http-client.private.env.json.`
+          : ` Base URL${s} added to environment${s} ${envs.join(", ")}; credentials go to http-client.private.env.json.`;
+      app.toast("success", `Generated ${counted(n, "request")} in ${counted(report.files.length, "file")}.${envNote}`);
       app.modal = null;
     } catch (e) {
       app.toast("error", `Generation failed: ${errorMessage(e)}`);
@@ -341,6 +422,7 @@
       const plan = await api.openapiGenerate({ source, options: options(), outputDir: outputDir.trim(), mode: "update", overwrite: false, dryRun: true });
       review = plan.update ?? null;
       reviewFiles = plan.files;
+      reviewDir = outputDir.trim();
       takeSpec = new Set();
       removeAnyway = new Set();
       serverUrls = new Set();
@@ -361,14 +443,11 @@
     try {
       const report = await api.openapiGenerate({ source, options: options(), outputDir: dir, mode: "update", choices: choices(), overwrite: false, dryRun: false });
       await showWritten(report, dir);
-      const done = report.update ?? review;
-      const removedAnyway = (r: { name: string; edited: boolean }) => r.edited && removeAnyway.has(r.name);
-      const kept = done.kept.length + done.removals.filter((r) => r.edited && !removedAnyway(r)).length;
       const counts = [
-        [done.updated.length, "updated"],
-        [done.added.length, "added"],
-        [done.removals.filter((r) => !r.edited || removedAnyway(r)).length, "removed"],
-        [kept, "kept as yours"],
+        [review.updated.length, "updated"],
+        [review.added.length, "added"],
+        [removedCount, "removed"],
+        [keptCount, "kept as yours"],
       ].filter(([n]) => n);
       app.toast("success", counts.length ? `Import updated: ${counts.map(([n, what]) => `${n} ${what}`).join(", ")}.` : "The import is up to date.");
       app.modal = null;
@@ -378,8 +457,6 @@
       generating = false;
     }
   }
-
-  const basename = (path: string) => path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 
   function close() {
     if (app.dialog) return;
@@ -420,25 +497,7 @@
       <p class="intro muted">
         Updating the OpenAPI import in <span class="mono">{outputDir.trim()}</span>. What the specification changed is merged into your requests, and what you changed is kept. Nothing is written until you choose Update import.
       </p>
-      <div class="counts">
-        <div class="count"><strong>{review.updated.length}</strong><span>Updated</span></div>
-        <div class="count"><strong>{review.added.length}</strong><span>Added</span></div>
-        <div class="count"><strong>{removedCount}</strong><span>Removed</span></div>
-        <div class="count"><strong>{keptCount}</strong><span>Kept as yours</span></div>
-        <div class="count"><strong>{review.conflicts.length}</strong><span>Conflicts</span></div>
-      </div>
-      {#if nothingToDo}
-        <p class="muted">The import is up to date with the specification: there is nothing to update, add or remove.</p>
-      {/if}
-      {#if review.updated.length}
-        <div class="change">
-          <h3>Updated</h3>
-          <p class="muted">Changes in the specification are merged in. Your own changes stay.</p>
-          <ul class="selectable">
-            {#each review.updated as name (name)}<li><span class="mono">{name}</span></li>{/each}
-          </ul>
-        </div>
-      {/if}
+      <Summary heading={reviewHeading} tone={nothingToDo ? "muted" : undefined} rows={reviewRows} label="What the update will do" rowsLabel="Changes" files={reviewFiles.length ? { files: reviewFiles.map((path) => ({ path, detail: newFiles.has(path) ? "New file" : "Updated" })), label: "Files to write" } : null} />
       {#if review.conflicts.length}
         <div class="change">
           <h3>Conflicts</h3>
@@ -461,83 +520,13 @@
                   {#if c.mine}<pre class="mono selectable">{c.mine}</pre>{:else}<span class="muted">(none)</span>{/if}
                 </div>
                 <div class="side" class:chosen={takeSpec.has(c.id)}>
-                  <span class="side-label">Specification's</span>
+                  <span class="side-label">The specification's</span>
                   {#if c.spec}<pre class="mono selectable">{c.spec}</pre>{:else}<span class="muted">(none)</span>{/if}
                 </div>
               </div>
             </div>
           {/each}
         </div>
-      {/if}
-      {#if review.added.length}
-        <div class="change">
-          <h3>Added</h3>
-          <ul class="selectable">
-            {#each review.added as r (r.name)}<li><span class="mono">{r.name}</span> <span class="muted">in {r.file}</span></li>{/each}
-          </ul>
-        </div>
-      {/if}
-      {#if removed.length}
-        <div class="change">
-          <h3>Removed</h3>
-          <p class="muted">No longer in the specification or no longer picked, and unchanged since they were generated.</p>
-          <ul class="selectable" aria-label="Removed">
-            {#each removed as r (r.name)}<li><span class="mono">{r.name}</span> <span class="muted">from {r.file}</span></li>{/each}
-          </ul>
-        </div>
-      {/if}
-      {#if editedRemovals.length}
-        <div class="change">
-          <h3>Changed by you, gone from the specification</h3>
-          <p class="muted">No longer in the specification or no longer picked, but you changed them since they were generated. They are kept unless you remove them.</p>
-          <ul class="choices" aria-label="Changed by you, gone from the specification">
-            {#each editedRemovals as r (r.name)}
-              <li>
-                <span><span class="mono selectable">{r.name}</span> <span class="muted">in {r.file}</span></span>
-                <Checkbox checked={removeAnyway.has(r.name)} onchange={(on) => (removeAnyway = toggled(removeAnyway, r.name, on))}>Remove anyway</Checkbox>
-              </li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
-      {#if review.kept.length}
-        <div class="change">
-          <h3>Kept as yours</h3>
-          <ul class="selectable">
-            {#each review.kept as name (name)}<li><span class="mono">{name}</span> <span class="muted">differs from what the specification generates now</span></li>{/each}
-          </ul>
-        </div>
-      {/if}
-      {#if review.serverUrls.length}
-        <div class="change">
-          <h3>Changed server URLs</h3>
-          <p class="muted">The specification changed these servers' URLs. Your environments keep theirs unless you tick them.</p>
-          <ul class="choices" aria-label="Changed server URLs">
-            {#each review.serverUrls as u (u.environment)}
-              <li>
-                <Checkbox checked={serverUrls.has(u.environment)} onchange={(on) => (serverUrls = toggled(serverUrls, u.environment, on))}>
-                  Update <span class="mono">{u.variable}</span> in <strong>{u.environment}</strong>
-                </Checkbox>
-                <span class="url-change selectable"><span class="mono">{u.mine}</span> <span class="muted">→</span> <span class="mono">{u.spec}</span></span>
-              </li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
-      {#if review.environments.length}
-        <div class="change">
-          <h3>Environments</h3>
-          <p class="muted">Added only. Values you already have are never changed.</p>
-          <ul class="selectable">
-            {#each review.environments as e (e.name)}
-              {@const names = [...e.variables, ...e.secrets, ...e.authConfigurations.map((c) => `Auth configuration ${c}`)]}
-              <li><span class="mono">{e.name}</span><span class="muted">{e.created ? " (new): " : ": "}</span><span class="mono">{names.join(", ")}</span></li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
-      {#if reviewFiles.length}
-        <p class="muted small-text">Files to write: <span class="mono">{reviewFiles.map(basename).join(", ")}</span></p>
       {/if}
     </section>
   {:else if summary}
@@ -556,11 +545,6 @@
           </div>
         {/if}
       </div>
-      {#if existing?.title && existing.title !== summary.title}
-        <Banner severity="warning">
-          This folder holds an OpenAPI import of “{existing.title}”, and the loaded specification is “{summary.title}”. Choose another folder to keep them apart.
-        </Banner>
-      {/if}
       {#if summary.warnings.length}
         <Banner severity="warning">
           <button class="warn-toggle" onclick={() => (showWarnings = !showWarnings)}>
@@ -611,7 +595,7 @@
                       <Badge method={op.method}>{op.method}</Badge>
                       <span class="path mono ellipsis" use:tooltip={op.path}>{op.path}</span>
                       <span class="summary muted ellipsis" use:tooltip={op.summary ?? op.operationId}>{op.summary ?? op.operationId ?? ""}</span>
-                      {#if isNew.has(op.id)}<span class="new">New</span>{/if}
+                      <span class="mark-slot">{#if isNew.has(op.id)}<Badge tone="success">New</Badge>{/if}</span>
                       {#if op.deprecated}<span class="dep">deprecated</span>{/if}
                     </Checkbox>
                   {/each}
@@ -636,11 +620,6 @@
             <div class="field">
               <span>Organize files by</span>
               <SegmentedControl label="Organize files by" options={groupings} value={grouping} onchange={(v) => (grouping = v)} />
-              {#if regrouped}
-                <small class="muted">Update import keeps the import's grouping; Replace applies this one.</small>
-              {:else if existing?.recorded}
-                <small class="muted">Fixed for an import. Replace is how to change it.</small>
-              {/if}
             </div>
             <div class="field">
               <span>Base URL</span>
@@ -680,14 +659,18 @@
               </small>
             </div>
           </div>
-          <div class="estimate" role="status">
-            <Icon name="file" size={14} />
+          <div class="estimate" class:warning={!!otherTitle} role="status">
+            <Icon name={otherTitle ? "alert" : "file"} size={14} />
             {#if updating}
-              <span>This folder holds an OpenAPI import{#if written}{`: ${plural(written.replaced, "existing file")}${written.created ? `, ${written.created} new` : ""}`}{/if}. <strong>Update import</strong> keeps your changes; <strong>Replace</strong> writes over them.</span>
+              <!-- What the folder's import decides is said here, below the options, so its arrival moves none of them (stable layout). -->
+              <span>
+                {#if otherTitle}This folder holds an OpenAPI import of “{otherTitle}”, and the loaded specification is “{summary.title}”. Choose another folder to keep them apart.{:else}This folder holds an OpenAPI import.{/if}
+                {#if regrouped}Update import keeps the import's grouping; Replace applies this one{written ? ` → ${writtenSummary(written)}` : ""}.{:else if written}Update import → {updateSummary(written)}, keeping your changes and the import's grouping; Replace writes over them.{:else}Update import keeps your changes and the import's grouping; Replace writes over them.{/if}
+              </span>
             {:else if written}
-              <span>{plural(selected.size, "request")} → {writtenSummary(written)}</span>
+              <span>{counted(selected.size, "request")} → {writtenSummary(written)}</span>
             {:else}
-              <span>{plural(selected.size, "request")}</span>
+              <span>{counted(selected.size, "request")}</span>
             {/if}
           </div>
         </section>
@@ -864,6 +847,13 @@
     min-width: 0;
     font-size: 12px;
   }
+  /* Always there, so a New mark appearing once the folder's import is read moves nothing. */
+  .mark-slot {
+    flex: none;
+    display: flex;
+    justify-content: flex-end;
+    width: 40px;
+  }
   :global(.op.deprecated) .path,
   :global(.op.deprecated) .summary {
     text-decoration: line-through;
@@ -880,17 +870,6 @@
     color: var(--warning);
     flex: none;
   }
-  .new {
-    font-size: 9px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 1px 5px;
-    border-radius: 3px;
-    background: var(--accent-soft);
-    color: var(--accent);
-    flex: none;
-  }
   .review {
     padding: 22px 26px;
     display: flex;
@@ -899,56 +878,18 @@
     overflow: auto;
     height: 100%;
   }
+  /* The page scrolls as a whole: its Summary and conflicts keep their height. */
+  .review > :global(*) {
+    flex: none;
+  }
   .review p {
     margin: 0;
     line-height: 1.5;
-  }
-  .counts {
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 10px;
-  }
-  .count {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--panel-2);
-  }
-  .count strong {
-    font-size: 20px;
-  }
-  .count span {
-    font-size: 12px;
-    color: var(--text-2);
   }
   .change {
     display: flex;
     flex-direction: column;
     gap: 6px;
-  }
-  .change ul {
-    margin: 0;
-    padding-left: 18px;
-    line-height: 1.6;
-  }
-  .change ul.choices {
-    list-style: none;
-    padding-left: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .choices li {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  .url-change {
-    font-size: 12px;
   }
   .conflict {
     display: flex;
@@ -1033,6 +974,8 @@
     font-size: 11.5px;
     line-height: 1.4;
   }
+
+  /* Neutral: an outcome, not an alert. */
   .estimate {
     display: flex;
     align-items: flex-start;
@@ -1040,9 +983,13 @@
     margin: 0 16px 14px;
     padding: 9px 11px;
     line-height: 1.4;
+    border: 1px solid var(--border);
     border-radius: var(--radius);
-    background: var(--accent-soft);
+    background: var(--panel);
     color: var(--text-2);
+  }
+  .estimate.warning > :global(svg) {
+    color: var(--warning);
   }
   .estimate > :global(svg) {
     flex: none;

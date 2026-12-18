@@ -76,19 +76,34 @@ test("at the default window size nothing in the panel of a new import scrolls", 
 
 test("the summary says how many files are new, from the dry run", async ({ page }) => {
   const panel = await loadSpec(page);
-  await expect(summaryOf(panel)).toHaveText("5 requests → 1 new file");
+  // The petstore's operations are tagged pet and store: a file each.
+  await expect(summaryOf(panel)).toHaveText("5 requests → 2 new files");
   // It came from a dry run, which wrote nothing.
   expect(await mockState(page, "openapiCalls")).toEqual([{ mode: "generate", dryRun: true, overwrite: false }]);
+
+  // The grouping decides the files.
+  await panel.getByRole("radiogroup", { name: "Organize files by" }).getByRole("radio", { name: "Single file" }).click();
+  await expect(summaryOf(panel)).toHaveText("5 requests → 1 new file");
 });
 
 test("the summary says how many files replace existing ones, from the dry run", async ({ page }) => {
   const panel = await loadSpec(page, "?openapiConflicts=1");
-  await expect(summaryOf(panel)).toHaveText("5 requests → 1 file replacing an existing one");
+  await expect(summaryOf(panel)).toHaveText("5 requests → 1 new file, 1 file replacing an existing one");
 });
 
-test("in update mode the summary counts the import's existing files the dry run writes to", async ({ page }) => {
+test("in update mode the summary counts the files the update changes, from the update's dry run", async ({ page }) => {
   const panel = await loadSpec(page, "?openapiImport=1");
+  // The mock's update adds getInventory to pet.http and removes findPetsByStatus from it.
   await expect(summaryOf(panel)).toHaveText(
-    "This folder holds an OpenAPI import: 1 existing file. Update import keeps your changes; Replace writes over them.",
+    "This folder holds an OpenAPI import. Update import → 1 updated file, keeping your changes and the import's grouping; Replace writes over them.",
   );
+  expect((await mockState(page, "openapiCalls")).at(-1)).toEqual({ mode: "update", dryRun: true, overwrite: false });
+});
+
+test("in update mode with another grouping the summary says what Replace writes", async ({ page }) => {
+  const panel = await loadSpec(page, "?openapiImport=1");
+  // Once the folder's import is read, with its grouping.
+  await expect(summaryOf(panel)).toContainText("Update import →");
+  await panel.getByRole("radiogroup", { name: "Organize files by" }).getByRole("radio", { name: "Path" }).click();
+  await expect(summaryOf(panel)).toHaveText("This folder holds an OpenAPI import. Update import keeps the import's grouping; Replace applies this one → 2 new files.");
 });

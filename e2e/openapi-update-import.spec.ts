@@ -6,7 +6,7 @@
 // here holds an import in /demo/swagger-petstore (`?openapiImport=1`) whose pet.http has
 // listPets, createPet (edited by the user) and findPetsByStatus (gone from the spec).
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, importOpenApiButton, importSummaryShown, mockState, openApp, treeItem, urlBar } from "./helpers";
+import { dialog, fileText, importOpenApiButton, importSummary, importSummaryShown, mockState, openApp, treeItem, urlBar } from "./helpers";
 
 const IMPORT_DIR = "/demo/swagger-petstore";
 
@@ -22,6 +22,10 @@ async function loadSpec(page: Page, query: string): Promise<Locator> {
   await importSummaryShown(page, importer);
   return importer;
 }
+
+/** The review step's Summary: its rows, and the files below them. */
+const rowsOf = (review: Locator) => review.getByRole("list", { name: "Changes" }).getByRole("listitem");
+const row = (review: Locator, text: string | RegExp) => rowsOf(review).filter({ hasText: text });
 
 const operation = (importer: Locator, path: string, method: string) =>
   importer.getByRole("checkbox", { name: new RegExp(`^${method} ${path.replace(/[{}/]/g, "\\$&")} `) });
@@ -65,6 +69,42 @@ test("an Output directory holding an import switches to update mode, with last t
   await expect(importer.getByText("New", { exact: true })).toHaveCount(0);
 });
 
+// Stable layout (docs/controls.md): what appears once the Output directory's import is read
+// (the New marks, the grouping's note, the other specification's title) moves nothing.
+for (const query of ["?openapiImport=1", "?openapiImport=other"]) {
+  test(`reading the folder's import moves nothing in the wizard (${query})`, async ({ page }) => {
+    const importer = await loadSpec(page, query);
+    const folder = importer.getByPlaceholder("Choose a folder");
+    const watched = [
+      folder,
+      importer.locator(".ops-toolbar"),
+      importer.locator(".op"),
+      importer.locator(".op .path"),
+      importer.locator(".op .summary"),
+      importer.getByRole("radiogroup", { name: "Organize files by" }),
+      importer.getByRole("radiogroup", { name: "Base URL" }),
+      importer.getByRole("textbox", { name: "Base URL variable" }),
+      importer.getByRole("switch", { name: "Included" }),
+      importer.getByRole("switch", { name: "Generate Auth configurations" }),
+    ];
+    const boxes = async () => {
+      const all = await Promise.all(watched.map(async (l) => Promise.all((await l.all()).map((e) => e.boundingBox()))));
+      return all.flat();
+    };
+
+    await folder.fill("/demo/elsewhere");
+    await expect(importer.getByRole("button", { name: /^Generate 5 requests$/ })).toBeVisible();
+    const before = await boxes();
+
+    await folder.fill(IMPORT_DIR);
+    await expect(importer.getByRole("button", { name: "Update import" })).toBeVisible();
+    await expect(importer.getByText("New", { exact: true })).toHaveCount(1);
+    await expect(importSummary(importer)).toContainText("the import's grouping");
+    if (query.endsWith("other")) await expect(importer.getByText(/holds an OpenAPI import of “Other API”/)).toBeVisible();
+    expect(await boxes()).toEqual(before);
+  });
+}
+
 test("the review step shows what the update will do, and nothing is written until it is confirmed", async ({ page }) => {
   const importer = await loadSpec(page, "?openapiImport=1");
   const before = await fileText(page, `${IMPORT_DIR}/pet.http`);
@@ -72,21 +112,28 @@ test("the review step shows what the update will do, and nothing is written unti
   await importer.getByRole("button", { name: "Update import" }).click();
 
   const review = importer.getByRole("region", { name: "Review update" });
-  await expect(review.getByText("Updated")).toBeVisible();
-  await expect(review.locator(".count", { hasText: "Updated" })).toContainText("0");
-  await expect(review.locator(".count", { hasText: "Added" })).toContainText("1");
-  await expect(review.locator(".count", { hasText: "Removed" })).toContainText("1");
-  await expect(review.locator(".count", { hasText: "Kept as yours" })).toContainText("1");
-  // #399: what both the user and the spec changed is counted, and kept as the user's.
-  await expect(review.locator(".count", { hasText: "Conflicts" })).toContainText("1");
+  // A Summary (docs/controls.md): the total, a row per group that isn't empty (nothing is
+  // updated here), and the files to write.
+  await expect(review.getByRole("status")).toHaveText("2 requests in pet.http will change.");
+  await expect(rowsOf(review)).toHaveText([
+    "1 request is new in the specification, and is added.",
+    "1 request is gone from the specification or no longer picked, and is removed.",
+    "1 request differs from what the specification generates now, and is kept as yours.",
+    // #399: what both the user and the spec changed is counted, and kept as the user's.
+    "1 conflict keeps yours unless you take the specification's below.",
+    // Environment additions.
+    "staging is added, with baseUrl.",
+  ]);
+  await expect(review.getByRole("list", { name: "Files to write" })).toHaveText("swagger-petstore/pet.httpUpdated");
   await expect(review.getByText("Header `Accept`: value")).toBeVisible();
   await expect(review.getByRole("group", { name: "createPet: Header `Accept`: value" }).getByRole("radio", { name: "Keep mine" })).toBeChecked();
-  await expect(review.getByText("getInventory")).toBeVisible();
-  await expect(review.getByText("findPetsByStatus")).toBeVisible();
-  await expect(review.getByText("createPet").first()).toBeVisible();
-  // Environment additions.
-  await expect(review.getByText("staging")).toBeVisible();
-  await expect(review.getByText("baseUrl")).toBeVisible();
+  // Each count opens its requests' names.
+  await row(review, "is added").getByRole("button", { name: "1 request" }).click();
+  await expect(row(review, "is added").getByRole("group", { name: "1 request" })).toHaveText("getInventory");
+  await row(review, "is removed").getByRole("button", { name: "1 request" }).click();
+  await expect(row(review, "is removed").getByRole("group", { name: "1 request" })).toHaveText("findPetsByStatus");
+  await row(review, "kept as yours").getByRole("button", { name: "1 request" }).click();
+  await expect(row(review, "kept as yours").getByRole("group", { name: "1 request" })).toHaveText("createPet");
 
   // Only the plan was asked for.
   expect(await calls(page)).toEqual(["update (dry run)"]);
@@ -164,24 +211,25 @@ test("the review step shows each conflict side by side and every removal, and de
   await expect(accept.getByText("text/plain", { exact: true })).toBeVisible();
   await expect(accept.getByText("application/json", { exact: true })).toBeVisible();
   await expect(accept.getByRole("radio", { name: "Keep mine" })).toBeChecked();
-  await expect(accept.getByRole("radio", { name: "Take spec's" })).not.toBeChecked();
+  await expect(accept.getByRole("radio", { name: "Take the specification's" })).not.toBeChecked();
   const body = review.getByRole("group", { name: "createPet: Body" });
   await expect(body.getByRole("radio", { name: "Keep mine" })).toBeChecked();
 
   // Every removal is listed: the unedited one as removed, the edited one with Remove anyway, off.
-  await expect(review.getByRole("list", { name: "Removed" })).toContainText("findPetsByStatus");
-  const edited = review.getByRole("listitem").filter({ hasText: "findPetsByTag" });
+  await row(review, "is removed").getByRole("button", { name: "1 request" }).click();
+  await expect(row(review, "is removed").getByRole("group", { name: "1 request" })).toHaveText("findPetsByStatus");
+  const edited = row(review, "findPetsByTag");
+  await expect(edited).toHaveText("findPetsByTag is gone from the specification or no longer picked, but you changed it: it is kept. Remove anyway");
   await expect(edited.getByRole("checkbox", { name: "Remove anyway" })).not.toBeChecked();
   await expect(review.getByRole("checkbox", { name: "Remove anyway" })).toHaveCount(1);
 
   // The changed server URL, with its checkbox off.
-  const server = review.getByRole("checkbox", { name: "Update baseUrl in production" });
-  await expect(server).not.toBeChecked();
-  await expect(review.getByText("https://api.petstore.example.com/v1")).toBeVisible();
-  await expect(review.getByText("https://petstore.example.com/v1", { exact: true })).toBeVisible();
+  const server = row(review, /^production/);
+  await expect(server).toContainText("baseUrl: the specification changed https://petstore.example.com/v1 to https://api.petstore.example.com/v1; yours is kept.");
+  await expect(server.getByRole("checkbox", { name: "Update baseUrl in production" })).not.toBeChecked();
 
-  await expect(review.locator(".count", { hasText: "Removed" })).toContainText("1");
-  await expect(review.locator(".count", { hasText: "Kept as yours" })).toContainText("2");
+  await expect(row(review, "kept as yours")).toHaveText("1 request differs from what the specification generates now, and is kept as yours.");
+  await expect(row(review, "conflict")).toHaveText("2 conflicts keep yours unless you take the specification's below.");
 });
 
 test("the choices made in the review step go to the update, one conflict at a time", async ({ page }) => {
@@ -190,15 +238,15 @@ test("the choices made in the review step go to the update, one conflict at a ti
   const review = importer.getByRole("region", { name: "Review update" });
 
   const accept = review.getByRole("group", { name: "createPet: Header `Accept`: value" });
-  await accept.getByRole("radio", { name: "Take spec's" }).click();
-  await expect(accept.getByRole("radio", { name: "Take spec's" })).toBeChecked();
+  await accept.getByRole("radio", { name: "Take the specification's" }).click();
+  await expect(accept.getByRole("radio", { name: "Take the specification's" })).toBeChecked();
   await expect(accept.getByRole("radio", { name: "Keep mine" })).not.toBeChecked();
   // The other conflict is still the user's.
   await expect(review.getByRole("group", { name: "createPet: Body" }).getByRole("radio", { name: "Keep mine" })).toBeChecked();
   await review.getByRole("checkbox", { name: "Remove anyway" }).click();
   await review.getByRole("checkbox", { name: "Update baseUrl in production" }).click();
-  await expect(review.locator(".count", { hasText: "Removed" })).toContainText("2");
-  await expect(review.locator(".count", { hasText: "Kept as yours" })).toContainText("1");
+  await expect(row(review, "findPetsByTag")).toContainText("but you changed it: it is removed.");
+  await expect(row(review, /^production/)).toContainText("; it takes the specification's.");
 
   await importer.getByRole("button", { name: "Update import" }).click();
 
@@ -226,7 +274,7 @@ test("cancelling the review step writes nothing, whatever was chosen", async ({ 
   const before = await fileText(page, `${IMPORT_DIR}/pet.http`);
   await importer.getByRole("button", { name: "Update import" }).click();
   const review = importer.getByRole("region", { name: "Review update" });
-  await review.getByRole("group", { name: "createPet: Header `Accept`: value" }).getByRole("radio", { name: "Take spec's" }).click();
+  await review.getByRole("group", { name: "createPet: Header `Accept`: value" }).getByRole("radio", { name: "Take the specification's" }).click();
   await review.getByRole("checkbox", { name: "Remove anyway" }).click();
   await review.getByRole("checkbox", { name: "Update baseUrl in production" }).click();
 
@@ -245,22 +293,35 @@ test("in update mode a changed grouping leaves only Replace, which applies it (s
   // The import's grouping, and Update import keeps it.
   await expect(grouping.getByRole("radio", { name: "Tag" })).toBeChecked();
   await expect(update).toBeEnabled();
-  await expect(importer.getByText("Fixed for an import. Replace is how to change it.")).toBeVisible();
+  await expect(importSummary(importer)).toContainText("Update import → 1 updated file, keeping your changes and the import's grouping");
 
   // Another grouping: only Replace can write it.
   await grouping.getByRole("radio", { name: "Path" }).click();
   await expect(update).toBeDisabled();
-  await expect(importer.getByText("Update import keeps the import's grouping; Replace applies this one.")).toBeVisible();
+  await expect(importSummary(importer)).toHaveText("This folder holds an OpenAPI import. Update import keeps the import's grouping; Replace applies this one → 2 new files.");
   // The other options stay open: their effect is merged like a spec change.
   await expect(importer.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio").first()).toBeEnabled();
 
+  // Its files are all new, but it writes over the import's record: still confirmed (story 80).
   await importer.getByRole("button", { name: "Replace" }).click();
-  await dialog(page, "Overwrite existing files?").getByRole("button", { name: "Overwrite" }).click();
+  const overwrite = dialog(page, "Overwrite existing files?");
+  await expect(overwrite).toContainText("1 file already exists: openapi-import.json.");
+  await overwrite.getByRole("button", { name: "Overwrite" }).click();
   await expect(importer).toBeHidden();
   // The write, the last call, is grouped by path.
   expect(await calls(page)).toContain("generate");
   expect((await mockState(page, "openapiOptions")).at(-1)?.grouping).toBe("path");
+  await expect(treeItem(page, "pets.http")).toBeVisible();
+});
 
+test("Replace cancelled at its confirmation writes nothing", async ({ page }) => {
+  const importer = await loadSpec(page, "?openapiImport=1");
+  await importer.getByRole("radiogroup", { name: "Organize files by" }).getByRole("radio", { name: "Single file" }).click();
+  await importer.getByRole("button", { name: "Replace" }).click();
+  await dialog(page, "Overwrite existing files?").getByRole("button", { name: "Cancel" }).click();
+
+  await expect(importer).toBeVisible();
+  expect(await calls(page)).not.toContain("generate");
 });
 
 test("a folder with no import is grouped as the user likes", async ({ page }) => {
@@ -269,7 +330,7 @@ test("a folder with no import is grouped as the user likes", async ({ page }) =>
   await expect(importer.getByRole("button", { name: /^Generate 5 requests$/ })).toBeVisible();
   const grouping = importer.getByRole("radiogroup", { name: "Organize files by" });
   for (const option of await grouping.getByRole("radio").all()) await expect(option).toBeEnabled();
-  await expect(importer.getByText("Fixed for an import. Replace is how to change it.")).toHaveCount(0);
+  await expect(importSummary(importer)).not.toContainText("grouping");
 });
 
 // #400: Update import… on an import folder's context menu in the Explorer, the refusal
