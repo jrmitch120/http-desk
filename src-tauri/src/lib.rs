@@ -1826,7 +1826,7 @@ struct UpdateReport {
     titles: std::collections::BTreeMap<String, String>,
 }
 
-/// What `openapi_generate` does with the Output directory.
+/// What `openapi_generate` does with the Output folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum ImportMode {
@@ -1920,7 +1920,7 @@ fn read_import(dir: &Path) -> CmdResult<(Option<update::ImportRecord>, Vec<updat
     Ok((record, files))
 }
 
-/// The OpenAPI import the Output directory holds, read against the loaded specification
+/// The OpenAPI import the Output folder holds, read against the loaded specification
 /// (`null` when it holds none): what switches the Import wizard to update mode, with the
 /// operations to start from and the recorded title to compare.
 #[tauri::command]
@@ -2041,7 +2041,7 @@ fn merge_environments(
     Ok(saved.gitignore_updated)
 }
 
-/// Update import (ADR-0019): plans the update of the import in the Output directory
+/// Update import (ADR-0019): plans the update of the import in the Output folder
 /// from what is on disk now, and, unless this is the dry run the review step shows,
 /// writes the files it changes, the record and the environment additions.
 fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdResult<GenerateReport> {

@@ -1,6 +1,6 @@
 <script lang="ts">
   // OpenAPI → .http generation wizard: pick a spec, select operations, generate.
-  // An Output directory that already holds an OpenAPI import puts it in update mode
+  // An Output folder that already holds an OpenAPI import puts it in update mode
   // (ADR-0019): Update import, through a review step, with Replace as the other choice.
   import { open } from "@tauri-apps/plugin-dialog";
   import { tick, untrack } from "svelte";
@@ -92,7 +92,7 @@
   let recordedUnreadable = $state(false);
   let sourceInput = $state<HTMLInputElement | null>(null);
 
-  // The OpenAPI import the Output directory holds, if any: what puts the wizard in update mode.
+  // The OpenAPI import the Output folder holds, if any: what puts the wizard in update mode.
   let existing = $state<ImportStatus | null>(null);
   const updating = $derived(existing !== null);
   // A grouping other than the import's: the merge never moves requests between files, so only Replace applies it (story 82).
@@ -198,11 +198,11 @@
     return app.root && dir.startsWith(app.root) ? workspaceLabel(app.root, dir) : dir;
   });
 
-  // Reads the Output directory's import whenever the directory (or the loaded spec)
+  // Reads the Output folder's import whenever the folder (or the loaded spec)
   // changes, and starts from it: last time's operations and options, plus what is new.
   // Leaving an import's folder for one without picks every operation again, as a new import does.
   let detection = 0;
-  // The Output directory whose import has been read, once it has.
+  // The Output folder whose import has been read, once it has.
   let detected = $state<string | null>(null);
   $effect(() => {
     const dir = outputDir.trim();
@@ -246,7 +246,7 @@
   // What the primary action would write, from a dry run (nothing is written) asked again when
   // the files can change (the folder, once its import is read, the operations picked, the
   // grouping, the base URL mode and Auth configurations, which decide the environments): for Generate, or Replace with another grouping, the files new to the Output
-  // directory and those that replace existing ones; for Update import, the files it creates
+  // folder and those that replace existing ones; for Update import, the files it creates
   // and those it rewrites, from the update's own plan (story 88). Both also name the
   // environments the import creates, which the workspace doesn't have yet.
   let written = $state<Written | null>(null);

@@ -42,7 +42,7 @@ test("a folder with no import generates as before", async ({ page }) => {
   await expect(importer.getByText("New", { exact: true })).toHaveCount(0);
 });
 
-test("an Output directory holding an import switches to update mode, with last time's operations picked and new ones marked", async ({ page }) => {
+test("an Output folder holding an import switches to update mode, with last time's operations picked and new ones marked", async ({ page }) => {
   const importer = await loadSpec(page, "?openapiImport=1");
 
   // The default Output folder is the import's folder, relative to the workspace.
@@ -73,7 +73,7 @@ test("an Output directory holding an import switches to update mode, with last t
   await expect(dialog(page, "Import OpenAPI specification")).toBeVisible();
 });
 
-// Stable layout (docs/controls.md): what appears once the Output directory's import is read
+// Stable layout (docs/controls.md): what appears once the Output folder's import is read
 // (the New marks, the grouping's note, the other specification's title) moves nothing.
 for (const query of ["?openapiImport=1", "?openapiImport=other"]) {
   test(`reading the folder's import moves nothing in the wizard (${query})`, async ({ page }) => {
@@ -458,10 +458,10 @@ test("the Explorer's refusal offers Save all, after which Update import… opens
   await expect(dialog(page, "Update import")).toBeVisible();
 });
 
-// The backend takes the Output directory relative to the workspace and without its
+// The backend takes the Output folder relative to the workspace and without its
 // trailing slash; the refusal goes by the folder it names, not by how it is typed.
 for (const typed of [`${IMPORT_DIR}/`, "swagger-petstore", "/demo/api/../swagger-petstore"]) {
-  test(`unsaved edits refuse the update with the Output directory typed as ${typed}`, async ({ page }) => {
+  test(`unsaved edits refuse the update with the Output folder typed as ${typed}`, async ({ page }) => {
     await openApp(page, "?openapiImport=1");
     await treeItem(page, "swagger-petstore").click();
     await treeItem(page, "pet.http").click();

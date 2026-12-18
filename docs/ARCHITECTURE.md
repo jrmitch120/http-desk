@@ -716,7 +716,7 @@ environments (httpbin.org, httpbin.org-http, …)"). The window
 refuses an update while a Request file of the folder has unsaved edits, and reloads the
 open tabs of the files it wrote; it matches its documents to the folder and to those files
 through `resolve_paths`, which resolves paths as the writing commands do (relative to the
-workspace, through symlinked folders), whatever way the Output directory is typed.
+workspace, through symlinked folders), whatever way the Output folder is typed.
 
 ---
 

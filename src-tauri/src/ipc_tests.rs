@@ -341,7 +341,7 @@ fn environments_and_openapi_over_ipc() {
 }
 
 /// Update import over IPC (ADR-0019): the record written next to the generated files,
-/// an existing import detected from the Output directory, the dry-run plan against the
+/// an existing import detected from the Output folder, the dry-run plan against the
 /// write, and Replace. What an update does to each request is the core's to test
 /// (`crates/httpdesk-core/tests/openapi_update.rs`).
 #[test]

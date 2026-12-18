@@ -1004,10 +1004,10 @@ export interface GenerateReport {
   update?: UpdateReport;
 }
 
-/** What `openapi_generate` does with the Output directory: "generate" writes the generated files (Replace, with `overwrite`), "update" is Update import. */
+/** What `openapi_generate` does with the Output folder: "generate" writes the generated files (Replace, with `overwrite`), "update" is Update import. */
 export type ImportMode = "generate" | "update";
 
-/** The OpenAPI import an Output directory holds (the core's `openapi::update::ImportStatus`), read against the loaded specification. */
+/** The OpenAPI import an Output folder holds (the core's `openapi::update::ImportStatus`), read against the loaded specification. */
 export interface ImportStatus {
   /** It has a record (`openapi-import.json`). Without one its files were generated before records existed, and the first update adopts them. */
   recorded: boolean;
