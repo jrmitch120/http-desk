@@ -159,6 +159,20 @@ test("the outcome says how many files are written, from the dry run", async ({ p
   await expect(importSummary(importer)).toHaveText("5 requests → 1 file · 3 environments");
 });
 
+// Not only on hover: the count is a button in the footer's Tab order, its names its description.
+test("the outcome's environment names reach the keyboard and screen readers", async ({ page }) => {
+  const { importer } = await loadSpec(page);
+  const envs = importSummary(importer).getByRole("button", { name: "3 environments" });
+  await expect(envs).toHaveAccessibleDescription("New environments: production, local-development, eu.petstore.example.com");
+  // Between Back and Cancel in the footer.
+  await importer.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(envs).toBeFocused();
+  await expect(page.getByRole("tooltip")).toHaveText("New environments: production, local-development, eu.petstore.example.com");
+  // The line reads as before.
+  await expect(importSummary(importer)).toHaveText("5 requests → 2 files · 3 environments");
+});
+
 test("the outcome names the environments the import creates in its tooltip", async ({ page }) => {
   const { importer, panel } = await loadSpec(page);
   // The mock's petstore has three servers: two described, and one named after its host.

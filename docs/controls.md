@@ -1268,7 +1268,13 @@ keyboard handling, the open flag and focus. See the comments in `popup.ts` and
 - It shows after 400 ms on hover or keyboard focus. Any key, a scroll or leaving the
   window hides it; Escape hides it without being consumed.
 - A tooltip on an element that can't take focus (a span) is only reachable with a
-  pointer, so don't put anything essential only there.
+  pointer, so don't put anything essential only there. Where a word in a line of text holds more
+  (the OpenAPI import footer's "3 environments", whose tooltip names them), make that
+  word a `<button type="button">` set as the line's text (`all: unset`, a dotted
+  underline, the focus ring inside it): in the Tab order, the tooltip shows on focus and
+  at once on a click (`revealTooltip`), and the text is its description through
+  `aria-describedby` on a hidden node outside any `role="status"` line, as
+  [InfoTip](#infotip) does.
 
 ### InfoTip
 

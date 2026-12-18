@@ -17,7 +17,7 @@
   import { friendlyLoadError, outputFolder, shownFolder } from "../lib/openapiImport";
   import Summary, { type SummaryRow } from "./Summary.svelte";
   import { verb } from "./MultiEditPlan.svelte";
-  import { tooltip } from "../lib/popup/tooltip.svelte";
+  import { revealTooltip, tooltip } from "../lib/popup/tooltip.svelte";
   import Modal from "./Modal.svelte";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import SizedLabel from "./SizedLabel.svelte";
@@ -299,7 +299,9 @@
 
   // What the primary action writes, on one line in the footer (the Output panel keeps its
   // height for the options): "5 requests → 2 files · 3 environments", the environments'
-  // names in a tooltip; one environment is named.
+  // names in a tooltip on a button (the keyboard reaches it, and it holds them as its
+  // description, outside the status line); one environment is named.
+  const envNamesId = $props.id();
   const outcome = $derived.by(() => {
     const update = updating && !regrouped;
     const lead = !updating ? counted(selected.size, "request") : update ? "Update import" : "Replace";
@@ -928,8 +930,9 @@
       <button class="btn ghost" onclick={() => (step = "source")} disabled={generating}>Back</button>
       <!-- What the primary action writes, from the dry run: one line, so it covers no option and its updates move nothing. -->
       <span class="outcome ellipsis" role="status">
-        {outcome.lead}{#if outcome.files}{` → ${outcome.files}`}{/if}{#if outcome.environments}{" · "}<span class:names={!!outcome.environments.names} use:tooltip={outcome.environments.names}>{outcome.environments.text}</span>{/if}
+        {outcome.lead}{#if outcome.files}{` → ${outcome.files}`}{/if}{#if outcome.environments}{" · "}{@const names = outcome.environments.names}{#if names}<button type="button" class="names" aria-describedby={envNamesId} use:tooltip={names} onclick={(e) => revealTooltip(e.currentTarget, names)}>{outcome.environments.text}</button>{:else}{outcome.environments.text}{/if}{/if}
       </span>
+      {#if outcome.environments?.names}<span id={envNamesId} hidden>{outcome.environments.names}</span>{/if}
     {:else if step === "review"}
       <button class="btn ghost" onclick={() => (step = "select")} disabled={generating}>Back</button>
     {/if}
@@ -1331,9 +1334,18 @@
     font-size: 13px;
     color: var(--text-2);
   }
+  /* The environments' count: a button for its names' tooltip, set as the line's text. */
   .outcome .names {
+    all: unset;
+    cursor: default;
     text-decoration: underline dotted var(--faint);
     text-underline-offset: 3px;
+    border-radius: var(--radius-sm);
+  }
+  /* Inside its box: the line clips (.ellipsis). */
+  .outcome .names:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-inset);
   }
   /* The Output folder's note: one line, always there. */
   .folder-note {
