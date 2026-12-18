@@ -71,7 +71,8 @@ test("Fixed URL is one field with the spec's first server, written into each req
   const url = importer.getByRole("textbox", { name: "Fixed URL" });
   await expect(url).toHaveValue("https://petstore.example.com/v1");
   await expect(importer.getByRole("combobox", { name: "Server" })).toHaveCount(0);
-  await expect(importer.getByText("Written into each request. To change it later in one place, use Environment variable.")).toBeVisible();
+  await expect(importer.getByText("Written into each request.")).toBeVisible();
+  await expect(importer.getByRole("button", { name: "About Fixed URL" })).toHaveAccessibleDescription(/use Environment variable/);
 
   await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
   await expect(importer).toBeHidden();

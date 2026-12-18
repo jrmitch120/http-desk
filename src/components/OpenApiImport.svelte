@@ -901,7 +901,8 @@
               <SegmentedControl label="Base URL" options={baseUrlModes} value={baseUrlMode} onchange={(v) => (baseUrlMode = v)} />
               {#if baseUrlMode === "fixed"}
                 <input {...textFieldAttrs} class="input mono" aria-label="Fixed URL" bind:value={fixedBaseUrl} placeholder="https://api.example.com" />
-                <small class="muted">Written into each request. To change it later in one place, use Environment variable.</small>
+                <!-- One line in every mode, the rest in the ⓘ, so at 1280×720 nothing is cut off at the column's bottom (N5). -->
+                <small class="muted">Written into each request. <InfoTip label="About Fixed URL" text="To change the URL later in one place, use Environment variable: one environment per server, with the URL in a variable." /></small>
               {:else}
                 <div class="input boxed mono var-braces">
                   <label class="input-start" for="base-url-variable" aria-hidden="true">{"{{"}</label>
@@ -925,9 +926,14 @@
               />
               <small class="muted">
                 {#if authConfigurations}
-                  Each <span class="mono">oauth2</span> scheme becomes an Auth configuration in every environment, and its requests get their own token with <span class="mono">{'{{$auth.token("scheme")}}'}</span>. Rider reads that; VS Code does not.
+                  Each <span class="mono">oauth2</span> scheme gets its own token.
+                  <InfoTip
+                    label="About OAuth 2.0"
+                    text={'Each oauth2 scheme becomes an Auth configuration in every environment, and its requests use {{$auth.token("scheme")}}.\nRider reads that; VS Code does not.'}
+                  />
                 {:else}
-                  Requests of an <span class="mono">oauth2</span> scheme use <span class="mono">{"Bearer {{accessToken}}"}</span>, a token you supply.
+                  Requests use <span class="mono">{"Bearer {{accessToken}}"}</span>.
+                  <InfoTip label="About OAuth 2.0" text={"Requests of an oauth2 scheme use Bearer {{accessToken}}, a token you supply."} />
                 {/if}
               </small>
             </div>

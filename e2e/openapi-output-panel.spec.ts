@@ -157,6 +157,25 @@ for (const [mode, query] of [["a new import", ""], ["an update", "?openapiImport
   });
 }
 
+// N5: each option's help is one line (the rest in an InfoTip), so at the presenter's 1280×720
+// no mode cuts it off at the column's bottom edge.
+for (const fixed of [false, true]) {
+  for (const oauth of [false, true]) {
+    test(`at 1280×720 the options fit whole with ${fixed ? "a Fixed URL" : "an Environment variable"} and OAuth ${oauth ? "on" : "off"}`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      const { panel } = await loadSpec(page);
+      if (fixed) await panel.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio", { name: "Fixed URL" }).click();
+      if (oauth) await panel.getByRole("switch", { name: "Generate Auth configurations" }).click();
+      const fields = panel.locator(".fields");
+      expect(await fields.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+      const last = panel.locator(".field").last().locator("small");
+      await expect(last).toBeInViewport({ ratio: 1 });
+      // One line each.
+      for (const help of await panel.locator(".field small.muted").all()) expect((await help.boundingBox())!.height).toBeLessThan(24);
+    });
+  }
+}
+
 test("recomputing the outcome moves no option and no button", async ({ page }) => {
   const { importer, panel } = await loadSpec(page);
   const outcome = importSummary(importer);
