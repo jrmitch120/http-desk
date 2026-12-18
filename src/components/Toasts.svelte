@@ -2,6 +2,8 @@
   import { app } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import { openModals } from "../lib/modal.svelte";
+  import { untrack } from "svelte";
 
   // A toast stays while hovered or while text in it is selected.
   const hovered = new Set<string>();
@@ -14,6 +16,46 @@
     else hovered.delete(id);
     sync(id);
   }
+
+  // Toasts never cover an open modal's footer (docs/controls.md "Toasts"): a modal that
+  // opens clears the success and info toasts shown before it (they report what came
+  // before it; errors and warnings stay), and while one is open the stack sits above the
+  // topmost modal's footer, where its buttons are, when it would overlap it.
+  const BOTTOM = 36;
+  const RIGHT = 16;
+  const WIDTH = 440;
+  let lift = $state<number | null>(null);
+  let modals = 0;
+  $effect(() => {
+    const n = openModals();
+    const opened = n > modals;
+    modals = n;
+    if (opened) untrack(() => (app.toasts = app.toasts.filter((t) => t.kind === "error" || t.kind === "warning")));
+    if (!n) {
+      lift = null;
+      return;
+    }
+    const all = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
+    const box = all[all.length - 1];
+    if (!box) return;
+    const measure = () => {
+      const footer = box.querySelector(":scope > footer");
+      const r = footer?.getBoundingClientRect();
+      const overlaps = !!r && r.right > window.innerWidth - RIGHT - WIDTH && r.bottom > window.innerHeight - BOTTOM - 1;
+      lift = overlaps ? Math.max(BOTTOM, window.innerHeight - r!.top + 12) : null;
+    };
+    measure();
+    // Again once the modal's opening animation (a scale) is over, as it grows, and with the window.
+    const resized = new ResizeObserver(measure);
+    resized.observe(box);
+    box.addEventListener("animationend", measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      resized.disconnect();
+      box.removeEventListener("animationend", measure);
+      window.removeEventListener("resize", measure);
+    };
+  });
 
   function onSelectionChange() {
     const sel = document.getSelection();
@@ -30,7 +72,7 @@
 
 <svelte:document onselectionchange={onSelectionChange} />
 
-<div class="toasts">
+<div class="toasts" style:bottom={lift === null ? undefined : `${lift}px`}>
   {#each app.toasts as t (t.id)}
     <div
       class="toast {t.kind}"

@@ -12,6 +12,11 @@ export function modalOpen(): boolean {
   return open > 0;
 }
 
+/** How many modals and dialogs are on screen (a dialog opened from a modal makes two). */
+export function openModals(): number {
+  return open;
+}
+
 /**
  * Counts a modal as on screen until the returned function is called
  * (Modal.svelte, from an effect: the count isn't one of its dependencies).

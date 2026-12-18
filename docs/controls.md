@@ -1103,6 +1103,23 @@ nothing ([stable layout](#stable-layout)); `e2e/agent-instructions-hint.spec.ts`
 - For the outcome of an action ("Saved", "Could not save settings"), use a toast
   instead.
 
+### Toast
+
+`Toasts.svelte`, raised with `app.toast(kind, message, action?)`: the outcome of something
+the user just did, in the window's bottom-right corner above the Bottom bar.
+
+- `kind`: `success`, `info`, `warning` (something to act on, not a failure) or `error`
+  (`role="alert"`; the others are `role="status"`).
+- One line where it can be: what happened, not how. Detail the user can look up elsewhere
+  stays there.
+- `action?` is one button that follows up on what the toast reports, named for what it
+  does ("Show files", "Save all", "Use production"), never a bare "Undo" whose object is
+  unclear. Clicking it dismisses the toast.
+- **Toasts never cover an open modal's footer.** While a modal or dialog is open, the stack
+  sits above the topmost one's footer when it would overlap it, so the footer's buttons
+  take the next click (`e2e/toast-modal.spec.ts`). Opening a modal clears the success and
+  info toasts shown before it, which report what came before it; errors and warnings stay.
+
 ### Bottom bar
 
 `BottomBar.svelte`. The strip along the bottom of the window (a `<footer>`, role
