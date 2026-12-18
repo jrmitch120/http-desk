@@ -97,7 +97,12 @@
   const updating = $derived(existing !== null);
   // A grouping other than the import's: the merge never moves requests between files, so only Replace applies it (story 82).
   const regrouped = $derived(!!existing?.recorded && !!existing.options && grouping !== existing.options.grouping);
-  const isNew = $derived(new Set(existing?.new ?? []));
+  // The folder's import is of another specification: Update import doesn't merge one API into another, so only Replace
+  // applies, and the wizard says it as an import, not an update (N7). Said under the Output folder.
+  const otherTitle = $derived(existing?.title && summary && existing.title !== summary.title ? existing.title : null);
+  // The folder holds an import of this specification: Update import applies (unless regrouped).
+  const sameImport = $derived(updating && !otherTitle);
+  const isNew = $derived(new Set(sameImport ? (existing?.new ?? []) : []));
   // The update's plan, shown in the review step before anything is written.
   let review = $state<UpdateReport | null>(null);
   let reviewFiles = $state<string[]>([]);
@@ -257,7 +262,7 @@
     void grouping;
     void baseUrlMode;
     void authConfigurations;
-    const mode = existing && !regrouped ? "update" : "generate";
+    const mode = sameImport && !regrouped ? "update" : "generate";
     const run = ++preview;
     if (!summary || !folder.inside || !picked.length) {
       written = null;
@@ -303,7 +308,7 @@
   // description, outside the status line); one environment is named. In an import's folder (Update import, Replace) they read "sandbox added", as its toast says them.
   const envNamesId = $props.id();
   const outcome = $derived.by(() => {
-    const update = updating && !regrouped;
+    const update = sameImport && !regrouped;
     const lead = !updating ? counted(selected.size, "request") : update ? "Update import" : "Replace";
     if (!written) return { lead, files: null, environments: null };
     const envs = written.environments;
@@ -316,8 +321,6 @@
     return { lead, files: filesOutcome(written, update), environments };
   });
 
-  // The folder's import is of another specification: said under the Output folder.
-  const otherTitle = $derived(existing?.title && summary && existing.title !== summary.title ? existing.title : null);
   // What the Output folder holds, or what is wrong with it, on the line reserved under it.
   const folderNote = $derived.by((): { text: string; warning?: boolean } | null => {
     if (outputText.trim() && !folder.inside) return { text: "Choose a folder inside this workspace", warning: true };
@@ -395,7 +398,7 @@
   const someShownSelected = $derived(shown.some((o) => selected.has(o.id)));
   // In update mode, while the selection is the one the folder's import started it with.
   const asLastTime = $derived.by(() => {
-    if (!existing) return null;
+    if (!existing || otherTitle) return null;
     const picks = new Set([...existing.picked, ...existing.new]);
     if (picks.size !== selected.size || ![...selected].every((id) => picks.has(id))) return null;
     return existing.new.length ? `As last time, plus ${existing.new.length} new` : "As last time";
@@ -538,7 +541,7 @@
 
   /** Update import, first half: asks what the update will do and shows it. Nothing is written. */
   async function planUpdate() {
-    if (!summary || !selected.size || !folder.inside || !baseUrlReady) return;
+    if (!summary || !selected.size || !folder.inside || !baseUrlReady || !sameImport) return;
     if (await refused()) return;
     busy = "plan";
     try {
@@ -633,7 +636,7 @@
     if (step === "source") load();
     else if (step === "review") update();
     else if (!updating) generate();
-    else if (!regrouped && !unsaved.length) planUpdate();
+    else if (sameImport && !regrouped && !unsaved.length) planUpdate();
   }
 
   function close() {
@@ -672,8 +675,8 @@
 
 <!-- The source step is as tall as its content, held at the top so a load error grows it downward; the specification's steps take the room they need. -->
 <Modal
-  title={updating ? "Update import" : "Import OpenAPI specification"}
-  target={updating ? folderLabel : undefined}
+  title={sameImport ? "Update import" : "Import OpenAPI specification"}
+  target={sameImport ? folderLabel : undefined}
   width={step === "source" ? "640px" : "900px"}
   height={step === "source" ? undefined : "min(800px, calc(100vh - 48px))"}
   anchor={step === "source" ? "top" : "center"}
@@ -847,7 +850,7 @@
                         checked={selected.has(op.id)}
                         onchange={() => toggleOp(op.id)}
                         tabindex={-1}
-                        tooltip={existing && !existing.picked.includes(op.id) && !isNew.has(op.id) ? "Not picked in the last import" : undefined}
+                        tooltip={sameImport && existing && !existing.picked.includes(op.id) && !isNew.has(op.id) ? "Not picked in the last import" : undefined}
                       >
                         <Badge method={op.method}>{op.method}</Badge>
                         <span class="path mono ellipsis" use:tooltip={op.path}>{op.path}</span>
@@ -949,7 +952,12 @@
       <button class="btn" onclick={generate} disabled={generating || !selected.size || !folder.inside || !baseUrlReady} use:tooltip={"Write the generated files over what is there"}>
         {#if busy === "replace"}<span class="spinner"></span>Replacing…{:else}Replace{/if}
       </button>
-      {#if unsaved.length}
+      {#if otherTitle}
+        <!-- Update import merges only an import of the same specification: the way through is another folder, or Replace (N7). -->
+        <span use:tooltip={`This folder holds “${otherTitle}”. Update import only updates an import of the same specification: choose another folder, or Replace it.`}>
+          <button class="btn primary" disabled>Choose another folder</button>
+        </span>
+      {:else if unsaved.length}
         <!-- Said at the button once the folder is read, not after it is pressed (#5.4). -->
         <span use:tooltip={`${joinAnd(unsaved)} ${unsaved.length === 1 ? "has" : "have"} unsaved edits. Save or revert ${unsaved.length === 1 ? "it" : "them"} first.`}>
           <button class="btn primary" disabled>Save {unsaved.length === 1 ? unsaved[0] : counted(unsaved.length, "file")} first</button>

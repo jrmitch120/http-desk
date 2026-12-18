@@ -101,10 +101,12 @@ for (const query of ["?openapiImport=1", "?openapiImport=other"]) {
     const before = await boxes();
 
     await folder.fill(IMPORT_DIR);
-    await expect(importer.getByRole("button", { name: "Update import" })).toBeVisible();
-    await expect(importer.getByText("New", { exact: true })).toHaveCount(1);
-    await expect(importSummary(importer)).toContainText("Update import →");
-    if (query.endsWith("other")) await expect(importer.getByText(/Holds “Other API”/)).toBeVisible();
+    const other = query.endsWith("other");
+    // Another specification's import is replaced, not updated (N7).
+    await expect(importer.getByRole("button", { name: other ? "Choose another folder" : "Update import" })).toBeVisible();
+    await expect(importer.getByText("New", { exact: true })).toHaveCount(other ? 0 : 1);
+    await expect(importSummary(importer)).toContainText(other ? "Replace →" : "Update import →");
+    if (other) await expect(importer.getByText(/Holds “Other API”/)).toBeVisible();
     expect(await boxes()).toEqual(before);
   });
 }
@@ -205,14 +207,13 @@ test("an update adds and removes operations, and an open tab of an updated file 
   expect(text).toContain("X-Mine: 1");
 });
 
-test("a specification with another title warns and suggests another folder, without blocking", async ({ page }) => {
+test("a specification with another title warns and suggests another folder, with Replace the deliberate way through", async ({ page }) => {
   const importer = await loadSpec(page, "?openapiImport=other");
 
   await expect(importer.getByText("Holds “Other API” · choose another folder")).toBeVisible();
-  const update = importer.getByRole("button", { name: "Update import" });
-  await expect(update).toBeEnabled();
-  await update.click();
-  await expect(importer.getByRole("region", { name: "Review update" })).toBeVisible();
+  await expect(importer.getByRole("button", { name: "Choose another folder" })).toBeDisabled();
+  await importer.getByRole("button", { name: "Replace", exact: true }).click();
+  await expect(dialog(page, "Replace the import in swagger-petstore?")).toBeVisible();
 });
 
 test("Replace is the secondary action: it asks before overwriting, then generates anew", async ({ page }) => {

@@ -209,6 +209,27 @@ test("in update mode with another grouping the outcome says what Replace writes,
   await expect(panel.getByText("Grouped by Tag · to regroup, use Replace")).toBeVisible();
 });
 
+// N7: Update import merges only an import of the same specification, so a folder holding
+// another's offers Replace, as the title, footer and buttons all say.
+test("a folder holding another specification's import offers Replace, not Update import", async ({ page }) => {
+  const { importer } = await loadSpec(page, "?openapiImport=other");
+  await expect(importer.getByRole("status").filter({ hasText: "Holds “Other API”" })).toBeVisible();
+  await expect(importer.getByRole("heading", { level: 2 })).toHaveText("Import OpenAPI specification");
+  await expect(importSummary(importer)).toContainText(/^Replace → /);
+  const primary = importer.getByRole("button", { name: "Choose another folder" });
+  await expect(primary).toBeDisabled();
+  await expect(importer.getByRole("button", { name: "Update import" })).toHaveCount(0);
+  await expect(importer.getByRole("button", { name: "Replace", exact: true })).toBeEnabled();
+  await expect(importer.getByText(/^As last time/)).toHaveCount(0);
+  expect((await mockState(page, "openapiCalls")).every((c) => c.mode !== "update")).toBe(true);
+
+  // ⌘Enter doesn't start a merge into another API.
+  await importer.getByRole("textbox", { name: "Filter operations" }).focus();
+  await page.keyboard.press("Meta+Enter");
+  await expect(importer.getByRole("region", { name: "Review update" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: /^Replace/ })).toHaveCount(0);
+});
+
 test("a folder holding another specification's import says so under the Output folder", async ({ page }) => {
   const { panel } = await loadSpec(page, "?openapiImport=other");
   const warning = panel.getByRole("status").filter({ hasText: "Holds “Other API”" });
