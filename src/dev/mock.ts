@@ -1416,6 +1416,8 @@ const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const findNode = (n: Node, path: string): Node | undefined =>
   n.path === path ? n : n.children?.map((c) => findNode(c, path)).find(Boolean);
 function addNode(path: string, kind: "dir" | "file") {
+  // As on disk: a file written into a folder that isn't there yet (Generate's Output folder) brings the folder.
+  if (!findNode(tree, parentOf(path)) && parentOf(path).startsWith(`${ROOT}/`)) addNode(parentOf(path), "dir");
   findNode(tree, parentOf(path))?.children?.push({ name: nameOf(path), path, kind, ...(kind === "dir" ? { children: [] } : {}) });
 }
 /** Re-points a node and everything below it, plus any file contents (body and script files too), to a new path. */
@@ -3088,6 +3090,17 @@ mockIPC(
         // One environment per server, as the core names them (openapi/generate.rs): by description, else by host.
         const environments = fixed ? (args.options?.authConfigurations ? ["default"] : []) : ["production", "local-development", "eu.petstore.example.com"];
         const newEnvironments = environments.filter((name) => !envSet.environments.some((e) => e.name === name));
+        if (written) {
+          // As the core writes them to the workspace's env file: each server's URL in its environment
+          // (with a fixed URL, `default` holds only the Auth configurations, not modelled here).
+          const urls = ["https://petstore.example.com/v1", "http://localhost:8080/v1", "https://eu.petstore.example.com/v1"];
+          const variable = args.options?.baseUrlVariable || "baseUrl";
+          environments.forEach((name, i) => {
+            let env = envSet.environments.find((e) => e.name === name) as Environment | undefined;
+            if (!env) envSet.environments.push((env = { name, variables: [] } as unknown as Environment));
+            if (!fixed) env.variables = [...env.variables.filter((v) => v.name !== variable), { name: variable, value: urls[i], secret: false }];
+          });
+        }
         if (written && held) {
           // Replace: the record anew (the files of another grouping stay, as the core leaves them).
           openapiImports[outputDir] = { title: "Swagger Petstore", source: recordedSource(args.source), picked: selection, unpicked, edited: [], newEnvironment: false, conflicts: [] };
