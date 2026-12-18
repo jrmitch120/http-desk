@@ -1059,7 +1059,10 @@ fn a_changed_server_url_is_reported_and_changes_its_environment_only_when_ticked
     // Unticked: the environment keeps its value.
     let mut unticked = generated();
     unticked.write(&unticked.plan(&moved(&v1())));
-    assert_eq!(variables(&unticked.environments, "default"), [("baseUrl".into(), "https://api.shop.dev".into(), false)]);
+    assert_eq!(
+        variables(&unticked.environments, "default"),
+        [("baseUrl".into(), "https://api.shop.dev".into(), false)]
+    );
     assert_eq!(unticked.plan(&moved(&v1())).server_urls, [], "asked once");
 
     // Ticked: it takes the spec's.

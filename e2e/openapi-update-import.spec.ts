@@ -78,7 +78,7 @@ test("the review step shows what the update will do, and nothing is written unti
   // #399: what both the user and the spec changed is counted, and kept as the user's.
   await expect(review.locator(".count", { hasText: "Conflicts" })).toContainText("1");
   await expect(review.getByText("Header `Accept`: value")).toBeVisible();
-  await expect(review.getByText("Yours are kept.")).toBeVisible();
+  await expect(review.getByRole("group", { name: "createPet: Header `Accept`: value" }).getByRole("radio", { name: "Keep mine" })).toBeChecked();
   await expect(review.getByText("getInventory")).toBeVisible();
   await expect(review.getByText("findPetsByStatus")).toBeVisible();
   await expect(review.getByText("createPet").first()).toBeVisible();
@@ -147,4 +147,89 @@ test("Replace is the secondary action: it asks before overwriting, then generate
   expect(await calls(page)).toEqual(["generate (dry run)", "generate"]);
   const text = await fileText(page, `${IMPORT_DIR}/pet.http`);
   expect(text).not.toContain("X-Mine: 1");
+});
+
+// #402: the review step lets the user decide. `?openapiImport=review` adds to the import
+// above a second conflict, a request the user edited whose operation is gone from the
+// spec (findPetsByTag), and a server URL the spec changed (production's).
+test("the review step shows each conflict side by side and every removal, and defaults to keeping what is yours", async ({ page }) => {
+  const importer = await loadSpec(page, "?openapiImport=review");
+  await importer.getByRole("button", { name: "Update import" }).click();
+  const review = importer.getByRole("region", { name: "Review update" });
+
+  const accept = review.getByRole("group", { name: "createPet: Header `Accept`: value" });
+  await expect(accept.getByText("text/plain", { exact: true })).toBeVisible();
+  await expect(accept.getByText("application/json", { exact: true })).toBeVisible();
+  await expect(accept.getByRole("radio", { name: "Keep mine" })).toBeChecked();
+  await expect(accept.getByRole("radio", { name: "Take spec's" })).not.toBeChecked();
+  const body = review.getByRole("group", { name: "createPet: Body" });
+  await expect(body.getByRole("radio", { name: "Keep mine" })).toBeChecked();
+
+  // Every removal is listed: the unedited one as removed, the edited one with Remove anyway, off.
+  await expect(review.getByRole("list", { name: "Removed" })).toContainText("findPetsByStatus");
+  const edited = review.getByRole("listitem").filter({ hasText: "findPetsByTag" });
+  await expect(edited.getByRole("checkbox", { name: "Remove anyway" })).not.toBeChecked();
+  await expect(review.getByRole("checkbox", { name: "Remove anyway" })).toHaveCount(1);
+
+  // The changed server URL, with its checkbox off.
+  const server = review.getByRole("checkbox", { name: "Update baseUrl in production" });
+  await expect(server).not.toBeChecked();
+  await expect(review.getByText("https://api.petstore.example.com/v1")).toBeVisible();
+  await expect(review.getByText("https://petstore.example.com/v1", { exact: true })).toBeVisible();
+
+  await expect(review.locator(".count", { hasText: "Removed" })).toContainText("1");
+  await expect(review.locator(".count", { hasText: "Kept as yours" })).toContainText("2");
+});
+
+test("the choices made in the review step go to the update, one conflict at a time", async ({ page }) => {
+  const importer = await loadSpec(page, "?openapiImport=review");
+  await importer.getByRole("button", { name: "Update import" }).click();
+  const review = importer.getByRole("region", { name: "Review update" });
+
+  const accept = review.getByRole("group", { name: "createPet: Header `Accept`: value" });
+  await accept.getByRole("radio", { name: "Take spec's" }).click();
+  await expect(accept.getByRole("radio", { name: "Take spec's" })).toBeChecked();
+  await expect(accept.getByRole("radio", { name: "Keep mine" })).not.toBeChecked();
+  // The other conflict is still the user's.
+  await expect(review.getByRole("group", { name: "createPet: Body" }).getByRole("radio", { name: "Keep mine" })).toBeChecked();
+  await review.getByRole("checkbox", { name: "Remove anyway" }).click();
+  await review.getByRole("checkbox", { name: "Update baseUrl in production" }).click();
+  await expect(review.locator(".count", { hasText: "Removed" })).toContainText("2");
+  await expect(review.locator(".count", { hasText: "Kept as yours" })).toContainText("1");
+
+  await importer.getByRole("button", { name: "Update import" }).click();
+
+  await expect(importer).toBeHidden();
+  const sent = (await mockState(page, "openapiCalls")).map((c) => c.choices);
+  expect(sent.at(-1)).toEqual({ takeSpec: ["createPet/header:Accept/value"], removeAnyway: ["findPetsByTag"], serverUrls: ["production"] });
+  const text = await fileText(page, `${IMPORT_DIR}/pet.http`);
+  expect(text).not.toContain("findPetsByTag");
+  expect(text).not.toContain("findPetsByStatus");
+});
+
+test("an update confirmed without choices keeps everything that is yours", async ({ page }) => {
+  const importer = await loadSpec(page, "?openapiImport=review");
+  await importer.getByRole("button", { name: "Update import" }).click();
+  await importer.getByRole("button", { name: "Update import" }).click();
+
+  await expect(importer).toBeHidden();
+  const sent = (await mockState(page, "openapiCalls")).map((c) => c.choices);
+  expect(sent.at(-1)).toEqual({ takeSpec: [], removeAnyway: [], serverUrls: [] });
+  expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toContain("# @name findPetsByTag");
+});
+
+test("cancelling the review step writes nothing, whatever was chosen", async ({ page }) => {
+  const importer = await loadSpec(page, "?openapiImport=review");
+  const before = await fileText(page, `${IMPORT_DIR}/pet.http`);
+  await importer.getByRole("button", { name: "Update import" }).click();
+  const review = importer.getByRole("region", { name: "Review update" });
+  await review.getByRole("group", { name: "createPet: Header `Accept`: value" }).getByRole("radio", { name: "Take spec's" }).click();
+  await review.getByRole("checkbox", { name: "Remove anyway" }).click();
+  await review.getByRole("checkbox", { name: "Update baseUrl in production" }).click();
+
+  await importer.getByRole("button", { name: "Cancel" }).click();
+
+  await expect(importer).toBeHidden();
+  expect(await calls(page)).toEqual(["update (dry run)"]);
+  expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toBe(before);
 });

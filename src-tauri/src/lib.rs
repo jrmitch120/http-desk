@@ -1818,6 +1818,8 @@ struct UpdateReport {
     /// The parts both the user and the spec changed: each is kept as the user's.
     conflicts: Vec<update::Conflict>,
     environments: Vec<update::EnvironmentAddition>,
+    /// The server URLs the spec changed: each changes its environment only if ticked.
+    server_urls: Vec<update::ServerUrlChange>,
 }
 
 /// What `openapi_generate` does with the Output directory.
@@ -2042,6 +2044,7 @@ fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdRe
             kept: plan.kept,
             conflicts: plan.conflicts,
             environments: plan.environments,
+            server_urls: plan.server_urls,
         }),
     };
     if *dry_run {
@@ -2052,7 +2055,13 @@ fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdRe
         state.write_file(path, &file.text)?;
     }
     state.write_file(&record_path, &outcome.record.to_json())?;
-    report.gitignore_updated = merge_environments(state, &env_dir, &outcome.environments)?;
+    if outcome.changes_environments() {
+        // Merged first and saved once, so each env file is written (and recorded) once.
+        let mut set = env::load(&env_dir).map_err(err)?;
+        outcome.write_environments(&mut set);
+        let saved = env::save_folder(&env_dir, &env_dir, &set, state.recording_env_writes()).map_err(err)?;
+        report.gitignore_updated = saved.gitignore_updated;
+    }
     report.written = true;
     Ok(report)
 }
