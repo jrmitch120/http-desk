@@ -274,6 +274,18 @@ test("a folder holding another specification's import offers Replace, not Update
   await expect(page.getByRole("dialog", { name: /^Replace/ })).toHaveCount(0);
 });
 
+test("another specification's import lends this one none of its options: its Fixed URL is another API's host", async ({ page }) => {
+  const { importer } = await loadSpec(page, "?openapiImport=other");
+  await expect(importer.getByRole("status").filter({ hasText: "Holds “Other API”" })).toBeVisible();
+  await expect(importer.getByRole("radio", { name: "Environment variable" })).toBeChecked();
+  await expect(importer.getByRole("textbox", { name: "Base URL variable" })).toHaveValue("baseUrl");
+  await expect(importer.getByRole("textbox", { name: "Fixed URL" })).toHaveCount(0);
+  await importer.getByRole("button", { name: "Replace", exact: true }).click();
+  await page.getByRole("dialog", { name: /^Replace/ }).getByRole("button", { name: "Replace" }).click();
+  const written = (await mockState(page, "openapiOptions")) as { baseUrlMode?: string }[];
+  expect(written.at(-1)?.baseUrlMode ?? "variable").toBe("variable");
+});
+
 test("a folder holding another specification's import says so under the Output folder", async ({ page }) => {
   const { panel } = await loadSpec(page, "?openapiImport=other");
   const warning = panel.getByRole("status").filter({ hasText: "Holds “Other API”" });

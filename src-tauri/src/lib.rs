@@ -1968,14 +1968,22 @@ fn openapi_generate_blocking(state: &AppState, request: &GenerateRequest) -> Cmd
     let (overwrite, dry_run) = (*overwrite, *dry_run);
     // Output is confined to the workspace, so environments always go to its root.
     let env_dir = state.root()?;
+    let output_dir = state.confine(output_dir)?;
+    // A Replace keeps the names the import it writes over gave its environments, as Update
+    // import does (a record that can't be read names nothing: it is written over).
+    let replaced = std::fs::read_to_string(output_dir.join(update::RECORD_FILE_NAME))
+        .ok()
+        .and_then(|text| update::ImportRecord::parse(&text).ok());
     let (output, record) = {
         let specs = state.specs.lock().unwrap();
         let doc = specs.get(source.trim()).ok_or("Load the specification first")?;
-        let output = doc.generate(options);
+        let mut output = doc.generate(options);
+        if let Some(old) = &replaced {
+            update::keep_recorded_names(&mut output.environments, old, options.base_url_variable_name());
+        }
         let record = update::ImportRecord::of_generation(doc, options, &recorded_source(source, &env_dir), &output);
         (output, record)
     };
-    let output_dir = state.confine(output_dir)?;
     let files = output
         .files
         .iter()
@@ -2076,10 +2084,11 @@ fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdRe
         gitignore_updated: false,
         warnings: plan.warnings.clone(),
         update: Some(UpdateReport {
-            updated: plan.updated,
+            // With the user's choices made, so a write reports what it did (a dry run's are the defaults).
+            updated: outcome.updated.clone(),
             added: plan.added,
             removals: plan.removals,
-            kept: plan.kept,
+            kept: outcome.kept.clone(),
             conflicts: plan.conflicts,
             environments: plan.environments,
             server_urls: plan.server_urls,

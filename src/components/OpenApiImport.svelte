@@ -7,7 +7,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { api, errorMessage } from "../lib/api";
   import { basename, counted, joinAnd, joinPath, slugify, workspaceLabel } from "../lib/http";
-  import { app } from "../lib/store.svelte";
+  import { app, unsavedEdits } from "../lib/store.svelte";
   import type { BaseUrlMode, GenerateOptions, GenerateReport, Grouping, ImportStatus, OperationInfo, SpecSummary, UpdateChoices, UpdateReport } from "../lib/types";
   import Badge from "./Badge.svelte";
   import Banner from "./Banner.svelte";
@@ -19,12 +19,13 @@
   import { verb } from "./MultiEditPlan.svelte";
   import { revealTooltip, tooltip } from "../lib/popup/tooltip.svelte";
   import Modal from "./Modal.svelte";
+  import { topmostModal } from "../lib/modal.svelte";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import SizedLabel from "./SizedLabel.svelte";
   import Toggle from "./Toggle.svelte";
   import { textFieldAttrs } from "../lib/textField";
   import { rovingList } from "../lib/rovingList";
-  import { generatedMessage, importWarnings } from "../lib/openapiGenerated";
+  import { generatedMessage, warningsMessage } from "../lib/openapiGenerated";
 
   const sources: SegmentedOption<"file" | "url">[] = [
     { value: "url", label: "URL", icon: "globe" },
@@ -115,7 +116,6 @@
   const removed = $derived(review?.removals.filter((r) => !r.edited) ?? []);
   const editedRemovals = $derived(review?.removals.filter((r) => r.edited) ?? []);
   const removedCount = $derived(removed.length + editedRemovals.filter((r) => removeAnyway.has(r.name)).length);
-  const keptCount = $derived((review?.kept.length ?? 0) + editedRemovals.filter((r) => !removeAnyway.has(r.name)).length);
   /** A request of the review, by its title as the Explorer shows it (#5.5). */
   const titled = (name: string) => review?.titles?.[name] ?? name;
   /** The titles of `requests`, by the file of the import's they are in: what a row's count opens. */
@@ -229,7 +229,9 @@
       if (run !== detection) return;
       existing = found;
       unsaved = open;
-      if (found) {
+      // Another API's import is written over by Replace, not updated: its picks and options are
+      // another specification's (a Fixed URL would put that API's host in this one's requests).
+      if (found && !(found.title && found.title !== spec.title)) {
         selected.clear();
         for (const id of [...found.picked, ...found.new]) selected.add(id);
         if (found.options) {
@@ -240,7 +242,7 @@
           paramDescriptions = found.options.paramDescriptions;
           authConfigurations = found.options.authConfigurations;
         }
-      } else if (was) {
+      } else if (was || found) {
         selected.clear();
         for (const op of spec.operations) selected.add(op.id);
       }
@@ -250,8 +252,8 @@
   });
 
   // What the primary action would write, from a dry run (nothing is written) asked again when
-  // the files can change (the folder, once its import is read, the operations picked, the
-  // grouping, the base URL mode and Auth configurations, which decide the environments): for Generate, or Replace with another grouping, the files new to the Output
+  // the files can change (the folder, once its import is read, the operations picked, and
+  // every option: in an update, any of them can change which files are rewritten): for Generate, or Replace with another grouping, the files new to the Output
   // folder and those that replace existing ones; for Update import, the files it creates
   // and those it rewrites, from the update's own plan (story 88). Both also name the
   // environments the import creates, which the workspace doesn't have yet.
@@ -260,9 +262,7 @@
   $effect(() => {
     const dir = outputDir.trim();
     const picked = [...selected];
-    void grouping;
-    void baseUrlMode;
-    void authConfigurations;
+    void [grouping, baseUrlMode, fixedBaseUrl, baseUrlVariable, paramDescriptions, authConfigurations];
     const mode = sameImport && !regrouped ? "update" : "generate";
     const run = ++preview;
     if (!summary || !folder.inside || !picked.length) {
@@ -481,7 +481,7 @@
     if (report.gitignoreUpdated) app.gitignoreUpdated("");
     if (report.warnings.length) {
       // The core lists a redirect URL to register first, so it is the one shown.
-      app.toast("warning", importWarnings(report.warnings));
+      app.toast("warning", warningsMessage(report.warnings));
     }
   }
 
@@ -569,18 +569,23 @@
       const report = await api.openapiGenerate({ source, options: options(), outputDir: dir, mode: "update", choices: chosen, overwrite: false, dryRun: false });
       await showWritten(report, dir);
       await openFirstAdded(report);
-      // What changed, and what the user decided (#5.10).
+      // What changed, and what the user decided (#5.10): the written update's counts, with
+      // the choices made (a conflict taken from the specification is updated, not kept).
+      const done = report.update ?? review;
+      const keptRemovals = editedRemovals.filter((r) => !removeAnyway.has(r.name)).length;
       const said = [
-        [review.updated.length, "updated"],
-        [review.added.length, "added"],
+        [done.updated.length, "updated"],
+        [done.added.length, "added"],
         [removedCount, "removed"],
-        [keptCount, "kept as yours"],
+        [done.kept.length + keptRemovals, "kept as yours"],
       ]
         .filter(([n]) => n)
         .map(([n, what]) => `${n} ${what}`);
       const taken = chosen.takeSpec?.length ?? 0;
       if (taken) said.push(`${counted(taken, "conflict")} took the specification's`);
       for (const u of review.serverUrls.filter((u) => chosen.serverUrls?.includes(u.environment))) said.push(`${u.environment}'s ${u.variable} updated`);
+      // The environments it added, as the footer said before (and as Generate's toast says).
+      if (report.newEnvironments.length) said.push(`${report.newEnvironments.length === 1 ? report.newEnvironments[0] : counted(report.newEnvironments.length, "environment")} added`);
       app.toast("success", said.length ? `Import updated: ${said.join(", ")}.` : "The import is up to date.");
       app.modal = null;
     } catch (e) {
@@ -645,8 +650,7 @@
   /** Escape in the review step goes back to the operations rather than closing, keeping what was chosen there until the next plan (#5.9). */
   function reviewEscape(e: KeyboardEvent) {
     if (e.key !== "Escape" || step !== "review" || generating || app.dialog || e.defaultPrevented) return;
-    const modals = document.querySelectorAll('[aria-modal="true"]');
-    const ours = modals[modals.length - 1];
+    const ours = topmostModal();
     if (!ours?.querySelector('[aria-label="Review update"]')) return;
     e.preventDefault();
     e.stopPropagation();
@@ -870,13 +874,13 @@
           <div class="fields">
             <h3 id="openapi-output-heading">Output</h3>
             <div class="field">
-              <span id="openapi-output-dir">Output folder</span>
+              <span id="openapi-output-folder">Output folder</span>
               <div class="row">
                 <!-- Its tooltip, the whole path, only while the path is cut off and the field isn't being typed in: it would cover the note below (N6). -->
                 <input
                   {...textFieldAttrs}
                   class="input mono grow"
-                  aria-labelledby="openapi-output-dir"
+                  aria-labelledby="openapi-output-folder"
                   bind:this={outputInput}
                   bind:value={outputText}
                   placeholder="Choose a folder"
@@ -972,7 +976,7 @@
         </span>
       {:else if unsaved.length}
         <!-- Said at the button once the folder is read, not after it is pressed (#5.4). -->
-        <span use:tooltip={`${joinAnd(unsaved)} ${unsaved.length === 1 ? "has" : "have"} unsaved edits. Save or revert ${unsaved.length === 1 ? "it" : "them"} first.`}>
+        <span use:tooltip={unsavedEdits(unsaved)}>
           <button class="btn primary" disabled>Save {unsaved.length === 1 ? unsaved[0] : counted(unsaved.length, "file")} first</button>
         </span>
       {:else}
@@ -1317,29 +1321,21 @@
     letter-spacing: 0.06em;
     color: var(--muted);
   }
+  /* The braces are the variable's syntax, quieter than a unit, and hug the name: the field
+     is as wide as its name, and the end slot takes the rest of the box. */
   .var-braces .input-start,
   .var-braces .input-end {
     color: var(--faint);
     user-select: none;
     cursor: text;
   }
-  .var-braces .input-start {
-    flex: none;
-    display: flex;
-    align-items: center;
-    height: 100%;
-    padding-left: var(--input-pad-x);
-  }
   .var-braces .input-end {
     flex: 1;
-    padding-left: 5px;
   }
-  /* The field is as wide as its name, so the braces hug it. */
   .var-braces > input {
     flex: 0 1 auto;
     field-sizing: content;
     min-width: 7ch;
-    padding-left: 5px;
   }
   small {
     font-size: 12px;

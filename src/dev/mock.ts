@@ -1539,7 +1539,7 @@ const openapiImports: Record<string, MockImport> = {};
 // `openapi_load` returns, made when it had listPets, createPet (since edited by the user),
 // showPetById and deletePet (both left unpicked) and findPetsByStatus (since gone from
 // the spec); getInventory is new. `?openapiImport=other`: the import is of another
-// specification, "Other API". `?openapiImport=review` is `1` with more to decide in the
+// specification, "Other API", made with a Fixed URL. `?openapiImport=review` is `1` with more to decide in the
 // review step: a second conflict, findPetsByTag (gone from the spec, and edited by the
 // user) and production's server URL, changed by the spec. `?openapiImport=moved`: the
 // import's recorded source, old/openapi.yaml, can't be read (the spec has moved to openapi.yaml).
@@ -3029,7 +3029,14 @@ mockIPC(
           title: held.title,
           specVersion: "1.0.0",
           source: held.source,
-          options: { grouping: "tag", baseUrlVariable: "baseUrl", singleFileName: null, paramDescriptions: true, authConfigurations: false },
+          options: {
+            grouping: "tag",
+            baseUrlVariable: "baseUrl",
+            singleFileName: null,
+            paramDescriptions: true,
+            authConfigurations: false,
+            ...(held.title === "Other API" && { baseUrlMode: "fixed", fixedBaseUrl: "https://other.example.com" }),
+          },
           picked: ids.filter((id) => held.picked.includes(id)),
           new: ids.filter((id) => !held.picked.includes(id) && !held.unpicked.includes(id)),
           files: ["pet.http"],
@@ -3060,11 +3067,16 @@ mockIPC(
           const removeAnyway: string[] = args.choices?.removeAnyway ?? [];
           const removed = removals.filter((r) => !r.edited || removeAnyway.includes(r.name)).map((r) => r.name);
           const environments = held.newEnvironment ? [{ name: "sandbox", created: true, variables: ["baseUrl"], secrets: [], authConfigurations: [] }] : [];
+          // As the core reports a write: a request one of whose conflicts took the
+          // specification's side is updated, not kept as the user's.
+          const takeSpec: string[] = args.choices?.takeSpec ?? [];
+          const took = new Set(held.conflicts.filter((c) => takeSpec.includes(c.id)).map((c) => c.request));
+          const edited = held.edited.filter((name) => selection.includes(name));
           const update = {
-            updated: [],
+            updated: edited.filter((name) => took.has(name)),
             added: added.map((id) => ({ name: id, operation: id, file: "pet.http" })),
             removals,
-            kept: held.edited.filter((name) => selection.includes(name)),
+            kept: edited.filter((name) => !took.has(name)),
             conflicts: held.conflicts.filter((c) => c.request !== null && selection.includes(c.request)),
             environments,
             serverUrls: held.serverUrls ?? [],

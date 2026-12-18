@@ -664,6 +664,12 @@ pub struct UpdateOutcome {
     pub environments: Vec<GeneratedEnvironment>,
     /// The server URL changes the user took.
     pub server_urls: Vec<ServerUrlChange>,
+    /// The requests the merge changes with the user's choices made (a conflict they took
+    /// the specification's side of counts here, not in [`Self::kept`]).
+    pub updated: Vec<String>,
+    /// The requests left as they are although the spec generates them differently, with
+    /// the user's choices made.
+    pub kept: Vec<String>,
 }
 
 impl UpdateOutcome {
@@ -696,8 +702,11 @@ impl UpdatePlan {
         };
         let mut record = self.record.clone();
         record.base.requests.retain(|r| !removed(&r.name));
+        let Finished { files, updated, kept, .. } = self.staged.finish(choices);
         UpdateOutcome {
-            files: self.staged.finish(choices).files,
+            files,
+            updated,
+            kept,
             record,
             environments: self.new_environments.clone(),
             server_urls: self
@@ -909,12 +918,13 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
 
     // Each request's title, as the folder has it, else as generated.
     let mut titles: BTreeMap<String, String> = BTreeMap::new();
-    let requests = output.files.iter().flat_map(|f| &f.file.requests);
-    for r in requests.chain(folder.files.iter().flat_map(|f| &f.file.requests)) {
+    let mut title = |r: &Request| {
         if let Some(name) = r.request_name() {
             titles.insert(name.to_string(), r.display_name());
         }
-    }
+    };
+    let requests = output.files.iter().flat_map(|f| &f.file.requests);
+    requests.chain(folder.files.iter().flat_map(|f| &f.file.requests)).for_each(&mut title);
 
     let staged = Staged {
         folder,
@@ -936,11 +946,7 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
     let Finished { files, conflicts, updated, kept } = staged.finish(&UpdateChoices::default());
     // As the update leaves them, where it rewrites the file.
     for file in &files {
-        for r in parser::parse(&file.text).requests {
-            if let Some(name) = r.request_name() {
-                titles.insert(name.to_string(), r.display_name());
-            }
-        }
+        parser::parse(&file.text).requests.iter().for_each(&mut title);
     }
     let reported: HashSet<&str> = (updated.iter().chain(&kept).map(String::as_str))
         .chain(added.iter().map(|a| a.name.as_str()))
@@ -1134,8 +1140,9 @@ fn new_to_import(
 /// Gives a generated environment that the record has under another name that name: the
 /// recorded environment with the same server URL, and no generated one of its own name.
 /// So an import made when servers without a description were named `server1`,
-/// `server2`, … (rather than after their host) goes on adding to those environments.
-fn keep_recorded_names(generated: &mut [GeneratedEnvironment], record: &ImportRecord, variable: &str) {
+/// `server2`, … (rather than after their host) goes on adding to those environments, on
+/// Update import and on Replace alike.
+pub fn keep_recorded_names(generated: &mut [GeneratedEnvironment], record: &ImportRecord, variable: &str) {
     let url = |e: &GeneratedEnvironment, variable: &str| {
         e.variables.iter().find(|(n, _)| n == variable).map(|(_, v)| v.clone())
     };

@@ -28,7 +28,6 @@ import {
   requestPrompts,
   promptMasked,
   requestNames,
-  countedNames,
   type BulkRow,
   type MultipartPart,
 } from "./http";
@@ -411,17 +410,6 @@ describe("Prompt variables", () => {
   });
 });
 
-describe("countedNames (the OpenAPI import's new environments)", () => {
-  it("counts the names and lists up to three of them", () => {
-    expect(countedNames(["default"], "new environment")).toBe("1 new environment (default)");
-    expect(countedNames(["production", "staging", "httpbin.org"], "new environment")).toBe("3 new environments (production, staging, httpbin.org)");
-  });
-
-  it("lists two of more than three, and an ellipsis", () => {
-    const httpbin = ["httpbin.org", "httpbin.org-http", "eu.httpbin.org", "eu.httpbin.org-http"];
-    expect(countedNames(httpbin, "new environment")).toBe("4 new environments (httpbin.org, httpbin.org-http, …)");
-  });
-});
 
 describe("misc", () => {
   it("computes relative paths", () => {

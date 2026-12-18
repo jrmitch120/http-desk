@@ -172,6 +172,11 @@ export interface Toast {
   held?: boolean;
 }
 
+/** An error or a warning: something to act on. It shows the alert icon, stays longer, and stays when a modal opens. */
+export function isAlert(kind: Toast["kind"]): boolean {
+  return kind === "error" || kind === "warning";
+}
+
 /**
  * How long the Prompt form says an answer is remembered: for the request, and for the
  * servers it has gone to (ADR-0016), until the Session ends.
@@ -3271,27 +3276,34 @@ class AppStore {
    */
   async updateImportRefusal(dir: string): Promise<string | null> {
     const unsaved = await this.unsavedInImport(dir);
-    if (!unsaved.length) return null;
-    return `${joinAnd(unsaved)} ${unsaved.length === 1 ? "has" : "have"} unsaved edits. Save or revert ${unsaved.length === 1 ? "it" : "them"} first.`;
+    return unsaved.length ? unsavedEdits(unsaved) : null;
   }
 
   /** The names of the Request files directly in `dir` that are open with unsaved edits, sorted: what refuses an Update import there. */
   async unsavedInImport(dir: string): Promise<string[]> {
+    return (await this.unsavedImportFiles(dir)).map(basename).sort();
+  }
+
+  /** The paths of the Request files directly in `dir` that are open with unsaved edits. */
+  private async unsavedImportFiles(dir: string): Promise<string[]> {
     const open = Object.keys(this.docs);
     // The folder as the update resolves it: relative to the workspace, through symlinks,
     // however it is typed. An open document is in it when it is the file of its name there.
     const resolved = open.length ? await api.resolvePaths([...open, ...open.map((p) => joinPath(dir, basename(p)))]) : [];
     const inFolder = open.filter((p, i) => resolved[i] !== null && resolved[i] === resolved[open.length + i]);
     for (const path of inFolder) if (this.texts.waiting(path)) await this.texts.readNow(path);
-    return inFolder.filter((p) => this.isDocDirty(p)).map(basename).sort();
+    return inFolder.filter((p) => this.isDocDirty(p));
   }
 
   /** Update import… on an import folder in the Explorer: the Import wizard in update mode,
    *  unless the folder's Request files have unsaved edits. */
   async updateImport(dir: string): Promise<void> {
-    const refusal = await this.updateImportRefusal(dir);
-    if (refusal) {
-      this.toast("error", refusal, { label: "Save all", run: () => void this.saveAll() });
+    const unsaved = await this.unsavedImportFiles(dir);
+    if (unsaved.length) {
+      const names = unsaved.map(basename).sort();
+      // The action saves the files it names, not every unsaved file in the workspace.
+      const label = `Save ${names.length === 1 ? names[0] : counted(names.length, "file")}`;
+      this.toast("error", unsavedEdits(names), { label, run: () => void Promise.all(unsaved.map((p) => this.save(p))) });
       return;
     }
     this.openapiUpdateFolder = dir;
@@ -3544,7 +3556,7 @@ class AppStore {
       else this.toasts = this.toasts.filter((t) => t.id !== id);
     };
     // Longer with something to do on it.
-    setTimeout(expire, kind === "error" || kind === "warning" || action ? 7000 : 3500);
+    setTimeout(expire, isAlert(kind) || action ? 7000 : 3500);
   }
 
   /** Keeps a toast on screen while the user hovers it or selects its text. */
@@ -3604,3 +3616,9 @@ class AppStore {
 }
 
 export const app = new AppStore();
+
+/** Why Update import waits on `names`, files with unsaved edits: "pet.http has unsaved edits. Save or revert it first." */
+export function unsavedEdits(names: string[]): string {
+  const one = names.length === 1;
+  return `${joinAnd(names)} ${one ? "has" : "have"} unsaved edits. Save or revert ${one ? "it" : "them"} first.`;
+}

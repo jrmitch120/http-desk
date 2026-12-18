@@ -36,7 +36,7 @@ export function generatedMessage({ requests, folder, newEnvironments, fixed, rep
  * as a sentence, then how many more. The core lists the one to act on first (the redirect
  * URL to register), so it is the one shown.
  */
-export function importWarnings(warnings: readonly string[]): string {
+export function warningsMessage(warnings: readonly string[]): string {
   const first = /[.!?]$/.test(warnings[0]) ? warnings[0] : `${warnings[0]}.`;
   const more = warnings.length - 1;
   return more ? `${first} And ${more} more ${more === 1 ? "warning" : "warnings"}.` : first;

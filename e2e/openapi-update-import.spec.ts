@@ -194,7 +194,7 @@ test("an update adds and removes operations, and an open tab of an updated file 
 
   await expect(importer).toBeHidden();
   expect(await calls(page)).toEqual(["update (dry run)", "update"]);
-  await expect(page.getByText("Import updated: 1 added, 1 removed, 1 kept as yours.")).toBeVisible();
+  await expect(page.getByText("Import updated: 1 added, 1 removed, 1 kept as yours, sandbox added.")).toBeVisible();
   // The first request it added opens, as Generate opens its first (#5.10).
   await expect(page.getByRole("tab", { name: /Returns pet inventories/ })).toBeVisible();
   // The file in the Explorer, read again: the new operation's request is there, the removed one gone.
@@ -293,7 +293,7 @@ test("the choices made in the review step go to the update, one conflict at a ti
 
   await expect(importer).toBeHidden();
   // The toast says what was decided (#5.10).
-  await expect(page.getByText("Import updated: 1 added, 2 removed, 1 kept as yours, 1 conflict took the specification's, production's baseUrl updated.")).toBeVisible();
+  await expect(page.getByText("Import updated: 1 updated, 1 added, 2 removed, 1 conflict took the specification's, production's baseUrl updated, sandbox added.")).toBeVisible();
   const sent = (await mockState(page, "openapiCalls")).map((c) => c.choices);
   expect(sent.at(-1)).toEqual({ takeSpec: ["createPet/header:Accept/value"], removeAnyway: ["findPetsByTag"], serverUrls: ["production"] });
   const text = await fileText(page, `${IMPORT_DIR}/pet.http`);
@@ -443,7 +443,7 @@ test("unsaved edits in the import's files refuse the update, listing them, and n
   expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toBe(before);
 });
 
-test("the Explorer's refusal offers Save all, after which Update import… opens", async ({ page }) => {
+test("the Explorer's refusal offers to save the import's file, after which Update import… opens", async ({ page }) => {
   await openApp(page, "?openapiImport=1");
   await treeItem(page, "swagger-petstore").click();
   await treeItem(page, "pet.http").click();
@@ -454,7 +454,7 @@ test("the Explorer's refusal offers Save all, after which Update import… opens
   await contextMenu(page, "swagger-petstore");
   await page.getByRole("menuitem", { name: "Update import…" }).click();
 
-  await page.locator(".toast", { hasText: "pet.http has unsaved edits." }).getByRole("button", { name: "Save all" }).click();
+  await page.locator(".toast", { hasText: "pet.http has unsaved edits." }).getByRole("button", { name: "Save pet.http" }).click();
   await expect(treeItem(page, "pet.http").getByRole("img", { name: "Unsaved changes" })).toHaveCount(0);
   await contextMenu(page, "swagger-petstore");
   await page.getByRole("menuitem", { name: "Update import…" }).click();

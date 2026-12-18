@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { app } from "../lib/store.svelte";
+  import { app, isAlert } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
-  import { openModals } from "../lib/modal.svelte";
+  import { openModals, topmostModal } from "../lib/modal.svelte";
   import { untrack } from "svelte";
 
   // A toast stays while hovered or while text in it is selected.
@@ -17,10 +17,11 @@
     sync(id);
   }
 
-  // Toasts never cover an open modal's footer (docs/controls.md "Toasts"): a modal that
+  // Toasts never cover an open modal's footer (docs/controls.md "Toast"): a modal that
   // opens clears the success and info toasts shown before it (they report what came
   // before it; errors and warnings stay), and while one is open the stack sits above the
   // topmost modal's footer, where its buttons are, when it would overlap it.
+  // Where the stack sits, here only: the overlap check below measures against them.
   const BOTTOM = 36;
   const RIGHT = 16;
   const WIDTH = 440;
@@ -30,13 +31,12 @@
     const n = openModals();
     const opened = n > modals;
     modals = n;
-    if (opened) untrack(() => (app.toasts = app.toasts.filter((t) => t.kind === "error" || t.kind === "warning")));
+    if (opened) untrack(() => (app.toasts = app.toasts.filter((t) => isAlert(t.kind))));
     if (!n) {
       lift = null;
       return;
     }
-    const all = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
-    const box = all[all.length - 1];
+    const box = topmostModal();
     if (!box) return;
     const measure = () => {
       const footer = box.querySelector(":scope > footer");
@@ -72,7 +72,7 @@
 
 <svelte:document onselectionchange={onSelectionChange} />
 
-<div class="toasts" style:bottom={lift === null ? undefined : `${lift}px`}>
+<div class="toasts" style:right="{RIGHT}px" style:bottom="{lift ?? BOTTOM}px" style:max-width="{WIDTH}px">
   {#each app.toasts as t (t.id)}
     <div
       class="toast {t.kind}"
@@ -81,7 +81,7 @@
       onmouseenter={() => hover(t.id, true)}
       onmouseleave={() => hover(t.id, false)}
     >
-      <Icon name={t.kind === "error" || t.kind === "warning" ? "alert" : "check"} />
+      <Icon name={isAlert(t.kind) ? "alert" : "check"} />
       <span class="selectable">{t.message}</span>
       {#if t.action}
         <button class="btn small action" onclick={() => (t.action!.run(), dismiss(t.id))}>{t.action.label}</button>
@@ -96,13 +96,10 @@
 <style>
   .toasts {
     position: fixed;
-    right: 16px;
-    bottom: 36px;
     display: flex;
     flex-direction: column;
     gap: 8px;
     z-index: 200;
-    max-width: 440px;
   }
   .toast {
     display: flex;

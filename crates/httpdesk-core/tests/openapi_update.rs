@@ -31,7 +31,11 @@ impl Folder {
 
     fn replace(&mut self, spec: &str, options: &GenerateOptions) {
         let doc = OpenApiDoc::parse(spec, None).expect("the spec parses");
-        let output = doc.generate(options);
+        let mut output = doc.generate(options);
+        // As the app's Replace does: the environments keep the names the import gave them.
+        if let Some(old) = &self.record {
+            update::keep_recorded_names(&mut output.environments, old, options.base_url_variable_name());
+        }
         for f in &output.files {
             self.files.insert(f.relative_path.clone(), try_serialize(&f.file).unwrap());
         }
@@ -629,6 +633,8 @@ fn a_conflict_takes_the_specs_part_when_the_choices_say_so() {
 
     assert_eq!(outcome.files.len(), 1);
     assert!(outcome.files[0].text.contains("GET {{baseUrl}}/items?limit=50\n"), "{}", outcome.files[0].text);
+    // What the update reports doing follows the choice: the request is updated, not kept as mine.
+    assert_eq!((outcome.updated.as_slice(), outcome.kept.len()), (&["listItems".to_string()][..], 0));
 }
 
 #[test]
@@ -1523,4 +1529,10 @@ fn an_import_whose_undescribed_servers_were_named_server1_and_on_keeps_those_nam
         [],
         "and the record keeps the old names"
     );
+
+    // A Replace keeps them too, rather than adding httpbin.org and the others beside them.
+    folder.replace(&httpbin(v1()), &GenerateOptions::default());
+    assert_eq!(environment_names(&folder.environments), ["server1", "server2", "server3", "server4"]);
+    let recorded: Vec<_> = folder.record.as_ref().unwrap().base.environments.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(recorded, ["server1", "server2", "server3", "server4"]);
 }

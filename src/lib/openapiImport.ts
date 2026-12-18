@@ -2,6 +2,8 @@
 
 const parts = (p: string) => p.split(/[\\/]/).filter((s) => s !== "" && s !== ".");
 const isAbsolute = (p: string) => /^([\\/]|[A-Za-z]:[\\/]?)/.test(p);
+/** The workspace's separator: `\` for a Windows path, else `/`. */
+const separator = (root: string) => (root.includes("\\") && !root.includes("/") ? "\\" : "/");
 
 /**
  * The folder `typed` names, as an absolute path: relative to the workspace `root` unless
@@ -12,7 +14,7 @@ export function outputFolder(root: string | null, typed: string): { path: string
   const text = typed.trim();
   if (!text) return { path: "", inside: false };
   if (!root) return { path: text.length > 1 ? text.replace(/[\\/]+$/, "") : text, inside: true };
-  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  const sep = separator(root);
   const base = isAbsolute(text) ? text : root + sep + text;
   const drive = /^[A-Za-z]:/.exec(base)?.[0] ?? "";
   const out: string[] = [];
@@ -30,7 +32,7 @@ export function outputFolder(root: string | null, typed: string): { path: string
 /** The folder at `path` as the Output folder field shows it: relative to the workspace when inside it. */
 export function shownFolder(root: string | null, path: string): string {
   if (!root) return path;
-  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  const sep = separator(root);
   const rootPath = outputFolder(null, root).path;
   return path.startsWith(rootPath + sep) ? path.slice(rootPath.length + 1).split(sep).join("/") : path;
 }

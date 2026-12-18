@@ -293,7 +293,8 @@ spinners.
 ### Input with an end slot
 
 Global classes in `src/app.css`: a text field with something inside its end, such as
-NumberField's unit or the TLS paths' Clear ✕.
+NumberField's unit or the TLS paths' Clear ✕, or its start, such as the `{{` before the
+Import wizard's base URL variable.
 
 ```svelte
 <div class="input boxed">
@@ -309,6 +310,8 @@ NumberField's unit or the TLS paths' Clear ✕.
 - `.input-end` is the slot, the input's flex sibling: muted text (a unit), a
   `--space-1` gap after the field's text and `--input-pad-x` after it. Make it a
   `<label for>` the field when pressing on it should focus the field.
+- `.input-start` is the same slot before the field: muted text, `--input-pad-x` before
+  it and a `--space-1` gap before the field's text. A `<label for>` the field, too.
 - `.input-end.button` holds an `.icon-btn`, inset as far from the box's end as from its
   top and bottom. It's always as wide as the button, so render the slot whether or not
   the button is shown and nothing moves when it appears.
@@ -1113,7 +1116,7 @@ the user just did, in the window's bottom-right corner above the Bottom bar.
 - One line where it can be: what happened, not how. Detail the user can look up elsewhere
   stays there.
 - `action?` is one button that follows up on what the toast reports, named for what it
-  does ("Show files", "Save all"), never a bare "Undo" whose object is
+  does ("Show files", "Save pet.http"), never a bare "Undo" whose object is
   unclear. Clicking it dismisses the toast.
 - **Toasts never cover an open modal's footer.** While a modal or dialog is open, the stack
   sits above the topmost one's footer when it would overlap it, so the footer's buttons
