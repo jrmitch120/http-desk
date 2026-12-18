@@ -335,6 +335,36 @@ test("unsaved edits in the import's files refuse the update, listing them, and n
   expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toBe(before);
 });
 
+// The backend takes the Output directory relative to the workspace and without its
+// trailing slash; the refusal goes by the folder it names, not by how it is typed.
+for (const typed of [`${IMPORT_DIR}/`, "swagger-petstore", "/demo/api/../swagger-petstore"]) {
+  test(`unsaved edits refuse the update with the Output directory typed as ${typed}`, async ({ page }) => {
+    await openApp(page, "?openapiImport=1");
+    await treeItem(page, "swagger-petstore").click();
+    await treeItem(page, "pet.http").click();
+    await treeItem(page, "List all pets").dblclick();
+    await urlBar(page).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("?limit=1");
+    await expect(treeItem(page, "pet.http").getByRole("img", { name: "Unsaved changes" })).toBeVisible();
+    const before = await fileText(page, `${IMPORT_DIR}/pet.http`);
+
+    await importOpenApiButton(page).click();
+    const importer = dialog(page, "Import OpenAPI specification");
+    await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
+    await page.keyboard.press("Enter");
+    await importSummaryShown(page, importer);
+    await importer.getByPlaceholder("Choose a folder").fill(typed);
+    await importSummaryShown(page, importer, /holds an OpenAPI import/);
+    await importer.getByRole("button", { name: "Update import" }).click();
+
+    await expect(page.locator(".toast", { hasText: "pet.http has unsaved edits. Save or revert these first." })).toBeVisible();
+    await expect(importer.getByRole("region", { name: "Review update" })).toHaveCount(0);
+    expect((await calls(page)).filter((c) => !c.endsWith("(dry run)"))).toEqual([]);
+    expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toBe(before);
+  });
+}
+
 test("an unreachable recorded source opens on the source step, filled in, with the error; the corrected source is recorded", async ({ page }) => {
   await openApp(page, "?openapiImport=moved");
   await contextMenu(page, "swagger-petstore");

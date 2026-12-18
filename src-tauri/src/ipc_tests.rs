@@ -330,9 +330,12 @@ fn environments_and_openapi_over_ipc() {
     let generated = std::fs::read_to_string(out_dir.join("things.http")).unwrap();
     assert!(generated.contains("GET {{baseUrl}}/things/{{id}}"), "{generated}");
     assert!(generated.contains("#~ &verbose="), "optional params are generated disabled: {generated}");
-    // A second run reports conflicts instead of overwriting.
+    // A second run reports conflicts instead of overwriting: the file and the import's record.
     let again = h.ok("openapi_generate", args(false, false));
-    assert_eq!((again["written"].clone(), again["conflicts"].as_array().unwrap().len()), (json!(false), 1));
+    assert_eq!(
+        (again["written"].clone(), again["conflicts"].clone()),
+        (json!(false), json!([out_dir.join("things.http"), out_dir.join("openapi-import.json")]))
+    );
     let env = std::fs::read_to_string(root.join("http-client.env.json")).unwrap();
     assert!(env.contains("https://api.mini.dev"), "{env}");
 }
@@ -549,6 +552,110 @@ fn an_import_folder_gives_its_recorded_source_and_keeps_a_corrected_one_over_ipc
     // Only folders inside the workspace.
     let outside = tempfile::tempdir().unwrap();
     assert!(h.call("openapi_import_source", json!({ "dir": outside.path() })).is_err());
+}
+
+/// Replace (story 80) is confirmed whenever the folder holds an import: its record is
+/// one of the files it writes over, so a Replace whose files are all new (another
+/// grouping) still reports a conflict, and without `overwrite` writes nothing.
+#[test]
+fn replacing_an_import_reports_its_record_as_written_over_over_ipc() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+    let spec = root.join("mini.yaml");
+    std::fs::write(&spec, "openapi: 3.0.3\ninfo: {title: Mini, version: '1'}\npaths:\n  /things:\n    get:\n      operationId: listThings\n      tags: [stuff]\n      responses: {'200': {description: ok}}\n").unwrap();
+    let source = spec.to_string_lossy().to_string();
+    h.ok("openapi_load", json!({ "source": source }));
+    let out_dir = root.join("mini");
+    let args = |grouping: &str, overwrite: bool| {
+        json!({ "source": source, "options": { "operationIds": [], "grouping": grouping }, "outputDir": out_dir,
+                "mode": "generate", "overwrite": overwrite, "dryRun": false })
+    };
+    let record = out_dir.join("openapi-import.json");
+
+    // A new import writes over nothing.
+    assert_eq!(h.ok("openapi_generate", args("tag", false))["conflicts"], json!([]));
+    let generated = std::fs::read_to_string(&record).unwrap();
+
+    // By path its one file is things.http, not stuff.http: only the record is there already.
+    let refused = h.ok("openapi_generate", args("path", false));
+    assert_eq!((refused["written"].clone(), refused["conflicts"].clone()), (json!(false), json!([record])));
+    assert!(!out_dir.join("things.http").exists());
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), generated);
+
+    // Confirmed, it writes.
+    assert_eq!(h.ok("openapi_generate", args("path", true))["written"], true);
+    assert!(out_dir.join("things.http").exists());
+}
+
+/// The update's dry run says which of the files it writes are new, for the wizard's
+/// summary (story 88): a picked operation of a new tag goes to a file of its own.
+#[test]
+fn an_update_plan_names_the_files_it_creates_over_ipc() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+    let operation = |id: &str, path: &str, tag: &str| {
+        format!("  {path}:\n    get:\n      operationId: {id}\n      tags: [{tag}]\n      responses: {{'200': {{description: ok}}}}\n")
+    };
+    let spec_text = |operations: &[String]| {
+        format!("openapi: 3.0.3\ninfo: {{title: Mini, version: '1'}}\npaths:\n{}", operations.concat())
+    };
+    let spec = root.join("mini.yaml");
+    std::fs::write(&spec, spec_text(&[operation("listThings", "/things", "things")])).unwrap();
+    let source = spec.to_string_lossy().to_string();
+    h.ok("openapi_load", json!({ "source": source }));
+    let out_dir = root.join("mini");
+    let args = |mode: &str, dry: bool| {
+        json!({ "source": source, "options": { "operationIds": [], "grouping": "tag" }, "outputDir": out_dir,
+                "mode": mode, "overwrite": false, "dryRun": dry })
+    };
+    h.ok("openapi_generate", args("generate", false));
+
+    std::fs::write(
+        &spec,
+        spec_text(&[
+            operation("listThings", "/things", "things")
+                .replace("      tags:", "      summary: All things\n      tags:"),
+            operation("listMore", "/more", "more"),
+        ]),
+    )
+    .unwrap();
+    h.ok("openapi_load", json!({ "source": source }));
+
+    let plan = h.ok("openapi_generate", args("update", true));
+    assert_eq!(plan["files"], json!([out_dir.join("things.http"), out_dir.join("more.http")]));
+    assert_eq!(plan["update"]["newFiles"], json!([out_dir.join("more.http")]));
+}
+
+/// Paths as the commands that write resolve them (`resolve_paths`): relative to the
+/// workspace, through symlinked folders, and none outside it. The window matches its open
+/// documents to an import's folder and to the files an update wrote with them.
+#[cfg(unix)]
+#[test]
+fn paths_resolve_as_the_writing_commands_resolve_them_over_ipc() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    std::fs::create_dir(root.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+    let outside = tempfile::tempdir().unwrap();
+
+    let resolved = h.ok(
+        "resolve_paths",
+        json!({ "paths": [
+            root.join("real/a.http"),
+            root.join("link/a.http"),
+            "real/a.http",
+            format!("{}/real//a.http", root.display()),
+            outside.path().join("a.http"),
+        ] }),
+    );
+    let a = root.join("real/a.http");
+    assert_eq!(resolved, json!([a, a, a, a, null]));
 }
 
 /// ⌘Q and Dock Quit always go through the window's close flow, which asks the

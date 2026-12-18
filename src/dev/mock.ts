@@ -1491,6 +1491,36 @@ const generatedOperation = (id: string) => {
   const op = openapiOperations.find((o) => o.id === id)!;
   return generatedRequest(op.id, op.summary, op.method, op.path);
 };
+/** A path as the backend's confinement resolves it (`confine::within`): relative to the
+ *  workspace, without empty or `.`/`..` parts or a trailing slash; null outside the
+ *  workspace. The mock's workspace has no symlinks. */
+function resolvedPath(path: string): string | null {
+  const parts: string[] = [];
+  for (const part of (path.startsWith("/") ? path : `${ROOT}/${path}`).split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  const resolved = `/${parts.join("/")}`;
+  return resolved === ROOT || resolved.startsWith(`${ROOT}/`) ? resolved : null;
+}
+/** The workspace folder `dir` names, as the OpenAPI commands confine it; they refuse one outside. */
+function confinedDir(dir: string): string {
+  const resolved = resolvedPath(dir.trim());
+  if (!resolved) throw `${dir} is outside the workspace`;
+  return resolved;
+}
+/** The files Generate writes for `ids`, by grouping, in order (core `openapi::generate`):
+ *  a file per first tag or first path segment, or one named after the spec's title. */
+function generatedFiles(ids: string[], grouping: string): { name: string; ids: string[] }[] {
+  const out: { name: string; ids: string[] }[] = [];
+  for (const op of openapiOperations.filter((o) => ids.includes(o.id))) {
+    const name = grouping === "single" ? "swagger-petstore.http" : `${grouping === "path" ? op.path.split("/")[1] : op.tags[0]}.http`;
+    const file = out.find((f) => f.name === name);
+    if (file) file.ids.push(op.id);
+    else out.push({ name, ids: [op.id] });
+  }
+  return out;
+}
 /** A spec source as an import record keeps it: relative to the workspace when inside it. */
 const recordedSource = (source: string) => (source.startsWith(`${ROOT}/`) ? source.slice(ROOT.length + 1) : source.trim());
 /** The OpenAPI imports the workspace's folders hold, by folder. */
@@ -2972,12 +3002,14 @@ mockIPC(
           warnings: ["Unresolved external $ref: https://example.com/common.yaml#/Error"],
         };
       case "openapi_import_source": {
-        const held = openapiImports[args.dir];
+        const held = openapiImports[confinedDir(args.dir)];
         if (!held) return null;
         return held.source.startsWith("/") ? held.source : `${ROOT}/${held.source}`;
       }
+      case "resolve_paths":
+        return (args.paths as string[]).map(resolvedPath);
       case "openapi_import_status": {
-        const held = openapiImports[args.outputDir];
+        const held = openapiImports[confinedDir(args.outputDir)];
         if (!held) return null;
         const ids = openapiOperations.map((o) => o.id);
         return {
@@ -2998,14 +3030,15 @@ mockIPC(
         const warnings = args.options?.authConfigurations
           ? ['Auth configuration "petstore_auth" signs in through the redirect URL http://localhost:8765/callback: register it with the identity provider, or change it in the Environments modal']
           : [];
-        const held = openapiImports[args.outputDir];
+        const outputDir = confinedDir(args.outputDir);
+        const held = openapiImports[outputDir];
         const ids = openapiOperations.map((o) => o.id);
         const selection: string[] = args.options?.operationIds?.length ? args.options.operationIds : ids;
         const unpicked = ids.filter((id) => !selection.includes(id));
         if (mode === "update" && held) {
           // Yours wins, as the core has it: picked operations with no request are added,
           // unedited requests no longer picked (or gone from the spec) are removed.
-          const path = `${args.outputDir}/pet.http`;
+          const path = `${outputDir}/pet.http`;
           const added = selection.filter((id) => !held.picked.includes(id));
           const gone = held.picked.filter((id) => !selection.includes(id));
           const removals = gone.map((name) => ({ name, file: "pet.http", edited: held.edited.includes(name) }));
@@ -3020,6 +3053,7 @@ mockIPC(
             conflicts: held.conflicts.filter((c) => c.request !== null && selection.includes(c.request)),
             environments,
             serverUrls: held.serverUrls ?? [],
+            newFiles: [],
           };
           const changed = added.length + removed.length > 0;
           if (!args.dryRun) {
@@ -3029,27 +3063,30 @@ mockIPC(
             const text = [invokeCore<string>("file_text", { file }).trimEnd() + "\n", ...added.map(generatedOperation)].join("\n");
             files[path] = invokeCore<HttpFile>("parse_file", { text });
             const keptEdited = removals.filter((r) => !removed.includes(r.name)).map((r) => r.name);
-            openapiImports[args.outputDir] = { ...held, source: recordedSource(args.source), picked: [...selection, ...keptEdited], unpicked, newEnvironment: false, conflicts: [], serverUrls: [] };
+            openapiImports[outputDir] = { ...held, source: recordedSource(args.source), picked: [...selection, ...keptEdited], unpicked, newEnvironment: false, conflicts: [], serverUrls: [] };
           }
           return { files: changed ? [path] : [], conflicts: [], written: !args.dryRun, environments: environments.map((e) => e.name), envDir: ROOT, gitignoreUpdated: false, warnings, update };
         }
-        const files_ = [`${held ? args.outputDir : `${ROOT}/swagger-petstore`}/pet.http`];
-        const conflicts = openapiConflicts || held ? files_ : [];
+        const planned = generatedFiles(selection, args.options?.grouping ?? "tag");
+        const files_ = planned.map((f) => `${outputDir}/${f.name}`);
+        // As the core reports: the files there already and, in an import's folder, its record.
+        const conflicts = openapiConflicts ? files_.slice(0, 1) : [...files_.filter((p) => p in files), ...(held ? [`${outputDir}/openapi-import.json`] : [])];
         const written = !args.dryRun && (args.overwrite || !conflicts.length);
         // As the core generates for this petstore, which has no Secrets: with a fixed base URL,
         // `@baseUrl` in the file and only a `default` environment, for the Auth configurations.
         const fixed = args.options?.baseUrlMode === "fixed";
         const baseVar = args.options?.baseUrlVariable || "baseUrl";
-        if (written && !held) {
+        if (written) {
           const head = ['# Generated by HttpDesk from "Swagger Petstore" 1.0.0', ...(fixed ? [`@${baseVar} = ${args.options.fixedBaseUrl}`] : [])];
-          const text = [...head, "", "### List all pets", "# @name listPets", `GET {{${baseVar}}}/pets`, ""].join("\n");
-          writeDiskFile(files_[0], invokeCore("parse_file", { text }));
+          for (const [i, file] of planned.entries()) {
+            const blocks = file.ids.map((id) => generatedOperation(id).replace("{{baseUrl}}", `{{${baseVar}}}`));
+            writeDiskFile(files_[i], invokeCore("parse_file", { text: [...head, "", ...blocks].join("\n") }));
+          }
         }
         const environments = fixed ? (args.options?.authConfigurations ? ["default"] : []) : ["production"];
         if (written && held) {
-          // Replace: the generated file over what was there, and the record anew.
-          files[files_[0]] = invokeCore<HttpFile>("parse_file", { text: generatedFile("Swagger Petstore", selection.map(generatedOperation)) });
-          openapiImports[args.outputDir] = { title: "Swagger Petstore", source: recordedSource(args.source), picked: selection, unpicked, edited: [], newEnvironment: false, conflicts: [] };
+          // Replace: the record anew (the files of another grouping stay, as the core leaves them).
+          openapiImports[outputDir] = { title: "Swagger Petstore", source: recordedSource(args.source), picked: selection, unpicked, edited: [], newEnvironment: false, conflicts: [] };
         }
         return { files: files_, conflicts, written, environments, envDir: ROOT, gitignoreUpdated: false, warnings };
       }

@@ -931,7 +931,11 @@ class AppStore {
   /** Re-reads documents that are already open after the app itself rewrote
    *  them (e.g. OpenAPI regeneration); our own writes produce no watcher event. */
   async reloadOpen(paths: string[]) {
-    for (const p of paths) if (this.docs[p]) await this.reload(p);
+    const written = new Set(paths);
+    const open = Object.keys(this.docs);
+    // The paths a command names are resolved (symlinked folders); the documents', as the tree has them.
+    const resolved = open.length ? await api.resolvePaths(open).catch(() => open) : [];
+    for (const [i, p] of open.entries()) if (written.has(p) || written.has(resolved[i] ?? "")) await this.reload(p);
   }
 
   /** A request tab's request (a file view has none). */
@@ -3262,7 +3266,11 @@ class AppStore {
    * Text typed a moment ago counts.
    */
   async updateImportRefusal(dir: string): Promise<string | null> {
-    const inFolder = Object.keys(this.docs).filter((p) => dirname(p) === dir);
+    const open = Object.keys(this.docs);
+    // The folder as the update resolves it: relative to the workspace, through symlinks,
+    // however it is typed. An open document is in it when it is the file of its name there.
+    const resolved = open.length ? await api.resolvePaths([...open, ...open.map((p) => joinPath(dir, basename(p)))]) : [];
+    const inFolder = open.filter((p, i) => resolved[i] !== null && resolved[i] === resolved[open.length + i]);
     for (const path of inFolder) if (this.texts.waiting(path)) await this.texts.readNow(path);
     const unsaved = inFolder.filter((p) => this.isDocDirty(p)).map(basename).sort();
     if (!unsaved.length) return null;

@@ -1048,6 +1048,8 @@ export interface UpdateReport {
   environments: { name: string; created: boolean; variables: string[]; secrets: string[]; authConfigurations: string[] }[];
   /** The server URLs the specification changed: each changes its environment only if `UpdateChoices.serverUrls` names it. */
   serverUrls: ServerUrlChange[];
+  /** Those of the files it writes (`GenerateReport.files`) that aren't there yet; it rewrites the others. */
+  newFiles: string[];
 }
 
 /** A server URL the specification changed since the import, in an environment that has the base URL variable (core `openapi::update::ServerUrlChange`). */

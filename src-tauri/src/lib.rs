@@ -1792,7 +1792,8 @@ async fn openapi_load(state: State<'_, AppState>, source: String) -> CmdResult<S
 struct GenerateReport {
     /// Files that would be / were written.
     files: Vec<PathBuf>,
-    /// Target files that already exist (never any for an update, which keeps them).
+    /// Target files that already exist, the import record among them (never any for an
+    /// update, which keeps them).
     conflicts: Vec<PathBuf>,
     written: bool,
     /// The environments written to; for an update, those it adds something to.
@@ -1820,6 +1821,8 @@ struct UpdateReport {
     environments: Vec<update::EnvironmentAddition>,
     /// The server URLs the spec changed: each changes its environment only if ticked.
     server_urls: Vec<update::ServerUrlChange>,
+    /// Those of the files it writes that aren't there yet; it rewrites the others.
+    new_files: Vec<PathBuf>,
 }
 
 /// What `openapi_generate` does with the Output directory.
@@ -1935,6 +1938,14 @@ async fn openapi_import_status<R: tauri::Runtime>(
     .await
 }
 
+/// Each path as the commands that write resolve it ([`confine::within`]: relative to the
+/// workspace, its folders' symlinks resolved), or `null` outside the workspace: how the
+/// window matches its open documents to the files a command names, which are resolved.
+#[tauri::command]
+fn resolve_paths(state: State<'_, AppState>, paths: Vec<PathBuf>) -> Vec<Option<PathBuf>> {
+    paths.iter().map(|p| state.confine(p).ok()).collect()
+}
+
 /// The spec source recorded for the import in `dir`, as a source to load (`null` when
 /// `dir` holds no import record): where Update import… in the Explorer loads the spec from.
 #[tauri::command]
@@ -1970,7 +1981,8 @@ fn openapi_generate_blocking(state: &AppState, request: &GenerateRequest) -> Cmd
         .map(|f| state.confine_write(&output_dir.join(&f.relative_path)))
         .collect::<CmdResult<Vec<_>>>()?;
     let record_path = state.confine_write(&output_dir.join(update::RECORD_FILE_NAME))?;
-    let conflicts: Vec<PathBuf> = files.iter().filter(|p| p.exists()).cloned().collect();
+    // An import's record is written over too: a Replace is confirmed even when its files are new (another grouping).
+    let conflicts: Vec<PathBuf> = files.iter().chain([&record_path]).filter(|p| p.exists()).cloned().collect();
     let mut report = GenerateReport {
         files,
         conflicts,
@@ -2046,7 +2058,7 @@ fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdRe
     let paths =
         outcome.files.iter().map(|f| state.confine_write(&output_dir.join(&f.name))).collect::<CmdResult<Vec<_>>>()?;
     let mut report = GenerateReport {
-        files: paths,
+        files: paths.clone(),
         conflicts: Vec::new(),
         written: false,
         environments: plan.environments.iter().map(|e| e.name.clone()).collect(),
@@ -2061,6 +2073,7 @@ fn openapi_update_blocking(state: &AppState, request: &GenerateRequest) -> CmdRe
             conflicts: plan.conflicts,
             environments: plan.environments,
             server_urls: plan.server_urls,
+            new_files: paths.iter().filter(|p| !p.exists()).cloned().collect(),
         }),
     };
     if *dry_run {
@@ -2209,6 +2222,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             openapi_generate,
             openapi_import_status,
             openapi_import_source,
+            resolve_paths,
             menu::set_menu,
             menu::set_menu_state,
             layout::load_layout,
