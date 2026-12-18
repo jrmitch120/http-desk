@@ -2,36 +2,7 @@
 // to use, and the toast that says what was written (demo polish of #395, findings 4.1, 4.2,
 // N2, N3 and N4).
 import { describe, expect, it } from "vitest";
-import { environmentAfterImport, generatedMessage, importWarnings } from "./openapiGenerated";
-
-describe("the environment the toast offers after an import", () => {
-  const written = ["production", "local-development"];
-
-  it("is the import's first when none is selected", () => {
-    expect(environmentAfterImport(null, written)).toBe("production");
-  });
-
-  it("is the import's first when the selected one isn't one the import wrote", () => {
-    expect(environmentAfterImport("local", written)).toBe("production");
-  });
-
-  it("is none when the selected one is one the import wrote, with its base URL", () => {
-    expect(environmentAfterImport("local-development", written)).toBeNull();
-  });
-
-  it("is the import's first when the selected one the import wrote lacks the base URL variable", () => {
-    expect(environmentAfterImport("local-development", written, (env) => env !== "local-development")).toBe("production");
-  });
-
-  it("is none when the import wrote no environment", () => {
-    expect(environmentAfterImport("local", [])).toBeNull();
-    expect(environmentAfterImport(null, [])).toBeNull();
-  });
-
-  it("with a fixed URL and credentials, is the default environment that holds them", () => {
-    expect(environmentAfterImport("local", ["default"])).toBe("default");
-  });
-});
+import { generatedMessage, importWarnings } from "./openapiGenerated";
 
 describe("the toast after Generate", () => {
   it("names the count and the folder, and counts the environments it added", () => {

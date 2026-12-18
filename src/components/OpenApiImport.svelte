@@ -24,7 +24,7 @@
   import Toggle from "./Toggle.svelte";
   import { textFieldAttrs } from "../lib/textField";
   import { rovingList } from "../lib/rovingList";
-  import { environmentAfterImport, generatedMessage, importWarnings } from "../lib/openapiGenerated";
+  import { generatedMessage, importWarnings } from "../lib/openapiGenerated";
 
   const sources: SegmentedOption<"file" | "url">[] = [
     { value: "url", label: "URL", icon: "globe" },
@@ -520,18 +520,15 @@
         return;
       }
       await showWritten(report, dir);
-      // The first Send goes to the import's server once an environment the import wrote, with its base URL, is in use:
-      // the toast offers it, and the workspace's own stays as it is, so other files' variables still resolve (N2, N4).
+      // The workspace's environment stays as it is, and the toast offers no other: the user picks one.
       const fixed = baseUrlMode === "fixed";
-      const hasBaseUrl = (env: string) => fixed || !!app.envSetFor(report.files[0] ?? dir)?.environments.find((e) => e.name === env)?.variables.some((v) => v.name === baseVar);
-      const offer = environmentAfterImport(app.envName, report.environments, hasBaseUrl);
       if (report.files[0]) {
         await app.openRequest(report.files[0], { index: 0 });
         revealOpened(report.files[0]);
       }
       focusOpened();
       const message = generatedMessage({ requests: selected.size, folder: basename(dir), newEnvironments: report.newEnvironments, fixed, replaced: !!replacing });
-      app.toast("success", message, offer ? { label: `Use ${offer}`, run: () => void app.selectEnvironment(offer) } : undefined);
+      app.toast("success", message);
       app.modal = null;
     } catch (e) {
       app.toast("error", `Couldn't generate: ${errorMessage(e)}`);

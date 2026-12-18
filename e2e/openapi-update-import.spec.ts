@@ -232,7 +232,7 @@ test("Replace is the secondary action: it asks before overwriting, then generate
   const text = await fileText(page, `${IMPORT_DIR}/pet.http`);
   expect(text).not.toContain("X-Mine: 1");
   // Said as a Replace, counting only the environment that is new, as the footer did (N3).
-  await expect(page.locator(".toast.success")).toHaveText("Replaced the import in swagger-petstore: 3 requests · sandbox added. Use production");
+  await expect(page.locator(".toast.success")).toHaveText("Replaced the import in swagger-petstore: 3 requests · sandbox added.");
 });
 
 // #402: the review step lets the user decide. `?openapiImport=review` adds to the import

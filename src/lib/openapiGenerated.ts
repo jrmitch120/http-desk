@@ -1,19 +1,7 @@
-// After Generate or Replace in the Import wizard (OpenApiImport.svelte): the environment
-// the success toast offers to use, so the first Send goes to the import's server, and the
-// toast that says what was written. The workspace's environment is never switched for the
-// user: that would leave other files' variables undefined (N2).
+// After Generate or Replace in the Import wizard (OpenApiImport.svelte): the toast that says
+// what was written. The workspace's environment is left as it is, and the toast offers no
+// other: switching would leave other files' variables undefined.
 import { counted } from "./http";
-
-/**
- * The environment the toast offers ("Use production") after an import wrote `written` (in
- * the import's order), or null to offer none: the import's first, unless `active` is one
- * the import wrote and it has the import's base URL variable (`hasBaseUrl`).
- */
-export function environmentAfterImport(active: string | null, written: readonly string[], hasBaseUrl: (env: string) => boolean = () => true): string | null {
-  if (!written.length) return null;
-  if (active && written.includes(active) && hasBaseUrl(active)) return null;
-  return written[0];
-}
 
 export interface Generated {
   requests: number;
