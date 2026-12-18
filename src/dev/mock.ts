@@ -19,7 +19,7 @@ import type { BodyFetchView } from "../lib/api";
 import { currentOS, forceOS } from "../lib/platform";
 import capabilities from "../../src-tauri/capabilities/default.json";
 import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET_CLOSE, SECRET_OPEN } from "../lib/vars";
-import type { AgentInstructionsPlan, AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie } from "../lib/types";
+import type { AgentInstructionsPlan, AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie, UpdateConflict } from "../lib/types";
 import type { ForwardedCommand } from "../lib/terminalCommands.svelte";
 import { withoutPrompt } from "../lib/askAgent";
 
@@ -1476,6 +1476,8 @@ interface MockImport {
   edited: string[];
   /** The update has an environment to add (once). */
   newEnvironment: boolean;
+  /** The parts of its requests both the user and the spec changed (until an update settles them). */
+  conflicts: UpdateConflict[];
 }
 /** A request as the importer generates it, roughly. */
 const generatedRequest = (name: string, summary: string, method: string, path: string, more = "") =>
@@ -1502,6 +1504,7 @@ if (openapiImportParam) {
     unpicked: ["showPetById", "deletePet"],
     edited: ["createPet"],
     newEnvironment: true,
+    conflicts: [{ id: "createPet/header:Accept/value", request: "createPet", file: "pet.http", part: "Header `Accept`: value", mine: "text/plain", spec: "application/json" }],
   };
   const text = generatedFile(title, [
     generatedOperation("listPets"),
@@ -2987,6 +2990,7 @@ mockIPC(
             added: added.map((id) => ({ name: id, operation: id, file: "pet.http" })),
             removals,
             kept: held.edited.filter((name) => selection.includes(name)),
+            conflicts: held.conflicts.filter((c) => c.request !== null && selection.includes(c.request)),
             environments,
           };
           const changed = added.length + removed.length > 0;
@@ -2996,7 +3000,7 @@ mockIPC(
             file.requests = file.requests.filter((r) => !removed.includes(nameOfRequest(r)));
             const text = [invokeCore<string>("file_text", { file }).trimEnd() + "\n", ...added.map(generatedOperation)].join("\n");
             files[path] = invokeCore<HttpFile>("parse_file", { text });
-            openapiImports[args.outputDir] = { ...held, picked: [...selection, ...removals.filter((r) => r.edited).map((r) => r.name)], unpicked, newEnvironment: false };
+            openapiImports[args.outputDir] = { ...held, picked: [...selection, ...removals.filter((r) => r.edited).map((r) => r.name)], unpicked, newEnvironment: false, conflicts: [] };
           }
           return { files: changed ? [path] : [], conflicts: [], written: !args.dryRun, environments: environments.map((e) => e.name), envDir: ROOT, gitignoreUpdated: false, warnings, update };
         }
@@ -3016,7 +3020,7 @@ mockIPC(
         if (written && held) {
           // Replace: the generated file over what was there, and the record anew.
           files[files_[0]] = invokeCore<HttpFile>("parse_file", { text: generatedFile("Swagger Petstore", selection.map(generatedOperation)) });
-          openapiImports[args.outputDir] = { title: "Swagger Petstore", picked: selection, unpicked, edited: [], newEnvironment: false };
+          openapiImports[args.outputDir] = { title: "Swagger Petstore", picked: selection, unpicked, edited: [], newEnvironment: false, conflicts: [] };
         }
         return { files: files_, conflicts, written, environments, envDir: ROOT, gitignoreUpdated: false, warnings };
       }
