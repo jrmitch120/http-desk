@@ -1343,7 +1343,7 @@
     border-radius: var(--radius-sm);
   }
   /* Inside its box: the line clips (.ellipsis). */
-  .outcome .names:focus-visible {
+  :global(:root[data-focus-marks]) .outcome .names:focus {
     outline: var(--focus-ring);
     outline-offset: var(--focus-ring-inset);
   }
