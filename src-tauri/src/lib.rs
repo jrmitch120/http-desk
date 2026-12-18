@@ -1830,6 +1830,8 @@ enum ImportMode {
     Update,
 }
 
+// Each argument is a field of the IPC call (`openapiGenerate` in src/lib/api.ts); `GenerateRequest` groups them.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn openapi_generate<R: tauri::Runtime>(
     app: AppHandle<R>,
