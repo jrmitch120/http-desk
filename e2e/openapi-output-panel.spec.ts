@@ -51,7 +51,8 @@ test("toggles are labelled by what they do, not by their headings", async ({ pag
 for (const [mode, query] of [["a new import", ""], ["an update", "?openapiImport=1"]]) {
   test(`at the default window size the default options of ${mode} are all in view, without scrolling the panel`, async ({ page }) => {
     const panel = await loadSpec(page, query);
-    await expect(summaryOf(panel)).not.toBeEmpty();
+    // Once the dry run has said what will be written.
+    await expect(summaryOf(panel)).toContainText("→");
     const key = [
       panel.getByPlaceholder("Choose a folder"),
       panel.getByRole("button", { name: "Browse…" }),
@@ -67,37 +68,52 @@ for (const [mode, query] of [["a new import", ""], ["an update", "?openapiImport
   });
 }
 
-test("at the default window size nothing in the panel of a new import scrolls", async ({ page }) => {
-  const panel = await loadSpec(page);
-  await expect(summaryOf(panel)).not.toBeEmpty();
-  const scrolled = await panel.evaluate((el) =>
-    [el, ...el.querySelectorAll("*")].filter((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== "visible").length,
-  );
-  expect(scrolled).toBe(0);
-});
+for (const [mode, query] of [["a new import", ""], ["an update", "?openapiImport=1"]]) {
+  test(`at the default window size nothing in the panel of ${mode} scrolls, its summary naming new environments included`, async ({ page }) => {
+    const panel = await loadSpec(page, query);
+    // Once the dry run has said what will be written.
+    await expect(summaryOf(panel)).toContainText("new environment");
+    const scrolled = await panel.evaluate((el) =>
+      [el, ...el.querySelectorAll("*")].filter((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== "visible").length,
+    );
+    expect(scrolled).toBe(0);
+  });
+}
 
 test("the summary says how many files are new, from the dry run", async ({ page }) => {
   const panel = await loadSpec(page);
   // The petstore's operations are tagged pet and store: a file each.
-  await expect(summaryOf(panel)).toHaveText("5 requests → 2 new files");
+  await expect(summaryOf(panel)).toHaveText("5 requests → 2 new files, 3 new environments (production, local-development, eu.petstore.example.com)");
   // It came from a dry run, which wrote nothing.
   expect(await mockState(page, "openapiCalls")).toEqual([{ mode: "generate", dryRun: true, overwrite: false }]);
 
   // The grouping decides the files.
   await panel.getByRole("radiogroup", { name: "Organize files by" }).getByRole("radio", { name: "Single file" }).click();
-  await expect(summaryOf(panel)).toHaveText("5 requests → 1 new file");
+  await expect(summaryOf(panel)).toHaveText("5 requests → 1 new file, 3 new environments (production, local-development, eu.petstore.example.com)");
+});
+
+test("the summary names the environments the import creates, from the dry run", async ({ page }) => {
+  const panel = await loadSpec(page);
+  // The mock's petstore has three servers: two described, and one named after its host.
+  await expect(summaryOf(panel)).toContainText("3 new environments (production, local-development, eu.petstore.example.com)");
+
+  // A Fixed URL writes no environment per server; with Auth configurations it creates `default`.
+  await panel.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio", { name: "Fixed URL" }).click();
+  await expect(summaryOf(panel)).toHaveText("5 requests → 2 new files");
+  await panel.getByRole("switch", { name: "Generate Auth configurations" }).click();
+  await expect(summaryOf(panel)).toHaveText("5 requests → 2 new files, 1 new environment (default)");
 });
 
 test("the summary says how many files replace existing ones, from the dry run", async ({ page }) => {
   const panel = await loadSpec(page, "?openapiConflicts=1");
-  await expect(summaryOf(panel)).toHaveText("5 requests → 1 new file, 1 file replacing an existing one");
+  await expect(summaryOf(panel)).toHaveText("5 requests → 1 new file, 1 file replacing an existing one, 3 new environments (production, local-development, eu.petstore.example.com)");
 });
 
 test("in update mode the summary counts the files the update changes, from the update's dry run", async ({ page }) => {
   const panel = await loadSpec(page, "?openapiImport=1");
   // The mock's update adds getInventory to pet.http and removes findPetsByStatus from it.
   await expect(summaryOf(panel)).toHaveText(
-    "This folder holds an OpenAPI import. Update import → 1 updated file, keeping your changes and the import's grouping; Replace writes over them.",
+    "This folder holds an OpenAPI import. Update import → 1 updated file, 1 new environment (staging), keeping your changes and the import's grouping; Replace writes over them.",
   );
   expect((await mockState(page, "openapiCalls")).at(-1)).toEqual({ mode: "update", dryRun: true, overwrite: false });
 });
@@ -107,5 +123,5 @@ test("in update mode with another grouping the summary says what Replace writes"
   // Once the folder's import is read, with its grouping.
   await expect(summaryOf(panel)).toContainText("Update import →");
   await panel.getByRole("radiogroup", { name: "Organize files by" }).getByRole("radio", { name: "Path" }).click();
-  await expect(summaryOf(panel)).toHaveText("This folder holds an OpenAPI import. Update import keeps the import's grouping; Replace applies this one → 2 new files.");
+  await expect(summaryOf(panel)).toHaveText("This folder holds an OpenAPI import. Update import keeps the import's grouping; Replace applies this one → 2 new files, 3 new environments (production, local-development, eu.petstore.example.com).");
 });

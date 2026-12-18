@@ -678,7 +678,10 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
         options.grouping = record.options.grouping;
         options.single_file_name = record.options.single_file_name.clone();
     }
-    let output = input.doc.generate(&options);
+    let mut output = input.doc.generate(&options);
+    if let Some(record) = input.record {
+        keep_recorded_names(&mut output.environments, record, options.base_url_variable_name());
+    }
     // Each generated request by its `# @name`, with the file its grouping puts it in.
     let generated = |name: &str| {
         output.files.iter().find_map(|f| {
@@ -1057,6 +1060,34 @@ fn new_to_import(
         })
         .filter(|e| !(e.variables.is_empty() && e.secrets.is_empty() && e.auth_configurations.is_empty()))
         .collect()
+}
+
+/// Gives a generated environment that the record has under another name that name: the
+/// recorded environment with the same server URL, and no generated one of its own name.
+/// So an import made when servers without a description were named `server1`,
+/// `server2`, … (rather than after their host) goes on adding to those environments.
+fn keep_recorded_names(generated: &mut [GeneratedEnvironment], record: &ImportRecord, variable: &str) {
+    let url = |e: &GeneratedEnvironment, variable: &str| {
+        e.variables.iter().find(|(n, _)| n == variable).map(|(_, v)| v.clone())
+    };
+    let recorded_variable = record.options.base_url_variable_name();
+    let generated_names: Vec<String> = generated.iter().map(|e| e.name.clone()).collect();
+    let mut taken: Vec<&str> = Vec::new();
+    for e in generated.iter_mut() {
+        if record.base.environments.iter().any(|b| b.name == e.name) {
+            continue;
+        }
+        let Some(now) = url(e, variable) else { continue };
+        let old = record.base.environments.iter().find(|b| {
+            !generated_names.contains(&b.name)
+                && !taken.contains(&b.name.as_str())
+                && url(b, recorded_variable).is_some_and(|u| u == now)
+        });
+        if let Some(old) = old {
+            taken.push(&old.name);
+            e.name = old.name.clone();
+        }
+    }
 }
 
 /// The base URLs the spec changed since the import generated them (`base`), in the

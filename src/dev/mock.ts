@@ -2996,6 +2996,8 @@ mockIPC(
           servers: [
             { url: "https://petstore.example.com/v1", description: "Production" },
             { url: "http://localhost:8080/v1", description: "Local development" },
+            // No description: the core names its environment after its host.
+            { url: "https://eu.petstore.example.com/v1" },
           ],
           tags: ["pet", "store"],
           operations: clone(openapiOperations),
@@ -3065,7 +3067,7 @@ mockIPC(
             const keptEdited = removals.filter((r) => !removed.includes(r.name)).map((r) => r.name);
             openapiImports[outputDir] = { ...held, source: recordedSource(args.source), picked: [...selection, ...keptEdited], unpicked, newEnvironment: false, conflicts: [], serverUrls: [] };
           }
-          return { files: changed ? [path] : [], conflicts: [], written: !args.dryRun, environments: environments.map((e) => e.name), envDir: ROOT, gitignoreUpdated: false, warnings, update };
+          return { files: changed ? [path] : [], conflicts: [], written: !args.dryRun, environments: environments.map((e) => e.name), newEnvironments: environments.filter((e) => e.created).map((e) => e.name), envDir: ROOT, gitignoreUpdated: false, warnings, update };
         }
         const planned = generatedFiles(selection, args.options?.grouping ?? "tag");
         const files_ = planned.map((f) => `${outputDir}/${f.name}`);
@@ -3083,12 +3085,14 @@ mockIPC(
             writeDiskFile(files_[i], invokeCore("parse_file", { text: [...head, "", ...blocks].join("\n") }));
           }
         }
-        const environments = fixed ? (args.options?.authConfigurations ? ["default"] : []) : ["production"];
+        // One environment per server, as the core names them (openapi/generate.rs): by description, else by host.
+        const environments = fixed ? (args.options?.authConfigurations ? ["default"] : []) : ["production", "local-development", "eu.petstore.example.com"];
+        const newEnvironments = environments.filter((name) => !envSet.environments.some((e) => e.name === name));
         if (written && held) {
           // Replace: the record anew (the files of another grouping stay, as the core leaves them).
           openapiImports[outputDir] = { title: "Swagger Petstore", source: recordedSource(args.source), picked: selection, unpicked, edited: [], newEnvironment: false, conflicts: [] };
         }
-        return { files: files_, conflicts, written, environments, envDir: ROOT, gitignoreUpdated: false, warnings };
+        return { files: files_, conflicts, written, environments, newEnvironments, envDir: ROOT, gitignoreUpdated: false, warnings };
       }
       default:
         return null; // plugins (dialog, window title, opener), cancel, etc.

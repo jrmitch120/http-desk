@@ -34,7 +34,7 @@ test("the base URL is an environment variable by default, one environment per se
 
   const options = await mockState(page, "openapiOptions");
   expect(options.map((o) => o.baseUrlMode)).toEqual(["variable", "variable"]);
-  await expect(page.locator(".toast", { hasText: "Base URL added to environment production" })).toBeVisible();
+  await expect(page.locator(".toast", { hasText: "Base URLs added to environments production, local-development, eu.petstore.example.com" })).toBeVisible();
   expect(await fileText(page, PET_FILE)).not.toContain("@baseUrl");
 });
 

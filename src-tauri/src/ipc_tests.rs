@@ -507,6 +507,54 @@ fn an_update_changes_only_the_ticked_server_urls_and_removes_only_the_ticked_edi
     assert!(now.contains("# @name oldThing") && !now.contains("lostThing"), "{now}");
 }
 
+/// The Output panel's summary says which environments the import would create: the
+/// dry run reports those new to the workspace, for a Generate, a Fixed URL's `default`
+/// and an Update import alike.
+#[test]
+fn the_dry_run_reports_the_environments_it_would_create_over_ipc() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+    // The workspace has one of them already: it is only added to.
+    h.ok(
+        "save_environments",
+        json!({ "set": { "shared": [], "environments": [{ "name": "httpbin.org", "variables": [
+            { "name": "baseUrl", "value": "https://httpbin.org", "secret": false }
+        ] }], "privateFileIgnored": null } }),
+    );
+    let spec_text = |servers: &str| {
+        format!("openapi: 3.0.3\ninfo: {{title: Bin, version: '1'}}\nservers: [{servers}]\ncomponents:\n  securitySchemes:\n    key: {{type: apiKey, in: header, name: X-Api-Key}}\nsecurity: [{{key: []}}]\npaths:\n  /get:\n    get:\n      operationId: get\n      responses: {{'200': {{description: ok}}}}\n")
+    };
+    let spec = root.join("bin.yaml");
+    std::fs::write(&spec, spec_text("{url: 'https://httpbin.org'}, {url: 'http://httpbin.org'}")).unwrap();
+    let source = spec.to_string_lossy().to_string();
+    h.ok("openapi_load", json!({ "source": source }));
+    let out_dir = root.join("bin");
+    let args = |mode: &str, options: serde_json::Value, dry: bool| json!({ "source": source, "options": options, "outputDir": out_dir, "mode": mode, "overwrite": false, "dryRun": dry });
+    let variable = json!({ "operationIds": [], "grouping": "tag" });
+
+    let dry = h.ok("openapi_generate", args("generate", variable.clone(), true));
+    assert_eq!(dry["environments"], json!(["httpbin.org", "httpbin.org-http"]));
+    assert_eq!(dry["newEnvironments"], json!(["httpbin.org-http"]));
+
+    // A Fixed URL creates only `default`, for the Secret.
+    let fixed =
+        json!({ "operationIds": [], "grouping": "tag", "baseUrlMode": "fixed", "fixedBaseUrl": "https://httpbin.org" });
+    assert_eq!(h.ok("openapi_generate", args("generate", fixed, true))["newEnvironments"], json!(["default"]));
+
+    // An update reports only the environments it would create.
+    h.ok("openapi_generate", args("generate", variable.clone(), false));
+    std::fs::write(
+        &spec,
+        spec_text("{url: 'https://httpbin.org'}, {url: 'http://httpbin.org'}, {url: 'https://eu.httpbin.org'}"),
+    )
+    .unwrap();
+    h.ok("openapi_load", json!({ "source": source }));
+    let plan = h.ok("openapi_generate", args("update", variable, true));
+    assert_eq!(plan["newEnvironments"], json!(["eu.httpbin.org"]));
+}
+
 /// Update import… in the Explorer (#400): a folder holding an import gives the
 /// source its record keeps, to load the spec from; a source corrected after it
 /// couldn't be reached is what the record keeps after the update.

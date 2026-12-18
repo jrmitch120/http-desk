@@ -297,12 +297,12 @@ test("in update mode a changed grouping leaves only Replace, which applies it (s
   // The import's grouping, and Update import keeps it.
   await expect(grouping.getByRole("radio", { name: "Tag" })).toBeChecked();
   await expect(update).toBeEnabled();
-  await expect(importSummary(importer)).toContainText("Update import → 1 updated file, keeping your changes and the import's grouping");
+  await expect(importSummary(importer)).toContainText("Update import → 1 updated file, 1 new environment (staging), keeping your changes and the import's grouping");
 
   // Another grouping: only Replace can write it.
   await grouping.getByRole("radio", { name: "Path" }).click();
   await expect(update).toBeDisabled();
-  await expect(importSummary(importer)).toHaveText("This folder holds an OpenAPI import. Update import keeps the import's grouping; Replace applies this one → 2 new files.");
+  await expect(importSummary(importer)).toHaveText("This folder holds an OpenAPI import. Update import keeps the import's grouping; Replace applies this one → 2 new files, 3 new environments (production, local-development, eu.petstore.example.com).");
   // The other options stay open: their effect is merged like a spec change.
   await expect(importer.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio").first()).toBeEnabled();
 

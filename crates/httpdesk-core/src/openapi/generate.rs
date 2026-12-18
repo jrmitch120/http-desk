@@ -224,15 +224,17 @@ fn environments(
             auth_configurations: configurations.to_vec(),
         }];
     }
+    let described = |s: &ServerInfo| s.description.as_deref().map(slug).filter(|d| !d.is_empty() && d != "api");
+    let undescribed: Vec<&ServerInfo> = servers.iter().filter(|s| described(s).is_none()).collect();
     let mut used = Vec::new();
     servers
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let stem = match s.description.as_deref().map(slug).filter(|d| !d.is_empty() && d != "api") {
+            let stem = match described(s) {
                 Some(d) => d,
                 None if servers.len() == 1 => "default".into(),
-                None => format!("server{}", i + 1),
+                None => host_name(&s.url, &undescribed).unwrap_or_else(|| format!("server{}", i + 1)),
             };
             GeneratedEnvironment {
                 name: unique_env(&stem, &mut used),
@@ -261,6 +263,34 @@ fn credentials_environment(
         secrets: secrets.iter().map(|s| (s.clone(), String::new())).collect(),
         auth_configurations: configurations.to_vec(),
     })
+}
+
+/// The name of an environment for a server without a description: its host (with its
+/// port), and, when other undescribed servers share the host, what tells it from them:
+/// its scheme unless that is `https`, and its path when theirs differ (`httpbin.org`,
+/// `httpbin.org-http`, `api.example.com-v1`). `None` for a URL with no host.
+fn host_name(url: &str, undescribed: &[&ServerInfo]) -> Option<String> {
+    let parts = |url: &str| -> Option<(String, String, String)> {
+        let url = url::Url::parse(url).ok()?;
+        let host = url.host_str().filter(|h| !h.is_empty())?.to_ascii_lowercase();
+        let host = match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host,
+        };
+        let path = url.path().trim_matches('/');
+        let path = if path.is_empty() { String::new() } else { slug(path) };
+        Some((host, url.scheme().to_string(), path))
+    };
+    let (host, scheme, path) = parts(url)?;
+    let others: Vec<_> = undescribed.iter().filter_map(|s| parts(&s.url)).filter(|(h, ..)| *h == host).collect();
+    let mut name = host;
+    if others.iter().any(|(_, s, _)| *s != scheme) && scheme != "https" {
+        name = format!("{name}-{scheme}");
+    }
+    if others.iter().any(|(.., p)| *p != path) && !path.is_empty() {
+        name = format!("{name}-{path}");
+    }
+    Some(name)
 }
 
 fn unique_env(stem: &str, used: &mut Vec<String>) -> String {
