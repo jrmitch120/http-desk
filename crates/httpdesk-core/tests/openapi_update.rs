@@ -632,6 +632,82 @@ fn bodies_descriptions_and_scripts_take_the_side_that_changed_them() {
     assert_eq!(folder.text("items.http"), mine);
 }
 
+// ---------------------------------------------------------------- line by line: bodies, descriptions, scripts
+
+#[test]
+fn an_edited_example_value_and_a_field_the_spec_added_both_land() {
+    let mut folder = searching();
+    folder.edit("items.http", "\"Rex\"", "\"Mine\"");
+    let v2 = SEARCH.replace("example: Rex}", "example: Rex}, age: {type: integer, example: 3}");
+
+    let plan = folder.update(&spec("1", &v2));
+
+    assert_eq!((plan.updated.as_slice(), plan.conflicts.len()), (&["search".to_string()][..], 0));
+    insta::assert_snapshot!("update_body_line_merge", folder.text("items.http"));
+}
+
+#[test]
+fn a_note_the_user_added_to_a_description_survives_a_changed_spec_description() {
+    let mut folder = searching();
+    folder.edit("items.http", "# Finds items.\n", "# Finds items.\n# Needs a login on staging.\n");
+
+    let plan = folder.update(&spec("1", &SEARCH.replace("Finds items.", "Finds items, fast.")));
+
+    assert_eq!(plan.conflicts, []);
+    assert!(
+        folder
+            .text("items.http")
+            .contains("### Search\n# Finds items, fast.\n# Needs a login on staging.\n# @name search\n"),
+        "{}",
+        folder.text("items.http")
+    );
+}
+
+#[test]
+fn scripts_the_user_added_survive_an_update() {
+    let mut folder = searching();
+    folder.edit(
+        "items.http",
+        "POST {{baseUrl}}/search",
+        "< {%\n  request.variables.set(\"q\", \"boots\");\n%}\nPOST {{baseUrl}}/search",
+    );
+    folder.edit(
+        "items.http",
+        "  \"name\": \"Rex\"\n}\n",
+        "  \"name\": \"Rex\"\n}\n\n> {%\n  client.log(response.status);\n%}\n",
+    );
+
+    let plan =
+        folder.update(&spec("1", &SEARCH.replace("example: Rex}", "example: Rex}, age: {type: integer, example: 3}")));
+
+    assert_eq!((plan.updated.as_slice(), plan.conflicts.len()), (&["search".to_string()][..], 0));
+    insta::assert_snapshot!("update_scripts_survive", folder.text("items.http"));
+}
+
+#[test]
+fn overlapping_line_edits_are_one_conflict_and_the_rest_lands_either_way() {
+    let v1 = SEARCH.replace("example: Rex}", "example: Rex}, tag: {type: string, example: t1}");
+    let mut folder = Folder::generate(&spec("1", &v1), &GenerateOptions::default());
+    folder.edit("items.http", "\"Rex\"", "\"Mine\"");
+    folder.edit("items.http", "\"t1\"", "\"t2\"");
+    // The spec renames the example on the user's line, and adds a field.
+    let v2 = v1
+        .replace("example: Rex", "example: Bello")
+        .replace("example: t1}", "example: t1}, age: {type: integer, example: 3}");
+
+    let plan = folder.plan(&spec("1", &v2));
+
+    let kept = "{\n  \"name\": \"Mine\",\n  \"tag\": \"t2\",\n  \"age\": 3\n}";
+    let taken = "{\n  \"name\": \"Bello\",\n  \"tag\": \"t2\",\n  \"age\": 3\n}";
+    assert_eq!(Folder::conflicts(&plan), [("search/body", kept, taken)]);
+    // Kept as mine by default, the spec's other change in it.
+    folder.write(&plan);
+    assert!(folder.text("items.http").contains(kept), "{}", folder.text("items.http"));
+    // Taking the spec's settles the overlap the spec's way; the user's other line stays.
+    let outcome = plan.apply(&UpdateChoices { take_spec: vec!["search/body".into()] });
+    assert!(outcome.files[0].text.contains(taken), "{}", outcome.files[0].text);
+}
+
 #[test]
 fn a_section_or_a_body_turned_off_stays_off() {
     let mut folder = searching();

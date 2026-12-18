@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::{Auth, AuthKind, Directive, KeyValue, KvSection, Request, Variable};
 use crate::parser;
 
+use super::diff3;
+
 /// A part both the user and the specification changed, each differently.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,12 +139,32 @@ impl<'a> Merger<'a> {
         }
     }
 
-    /// A part that is text: a description, a body, a script. It is merged whole, so a
-    /// change on both sides is one conflict on the part. This is where a line by line
-    /// merge of the three goes.
-    fn lines(&mut self, key: &str, part: &str, sides: (&[String], &[String], &[String])) -> Vec<String> {
-        let (base, mine, spec) = sides;
-        self.pick(key, part, (&base.to_vec(), &mine.to_vec(), &spec.to_vec()), |lines| lines.join("\n"))
+    /// A part that is text: a description, a body, a script. It is merged line by line
+    /// (diff3): changes to different lines both land, and wherever both sides changed
+    /// the same lines differently the part has one conflict. Its sides are the whole
+    /// part as it comes out each way, and the choice settles every such place at once;
+    /// changes that don't overlap land either way.
+    fn lines(&mut self, key: &str, part: &str, (base, mine, spec): (&[String], &[String], &[String])) -> Vec<String> {
+        let chunks = diff3::merge(base, mine, spec);
+        let resolve = |spec_side: bool| -> Vec<String> {
+            chunks
+                .iter()
+                .flat_map(|chunk| match chunk {
+                    diff3::Chunk::Clean(lines) => lines.clone(),
+                    diff3::Chunk::Conflict { mine, spec } => if spec_side { spec } else { mine }.clone(),
+                })
+                .collect()
+        };
+        let kept = resolve(false);
+        if chunks.iter().all(|c| matches!(c, diff3::Chunk::Clean(_))) {
+            return kept;
+        }
+        let taken = resolve(true);
+        if self.conflict(key, part, kept.join("\n"), taken.join("\n")) {
+            taken
+        } else {
+            kept
+        }
     }
 
     /// The same, for text kept as one string. Blank space at its end is no change.
