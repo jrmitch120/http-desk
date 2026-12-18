@@ -629,3 +629,23 @@ fn an_environment_the_user_removed_isnt_brought_back() {
         plan.environments.iter().map(|e| (e.name.as_str(), e.variables.len(), e.secrets.join(","))).collect();
     assert_eq!(additions, [("default", 0, "key".to_string())]);
 }
+
+#[test]
+fn picking_nothing_the_spec_has_adds_nothing() {
+    let mut folder = generated();
+    folder.edit("items.http", "#~ &limit=20", "&limit=5");
+
+    // Not "every operation", which is what naming none means to generation.
+    let plan = folder.update_picking(&v1(), &["noSuchOperation"]);
+
+    assert_eq!(plan.added, []);
+    let removals: Vec<_> = plan.removals.iter().map(|r| (r.name.as_str(), r.edited)).collect();
+    assert_eq!(removals, [("listItems", true), ("getItem", false), ("getOrder", false)]);
+    assert_eq!(folder.names("items.http"), ["listItems"]);
+    assert_eq!(plan.environments, []);
+    assert_eq!(
+        folder.record.as_ref().unwrap().base.environments.len(),
+        1,
+        "what the import generated is still on record"
+    );
+}
