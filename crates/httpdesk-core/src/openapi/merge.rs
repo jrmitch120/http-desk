@@ -11,7 +11,7 @@
 //!   merged on its own. The query section, the headers section and the body have a
 //!   switch too.
 //! - Items (parameters, headers, directives, variables) match by name, then by position
-//!   among the items of that name. Order is no change: the user's is kept, and an item
+//!   among the items of that name (one with a namesake's value in the base is that one). Order is no change: the user's is kept, and an item
 //!   new in the spec goes after the item before it in the generated order, or first.
 //! - Where both sides changed a part differently it is a [`Conflict`]: the user's is
 //!   kept unless the conflict's id is among those to take from the spec.
@@ -63,10 +63,16 @@ struct Items<'a, T> {
     /// The name shown for an item.
     name: &'a dyn Fn(&T) -> String,
     same: &'a dyn Fn(&T, &T) -> bool,
+    /// Whether two items of one name have the same value, whatever else differs.
+    like: &'a dyn Fn(&T, &T) -> bool,
     show: &'a dyn Fn(&T) -> String,
     /// Whether an item the spec no longer has, and the user didn't change, may go.
     removable: &'a dyn Fn(&T) -> bool,
 }
+
+/// Merges an item all three sides have (base, mine, spec): it gets the item's conflict
+/// key and its name for the review step.
+type ItemMerge<'m, 'a, T> = &'m dyn Fn(&mut Merger<'a>, &str, &str, (&T, &T, &T)) -> T;
 
 fn on_off(on: &bool) -> String {
     if *on { "on" } else { "off" }.to_string()
@@ -152,21 +158,51 @@ impl<'a> Merger<'a> {
         &mut self,
         items: &Items<T>,
         (base, mine, spec): (&[T], &[T], &[T]),
-        item: &dyn Fn(&mut Self, &str, &str, (&T, &T, &T)) -> T,
+        item: ItemMerge<'_, 'a, T>,
     ) -> Vec<T> {
-        // Each item's slot: its key, and its position among the items with that key.
+        // Each item's slot: its key, and which of the base's items with that key it is.
+        // Among namesakes an item is the base's with the same value, in order, and what
+        // is left pairs up in order: turning one of two `tag`s on, which moves its line,
+        // doesn't make it the other. An item past the base's has a slot past them.
+        let count = |slots: &mut HashMap<String, usize>, key: &str| {
+            let n = slots.entry(key.to_string()).or_insert(0);
+            *n += 1;
+            *n - 1
+        };
+        let mut seen = HashMap::new();
+        let base_slots: Vec<(String, usize)> = base
+            .iter()
+            .map(|t| {
+                let key = (items.key)(t);
+                let n = count(&mut seen, &key);
+                (key, n)
+            })
+            .collect();
         let slots = |list: &[T]| -> Vec<(String, usize)> {
-            let mut seen: HashMap<String, usize> = HashMap::new();
-            list.iter()
-                .map(|t| {
-                    let key = (items.key)(t);
-                    let n = seen.entry(key.clone()).or_insert(0);
-                    *n += 1;
-                    (key, *n - 1)
+            let keys: Vec<String> = list.iter().map(|t| (items.key)(t)).collect();
+            let mut taken = vec![false; base.len()];
+            let mut slots: Vec<Option<usize>> = vec![None; list.len()];
+            for same_value in [true, false] {
+                for (i, t) in list.iter().enumerate().filter(|(i, _)| slots[*i].is_none()).collect::<Vec<_>>() {
+                    let free = (0..base.len()).find(|&b| {
+                        !taken[b] && base_slots[b].0 == keys[i] && (!same_value || (items.like)(t, &base[b]))
+                    });
+                    if let Some(b) = free {
+                        taken[b] = true;
+                        slots[i] = Some(base_slots[b].1);
+                    }
+                }
+            }
+            let mut past = seen.clone();
+            keys.into_iter()
+                .zip(slots)
+                .map(|(key, slot)| {
+                    let slot = slot.unwrap_or_else(|| count(&mut past, &key));
+                    (key, slot)
                 })
                 .collect()
         };
-        let (base_slots, mine_slots, spec_slots) = (slots(base), slots(mine), slots(spec));
+        let (mine_slots, spec_slots) = (slots(mine), slots(spec));
         let at = |slots: &[(String, usize)], slot: &(String, usize)| slots.iter().position(|s| s == slot);
         let named = |list: &'_ [T], slots: &[(String, usize)], key: &str| -> Vec<T> {
             list.iter().zip(slots).filter(|(_, s)| s.0 == key).map(|(t, _)| t.clone()).collect()
@@ -183,7 +219,8 @@ impl<'a> Merger<'a> {
         // A name whose list both sides changed, each differently, is one conflict: the
         // list stays the user's, or becomes the spec's.
         let mut lists: HashMap<String, bool> = HashMap::new();
-        for slot in mine_slots.iter().chain(&spec_slots).filter(|s| s.1 == 0) {
+        for slot in mine_slots.iter().chain(&spec_slots) {
+            let slot = &(slot.0.clone(), 0);
             let key = slot.0.as_str();
             if lists.contains_key(key) {
                 continue;
@@ -266,6 +303,7 @@ impl<'a> Merger<'a> {
             key: &|v: &Variable| v.name.clone(),
             name: &|v: &Variable| format!("@{}", v.name),
             same: &|a: &Variable, b: &Variable| a.value == b.value,
+            like: &|a: &Variable, b: &Variable| a.value == b.value,
             show: &|v: &Variable| v.value.clone(),
             removable,
         };
@@ -287,45 +325,65 @@ impl<'a> Merger<'a> {
             // Header names don't tell their case apart, query parameters do.
             key: &|kv: &KeyValue| if headers { kv.name.to_ascii_lowercase() } else { kv.name.clone() },
             name: &|kv: &KeyValue| kv.name.clone(),
-            same: &|a: &KeyValue, b: &KeyValue| {
-                (a.enabled, &a.value, a.equals, &a.description) == (b.enabled, &b.value, b.equals, &b.description)
-            },
+            same: &|a: &KeyValue, b: &KeyValue| (a.enabled, &a.value, a.equals) == (b.enabled, &b.value, b.equals),
+            like: &|a: &KeyValue, b: &KeyValue| a.value == b.value,
             show: &|kv: &KeyValue| {
-                let line = if headers { format!("{}: {}", kv.name, kv.value) } else { format!("{}={}", kv.name, kv.value) };
-                if kv.enabled { line } else { format!("{line} (off)") }
+                let line =
+                    if headers { format!("{}: {}", kv.name, kv.value) } else { format!("{}={}", kv.name, kv.value) };
+                if kv.enabled {
+                    line
+                } else {
+                    format!("{line} (off)")
+                }
             },
             removable: &|_| true,
         };
-        KvSection {
-            enabled: self.pick(
-                &format!("{id}/switch"),
-                &format!("{section}: on or off"),
-                (&base.enabled, &mine.enabled, &spec.enabled),
+        let enabled = self.pick(
+            &format!("{id}/switch"),
+            &format!("{section}: on or off"),
+            (&base.enabled, &mine.enabled, &spec.enabled),
+            on_off,
+        );
+        // A description is its name's (`# @param name: …`), read onto the first item of the
+        // name: the items merge without it, and it merges by name.
+        let described = |section: &KvSection, key: &str| -> String {
+            let named = section.items.iter().filter(|kv| (items.key)(kv) == key);
+            named.map(|kv| kv.description.as_str()).find(|d| !d.is_empty()).unwrap_or_default().to_string()
+        };
+        let bare = |section: &KvSection| -> Vec<KeyValue> {
+            section.items.iter().map(|kv| KeyValue { description: String::new(), ..kv.clone() }).collect()
+        };
+        let mut merged = self.list(&items, (&bare(base), &bare(mine), &bare(spec)), &|m, key, label, (b, mine, s)| {
+            let value = |kv: &KeyValue| (kv.value.clone(), kv.equals);
+            let enabled = m.pick(
+                &format!("{key}/switch"),
+                &format!("{label}: on or off"),
+                (&b.enabled, &mine.enabled, &s.enabled),
                 on_off,
-            ),
-            items: self.list(&items, (&base.items, &mine.items, &spec.items), &|m, key, label, (b, mine, s)| {
-                let value = |kv: &KeyValue| (kv.value.clone(), kv.equals);
-                let enabled = m.pick(
-                    &format!("{key}/switch"),
-                    &format!("{label}: on or off"),
-                    (&b.enabled, &mine.enabled, &s.enabled),
-                    on_off,
-                );
-                let (value, equals) = m.pick(
-                    &format!("{key}/value"),
-                    &format!("{label}: value"),
-                    (&value(b), &value(mine), &value(s)),
-                    |v| v.0.clone(),
-                );
-                let description = m.pick(
-                    &format!("{key}/description"),
-                    &format!("{label}: description"),
-                    (&b.description, &mine.description, &s.description),
-                    String::clone,
-                );
-                KeyValue { enabled, name: mine.name.clone(), value, description, equals }
-            }),
+            );
+            let (value, equals) = m.pick(
+                &format!("{key}/value"),
+                &format!("{label}: value"),
+                (&value(b), &value(mine), &value(s)),
+                |v| v.0.clone(),
+            );
+            KeyValue { enabled, name: mine.name.clone(), value, description: String::new(), equals }
+        });
+        let mut seen: Vec<String> = Vec::new();
+        for kv in &mut merged {
+            let key = (items.key)(kv);
+            if seen.contains(&key) {
+                continue;
+            }
+            kv.description = self.pick(
+                &format!("{id}:{key}/description"),
+                &format!("{label} `{}`: description", kv.name),
+                (&described(base, &key), &described(mine, &key), &described(spec, &key)),
+                String::clone,
+            );
+            seen.push(key);
         }
+        KvSection { enabled, items: merged }
     }
 
     /// One request, merged: the user's request with the spec's changes in it.
@@ -340,17 +398,19 @@ impl<'a> Merger<'a> {
             key: &directive_key,
             name: &|d: &Directive| format!("# @{}", d.name),
             same: &|a: &Directive, b: &Directive| a.value == b.value,
+            like: &|a: &Directive, b: &Directive| a.value == b.value,
             show: &|d: &Directive| d.value.clone(),
             removable: &|_| true,
         };
-        out.directives = self.list(
-            &directives,
-            (&base.directives, &mine.directives, &spec.directives),
-            &|m, key, label, (b, mine, s)| Directive {
-                name: mine.name.clone(),
-                value: m.pick(key, label, (&b.value, &mine.value, &s.value), String::clone),
-            },
-        );
+        out.directives =
+            self.list(
+                &directives,
+                (&base.directives, &mine.directives, &spec.directives),
+                &|m, key, label, (b, mine, s)| Directive {
+                    name: mine.name.clone(),
+                    value: m.pick(key, label, (&b.value, &mine.value, &s.value), String::clone),
+                },
+            );
         out.variables = self.variables((&base.variables, &mine.variables, &spec.variables), &|_| true);
 
         let script = |text: &Option<String>| text.clone().unwrap_or_default();
@@ -382,7 +442,12 @@ impl<'a> Merger<'a> {
         let credentials = |r: &Request| Auth { enabled: true, ..r.auth.clone() };
         out.auth = Auth {
             enabled: out.auth.enabled,
-            ..self.pick("auth", "Authorization", (&credentials(base), &credentials(mine), &credentials(spec)), show_auth)
+            ..self.pick(
+                "auth",
+                "Authorization",
+                (&credentials(base), &credentials(mine), &credentials(spec)),
+                show_auth,
+            )
         };
 
         out.body.enabled = self.pick(
