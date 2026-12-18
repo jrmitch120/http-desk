@@ -760,8 +760,9 @@ variables, form-urlencoded fields, multipart parts and environment variables.
 shown in its form before anything is written: a bordered card (`--panel-2`) with a row
 per group of things that isn't empty, a heading only where there is a total worth adding
 up, and, for a rename's preview, the files below them ([FileCounts](#filecounts),
-`flush`). The Multi-request edits' forms (through `MultiEditPlan.svelte`) and both
-renames' Update references use it.
+`flush`). The Multi-request edits' forms (through `MultiEditPlan.svelte`), both
+renames' Update references and the Import wizard's review step (Update import, with the
+files it writes below) use it.
 
 - Props: `heading?` (the total, "3 requests in 2 files will change."; a `status`), `tone?`
   (`muted` while nothing will change), `rows?`, `files?` (`{ files, label }`, FileCounts'

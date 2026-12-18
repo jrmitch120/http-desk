@@ -642,18 +642,24 @@ variables, and the generated environments.
 * `plan` takes the loaded spec, the run's options and picked operations, the record (or
   none, to adopt), the text of the Request files directly in the folder and the
   workspace's environments. It returns the files to write, the requests updated and
-  added, the removals, those kept as the user's, the conflicts, the environment additions
-  and the new record.
-* `UpdatePlan::apply` takes the user's choices (`UpdateChoices::take_spec`, the ids of the
-  conflicts that take the spec's part) and returns the final texts, the record and what
-  to merge into the environments.
+  added, the removals (each marked `edited` when the user changed it), those kept as the
+  user's, the conflicts, the environment additions, the changed server URLs
+  (`ServerUrlChange`) and the new record.
+* `UpdatePlan::apply` takes the user's choices (`UpdateChoices`: `take_spec`, the ids of
+  the conflicts that take the spec's part; `remove_anyway`, the edited removals to remove
+  all the same; `server_urls`, the environments whose base URL takes the spec's changed
+  server URL) and returns the final texts, the record, what to merge into the
+  environments and the server URL changes taken. What no choice names stays the user's.
 
 A request belongs to its operation through its `# @name`; of several with one name, the
 copy in the file the base names is the import's. Picked operations with no request are
 appended to the file their grouping puts them in, a request whose operation is gone or
-unpicked is removed when it still reads as its base and kept otherwise, and a request
-missing from the files leaves its operation unpicked. Environments are only added to, and
-only by what is new to the import.
+unpicked is removed when it still reads as its base and kept otherwise (unless the
+choices remove it anyway), and a request missing from the files leaves its operation
+unpicked. Environments gain what is new to the import, and a value they have changes in one
+case only: a `ServerUrlChange`, a server URL the spec changed since the base, in an
+environment whose base URL variable doesn't hold the new URL yet, taken only when
+`UpdateChoices::server_urls` names the environment.
 
 An existing request is merged in three ways (`openapi::merge`) from its base, the request
 in the user's file and the request the spec generates now, all three as parsed requests,
@@ -682,8 +688,14 @@ spec generates now, whichever way its conflicts went, so a conflict is asked onc
 folder adopted without a record has no base: there an existing request is left as it is.
 
 `openapi_import_status` and `openapi_generate`'s `mode: "update"` are the app's side: the
-dry run is the plan the wizard's review step shows, and the write puts the changed files,
-the record and the environment additions on disk, inside the workspace.
+dry run is the plan the wizard's review step shows (with `newFiles`, the files it would
+create, for the wizard's summary), and the write puts the changed files, the record and the
+environment changes on disk, inside the workspace. A Generate into a folder holding a
+record counts the record among its conflicts, so Replace is always confirmed. The window
+refuses an update while a Request file of the folder has unsaved edits, and reloads the
+open tabs of the files it wrote; it matches its documents to the folder and to those files
+through `resolve_paths`, which resolves paths as the writing commands do (relative to the
+workspace, through symlinked folders), whatever way the Output directory is typed.
 
 ---
 
