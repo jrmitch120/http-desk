@@ -62,6 +62,8 @@
   // The OpenAPI import the Output directory holds, if any: what puts the wizard in update mode.
   let existing = $state<ImportStatus | null>(null);
   const updating = $derived(existing !== null);
+  // A grouping other than the import's: the merge never moves requests between files, so only Replace applies it (story 82).
+  const regrouped = $derived(!!existing?.recorded && !!existing.options && grouping !== existing.options.grouping);
   const isNew = $derived(new Set(existing?.new ?? []));
   // The update's plan, shown in the review step before anything is written.
   let review = $state<UpdateReport | null>(null);
@@ -602,8 +604,12 @@
             </div>
             <div class="field">
               <span>Organize files by</span>
-              <SegmentedControl label="Organize files by" options={groupings} value={grouping} onchange={(v) => (grouping = v)} disabled={!!existing?.recorded} />
-              {#if existing?.recorded}<small class="muted">Fixed for an import. Replace is how to change it.</small>{/if}
+              <SegmentedControl label="Organize files by" options={groupings} value={grouping} onchange={(v) => (grouping = v)} />
+              {#if regrouped}
+                <small class="muted">Update import keeps the import's grouping; Replace applies this one.</small>
+              {:else if existing?.recorded}
+                <small class="muted">Fixed for an import. Replace is how to change it.</small>
+              {/if}
             </div>
             <div class="field">
               <span>Base URL</span>
@@ -676,7 +682,7 @@
       </button>
     {:else if updating}
       <button class="btn" onclick={generate} disabled={generating || !selected.size || !outputDir.trim() || !baseUrlReady} use:tooltip={"Write the generated files over what is there"}>Replace</button>
-      <button class="btn primary" onclick={planUpdate} disabled={generating || !selected.size || !outputDir.trim() || !baseUrlReady}>
+      <button class="btn primary" onclick={planUpdate} disabled={generating || regrouped || !selected.size || !outputDir.trim() || !baseUrlReady}>
         {#if generating}<span class="spinner"></span>Reading…{:else}Update import{/if}
       </button>
     {:else}

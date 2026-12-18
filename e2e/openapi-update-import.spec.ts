@@ -237,19 +237,37 @@ test("cancelling the review step writes nothing, whatever was chosen", async ({ 
   expect(await fileText(page, `${IMPORT_DIR}/pet.http`)).toBe(before);
 });
 
-test("the grouping can't be changed in update mode, and points to Replace", async ({ page }) => {
+test("in update mode a changed grouping leaves only Replace, which applies it (story 82)", async ({ page }) => {
   const importer = await loadSpec(page, "?openapiImport=1");
   const grouping = importer.getByRole("radiogroup", { name: "Organize files by" });
+  const update = importer.getByRole("button", { name: "Update import" });
 
-  await expect(importer.getByRole("button", { name: "Update import" })).toBeVisible();
-  for (const option of await grouping.getByRole("radio").all()) await expect(option).toBeDisabled();
+  // The import's grouping, and Update import keeps it.
+  await expect(grouping.getByRole("radio", { name: "Tag" })).toBeChecked();
+  await expect(update).toBeEnabled();
   await expect(importer.getByText("Fixed for an import. Replace is how to change it.")).toBeVisible();
+
+  // Another grouping: only Replace can write it.
+  await grouping.getByRole("radio", { name: "Path" }).click();
+  await expect(update).toBeDisabled();
+  await expect(importer.getByText("Update import keeps the import's grouping; Replace applies this one.")).toBeVisible();
   // The other options stay open: their effect is merged like a spec change.
   await expect(importer.getByRole("radiogroup", { name: "Base URL" }).getByRole("radio").first()).toBeEnabled();
 
-  // A folder with no import: a new one, grouped as the user likes.
+  await importer.getByRole("button", { name: "Replace" }).click();
+  await dialog(page, "Overwrite existing files?").getByRole("button", { name: "Overwrite" }).click();
+  await expect(importer).toBeHidden();
+  // The write, the last call, is grouped by path.
+  expect(await calls(page)).toContain("generate");
+  expect((await mockState(page, "openapiOptions")).at(-1)?.grouping).toBe("path");
+
+});
+
+test("a folder with no import is grouped as the user likes", async ({ page }) => {
+  const importer = await loadSpec(page, "?openapiImport=1");
   await importer.getByPlaceholder("Choose a folder").fill("/demo/elsewhere");
   await expect(importer.getByRole("button", { name: /^Generate 5 requests$/ })).toBeVisible();
+  const grouping = importer.getByRole("radiogroup", { name: "Organize files by" });
   for (const option of await grouping.getByRole("radio").all()) await expect(option).toBeEnabled();
   await expect(importer.getByText("Fixed for an import. Replace is how to change it.")).toHaveCount(0);
 });
