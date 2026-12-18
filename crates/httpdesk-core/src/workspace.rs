@@ -69,6 +69,15 @@ pub struct TreeNode {
     /// Set on the root only: some files were left out of the tree because it hit a cap.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    /// On folders only: it holds an OpenAPI import record (ADR-0019), so the Explorer
+    /// offers Update import… on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub openapi_import: bool,
+}
+
+/// Whether `dir` holds an OpenAPI import record ([`crate::openapi::update::RECORD_FILE_NAME`]).
+fn holds_openapi_import(dir: &Path) -> bool {
+    dir.join(crate::openapi::update::RECORD_FILE_NAME).is_file()
 }
 
 /// Extensions of files the operating system runs, rather than opens in an app,
@@ -128,6 +137,7 @@ pub fn tree(root: &Path, options: TreeOptions) -> std::io::Result<TreeNode> {
         runs_as_program: None,
         children: Some(children),
         truncated: budget.truncated,
+        openapi_import: holds_openapi_import(root),
     })
 }
 
@@ -160,6 +170,7 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
             }
             budget.entries -= 1;
             let children = list_dir(&path, options, budget, depth + 1).unwrap_or_default();
+            let openapi_import = holds_openapi_import(&path);
             nodes.push(TreeNode {
                 name,
                 path,
@@ -168,6 +179,7 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
                 runs_as_program: None,
                 children: Some(children),
                 truncated: false,
+                openapi_import,
             });
             continue;
         }
@@ -197,6 +209,7 @@ fn list_dir(dir: &Path, options: TreeOptions, budget: &mut Budget, depth: usize)
             runs_as_program,
             children: None,
             truncated: false,
+            openapi_import: false,
         });
     }
     nodes.sort_by_key(|n| n.kind != NodeKind::Dir);
@@ -600,6 +613,28 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!((hits[0].name.as_str(), hits[0].index), ("Create user", 1));
         assert_eq!(search(root, "users.http").len(), 2);
+    }
+
+    #[test]
+    fn a_folder_holding_an_openapi_import_record_is_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (name, text) in [
+            ("petstore/pet.http", "GET https://x/pets\n"),
+            ("petstore/openapi-import.json", "{}"),
+            ("other/pet.http", "GET https://x/pets\n"),
+        ] {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        let t = tree(root, TreeOptions::default()).unwrap();
+        let marked: Vec<_> = t.children.as_ref().unwrap().iter().map(|n| (n.name.as_str(), n.openapi_import)).collect();
+        assert_eq!(marked, [("other", false), ("petstore", true)]);
+        assert!(!t.openapi_import);
+        let json = serde_json::to_value(&t.children.as_ref().unwrap()[1]).unwrap();
+        assert_eq!(json["openapiImport"], true);
     }
 
     #[test]

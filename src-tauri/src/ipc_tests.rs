@@ -435,6 +435,53 @@ fn an_openapi_import_is_recorded_detected_and_updated_over_ipc() {
     assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
 }
 
+/// Update import… in the Explorer (#400): a folder holding an import gives the
+/// source its record keeps, to load the spec from; a source corrected after it
+/// couldn't be reached is what the record keeps after the update.
+#[test]
+fn an_import_folder_gives_its_recorded_source_and_keeps_a_corrected_one_over_ipc() {
+    let h = Harness::new();
+    let ws = tempfile::tempdir().unwrap();
+    let root = crate::paths::canonicalize(ws.path()).unwrap();
+    h.ok("open_workspace", json!({ "path": root }));
+    let spec_text = "openapi: 3.0.3\ninfo: {title: Mini, version: '1'}\npaths:\n  /things:\n    get:\n      operationId: listThings\n      responses: {'200': {description: ok}}\n";
+    std::fs::create_dir(root.join("specs")).unwrap();
+    let spec = root.join("specs").join("mini.yaml");
+    std::fs::write(&spec, spec_text).unwrap();
+    let out_dir = root.join("mini");
+    let generate = |source: &std::path::Path, mode: &str| {
+        let source = source.to_string_lossy();
+        h.ok("openapi_load", json!({ "source": source }));
+        h.ok(
+            "openapi_generate",
+            json!({ "source": source, "options": { "operationIds": [], "grouping": "tag" },
+            "outputDir": out_dir, "mode": mode, "overwrite": false, "dryRun": false }),
+        )
+    };
+    let recorded = |h: &Harness| h.ok("openapi_import_source", json!({ "dir": out_dir }));
+
+    // No import there: no source.
+    assert_eq!(recorded(&h), json!(null));
+    assert_eq!(h.ok("openapi_import_source", json!({ "dir": root })), json!(null));
+
+    // The record keeps the source relative to the workspace; it is given back as a path to load.
+    generate(&spec, "generate");
+    assert_eq!(recorded(&h), json!(spec.to_string_lossy()));
+
+    // The spec moves: the recorded source can't be loaded.
+    let moved = root.join("specs").join("moved.yaml");
+    std::fs::rename(&spec, &moved).unwrap();
+    assert!(h.call("openapi_load", json!({ "source": recorded(&h) })).is_err());
+
+    // Loaded from where it is now and updated, the record keeps the new source.
+    assert_eq!(generate(&moved, "update")["written"], true);
+    assert_eq!(recorded(&h), json!(moved.to_string_lossy()));
+
+    // Only folders inside the workspace.
+    let outside = tempfile::tempdir().unwrap();
+    assert!(h.call("openapi_import_source", json!({ "dir": outside.path() })).is_err());
+}
+
 /// ⌘Q and Dock Quit always go through the window's close flow, which asks the
 /// frontend (the source of truth for unsaved edits) and closes at once when
 /// nothing is unsaved. So a lost or late `set_unsaved` can't skip the prompt.
