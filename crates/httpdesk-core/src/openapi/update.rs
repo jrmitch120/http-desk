@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize};
 use super::generate::{collect_operations, request_name};
 pub use super::merge::Conflict;
 use super::merge::{same_model, Merger};
-use super::{GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, OpenApiDoc, OpenApiError};
+use super::{
+    BaseUrlMode, GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, OpenApiDoc, OpenApiError,
+};
 use crate::env::EnvironmentSet;
 use crate::model::{HttpFile, Request, Variable};
 use crate::{parser, serializer};
@@ -359,8 +361,11 @@ impl Folder {
 
         let mut merger = Merger::for_file(&name, take_spec);
         // A variable the spec no longer has stays: a request of the user's may read it.
+        // Except a fixed base URL the user left alone, once the import reads it from an
+        // environment: left in the file, it would hide the environment's.
+        let removable = |v: &Variable| head.removable.as_deref() == Some(v.name.as_str());
         let variables =
-            merger.variables((&head.base.variables, &file.header.variables, &head.spec.variables), &|_| false);
+            merger.variables((&head.base.variables, &file.header.variables, &head.spec.variables), &removable);
         conflicts.append(&mut merger.conflicts);
         file.header.variables = variables;
     }
@@ -471,7 +476,8 @@ pub struct UpdateInput<'a> {
     /// The loaded specification.
     pub doc: &'a OpenApiDoc,
     /// This run's options. Its `operation_ids` are the operations picked, as the user
-    /// left them in the wizard (which starts from [`status`]).
+    /// left them in the wizard (which starts from [`status`]). Its grouping is ignored
+    /// when there is a record: an import keeps the grouping it was generated with.
     pub options: &'a GenerateOptions,
     /// The spec's source as the record keeps it ([`recorded_source`]).
     pub source: &'a str,
@@ -589,8 +595,14 @@ impl UpdatePlan {
 pub fn plan(input: &UpdateInput) -> UpdatePlan {
     let spec = Spec::read(input.doc);
     let picked = spec.picked(input.options);
-    let options =
+    let mut options =
         GenerateOptions { operation_ids: picked.iter().map(|op| op.id.clone()).collect(), ..input.options.clone() };
+    // The grouping is the import's: changing it would move requests between files, which
+    // is a Replace. Every other option is this run's, and its effect merges as a spec change.
+    if let Some(record) = input.record {
+        options.grouping = record.options.grouping;
+        options.single_file_name = record.options.single_file_name.clone();
+    }
     let output = input.doc.generate(&options);
     // Each generated request by its `# @name`, with the file its grouping puts it in.
     let generated = |name: &str| {
@@ -701,10 +713,15 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
     // its base is then what the spec generates. Any other is as it was recorded, or as it
     // is when adopting, or as generated.
     let mut heads: Vec<Head> = Vec::new();
+    let fixed_base_url = input
+        .record
+        .map(|r| &r.options)
+        .filter(|o| o.base_url_mode == BaseUrlMode::Fixed)
+        .map(|o| o.base_url_variable.clone());
     for file in &output.files {
         let generated = base_file(file);
         if let (Some(old), Some(_)) = (old_file(&file.relative_path), folder.file(&file.relative_path)) {
-            heads.push(Head { base: old.clone(), spec: generated.clone() });
+            heads.push(Head { base: old.clone(), spec: generated.clone(), removable: fixed_base_url.clone() });
             base.files.push(generated);
             continue;
         }
@@ -818,6 +835,9 @@ struct Addition {
 struct Head {
     base: BaseFile,
     spec: BaseFile,
+    /// The file variable that goes when the spec side no longer has it and the user
+    /// left it alone: the fixed base URL of an import switched to an environment variable.
+    removable: Option<String>,
 }
 
 struct Finished {
