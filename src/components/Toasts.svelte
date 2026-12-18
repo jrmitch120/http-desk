@@ -72,12 +72,20 @@
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow);
     line-height: 1.45;
+    /* The first line's height: the Dismiss button's. The icon and the text's first line are
+       centred in it, so a one-line toast's icon, text and ✕ share one centre, and a longer
+       message keeps its icon beside its first line. */
+    --row: var(--control-h-icon);
     animation: slide 0.16s ease-out;
     word-break: break-word;
   }
   .toast span {
     flex: 1;
-    padding-top: 1px;
+    padding-top: calc((var(--row) - 1.45em) / 2);
+  }
+  .toast > :global(svg) {
+    flex: none;
+    margin-top: calc((var(--row) - 16px) / 2);
   }
   .toast .action {
     flex: none;
@@ -85,13 +93,13 @@
   }
   .toast.error { border-left: 3px solid var(--danger); }
   /* The leading icon only (a child of the toast), not Dismiss's. */
-  .toast.error > :global(svg) { color: var(--danger); flex: none; margin-top: 2px; }
+  .toast.error > :global(svg) { color: var(--danger); }
   .toast.success { border-left: 3px solid var(--success); }
-  .toast.success > :global(svg), .toast.info > :global(svg) { color: var(--success); flex: none; margin-top: 2px; }
+  .toast.success > :global(svg), .toast.info > :global(svg) { color: var(--success); }
   .toast.info { border-left: 3px solid var(--info); }
   /* Something to act on, not a failure (an import's warnings). */
   .toast.warning { border-left: 3px solid var(--warning); }
-  .toast.warning > :global(svg) { color: var(--warning); flex: none; margin-top: 2px; }
+  .toast.warning > :global(svg) { color: var(--warning); }
   @keyframes slide {
     from { transform: translateY(8px); opacity: 0; }
   }
