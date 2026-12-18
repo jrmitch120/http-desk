@@ -99,12 +99,11 @@
   const updating = $derived(existing !== null);
   // A grouping other than the import's: the merge never moves requests between files, so only Replace applies it (story 82).
   const regrouped = $derived(!!existing?.recorded && !!existing.options && grouping !== existing.options.grouping);
-  // The folder's import is of another specification: Update import doesn't merge one API into another, so only Replace
-  // applies, and the wizard says it as an import, not an update (N7). Said under the Output folder.
+  // The folder's import was made from a specification of another title: said under the Output folder, naming both,
+  // with another folder suggested (story 20). It doesn't block Update import: a renamed specification is still the
+  // same API, and only the user knows which it is (story 21).
   const otherTitle = $derived(existing?.title && summary && existing.title !== summary.title ? existing.title : null);
-  // The folder holds an import of this specification: Update import applies (unless regrouped).
-  const sameImport = $derived(updating && !otherTitle);
-  const isNew = $derived(new Set(sameImport ? (existing?.new ?? []) : []));
+  const isNew = $derived(new Set(updating ? (existing?.new ?? []) : []));
   // The update's plan, shown in the review step before anything is written.
   let review = $state<UpdateReport | null>(null);
   let reviewFiles = $state<string[]>([]);
@@ -229,9 +228,7 @@
       if (run !== detection) return;
       existing = found;
       unsaved = open;
-      // Another API's import is written over by Replace, not updated: its picks and options are
-      // another specification's (a Fixed URL would put that API's host in this one's requests).
-      if (found && !(found.title && found.title !== spec.title)) {
+      if (found) {
         selected.clear();
         for (const id of [...found.picked, ...found.new]) selected.add(id);
         if (found.options) {
@@ -242,7 +239,7 @@
           paramDescriptions = found.options.paramDescriptions;
           authConfigurations = found.options.authConfigurations;
         }
-      } else if (was || found) {
+      } else if (was) {
         selected.clear();
         for (const op of spec.operations) selected.add(op.id);
       }
@@ -263,7 +260,7 @@
     const dir = outputDir.trim();
     const picked = [...selected];
     void [grouping, baseUrlMode, fixedBaseUrl, baseUrlVariable, paramDescriptions, authConfigurations];
-    const mode = sameImport && !regrouped ? "update" : "generate";
+    const mode = updating && !regrouped ? "update" : "generate";
     const run = ++preview;
     if (!summary || !folder.inside || !picked.length) {
       written = null;
@@ -309,7 +306,7 @@
   // description, outside the status line); one environment is named. In an import's folder (Update import, Replace) they read "sandbox added", as its toast says them.
   const envNamesId = $props.id();
   const outcome = $derived.by(() => {
-    const update = sameImport && !regrouped;
+    const update = updating && !regrouped;
     const lead = !updating ? counted(selected.size, "request") : update ? "Update import" : "Replace";
     if (!written) return { lead, files: null, environments: null };
     const envs = written.environments;
@@ -323,9 +320,14 @@
   });
 
   // What the Output folder holds, or what is wrong with it, on the line reserved under it.
-  const folderNote = $derived.by((): { text: string; warning?: boolean } | null => {
+  const folderNote = $derived.by((): { text: string; warning?: boolean; detail?: string } | null => {
     if (outputText.trim() && !folder.inside) return { text: "Choose a folder inside this workspace", warning: true };
-    if (otherTitle) return { text: `Holds “${otherTitle}” · choose another folder`, warning: true };
+    if (otherTitle)
+      return {
+        text: `Holds “${otherTitle}”, not “${summary?.title}”`,
+        warning: true,
+        detail: `This folder holds an import of “${otherTitle}”. If that is this specification under its old title, Update import updates it. Otherwise choose another folder.`,
+      };
     if (regrouped) return { text: `Grouped by ${groupings.find((g) => g.value === existing?.options?.grouping)?.label ?? ""} · to regroup, use Replace` };
     if (updating) return { text: "Already imported · your changes are kept" };
     return null;
@@ -399,7 +401,7 @@
   const someShownSelected = $derived(shown.some((o) => selected.has(o.id)));
   // In update mode, while the selection is the one the folder's import started it with.
   const asLastTime = $derived.by(() => {
-    if (!existing || otherTitle) return null;
+    if (!existing) return null;
     const picks = new Set([...existing.picked, ...existing.new]);
     if (picks.size !== selected.size || ![...selected].every((id) => picks.has(id))) return null;
     return existing.new.length ? `As last time, plus ${existing.new.length} new` : "As last time";
@@ -539,7 +541,7 @@
 
   /** Update import, first half: asks what the update will do and shows it. Nothing is written. */
   async function planUpdate() {
-    if (!summary || !selected.size || !folder.inside || !baseUrlReady || !sameImport) return;
+    if (!summary || !selected.size || !folder.inside || !baseUrlReady || !updating) return;
     if (await refused()) return;
     busy = "plan";
     try {
@@ -639,7 +641,7 @@
     if (step === "source") load();
     else if (step === "review") update();
     else if (!updating) generate();
-    else if (sameImport && !regrouped && !unsaved.length) planUpdate();
+    else if (updating && !regrouped && !unsaved.length) planUpdate();
   }
 
   function close() {
@@ -677,8 +679,8 @@
 
 <!-- The source step is as tall as its content, held at the top so a load error grows it downward; the specification's steps take the room they need. -->
 <Modal
-  title={sameImport ? "Update import" : "Import OpenAPI specification"}
-  target={sameImport ? folderLabel : undefined}
+  title={updating ? "Update import" : "Import OpenAPI specification"}
+  target={updating ? folderLabel : undefined}
   width={step === "source" ? "640px" : "900px"}
   height={step === "source" ? undefined : "min(800px, calc(100vh - 48px))"}
   anchor={step === "source" ? "top" : "center"}
@@ -852,7 +854,7 @@
                         checked={selected.has(op.id)}
                         onchange={() => toggleOp(op.id)}
                         tabindex={-1}
-                        tooltip={sameImport && existing && !existing.picked.includes(op.id) && !isNew.has(op.id) ? "Not picked in the last import" : undefined}
+                        tooltip={updating && existing && !existing.picked.includes(op.id) && !isNew.has(op.id) ? "Not picked in the last import" : undefined}
                       >
                         <Badge method={op.method}>{op.method}</Badge>
                         <span class="path mono ellipsis" use:tooltip={op.path}>{op.path}</span>
@@ -889,7 +891,7 @@
                 <button class="btn small" onclick={browseOutput}>Browse…</button>
               </div>
               <!-- A line always there, so what it says once the folder's import is read moves nothing (stable layout). -->
-              <small class="folder-note ellipsis" class:warning={folderNote?.warning} role="status" use:tooltip={folderNote?.text}>
+              <small class="folder-note ellipsis" class:warning={folderNote?.warning} role="status" use:tooltip={folderNote?.detail ?? folderNote?.text}>
                 {#if folderNote?.warning}<Icon name="alert" size={12} />{/if}{folderNote?.text ?? ""}
               </small>
             </div>
@@ -969,12 +971,7 @@
       <button class="btn" onclick={generate} disabled={generating || !selected.size || !folder.inside || !baseUrlReady} use:tooltip={"Write the generated files over what is there"}>
         {#if busy === "replace"}<span class="spinner"></span>Replacing…{:else}Replace{/if}
       </button>
-      {#if otherTitle}
-        <!-- Update import merges only an import of the same specification: the way through is another folder, or Replace (N7). -->
-        <span use:tooltip={`This folder holds “${otherTitle}”. Update import only updates an import of the same specification: choose another folder, or Replace it.`}>
-          <button class="btn primary" disabled>Choose another folder</button>
-        </span>
-      {:else if unsaved.length}
+      {#if unsaved.length}
         <!-- Said at the button once the folder is read, not after it is pressed (#5.4). -->
         <span use:tooltip={unsavedEdits(unsaved)}>
           <button class="btn primary" disabled>Save {unsaved.length === 1 ? unsaved[0] : counted(unsaved.length, "file")} first</button>

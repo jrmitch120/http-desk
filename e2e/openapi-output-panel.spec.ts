@@ -253,43 +253,25 @@ test("in update mode with another grouping the outcome says what Replace writes,
   await expect(panel.getByText("Grouped by Tag · to regroup, use Replace")).toBeVisible();
 });
 
-// N7: Update import merges only an import of the same specification, so a folder holding
-// another's offers Replace, as the title, footer and buttons all say.
-test("a folder holding another specification's import offers Replace, not Update import", async ({ page }) => {
+// Stories 20 and 21: a folder whose import has another title is warned about, not refused:
+// a renamed specification is still the same API, so the wizard is in update mode as for any import.
+test("a folder holding an import of another title is still updated, with the title and the way through it", async ({ page }) => {
   const { importer } = await loadSpec(page, "?openapiImport=other");
-  await expect(importer.getByRole("status").filter({ hasText: "Holds “Other API”" })).toBeVisible();
-  await expect(importer.getByRole("heading", { level: 2 })).toHaveText("Import OpenAPI specification");
-  await expect(importSummary(importer)).toContainText(/^Replace → /);
-  const primary = importer.getByRole("button", { name: "Choose another folder" });
-  await expect(primary).toBeDisabled();
-  await expect(importer.getByRole("button", { name: "Update import" })).toHaveCount(0);
+  await expect(importer.getByRole("heading", { level: 2 })).toContainText("Update import");
+  await expect(importer.getByRole("button", { name: "Update import" })).toBeEnabled();
   await expect(importer.getByRole("button", { name: "Replace", exact: true })).toBeEnabled();
-  await expect(importer.getByText(/^As last time/)).toHaveCount(0);
-  expect((await mockState(page, "openapiCalls")).every((c) => c.mode !== "update")).toBe(true);
-
-  // ⌘Enter doesn't start a merge into another API.
-  await importer.getByRole("textbox", { name: "Filter operations" }).focus();
-  await page.keyboard.press("Meta+Enter");
-  await expect(importer.getByRole("region", { name: "Review update" })).toHaveCount(0);
-  await expect(page.getByRole("dialog", { name: /^Replace/ })).toHaveCount(0);
-});
-
-test("another specification's import lends this one none of its options: its Fixed URL is another API's host", async ({ page }) => {
-  const { importer } = await loadSpec(page, "?openapiImport=other");
-  await expect(importer.getByRole("status").filter({ hasText: "Holds “Other API”" })).toBeVisible();
-  await expect(importer.getByRole("radio", { name: "Environment variable" })).toBeChecked();
-  await expect(importer.getByRole("textbox", { name: "Base URL variable" })).toHaveValue("baseUrl");
-  await expect(importer.getByRole("textbox", { name: "Fixed URL" })).toHaveCount(0);
-  await importer.getByRole("button", { name: "Replace", exact: true }).click();
-  await page.getByRole("dialog", { name: /^Replace/ }).getByRole("button", { name: "Replace" }).click();
-  const written = (await mockState(page, "openapiOptions")) as { baseUrlMode?: string }[];
-  expect(written.at(-1)?.baseUrlMode ?? "variable").toBe("variable");
+  await expect(importer.getByText(/^As last time/)).toBeVisible();
+  const warning = importer.getByRole("status").filter({ hasText: "Holds “Other API”" });
+  await warning.hover();
+  await expect(page.getByRole("tooltip")).toHaveText(
+    "This folder holds an import of “Other API”. If that is this specification under its old title, Update import updates it. Otherwise choose another folder.",
+  );
 });
 
 test("a folder holding another specification's import says so under the Output folder", async ({ page }) => {
   const { panel } = await loadSpec(page, "?openapiImport=other");
   const warning = panel.getByRole("status").filter({ hasText: "Holds “Other API”" });
-  await expect(warning).toHaveText("Holds “Other API” · choose another folder");
+  await expect(warning).toHaveText("Holds “Other API”, not “Swagger Petstore”");
   // Directly under the field it is about.
   const [f, w] = [(await folderOf(panel).boundingBox())!, (await warning.boundingBox())!];
   expect(w.y).toBeGreaterThanOrEqual(f.y + f.height);

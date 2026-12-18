@@ -246,7 +246,7 @@ _Avoid_: collection, generated set, sync, re-import
 **Update import**:
 Bringing an OpenAPI import up to date with its specification while keeping what the user has changed: what only the spec changed is updated, what only the user changed is kept, and where both changed the same thing the user decides.
 It is distinct from **Replace**, which writes the generated files again over whatever is there.
-A folder holding the import of another specification can't be updated from this one, only replaced.
+When the folder's import was made from a specification of another title, the wizard warns, naming both, and suggests another folder; it doesn't block the update, since a renamed specification is still the same API.
 _Avoid_: re-import, regenerate, sync, refresh
 
 ### Help

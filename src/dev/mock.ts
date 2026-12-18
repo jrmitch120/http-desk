@@ -1539,7 +1539,7 @@ const openapiImports: Record<string, MockImport> = {};
 // `openapi_load` returns, made when it had listPets, createPet (since edited by the user),
 // showPetById and deletePet (both left unpicked) and findPetsByStatus (since gone from
 // the spec); getInventory is new. `?openapiImport=other`: the import is of another
-// specification, "Other API", made with a Fixed URL. `?openapiImport=review` is `1` with more to decide in the
+// specification, "Other API" (or the loaded one under its old title). `?openapiImport=review` is `1` with more to decide in the
 // review step: a second conflict, findPetsByTag (gone from the spec, and edited by the
 // user) and production's server URL, changed by the spec. `?openapiImport=moved`: the
 // import's recorded source, old/openapi.yaml, can't be read (the spec has moved to openapi.yaml).
@@ -3029,14 +3029,7 @@ mockIPC(
           title: held.title,
           specVersion: "1.0.0",
           source: held.source,
-          options: {
-            grouping: "tag",
-            baseUrlVariable: "baseUrl",
-            singleFileName: null,
-            paramDescriptions: true,
-            authConfigurations: false,
-            ...(held.title === "Other API" && { baseUrlMode: "fixed", fixedBaseUrl: "https://other.example.com" }),
-          },
+          options: { grouping: "tag", baseUrlVariable: "baseUrl", singleFileName: null, paramDescriptions: true, authConfigurations: false },
           picked: ids.filter((id) => held.picked.includes(id)),
           new: ids.filter((id) => !held.picked.includes(id) && !held.unpicked.includes(id)),
           files: ["pet.http"],
