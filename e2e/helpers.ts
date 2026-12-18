@@ -130,7 +130,7 @@ export interface MockState {
   /** The options each run got, in order. */
   runOptions: { skipScripts?: boolean; delayMs?: number; stopOnFailure?: boolean }[];
   /** The options each OpenAPI generation got, dry runs included, in order. */
-  openapiOptions: { authConfigurations?: boolean; paramDescriptions?: boolean; grouping?: string }[];
+  openapiOptions: { authConfigurations?: boolean; paramDescriptions?: boolean; grouping?: string; baseUrlMode?: string; fixedBaseUrl?: string }[];
   /** How many times the page asked what Add Agent Instructions… would write (`agent_instructions_plan`). */
   agentInstructionsPlanned: number;
   /** Each plan Add Agent Instructions… wrote (`add_agent_instructions`), in order. */

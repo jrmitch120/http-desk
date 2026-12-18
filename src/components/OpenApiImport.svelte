@@ -5,7 +5,7 @@
   import { api, errorMessage } from "../lib/api";
   import { joinPath, slugify } from "../lib/http";
   import { app } from "../lib/store.svelte";
-  import type { Grouping, OperationInfo, SpecSummary } from "../lib/types";
+  import type { BaseUrlMode, Grouping, OperationInfo, SpecSummary } from "../lib/types";
   import Badge from "./Badge.svelte";
   import Banner from "./Banner.svelte";
   import Checkbox from "./Checkbox.svelte";
@@ -13,6 +13,7 @@
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import Modal from "./Modal.svelte";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
+  import Select, { type SelectOption } from "./Select.svelte";
   import Toggle from "./Toggle.svelte";
   import { textFieldAttrs } from "../lib/textField";
 
@@ -24,6 +25,10 @@
     { value: "tag", label: "Tag" },
     { value: "path", label: "Path" },
     { value: "single", label: "Single file" },
+  ];
+  const baseUrlModes: SegmentedOption<BaseUrlMode>[] = [
+    { value: "variable", label: "Environment variable" },
+    { value: "fixed", label: "Fixed URL" },
   ];
 
   let step = $state<"source" | "select">("source");
@@ -42,6 +47,9 @@
 
   let grouping = $state<Grouping>("tag");
   let baseUrlVariable = $state("baseUrl");
+  let baseUrlMode = $state<BaseUrlMode>("variable");
+  // Fixed URL: one of the spec's servers (the first, to start with) or typed in.
+  let fixedBaseUrl = $state("");
   let paramDescriptions = $state(true);
   // Opt-in (#276): the reference it writes is read by Rider, not by VS Code (ADR-0007).
   let authConfigurations = $state(false);
@@ -69,6 +77,12 @@
     return groups.map((g) => ({ name: g.name, ops: g.ops.filter(match) })).filter((g) => g.ops.length);
   });
 
+  const baseVar = $derived(baseUrlVariable.trim() || "baseUrl");
+  const serverOptions = $derived<SelectOption[]>(
+    (summary?.servers ?? []).map((s) => ({ value: s.url, label: s.url, note: s.description ?? undefined })),
+  );
+
+  const baseUrlReady = $derived(baseUrlMode === "variable" || fixedBaseUrl.trim() !== "");
   const total = $derived(summary?.operations.length ?? 0);
   const allSelected = $derived(total > 0 && selected.size === total);
 
@@ -103,6 +117,7 @@
       collapsed = {};
       filter = "";
       if (!outputDir && app.root) outputDir = joinPath(app.root, slugify(s.title));
+      fixedBaseUrl = s.servers[0]?.url ?? "http://localhost";
       step = "select";
     } catch (e) {
       loadError = errorMessage(e);
@@ -126,13 +141,15 @@
   }
 
   async function generate() {
-    if (!summary || !selected.size || !outputDir.trim()) return;
+    if (!summary || !selected.size || !outputDir.trim() || !baseUrlReady) return;
     generating = true;
     const dir = outputDir.trim();
     const options = {
       operationIds: allSelected ? [] : summary.operations.filter((o) => selected.has(o.id)).map((o) => o.id),
       grouping,
-      baseUrlVariable: baseUrlVariable.trim() || "baseUrl",
+      baseUrlVariable: baseVar,
+      baseUrlMode,
+      fixedBaseUrl: baseUrlMode === "fixed" ? fixedBaseUrl.trim() : "",
       singleFileName: null,
       paramDescriptions,
       authConfigurations,
@@ -157,9 +174,13 @@
         await app.openRequest(report.files[0], { index: 0 });
       }
       const n = selected.size;
-      const envNote = report.environments.length
-        ? ` Base URL${report.environments.length > 1 ? "s" : ""} added to environment${report.environments.length > 1 ? "s" : ""} ${report.environments.join(", ")}; credentials go to http-client.private.env.json.`
-        : "";
+      const envs = report.environments;
+      const plural = envs.length > 1 ? "s" : "";
+      const envNote = !envs.length
+        ? ""
+        : baseUrlMode === "fixed"
+          ? ` Credentials added to environment${plural} ${envs.join(", ")}; secrets go to http-client.private.env.json.`
+          : ` Base URL${plural} added to environment${plural} ${envs.join(", ")}; credentials go to http-client.private.env.json.`;
       app.toast("success", `Generated ${n} request${n === 1 ? "" : "s"} in ${report.files.length} file${report.files.length === 1 ? "" : "s"}.${envNote}`);
       if (report.gitignoreUpdated) app.gitignoreUpdated("");
       if (report.warnings.length) {
@@ -288,15 +309,23 @@
             <span>Organize files by</span>
             <SegmentedControl label="Organize files by" options={groupings} value={grouping} onchange={(v) => (grouping = v)} />
           </div>
-          <label class="field">
-            <span>Base URL variable</span>
-            <div class="var-input">
-              <span class="muted mono">{"{{"}</span>
-              <input {...textFieldAttrs} class="input mono" bind:value={baseUrlVariable} placeholder="baseUrl" />
-              <span class="muted mono">{"}}"}</span>
-            </div>
-            <small class="muted">Server URLs are written to <span class="mono">http-client.env.json</span>.</small>
-          </label>
+          <div class="field">
+            <span>Base URL</span>
+            <SegmentedControl label="Base URL" options={baseUrlModes} value={baseUrlMode} onchange={(v) => (baseUrlMode = v)} />
+            {#if baseUrlMode === "fixed"}
+              {#if serverOptions.length}
+                <Select label="Server" options={serverOptions} value={fixedBaseUrl.trim()} onchange={(v) => (fixedBaseUrl = v)} placeholder="Typed URL" />
+              {/if}
+              <input {...textFieldAttrs} class="input mono" aria-label="Fixed URL" bind:value={fixedBaseUrl} placeholder="https://api.example.com" />
+              <small class="muted">Written as <span class="mono">@{baseVar} = …</span> at the top of each file. No per-server environments.</small>
+            {:else}
+              <small class="muted">Each server's URL goes to an environment in <span class="mono">http-client.env.json</span>.</small>
+            {/if}
+            <label class="var-name">
+              <span class="muted">Variable</span>
+              <input {...textFieldAttrs} class="input mono" aria-label="Base URL variable" bind:value={baseUrlVariable} placeholder="baseUrl" />
+            </label>
+          </div>
           <div class="field">
             <span>Parameter descriptions</span>
             <Toggle checked={paramDescriptions} onchange={(v) => (paramDescriptions = v)} label={paramDescriptions ? "Included" : "Not included"} title="Write each parameter's description, allowed values and default as # @param / # @header comments" />
@@ -344,7 +373,7 @@
         {#if loading}<span class="spinner"></span>Loading…{:else}Load specification{/if}
       </button>
     {:else}
-      <button class="btn primary" onclick={generate} disabled={generating || !selected.size || !outputDir.trim()}>
+      <button class="btn primary" onclick={generate} disabled={generating || !selected.size || !outputDir.trim() || !baseUrlReady}>
         {#if generating}<span class="spinner"></span>Generating…{:else}Generate {selected.size} request{selected.size === 1 ? "" : "s"}{/if}
       </button>
     {/if}
@@ -524,12 +553,13 @@
     letter-spacing: 0.06em;
     color: var(--muted);
   }
-  .var-input {
+  .var-name {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 8px;
+    font-size: 12px;
   }
-  .var-input .input {
+  .var-name .input {
     flex: 1;
   }
   .browse {

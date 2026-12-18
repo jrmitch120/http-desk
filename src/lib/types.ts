@@ -955,10 +955,16 @@ export interface SpecSummary {
 
 export type Grouping = "tag" | "path" | "single";
 
+/** Where generated requests get `{{baseUrl}}` from: an environment per server, or an `@baseUrl` file variable in each file. */
+export type BaseUrlMode = "variable" | "fixed";
+
 export interface GenerateOptions {
   operationIds: string[];
   grouping: Grouping;
   baseUrlVariable: string;
+  baseUrlMode: BaseUrlMode;
+  /** The URL written as `@baseUrl = <url>` into each file with `baseUrlMode` "fixed"; ignored otherwise. */
+  fixedBaseUrl: string;
   singleFileName: string | null;
   paramDescriptions: boolean;
   /** Generate an Auth configuration for each `oauth2` scheme, used as `{{$auth.token("scheme")}}`. Off: output as before the choice existed. */
