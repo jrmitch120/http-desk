@@ -710,9 +710,14 @@ environment changes on disk, inside the workspace. A Generate into a folder hold
 record counts the record among its conflicts, so Replace is always confirmed. Every
 `openapi_generate` report names the environments the import would create in
 `newEnvironments`: for a Generate or a Replace those the workspace doesn't have yet (a
-Fixed URL's `default` among them), for an update those its plan creates. The Output
-panel's summary counts them and lists up to three ("5 requests → 2 new files, 4 new
-environments (httpbin.org, httpbin.org-http, …)"). The window
+Fixed URL's `default` among them), for an update those its plan creates. The wizard's
+footer counts them, naming them in a tooltip ("5 requests → 2 files · 3 environments"), or
+names the one; the success toast after Generate or Replace counts the same ones ("Replaced
+the import in swagger-petstore: 3 requests · staging added."). The toast never switches the
+active environment, which would leave other files' variables undefined: when the active one
+isn't one the import wrote with its base URL variable, it offers the import's first as its
+action ("Use production"; `default` for a Fixed URL with credentials), and otherwise has
+none (`src/lib/openapiGenerated.ts`). The window
 refuses an update while a Request file of the folder has unsaved edits, and reloads the
 open tabs of the files it wrote; it matches its documents to the folder and to those files
 through `resolve_paths`, which resolves paths as the writing commands do (relative to the

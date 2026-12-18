@@ -198,7 +198,7 @@ describe("updateImportRefusal", () => {
     expect(app.dirtyDocs().sort()).toEqual([PATH, "/ws/other/books.http"]);
 
     for (const dir of ["/ws/api", "/ws/api/", "api", "/ws/link"]) {
-      expect(await app.updateImportRefusal(dir)).toBe("books.http has unsaved edits. Save or revert these first.");
+      expect(await app.updateImportRefusal(dir)).toBe("books.http has unsaved edits. Save or revert it first.");
     }
     expect(await app.updateImportRefusal("/ws/elsewhere")).toBeNull();
   });

@@ -1,12 +1,13 @@
-// After Generate in the Import wizard (OpenApiImport.svelte): the environment the
-// workspace should use, so the first Send goes to the import's server, and the toast
-// that says what was written.
+// After Generate or Replace in the Import wizard (OpenApiImport.svelte): the environment
+// the success toast offers to use, so the first Send goes to the import's server, and the
+// toast that says what was written. The workspace's environment is never switched for the
+// user: that would leave other files' variables undefined (N2).
 import { counted } from "./http";
 
 /**
- * The environment to switch to after an import wrote `written` (in the import's order),
- * or null to stay on `active`: the import's first, unless `active` is one the import
- * wrote and it has the import's base URL variable (`hasBaseUrl`).
+ * The environment the toast offers ("Use production") after an import wrote `written` (in
+ * the import's order), or null to offer none: the import's first, unless `active` is one
+ * the import wrote and it has the import's base URL variable (`hasBaseUrl`).
  */
 export function environmentAfterImport(active: string | null, written: readonly string[], hasBaseUrl: (env: string) => boolean = () => true): string | null {
   if (!written.length) return null;
@@ -18,18 +19,26 @@ export interface Generated {
   requests: number;
   /** The Output folder's name. */
   folder: string;
-  /** The environments the import created. */
+  /** The environments the import created (not those the workspace had). */
   newEnvironments: readonly string[];
   /** A Fixed URL import: its environments only hold credentials. */
   fixed: boolean;
-  /** The environment switched to (`environmentAfterImport`), if any. */
-  switchedTo: string | null;
+  /** Replace, over the import the folder held. */
+  replaced?: boolean;
 }
 
-/** The success toast after Generate: one line, "Generated 5 requests in swagger-petstore · 3 environments added." */
-export function generatedMessage({ requests, folder, newEnvironments, fixed, switchedTo }: Generated): string {
+/**
+ * The success toast after Generate, one line: "Generated 5 requests in swagger-petstore · 3
+ * environments added."; after Replace, "Replaced the import in swagger-petstore: 3 requests
+ * · staging added.". One new environment is named, as the wizard's footer names it.
+ */
+export function generatedMessage({ requests, folder, newEnvironments, fixed, replaced }: Generated): string {
   const n = newEnvironments.length;
-  const envs = !n ? "" : fixed ? ` · added ${n === 1 ? `a ${newEnvironments[0]} environment` : counted(n, "environment")} for your credentials` : ` · ${counted(n, "environment")} added`;
-  const using = switchedTo ? ` Now using ${switchedTo}.` : "";
-  return `Generated ${counted(requests, "request")} in ${folder}${envs}.${using}`;
+  const envs = !n
+    ? ""
+    : fixed
+      ? ` · added ${n === 1 ? `a ${newEnvironments[0]} environment` : counted(n, "environment")} for your credentials`
+      : ` · ${n === 1 ? newEnvironments[0] : counted(n, "environment")} added`;
+  const lead = replaced ? `Replaced the import in ${folder}: ${counted(requests, "request")}` : `Generated ${counted(requests, "request")} in ${folder}`;
+  return `${lead}${envs}.`;
 }

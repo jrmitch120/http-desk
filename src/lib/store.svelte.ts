@@ -3272,7 +3272,7 @@ class AppStore {
   async updateImportRefusal(dir: string): Promise<string | null> {
     const unsaved = await this.unsavedInImport(dir);
     if (!unsaved.length) return null;
-    return `${joinAnd(unsaved)} ${unsaved.length === 1 ? "has" : "have"} unsaved edits. Save or revert these first.`;
+    return `${joinAnd(unsaved)} ${unsaved.length === 1 ? "has" : "have"} unsaved edits. Save or revert ${unsaved.length === 1 ? "it" : "them"} first.`;
   }
 
   /** The names of the Request files directly in `dir` that are open with unsaved edits, sorted: what refuses an Update import there. */

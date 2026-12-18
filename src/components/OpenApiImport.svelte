@@ -516,19 +516,18 @@
         return;
       }
       await showWritten(report, dir);
-      // The first Send goes to the import's server: an environment the import wrote, with its base URL (#395 polish).
+      // The first Send goes to the import's server once an environment the import wrote, with its base URL, is in use:
+      // the toast offers it, and the workspace's own stays as it is, so other files' variables still resolve (N2, N4).
       const fixed = baseUrlMode === "fixed";
-      const was = app.envName;
       const hasBaseUrl = (env: string) => fixed || !!app.envSetFor(report.files[0] ?? dir)?.environments.find((e) => e.name === env)?.variables.some((v) => v.name === baseVar);
-      const switchTo = environmentAfterImport(was, report.environments, hasBaseUrl);
-      if (switchTo) await app.selectEnvironment(switchTo);
+      const offer = environmentAfterImport(app.envName, report.environments, hasBaseUrl);
       if (report.files[0]) {
         await app.openRequest(report.files[0], { index: 0 });
         revealOpened(report.files[0]);
       }
       focusOpened();
-      const message = generatedMessage({ requests: selected.size, folder: basename(dir), newEnvironments: report.newEnvironments, fixed, switchedTo: switchTo });
-      app.toast("success", message, switchTo ? { label: "Undo", run: () => void app.selectEnvironment(was) } : undefined);
+      const message = generatedMessage({ requests: selected.size, folder: basename(dir), newEnvironments: report.newEnvironments, fixed, replaced: !!replacing });
+      app.toast("success", message, offer ? { label: `Use ${offer}`, run: () => void app.selectEnvironment(offer) } : undefined);
       app.modal = null;
     } catch (e) {
       app.toast("error", `Couldn't generate: ${errorMessage(e)}`);

@@ -420,7 +420,7 @@ test("unsaved edits in the import's files refuse the update, listing them, and n
   // From the Explorer: refused before the wizard opens.
   await contextMenu(page, "swagger-petstore");
   await page.getByRole("menuitem", { name: "Update import…" }).click();
-  await expect(page.locator(".toast", { hasText: "pet.http has unsaved edits. Save or revert these first." })).toBeVisible();
+  await expect(page.locator(".toast", { hasText: "pet.http has unsaved edits. Save or revert it first." })).toBeVisible();
   await expect(importWizard(page)).toHaveCount(0);
 
   // From the wizard: refused before the plan is asked for.
