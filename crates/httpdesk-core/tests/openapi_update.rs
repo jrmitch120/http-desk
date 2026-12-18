@@ -66,8 +66,7 @@ impl Folder {
     fn plan_with(&self, spec: &str, picked: &[&str], change: impl FnOnce(&mut GenerateOptions)) -> UpdatePlan {
         let doc = OpenApiDoc::parse(spec, None).expect("the spec parses");
         let recorded = self.record.as_ref().map(|r| r.options.clone()).unwrap_or_default();
-        let mut options =
-            GenerateOptions { operation_ids: picked.iter().map(|p| p.to_string()).collect(), ..recorded };
+        let mut options = GenerateOptions { operation_ids: picked.iter().map(|p| p.to_string()).collect(), ..recorded };
         change(&mut options);
         update::plan(&UpdateInput {
             doc: &doc,
@@ -1111,11 +1110,17 @@ fn turning_auth_configurations_on_and_off_merges_the_auth_lines_and_adds_to_the_
         "### List items\n# @name listItems\nGET {{baseUrl}}/items?limit=5\nAuthorization: Bearer {{$auth.token(\"shop\")}}"
     );
     assert!(folder.text("orders.http").contains("Authorization: Bearer {{$auth.token(\"shop\")}}\n"));
-    let additions: Vec<_> =
-        plan.environments.iter().map(|e| (e.name.as_str(), e.variables.join(","), e.auth_configurations.join(","))).collect();
+    let additions: Vec<_> = plan
+        .environments
+        .iter()
+        .map(|e| (e.name.as_str(), e.variables.join(","), e.auth_configurations.join(",")))
+        .collect();
     assert_eq!(additions, [("default", "clientId".to_string(), "shop".to_string())]);
     assert_eq!(auth_configurations(&folder.environments, "default"), ["shop"]);
-    assert_eq!(variables(&folder.environments, "default")[0], ("baseUrl".into(), "http://localhost:8080".into(), false));
+    assert_eq!(
+        variables(&folder.environments, "default")[0],
+        ("baseUrl".into(), "http://localhost:8080".into(), false)
+    );
     assert!(folder.record.as_ref().unwrap().options.auth_configurations);
 
     // And off again: the requests read the token Secret again, the environments keep what they have.
@@ -1146,7 +1151,10 @@ fn switching_to_a_fixed_url_adds_the_file_variable_and_no_environment() {
     assert_eq!(plan.environments, []);
     assert_eq!(variables(&folder.environments, "default"), [("baseUrl".into(), "https://api.shop.dev".into(), false)]);
     let options = &folder.record.as_ref().unwrap().options;
-    assert_eq!((options.base_url_mode, options.fixed_base_url.as_str()), (BaseUrlMode::Fixed, "https://staging.shop.dev"));
+    assert_eq!(
+        (options.base_url_mode, options.fixed_base_url.as_str()),
+        (BaseUrlMode::Fixed, "https://staging.shop.dev")
+    );
     assert_eq!(folder.plan(&v1()).files, [], "nothing is left to merge");
 }
 
@@ -1162,12 +1170,10 @@ fn switching_to_an_environment_variable_removes_the_file_variable_and_adds_the_s
 
     assert!(!folder.text("items.http").contains("@baseUrl"), "{}", folder.text("items.http"));
     // An edited one is the user's: asked about as a part the spec removed, and kept.
-    assert_eq!(
-        Folder::conflicts(&plan),
-        [("orders.http/variable:baseUrl/removed", "http://localhost:8080", "")]
-    );
+    assert_eq!(Folder::conflicts(&plan), [("orders.http/variable:baseUrl/removed", "http://localhost:8080", "")]);
     assert!(folder.text("orders.http").contains("@baseUrl = http://localhost:8080\n"));
-    let additions: Vec<_> = plan.environments.iter().map(|e| (e.name.as_str(), e.created, e.variables.join(","))).collect();
+    let additions: Vec<_> =
+        plan.environments.iter().map(|e| (e.name.as_str(), e.created, e.variables.join(","))).collect();
     assert_eq!(additions, [("default", true, "baseUrl".to_string())]);
     assert_eq!(variables(&folder.environments, "default"), [("baseUrl".into(), "https://api.shop.dev".into(), false)]);
     assert_eq!(folder.record.as_ref().unwrap().options.base_url_mode, BaseUrlMode::Variable);

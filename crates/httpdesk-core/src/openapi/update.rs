@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize};
 use super::generate::{collect_operations, request_name};
 pub use super::merge::Conflict;
 use super::merge::{same_model, Merger};
-use super::{BaseUrlMode, GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, OpenApiDoc, OpenApiError};
+use super::{
+    BaseUrlMode, GenerateOptions, GeneratedEnvironment, GeneratedFile, GenerationOutput, OpenApiDoc, OpenApiError,
+};
 use crate::env::EnvironmentSet;
 use crate::model::{HttpFile, Request, Variable};
 use crate::{parser, serializer};
