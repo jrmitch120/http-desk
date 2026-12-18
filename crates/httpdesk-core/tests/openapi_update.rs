@@ -722,7 +722,7 @@ fn overlapping_line_edits_are_one_conflict_and_the_rest_lands_either_way() {
     folder.write(&plan);
     assert!(folder.text("items.http").contains(kept), "{}", folder.text("items.http"));
     // Taking the spec's settles the overlap the spec's way; the user's other line stays.
-    let outcome = plan.apply(&UpdateChoices { take_spec: vec!["search/body".into()] });
+    let outcome = plan.apply(&UpdateChoices { take_spec: vec!["search/body".into()], ..Default::default() });
     assert!(outcome.files[0].text.contains(taken), "{}", outcome.files[0].text);
 }
 
