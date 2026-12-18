@@ -87,18 +87,19 @@ pub enum Grouping {
     Single,
 }
 
-/// Where generated requests get their base URL from: `{{baseUrl}}` (or
-/// [`GenerateOptions::base_url_variable`]) either way, defined in an environment per
-/// server or as a file variable at the top of each generated file.
+/// Where generated requests get their base URL from: an environment variable,
+/// `{{baseUrl}}` (or [`GenerateOptions::base_url_variable`]), or the URL itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BaseUrlMode {
     /// An environment variable: one environment per spec server holds it.
     #[default]
     Variable,
-    /// A file variable, `@baseUrl = <url>`, holding [`GenerateOptions::fixed_base_url`]
-    /// in every generated file. No per-server environment is written; a single
-    /// `default` one holds the Secrets, `clientId` and Auth configurations, if any.
+    /// [`GenerateOptions::fixed_base_url`] written straight into each request's URL
+    /// (`GET https://api.example.com/pets`), with no variable to change it by. No
+    /// per-server environment is written; a single `default` one holds the Secrets,
+    /// `clientId` and Auth configurations, if any. An earlier Fixed URL wrote a
+    /// file variable, `@baseUrl = <url>`, instead; an update takes such a folder over.
     Fixed,
 }
 
@@ -109,9 +110,10 @@ pub struct GenerateOptions {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub operation_ids: Vec<String>,
     pub grouping: Grouping,
+    /// The environment variable's name with [`BaseUrlMode::Variable`]; unused otherwise.
     pub base_url_variable: String,
     pub base_url_mode: BaseUrlMode,
-    /// The URL written into each file with [`BaseUrlMode::Fixed`]; ignored otherwise.
+    /// The URL written into each request with [`BaseUrlMode::Fixed`]; ignored otherwise.
     /// Blank means the spec's first server (or `http://localhost`).
     pub fixed_base_url: String,
     pub single_file_name: Option<String>,
@@ -122,6 +124,16 @@ pub struct GenerateOptions {
     /// unless asked for: the reference is not portable to VS Code (ADR-0007), and with
     /// it off the output is what it was before the choice existed (#276).
     pub auth_configurations: bool,
+}
+
+impl GenerateOptions {
+    /// [`Self::base_url_variable`], or `baseUrl` when it is blank.
+    pub fn base_url_variable_name(&self) -> &str {
+        match self.base_url_variable.trim() {
+            "" => "baseUrl",
+            name => name,
+        }
+    }
 }
 
 impl Default for GenerateOptions {

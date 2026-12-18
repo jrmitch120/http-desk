@@ -362,12 +362,24 @@ impl Folder {
 
         let mut merger = Merger::for_file(&name, take_spec);
         // A variable the spec no longer has stays: a request of the user's may read it.
-        // Except a fixed base URL the user left alone, once the import reads it from an
-        // environment: left in the file, it would hide the environment's.
-        let removable = |v: &Variable| head.removable.as_deref() == Some(v.name.as_str());
-        let variables =
-            merger.variables((&head.base.variables, &file.header.variables, &head.spec.variables), &removable);
+        // The earlier Fixed URL's file variable is merged as the user's own: its value is
+        // in each request that read it by now (see `Existing::inlined`).
+        let leftover = head.leftover.as_deref();
+        let base: Vec<Variable> =
+            head.base.variables.iter().filter(|v| Some(v.name.as_str()) != leftover).cloned().collect();
+        let mut variables = merger.variables((&base, &file.header.variables, &head.spec.variables), &|_| false);
         conflicts.append(&mut merger.conflicts);
+        // It goes once nothing in the file reads it, and whatever reads it when the
+        // import reads the base URL from an environment by that name: left in the file,
+        // it would hide the environment's.
+        if let Some(name) = leftover {
+            let reads = |text: &str| text.contains(&reference(name));
+            let read = file.requests.iter().any(|r| reads(&current_text(r)))
+                || variables.iter().any(|v| v.name != name && reads(&v.value));
+            if !read || head.environment.as_deref() == Some(name) {
+                variables.retain(|v| v.name != name);
+            }
+        }
         file.header.variables = variables;
     }
 }
@@ -375,6 +387,11 @@ impl Folder {
 /// A variable as a request reads it.
 fn reference(name: &str) -> String {
     format!("{{{{{name}}}}}")
+}
+
+/// `request` with `value` in its URL where it read the variable `name`.
+fn inline(request: &mut Request, name: &str, value: &str) {
+    request.url = request.url.replace(&reference(name), value);
 }
 
 /// `line` (with its line break) as `new` when it is the line `old`.
@@ -674,6 +691,13 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
     let old_base = input.record.map(|r| &r.base);
     let old_request = |name: &str| old_base.and_then(|b| b.requests.iter().find(|r| r.name == name));
     let old_file = |name: &str| old_base.and_then(|b| b.files.iter().find(|f| same_file(&f.name, name)));
+    // The earlier Fixed URL wrote the URL as a file variable each request read: the
+    // name of that variable in a file the record has it in.
+    let fixed_record = input.record.map(|r| &r.options).filter(|o| o.base_url_mode == BaseUrlMode::Fixed);
+    let file_url_variable = |file: &BaseFile| {
+        let name = fixed_record?.base_url_variable_name();
+        file.variables.iter().any(|v| v.name == name).then_some(name)
+    };
 
     let mut base = ImportBase::default();
     let (mut added, mut removals) = (Vec::new(), Vec::new());
@@ -703,13 +727,28 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
                 let text = current_text(folder.request(place));
                 // Read as the user's file is read, so the three compare part for part.
                 let read = |text: &str| parser::parse_request(text).request;
-                let sides = old.and_then(|o| Some((read(&o.text)?, read(&spec_text)?)));
+                // A request that read the earlier Fixed URL's file variable merges as
+                // the URL it read, on both sides.
+                let inlined = old.and_then(|o| {
+                    let file = old_file(&o.file)?;
+                    let name = file_url_variable(file)?;
+                    let value = file.variables.iter().find(|v| v.name == name)?.value.clone();
+                    Some((name.to_string(), value))
+                });
+                let sides = old.and_then(|o| {
+                    let mut base = read(&o.text)?;
+                    if let Some((name, value)) = &inlined {
+                        inline(&mut base, name, value);
+                    }
+                    Some((base, read(&spec_text)?))
+                });
                 let merged = sides.is_some();
                 existing.push(Existing {
                     name: op.name.clone(),
                     place,
                     sides,
                     differs: !same_request(&text, &spec_text),
+                    inlined: inlined.map(|(name, _)| name),
                 });
                 base.requests.push(BaseRequest {
                     name: op.name.clone(),
@@ -775,15 +814,18 @@ pub fn plan(input: &UpdateInput) -> UpdatePlan {
     // its base is then what the spec generates. Any other is as it was recorded, or as it
     // is when adopting, or as generated.
     let mut heads: Vec<Head> = Vec::new();
-    let fixed_base_url = input
-        .record
-        .map(|r| &r.options)
-        .filter(|o| o.base_url_mode == BaseUrlMode::Fixed)
-        .map(|o| o.base_url_variable.clone());
+    let environment =
+        (options.base_url_mode == BaseUrlMode::Variable).then(|| options.base_url_variable_name().to_string());
     for file in &output.files {
         let generated = base_file(file);
         if let (Some(old), Some(_)) = (old_file(&file.relative_path), folder.file(&file.relative_path)) {
-            heads.push(Head { base: old.clone(), spec: generated.clone(), removable: fixed_base_url.clone() });
+            let leftover = file_url_variable(old).filter(|name| !generated.variables.iter().any(|v| v.name == *name));
+            heads.push(Head {
+                base: old.clone(),
+                spec: generated.clone(),
+                leftover: leftover.map(str::to_string),
+                environment: environment.clone(),
+            });
             base.files.push(generated);
             continue;
         }
@@ -889,6 +931,9 @@ struct Existing {
     sides: Option<(Request, Request)>,
     /// It isn't what the spec generates now.
     differs: bool,
+    /// The earlier Fixed URL's file variable, which the request read: the merge reads
+    /// the URL in its place, so the user's own change to it is kept in the request.
+    inlined: Option<String>,
 }
 
 /// A generated request to append to the file its grouping puts it in.
@@ -908,9 +953,10 @@ struct Addition {
 struct Head {
     base: BaseFile,
     spec: BaseFile,
-    /// The file variable that goes when the spec side no longer has it and the user
-    /// left it alone: the fixed base URL of an import switched to an environment variable.
-    removable: Option<String>,
+    /// The earlier Fixed URL's file variable, which the spec no longer has.
+    leftover: Option<String>,
+    /// The environment variable the import reads the base URL from, if it does.
+    environment: Option<String>,
 }
 
 struct Finished {
@@ -937,7 +983,14 @@ impl Staged {
             };
             let mine = folder.request(request.place).clone();
             let mut merger = Merger::for_request(&request.name, &folder.files[fi].name, &take_spec);
-            let merged = merger.request(base, &mine, spec);
+            let mut read = mine.clone();
+            if let Some(name) = &request.inlined {
+                let file = &folder.files[fi].file;
+                if let Some(v) = file.header.variables.iter().find(|v| v.name == *name) {
+                    inline(&mut read, name, &v.value);
+                }
+            }
+            let merged = merger.request(base, &read, spec);
             conflicts.append(&mut merger.conflicts);
             if !same_model(&merged, &mine) {
                 // Only a request the merge changes is written anew, in the usual layout.

@@ -89,10 +89,7 @@ pub(crate) fn collect_operations(root: &Value) -> Vec<Op<'_>> {
 pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOutput {
     let root = doc.value();
     let ctx = Ctx::new(root);
-    let base_var = match opts.base_url_variable.trim() {
-        "" => "baseUrl",
-        v => v,
-    };
+    let base_var = opts.base_url_variable_name();
     let summary_title = root.pointer("/info/title").and_then(Value::as_str).unwrap_or("API");
     let summary_version = root.pointer("/info/version").and_then(Value::as_str).unwrap_or("");
 
@@ -138,6 +135,11 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
             url => url.to_string(),
         }),
     };
+    // What each request's URL starts with: the variable, or the fixed URL itself.
+    let base = match &fixed_url {
+        None => format!("{{{{{base_var}}}}}"),
+        Some(url) => url.trim_end_matches('/').to_string(),
+    };
     let mut files = Vec::new();
     let mut used_names: Vec<String> = Vec::new();
     for (key, list) in groups {
@@ -164,12 +166,9 @@ pub(crate) fn generate(doc: &OpenApiDoc, opts: &GenerateOptions) -> GenerationOu
                 file.header.comments.push(format!("# {key}: {desc}"));
             }
         }
-        if let Some(url) = &fixed_url {
-            file.header.variables.push(Variable { name: base_var.to_string(), value: url.clone() });
-        }
         for op in list {
             let vars = &mut file.header.variables;
-            let req = build_request(&ctx, op, base_var, opts.param_descriptions, vars, &mut secrets, &oauth);
+            let req = build_request(&ctx, op, &base, opts.param_descriptions, vars, &mut secrets, &oauth);
             file.requests.push(req);
         }
         files.push(GeneratedFile { relative_path: file_name, file });
@@ -487,7 +486,7 @@ pub(crate) fn request_name(info: &OperationInfo) -> String {
 fn build_request<'a>(
     ctx: &Ctx<'a>,
     op: &Op<'a>,
-    base_var: &str,
+    base: &str,
     with_docs: bool,
     file_vars: &mut Vec<Variable>,
     secrets: &mut Vec<String>,
@@ -546,7 +545,7 @@ fn build_request<'a>(
             file_vars.push(Variable { name: var, value: if value.is_empty() { name.clone() } else { value } });
         }
     }
-    req.url = format!("{{{{{base_var}}}}}{path}");
+    req.url = format!("{base}{path}");
 
     // ---- query / header / cookie params ----
     let mut param_headers: Vec<KeyValue> = Vec::new();

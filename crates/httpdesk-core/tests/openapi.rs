@@ -914,28 +914,26 @@ fn the_base_url_is_an_environment_variable_unless_asked_otherwise() {
 }
 
 #[test]
-fn a_fixed_url_is_written_as_a_file_variable_at_the_top_of_every_file() {
+fn a_fixed_url_is_written_straight_into_each_request() {
     let out = with_fixed_url(&petstore(), "http://localhost:8080/v1");
     assert_eq!(out.files.len(), 3);
     for f in &out.files {
-        let first = &f.file.header.variables[0];
-        assert_eq!((first.name.as_str(), first.value.as_str()), ("baseUrl", "http://localhost:8080/v1"));
-        assert!(f.file.requests.iter().all(|r| r.url.starts_with("{{baseUrl}}/")), "{}", f.relative_path);
+        let names: Vec<_> = f.file.header.variables.iter().map(|v| v.name.as_str()).collect();
+        assert!(!names.contains(&"baseUrl"), "no base URL variable in {}: {names:?}", f.relative_path);
+        assert!(f.file.requests.iter().all(|r| r.url.starts_with("http://localhost:8080/v1/")), "{}", f.relative_path);
     }
     insta::assert_snapshot!("petstore_pet_fixed_url", serialize(file(&out, "pet.http")));
 
+    // The variable's name plays no part, and a trailing slash doesn't double up.
     let custom = petstore().generate(&GenerateOptions {
         base_url_mode: BaseUrlMode::Fixed,
-        fixed_base_url: "https://petstore.example.com/v1".into(),
+        fixed_base_url: "https://petstore.example.com/v1/".into(),
         base_url_variable: "petstoreUrl".into(),
         ..Default::default()
     });
     let pet = file(&custom, "pet.http");
-    assert_eq!(
-        pet.header.variables[0],
-        Variable { name: "petstoreUrl".into(), value: "https://petstore.example.com/v1".into() }
-    );
-    assert!(pet.requests[0].url.starts_with("{{petstoreUrl}}/"));
+    assert!(pet.header.variables.iter().all(|v| v.name != "petstoreUrl"), "{:?}", pet.header.variables);
+    assert_eq!(pet.requests[0].url, "https://petstore.example.com/v1/pets");
 }
 
 #[test]
@@ -966,8 +964,8 @@ fn with_a_fixed_url_secrets_live_in_a_single_default_environment_without_a_base_
 fn with_a_fixed_url_a_spec_with_no_secrets_or_auth_configurations_writes_no_environment() {
     let out = with_fixed_url(&open_spec(), "https://open.example.com");
     assert!(out.environments.is_empty(), "{:?}", out.environments);
-    assert_eq!(out.files[0].file.header.variables[0].value, "https://open.example.com");
-    assert_eq!(out.files[0].file.requests[0].url, "{{baseUrl}}/things");
+    assert_eq!(out.files[0].file.header.variables, []);
+    assert_eq!(out.files[0].file.requests[0].url, "https://open.example.com/things");
 
     // The same spec with the default mode still has its environment.
     let variable = open_spec().generate(&GenerateOptions::default());
