@@ -3,7 +3,7 @@
 // their headings; the default options fit without scrolling at the app's default window
 // size; and a summary above the button says what will be written, from the dry run.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, dialogSettled, importOpenApiButton, mockState, openApp } from "./helpers";
+import { dialogSettled, importOpenApiButton, importWizard, mockState, openApp } from "./helpers";
 
 // The app window's default size (src-tauri/tauri.conf.json).
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -12,7 +12,7 @@ test.use({ viewport: { width: 1440, height: 900 } });
 async function loadSpec(page: Page, query = ""): Promise<Locator> {
   await openApp(page, query);
   await importOpenApiButton(page).click();
-  const importer = dialog(page, "Import OpenAPI specification");
+  const importer = importWizard(page);
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");

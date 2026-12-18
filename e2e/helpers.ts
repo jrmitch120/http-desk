@@ -496,6 +496,11 @@ export function dialog(page: Page, title: string): Locator {
   return page.getByRole("dialog", { name: title, exact: true });
 }
 
+/** The Import wizard: titled "Update import" while its Output folder holds an OpenAPI import. */
+export function importWizard(page: Page): Locator {
+  return page.getByRole("dialog", { name: /^(Import OpenAPI specification|Update import)$/ });
+}
+
 /** Waits for a dialog's opening animation (it scales in), so its boxes can be measured. */
 export async function dialogSettled(form: Locator): Promise<void> {
   await form.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));

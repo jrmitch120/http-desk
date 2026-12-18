@@ -1020,6 +1020,10 @@ export interface ImportStatus {
   picked: string[];
   /** The loaded spec's operations the import has never seen. */
   new: string[];
+  /** The import's Request files in the folder, by name. */
+  files: string[];
+  /** The requests in the import's files that aren't as the import last wrote them (changed or added by the user): what a Replace writes over. Empty without a record. */
+  changed: { title: string; file: string }[];
 }
 
 /** A part of a request (or a file's variable) both the user and the specification changed, each differently (core `openapi::update::Conflict`). */
@@ -1053,6 +1057,8 @@ export interface UpdateReport {
   serverUrls: ServerUrlChange[];
   /** Those of the files it writes (`GenerateReport.files`) that aren't there yet; it rewrites the others. */
   newFiles: string[];
+  /** The title of each request named above, by `# @name`, as the update leaves it. */
+  titles: Record<string, string>;
 }
 
 /** A server URL the specification changed since the import, in an environment that has the base URL variable (core `openapi::update::ServerUrlChange`). */
