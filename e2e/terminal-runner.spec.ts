@@ -169,9 +169,9 @@ test("runner answers while a Run's or a Terminal send's dialog is open, saying w
 
   // A Terminal send's Production confirmation is open: runner still reads the last Run.
   const send = terminalReply(page, sendCommand("api/pets.http", "Create pet", { terminal: 1 }));
-  await expect(dialog(page, "Send to production?")).toBeVisible();
+  await expect(dialog(page, 'Send POST to "local"?')).toBeVisible();
   expect(await terminalCommand(page, runnerCommand())).toMatchObject({ result: { rows: [{ name: "List pets" }, { name: "Create pet" }, { name: "Get pet image" }], stopped: false } });
-  await dialog(page, "Send to production?").getByRole("button", { name: "Cancel" }).click();
+  await dialog(page, 'Send POST to "local"?').getByRole("button", { name: "Cancel" }).click();
   await send;
 });
 

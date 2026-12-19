@@ -58,7 +58,7 @@ test("a GET to a Production environment doesn't ask, and the user's own send has
 
   await openRequest(page, ["api", "pets.http"], "Create pet");
   await userSends(page);
-  await expect(production(page)).toContainText("Send this POST request anyway?");
+  await expect(production(page)).toHaveAccessibleName('Send POST to "local"?');
   await expect(production(page)).not.toContainText("Terminal");
 });
 
