@@ -91,9 +91,12 @@
     position: relative;
     margin: 6px 0 0 12px;
   }
-  /* The emulator measures this box to choose its columns and rows. */
+  /* The emulator measures this box to choose its columns and rows. Its own stacking
+     context keeps xterm.js's layers (the WebGL renderer's link layer is z-index 2)
+     under what floats over it, such as the hint. */
   .terminal :global(.terminal-emulator) {
     position: absolute;
     inset: 0;
+    z-index: 0;
   }
 </style>
