@@ -1,7 +1,7 @@
 // #238: Settings is a fixed-size modal with a rail of six categories down its left
 // side (a vertical tablist) and the selected category's page (its tabpanel) on the right.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, hasRing, openApp, openRequest } from "./helpers";
+import { dialog, hasRing, openApp, openRequest, openSettings } from "./helpers";
 
 const CATEGORIES = ["General", "Requests", "TLS", "Portability", "History", "Trusted workspaces"];
 
@@ -12,7 +12,7 @@ const panel = (page: Page, name: string) => settings(page).getByRole("tabpanel",
 
 test("the rail lists the six categories in order, each with an icon, General selected from the gear", async ({ page }) => {
   await openApp(page);
-  await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+  await openSettings(page);
   await expect(rail(page)).toHaveAttribute("aria-orientation", "vertical");
   await expect(rail(page).getByRole("tab")).toHaveText(CATEGORIES);
   for (const name of CATEGORIES) await expect(categoryTab(page, name).locator("svg")).toBeVisible();
@@ -212,16 +212,15 @@ test("a click on the rail's empty space below the tabs doesn't focus the rail", 
 // #239: Settings reopens on the category last selected during this run, General after
 // a reload, and a deep link selects (and is then remembered as) its own category.
 test.describe("Settings reopens on the last-visited category", () => {
-  const gear = (page: Page) => page.getByRole("banner").getByRole("button", { name: "Settings" });
   const done = (page: Page) => settings(page).getByRole("button", { name: "Done" });
   const selected = (page: Page) => rail(page).getByRole("tab", { selected: true });
 
-  test("selecting Requests, closing and reopening from the gear shows Requests", async ({ page }) => {
+  test("selecting Requests, closing and reopening from the menu shows Requests", async ({ page }) => {
     await openApp(page);
-    await gear(page).click();
+    await openSettings(page);
     await categoryTab(page, "Requests").click();
     await done(page).click();
-    await gear(page).click();
+    await openSettings(page);
     await expect(selected(page)).toHaveText("Requests");
     await expect(panel(page, "Requests")).toBeVisible();
     // ⌘, opens there too.
@@ -232,24 +231,24 @@ test.describe("Settings reopens on the last-visited category", () => {
 
   test("after a reload, Settings opens on General again", async ({ page }) => {
     await openApp(page);
-    await gear(page).click();
+    await openSettings(page);
     await categoryTab(page, "TLS").click();
     await done(page).click();
     await openApp(page);
-    await gear(page).click();
+    await openSettings(page);
     await expect(selected(page)).toHaveText("General");
     await expect(panel(page, "General")).toBeVisible();
   });
 
   test("a deep link selects its own category, which the gear then reopens on", async ({ page }) => {
     await openApp(page);
-    await gear(page).click();
+    await openSettings(page);
     await categoryTab(page, "Requests").click();
     await done(page).click();
     await page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("button", { name: /^History/ }).click();
     await expect(selected(page)).toHaveText("History");
     await done(page).click();
-    await gear(page).click();
+    await openSettings(page);
     await expect(selected(page)).toHaveText("History");
     await expect(panel(page, "History")).toBeVisible();
   });
@@ -257,7 +256,7 @@ test.describe("Settings reopens on the last-visited category", () => {
   // The bottom bar's items are covered above; these are #237's other deep links.
   test("a send's TLS error opens Settings on TLS, whichever category was last visited", async ({ page }) => {
     await openApp(page, "?sendError=tls");
-    await gear(page).click();
+    await openSettings(page);
     await categoryTab(page, "Requests").click();
     await done(page).click();
     await openRequest(page, ["api", "pets.http"], "List pets");
@@ -269,7 +268,7 @@ test.describe("Settings reopens on the last-visited category", () => {
 
   test("History is off's link opens Settings on History, whichever category was last visited", async ({ page }) => {
     await openApp(page);
-    await gear(page).click();
+    await openSettings(page);
     await categoryTab(page, "History").click();
     await panel(page, "History").getByRole("switch", { name: "Record History" }).click();
     await dialog(page, "Also delete existing history?").getByRole("button", { name: "Keep" }).click();
@@ -375,7 +374,7 @@ for (const theme of ["dark", "light"] as const) {
 for (const name of ["Requests", "History"]) {
   test(`${name}: number fields are one width and line up with the page's other controls`, async ({ page }) => {
     await openApp(page);
-    await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+    await openSettings(page);
     await categoryTab(page, name).click();
     const p = panel(page, name);
     const boxes = await p.locator(".number-field").evaluateAll((els) =>
@@ -427,7 +426,7 @@ test("a number field's number doesn't move after the field appears", async ({ pa
     }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
   });
   await openApp(page);
-  await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+  await openSettings(page);
   await categoryTab(page, "Requests").click();
   await expect(panel(page, "Requests").getByRole("textbox", { name: "Maximum body size" })).toBeVisible();
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -440,7 +439,7 @@ test("a number field's number doesn't move after the field appears", async ({ pa
 
 test("clicking a number field's unit focuses the field", async ({ page }) => {
   await openApp(page);
-  await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+  await openSettings(page);
   await categoryTab(page, "Requests").click();
   await panel(page, "Requests").locator(".number-field .unit", { hasText: "MB" }).click();
   await expect(panel(page, "Requests").getByRole("textbox", { name: "Maximum body size" })).toBeFocused();

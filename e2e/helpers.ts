@@ -23,9 +23,20 @@ export async function openApp(page: Page, query = ""): Promise<void> {
   await expect(treeItem(page, "api")).toBeVisible();
 }
 
-/** The Explorer toolbar's Import OpenAPI button (the topbar has none). */
-export function importOpenApiButton(page: Page): Locator {
-  return page.locator("aside").getByRole("button", { name: "Import OpenAPI", exact: true });
+/** The Explorer's New button: the `+` beside its search box, whose menu has New .http file, New folder and Import OpenAPI…. */
+export function newButton(page: Page): Locator {
+  return page.locator("aside").getByRole("button", { name: "New", exact: true });
+}
+
+/** Picks `item` from the Explorer's New menu. */
+export async function newMenuItem(page: Page, item: "New .http file" | "New folder" | "Import OpenAPI…"): Promise<void> {
+  await newButton(page).click();
+  await page.getByRole("menu", { name: "New" }).getByRole("menuitem", { name: item, exact: true }).click();
+}
+
+/** Opens the OpenAPI import from the Explorer's New menu (the topbar has none). */
+export function openImportOpenApi(page: Page): Promise<void> {
+  return newMenuItem(page, "Import OpenAPI…");
 }
 
 /** A row in the sidebar tree (folder, file or request), by its visible label. */
@@ -545,6 +556,13 @@ export function settingsPage(page: Page, category: string): Locator {
 }
 
 /** Selects a category in the open Settings modal's rail and returns its page. */
+/** Opens Settings from its menu item (the topbar has no Settings button) and waits for it. */
+export async function openSettings(page: Page): Promise<Locator> {
+  await menuClick(page, "settings");
+  await expect(dialog(page, "Settings")).toBeVisible();
+  return dialog(page, "Settings");
+}
+
 export async function showSettingsPage(page: Page, category: string): Promise<Locator> {
   await dialog(page, "Settings").getByRole("tablist", { name: "Settings categories" }).getByRole("tab", { name: category, exact: true }).click();
   await expect(settingsPage(page, category)).toBeVisible();
@@ -580,12 +598,12 @@ function escape(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** The Explorer toolbar's Show all files toggle. */
+/** The Explorer footer's Show all files toggle. */
 export function showAllFilesButton(page: Page): Locator {
-  return page.locator(".sidebar .head").getByRole("button", { name: "Show all files", exact: true });
+  return page.locator(".sidebar .foot").getByRole("button", { name: "Show all files", exact: true });
 }
 
-/** Turns Show all files on from the Explorer toolbar and waits for the other files to be listed. */
+/** Turns Show all files on from the Explorer footer and waits for the other files to be listed. */
 export async function showAllFiles(page: Page): Promise<void> {
   await showAllFilesButton(page).click();
   await expect(showAllFilesButton(page)).toHaveAttribute("aria-pressed", "true");

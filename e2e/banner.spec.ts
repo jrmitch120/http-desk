@@ -2,7 +2,7 @@
 // alerts, everything else as a status, and a severity looks the same wherever
 // the banner appears.
 import { expect, test, type Locator } from "@playwright/test";
-import { importOpenApiButton, openApp, openRequest, showSettingsPage } from "./helpers";
+import { openImportOpenApi, openApp, openRequest, showSettingsPage } from "./helpers";
 
 /** The colours a banner's severity is read from. */
 function tone(banner: Locator): Promise<{ color: string; background: string }> {
@@ -33,7 +33,7 @@ test("an error banner in the response viewer is exposed as an alert", async ({ p
 
 test("the OpenAPI importer's warnings banner is exposed as a status", async ({ page }) => {
   await openApp(page);
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   // The source is a URL by default; these load the mock's spec file.
   await page.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await page.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");

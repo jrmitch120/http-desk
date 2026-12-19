@@ -3,12 +3,12 @@
 // ({{$auth.token("scheme")}}) is read by Rider and not by VS Code; what the core generates
 // with it is covered by crates/httpdesk-core/tests/openapi.rs.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, importOpenApiButton, importSummaryShown, mockState, openApp } from "./helpers";
+import { dialog, openImportOpenApi, importSummaryShown, mockState, openApp } from "./helpers";
 
 /** Opens the importer and loads the mock's specification, up to the options. */
 async function loadSpec(page: Page) {
   await openApp(page);
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = dialog(page, "Import OpenAPI specification");
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();

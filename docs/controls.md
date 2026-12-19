@@ -508,14 +508,8 @@ Global classes in `src/app.css`, not components:
   `e2e/icon-centring.spec.ts` checks every icon button on the main screens.
   `.glyph` shows a short monospace text glyph in place of the icon, for toggles that are
   conventionally text (the find bar's `Aa`, `.*`, `ab`); the `aria-label` still names it.
-  `.small` (`--control-h-icon-sm`, 22px) is a notch smaller, for a row of them that must
-  fit a narrow pane: the Explorer's buttons beside the sidebar's view switch, which
-  `e2e/sidebar-history.spec.ts` checks still fit there at the default width (280 px),
-  alongside the Collapse sidebar button after a divider at the header's end. The sidebar
-  header tightens them (20 px squares there, and the view switch's padding down to
-  `--space-1`) to make room for six;
-  narrower, the view's own controls wrap onto a second row with Collapse sidebar and its
-  divider still at their end, down to the minimum width (`e2e/sidebar-rail.spec.ts`).
+  `.small` (`--control-h-icon-sm`, 22px) is a notch smaller, for one that sits inside
+  text or a tight row (an InfoTip).
   `.counted` shows a count beside its icon (a `<span class="count">`), as wide as both:
   the bottom bar's Problems button (`BottomBar.svelte`), which shows "0" too,
   is given a fixed width there (room for "99+") so a changing count moves nothing, and whose `aria-label` says the count when there is one. With
@@ -527,7 +521,7 @@ Global classes in `src/app.css`, not components:
   button, see [Bottom bar](#bottom-bar).) The sidebar
   rail's marked view follows the same rule (the text colour, the other view muted;
   `e2e/topbar-toggles.spec.ts`). Pressed icon buttons elsewhere (Wrap lines, the find
-  bar's, the Explorer's Show all files) keep the accent.
+  bar's) keep the accent, as the Explorer footer's Show all files does.
 - `.list-row`: a full-width row of a list that opens or shows what it names when
   clicked: the file view's outline (each scrolling to its request), History, the
   Session panel's rows, the Problems panel's entries (each opening the file view at its
@@ -616,6 +610,20 @@ file view's outline, History, the Session panel, Problems, the Runner and Find u
 
 `Sidebar.svelte` (`onTreeKey`) and `TreeItem.svelte`. The Explorer is a `role="tree"`
 with one Tab stop: the row last focused, else the open request's row, else the first.
+
+Around the tree, three rows, each with one job:
+
+- The sidebar's header holds only the view switch (Explorer, History) and Collapse
+  sidebar. It is the tab bar's height (38 px) with its divider, and its controls sit 6 px
+  from the top as the tab bar's New request button does, so the two rows share a centre
+  line (`e2e/sidebar-history.spec.ts` measures it).
+- Under it, the search box with a New button (`+`) at its end: a [Menu](#menu) of New
+  .http file, New folder and Import OpenAPI…. Refresh has no button: the watcher reloads
+  the tree when files change (`onExternalChange`).
+- Under the tree, a footer for how the tree is shown: Collapse all, and the Show all
+  files switch (labelled "All files", a `.btn.small.ghost` with `.on` and
+  `aria-pressed`, accent while on). The History view has neither the search row nor the
+  footer.
 
 - Up/Down and Home/End move. Right expands a folder or Request file, then enters it;
   Left collapses it, then goes to the parent.

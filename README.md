@@ -80,7 +80,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Action | How |
 |---|---|
 | Open a workspace | Welcome screen → *Open folder…* (the last workspace reopens on start) |
-| New file / folder / request | Explorer toolbar, right-click menus, or `+` next to a file |
+| New file / folder / request | The `+` beside the Explorer's search box, right-click menus, or `+` next to a file |
 | New request | `⌘/Ctrl T` (in the current tab's file; a new file if no tab is open) |
 | A new request's authorization and headers | A request added to a file starts with the authorization the file's other authorized requests all have, turned on, written into it as an ordinary `Authorization` line; in an empty file, or one whose requests disagree, it starts with No Auth. It also starts with each header every other request of the file has, turned on, with the same value, when the file has at least two other requests; `Content-Type`, `Content-Length` and `Content-Encoding` are never taken. Each section it took says *Taken from the other requests in this file* until you edit or save the request. *Settings → Requests → New requests take the file's shared authorization and headers* turns this off. Duplicate copies its request as it is |
 | Send | **Send** button, `Enter` in the URL bar, or `⌘/Ctrl Enter` |
@@ -99,7 +99,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Edit Auth configurations | In the Environments modal's List view, pick an environment → *Auth configurations*: create (name and grant type), rename, delete or *Copy to another environment*, fill in the form, and *Test* it from its header (see [OAuth 2.0](#oauth-20)) |
 | Rename an Auth configuration | Its *Rename* button in the Environments modal's *Auth configurations*; renames it in every environment of that folder's env file that has it, saved at once, and, optionally, every `$auth.token("name")` and `$auth.idToken("name")` reference in the requests that get it from that env file (files with unsaved edits stay unsaved) |
 | Extract to variable | Select text in the URL bar or a value field, then right-click → *Extract to variable…* or `⌘⌥V` (macOS) / `Ctrl Alt V` (Windows, Linux); name it and pick File variable, the selected environment or all environments |
-| Settings | Gear icon in the top bar, or `⌘/Ctrl ,` |
+| Settings | *HttpDesk → Settings…* on macOS, *File → Settings…* on Windows and Linux, or `⌘/Ctrl ,` |
 | Import OpenAPI | Top bar → *Import OpenAPI* |
 | See the `.http` text | `.http` button above the URL bar |
 | Move files | Drag and drop in the explorer |

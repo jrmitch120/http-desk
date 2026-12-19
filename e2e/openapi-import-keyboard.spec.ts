@@ -4,13 +4,13 @@
 // (`use:rovingList`). After Generate the workspace keeps its environment (switching would
 // leave other files' variables undefined), and the toast offers no other.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { importOpenApiButton, importWizard, importSummaryShown, openApp, treeItem, urlBar } from "./helpers";
+import { openImportOpenApi, newButton, importWizard, importSummaryShown, openApp, treeItem, urlBar } from "./helpers";
 
 const SUBMIT = "Meta+Enter"; // openApp's platform is mac
 
 async function openImporter(page: Page, query = ""): Promise<Locator> {
   await openApp(page, query);
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   return importWizard(page);
 }
 
@@ -117,21 +117,21 @@ test("after Generate the Explorer shows the request it opened, in the new folder
 });
 
 // Focus goes on to the request Generate opened, the work to do next, not back to the
-// Explorer's Import OpenAPI button (whose tooltip would show): docs/controls.md "Modal and Dialog".
-test("after Generate focus is in the opened request's URL, not on the Import OpenAPI button", async ({ page }) => {
+// Explorer's New button it was opened from (whose tooltip would show): docs/controls.md "Modal and Dialog".
+test("after Generate focus is in the opened request's URL, not on the New button", async ({ page }) => {
   const importer = await loadSpec(page);
   await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
   await expect(importer).toBeHidden();
   await expect(page.getByRole("tab", { name: /List all pets/ })).toBeVisible();
   await expect(urlBar(page)).toBeFocused();
-  await expect(importOpenApiButton(page)).not.toBeFocused();
+  await expect(newButton(page)).not.toBeFocused();
 });
 
-test("closing the wizard without generating returns focus to the Import OpenAPI button", async ({ page }) => {
+test("closing the wizard without generating returns focus to the New button it was opened from", async ({ page }) => {
   const importer = await openImporter(page);
   await page.keyboard.press("Escape");
   await expect(importer).toBeHidden();
-  await expect(importOpenApiButton(page)).toBeFocused();
+  await expect(newButton(page)).toBeFocused();
 });
 
 test("an import's warnings come as a warning toast", async ({ page }) => {

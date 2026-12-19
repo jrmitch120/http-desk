@@ -2,13 +2,13 @@
 // as tall as its content that grows once the specification loads, and a load error that
 // goes with what caused it, in plain words.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, dialogSettled, importOpenApiButton, openApp } from "./helpers";
+import { dialog, dialogSettled, openImportOpenApi, openApp } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 720 } });
 
 async function open(page: Page) {
   await openApp(page);
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = dialog(page, "Import OpenAPI specification");
   await dialogSettled(importer);
   return importer;

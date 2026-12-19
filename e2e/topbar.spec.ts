@@ -5,7 +5,7 @@
 // there; both stay reachable elsewhere (Theme: theme.spec.ts). Problems isn't there
 // either: it's in the bottom bar (#217, bottom-bar.spec.ts).
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, importOpenApiButton, menuClick, openApp } from "./helpers";
+import { dialog, openImportOpenApi, menuClick, openApp } from "./helpers";
 
 const topbar = (page: Page) => page.getByRole("banner");
 const importer = (page: Page) => dialog(page, "Import OpenAPI specification");
@@ -17,9 +17,11 @@ function controls(page: Page): Promise<string[]> {
     .evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") ?? e.textContent!.trim()));
 }
 
-test("the topbar holds, in order, the workspace switcher, the environment picker, Manage environments and Settings: nothing else", async ({ page }) => {
+test("the topbar holds, in order, the workspace switcher, the environment picker and Manage environments: nothing else", async ({ page }) => {
   await openApp(page, "?problems=1");
-  expect(await controls(page)).toEqual(["demo", "Active environment", "Manage environments", "Settings"]);
+  expect(await controls(page)).toEqual(["demo", "Active environment", "Manage environments"]);
+  // Settings opens from its menu item and ⌘, / Ctrl+, (README "Using it").
+  await expect(topbar(page).getByRole("button", { name: "Settings" })).toHaveCount(0);
   await expect(topbar(page).getByRole("button", { name: /sidebar/i })).toHaveCount(0);
   await expect(topbar(page).getByRole("button", { name: /Problems/ })).toHaveCount(0);
   await expect(topbar(page).getByRole("button", { name: /Import OpenAPI/ })).toHaveCount(0);
@@ -31,7 +33,6 @@ test("every control keeps its tooltip with its shortcut hint", async ({ page }) 
   const tips: [Locator, string][] = [
     [topbar(page).getByRole("combobox", { name: "Active environment" }), "Active environment (⌥⌘E)"],
     [topbar(page).getByRole("button", { name: "Manage environments" }), "Manage environments"],
-    [topbar(page).getByRole("button", { name: "Settings" }), "Settings (⌘,)"],
   ];
   for (const [control, tip] of tips) {
     await page.mouse.move(0, 400);
@@ -40,18 +41,10 @@ test("every control keeps its tooltip with its shortcut hint", async ({ page }) 
   }
 });
 
-test("Settings sits the toolbar's standard 6px from the environment, as the tab bar's controls do", async ({ page }) => {
-  await openApp(page);
-  const box = async (l: Locator) => (await l.boundingBox())!;
-  const env = await box(page.locator(".topbar .env"));
-  const settings = await box(topbar(page).getByRole("button", { name: "Settings" }));
-  expect(Math.round(settings.x - (env.x + env.width))).toBe(6);
-});
-
 test.describe("Import OpenAPI, outside the topbar", () => {
-  test("opens from the Explorer toolbar", async ({ page }) => {
+  test("opens from the Explorer's New menu", async ({ page }) => {
     await openApp(page);
-    await importOpenApiButton(page).click();
+    await openImportOpenApi(page);
     await expect(importer(page)).toBeVisible();
   });
 

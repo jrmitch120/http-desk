@@ -3,7 +3,7 @@
 // off-centre and the hover background is wider on one side. Swept across the main
 // screens, so a new button with an odd icon is caught wherever it lands.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, openApp, openRequest, treeMenu } from "./helpers";
+import { dialog, openApp, openRequest, treeMenu, openSettings, openImportOpenApi } from "./helpers";
 
 type Off = { label: string; insets: number[] };
 
@@ -47,7 +47,7 @@ test("every icon button on the main screens has its icon centred on whole pixels
   await expect(page.getByRole("region", { name: "Session" })).toBeVisible();
   await sweep("Session panel");
 
-  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await openSettings(page);
   await sweep("Settings");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Manage environments" }).first().click();
@@ -55,7 +55,7 @@ test("every icon button on the main screens has its icon centred on whole pixels
   await dialog(page, "Environments").getByRole("radiogroup", { name: "View" }).getByRole("radio", { name: "Matrix" }).click();
   await sweep("Environments matrix");
   await page.keyboard.press("Escape");
-  await page.locator("aside").getByRole("button", { name: "Import OpenAPI" }).click();
+  await openImportOpenApi(page);
   await sweep("Import OpenAPI");
   await page.keyboard.press("Escape");
 

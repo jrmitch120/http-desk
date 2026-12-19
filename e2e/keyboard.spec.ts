@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { activeTab, dialog, importOpenApiButton, openApp, openRequest, tab, treeItem, treeMenu, urlBar } from "./helpers";
+import { activeTab, dialog, openImportOpenApi, openApp, openRequest, tab, treeItem, treeMenu, urlBar, newButton } from "./helpers";
 
 test("a confirm dialog focuses its primary button, keeps Tab inside and gives focus back on close", async ({ page }) => {
   await openApp(page);
@@ -77,7 +77,7 @@ test("an irreversible permanent delete focuses Cancel, so a double Enter keeps t
 
 test("the OpenAPI Overwrite dialog focuses Cancel", async ({ page }) => {
   await openApp(page, "?openapiConflicts=1");
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   // The source is a URL by default; these load the mock's spec file.
   await page.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await page.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
@@ -129,6 +129,9 @@ test("the explorer is a tree you can walk with the arrow keys and open requests 
   const pets = treeItem(page, "pets.http");
 
   await page.getByPlaceholder("Search requests").focus();
+  // Search box, then its New button, then the tree.
+  await page.keyboard.press("Tab");
+  await expect(newButton(page)).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(api).toBeFocused();
 
@@ -159,7 +162,7 @@ test("the explorer is a tree you can walk with the arrow keys and open requests 
 test("only one explorer row is in the Tab order", async ({ page }) => {
   await openApp(page);
   await openRequest(page, ["api", "pets.http"], "List pets");
-  await page.getByPlaceholder("Search requests").focus();
+  await newButton(page).focus();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("treeitem").and(page.locator(":focus"))).toHaveCount(1);
   await page.keyboard.press("Tab");

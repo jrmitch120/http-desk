@@ -60,9 +60,9 @@
 
   <div class="spacer"></div>
 
-  <!-- Three groups: environment; status; view and app (Settings), each the bar's standard
-       6px gap from the next, as neighbouring controls are in the tab bar and request toolbar.
-       The sidebar collapses from its own header (Sidebar.svelte). -->
+  <!-- Two groups: environment; status, each the bar's standard 6px gap from the next, as
+       neighbouring controls are in the tab bar and request toolbar. Settings has no button:
+       ⌘, / Ctrl+, opens it. The sidebar collapses from its own header (Sidebar.svelte). -->
   <div class="group">
     <div class="env" class:none={!app.envName} class:tinted={!!app.envColor} style:--env-color={app.envColor ? envColorShade(app.envColor, app.effectiveTheme) : null}>
       <Icon name="globe" size={14} />
@@ -87,9 +87,6 @@
     </div>
   {/if}
 
-  <div class="group">
-    <button class="icon-btn" aria-label="Settings" use:tooltip={`Settings (${shortcutHint("settings")})`} onclick={() => app.openSettings()}><Icon name="settings" /></button>
-  </div>
 </header>
 
 <style>

@@ -39,7 +39,6 @@ for (const { os, hints } of [
     hints: {
       "New request": "New request (⌘T)",
       "Manage environments": "Manage environments (⌘E)",
-      Settings: "Settings (⌘,)",
       "Collapse sidebar": "Collapse sidebar (⌘B)",
       "Active environment": "Active environment (⌥⌘E)",
       Search: "Search (⌘F)",
@@ -50,7 +49,6 @@ for (const { os, hints } of [
     hints: {
       "New request": "New request (Ctrl+T)",
       "Manage environments": "Manage environments (Ctrl+E)",
-      Settings: "Settings (Ctrl+,)",
       "Collapse sidebar": "Collapse sidebar (Ctrl+B)",
       "Active environment": "Active environment (Ctrl+Alt+E)",
       Search: "Search (Ctrl+F)",

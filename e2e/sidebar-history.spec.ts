@@ -179,15 +179,13 @@ test("a long History lists a page at a time, the next as the list scrolls to its
   await expect(showMore).toHaveCount(0);
 });
 
-test("at the sidebar's default width, the Explorer's buttons sit beside the view switch and the status class filter fits one row", async ({ page }) => {
+test("at the sidebar's default width, the Explorer's New button fits beside the search box and the status class filter fits one row", async ({ page }) => {
   await openApp(page);
   expect((await page.locator("aside").boundingBox())?.width).toBe(280);
-  const views = (await sidebarView(page).boundingBox())!;
-  for (const name of ["New .http file", "New folder", "Import OpenAPI", "Refresh", "Collapse all"]) {
-    const button = (await page.locator("aside").getByRole("button", { name, exact: true }).boundingBox())!;
-    expect(button.y, `${name} on the switch's row`).toBeLessThan(views.y + views.height);
-    expect(button.x, `${name} after the switch`).toBeGreaterThanOrEqual(views.x + views.width);
-  }
+  const search = (await page.locator(".sidebar .search").boundingBox())!;
+  const plus = (await page.locator("aside").getByRole("button", { name: "New", exact: true }).boundingBox())!;
+  expect(Math.abs(plus.y + plus.height / 2 - (search.y + search.height / 2))).toBeLessThan(1);
+  expect(plus.x + plus.width).toBeLessThanOrEqual(280);
 
   // Six status classes don't fit the sidebar side by side: they're a dropdown there, on one row with the filter.
   await showHistory(page);

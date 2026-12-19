@@ -1,11 +1,11 @@
 // The Import wizard's operation picker: Select all and Clear act on what a filter shows,
 // and in update mode it says why last time's unpicked operations are unchecked.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { importOpenApiButton, importSummaryShown, importWizard, openApp } from "./helpers";
+import { openImportOpenApi, importSummaryShown, importWizard, openApp } from "./helpers";
 
 async function loadSpec(page: Page, query = ""): Promise<Locator> {
   await openApp(page, query);
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = importWizard(page);
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");

@@ -7,7 +7,7 @@
 // doesn't flicker as you type; the panel's list stays live. A changing count moves
 // nothing in the topbar or the bottom bar but its own digits.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { activeTab, dialog, hasRing, menuClick, mockState, openApp, openRequest, seedHistory, sentRequests, settingsPage, showSettingsPage, tab, tabTo, treeItem, treeMenu, urlBar, writeFileText } from "./helpers";
+import { activeTab, dialog, hasRing, menuClick, mockState, openApp, openRequest, seedHistory, sentRequests, settingsPage, showSettingsPage, tab, tabTo, treeItem, treeMenu, urlBar, writeFileText, openSettings } from "./helpers";
 
 const bottomBar = (page: Page) => page.getByRole("contentinfo", { name: "Bottom bar" });
 const problemsButton = (page: Page) => bottomBar(page).getByRole("button", { name: /^Show Problems/ });
@@ -731,7 +731,7 @@ test.describe("Scripts skipped", () => {
     await expect(scriptsItem(page)).toHaveText("Scripts trusted");
     expect((await mockState(page, "settings")).trustedWorkspaces).toEqual(["/demo"]);
 
-    await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+    await openSettings(page);
     await showSettingsPage(page, "Trusted workspaces");
     await expect(dialog(page, "Settings").getByTestId("trusted-workspace")).toContainText("/demo");
     await dialog(page, "Settings").getByRole("button", { name: "Done" }).click();

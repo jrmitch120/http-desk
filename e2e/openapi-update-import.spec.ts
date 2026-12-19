@@ -6,14 +6,14 @@
 // here holds an import in /demo/swagger-petstore (`?openapiImport=1`) whose pet.http has
 // listPets, createPet (edited by the user) and findPetsByStatus (gone from the spec).
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, fileText, importWizard, importOpenApiButton, importSummary, importSummaryShown, mockState, openApp, treeItem, urlBar } from "./helpers";
+import { dialog, fileText, importWizard, openImportOpenApi, importSummary, importSummaryShown, mockState, openApp, treeItem, urlBar } from "./helpers";
 
 const IMPORT_DIR = "/demo/swagger-petstore";
 
 /** Opens the importer and loads the mock's specification, up to the operations. */
 async function loadSpec(page: Page, query: string): Promise<Locator> {
   await openApp(page, query);
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = importWizard(page);
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
@@ -180,7 +180,7 @@ test("an update adds and removes operations, and an open tab of an updated file 
   await expect(treeItem(page, "Finds pets by status")).toBeVisible();
   await treeItem(page, "List all pets").dblclick();
 
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = importWizard(page);
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
@@ -430,7 +430,7 @@ test("unsaved edits in the import's files refuse the update, listing them, and n
   await expect(importWizard(page)).toHaveCount(0);
 
   // From the wizard: refused before the plan is asked for.
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = importWizard(page);
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
@@ -478,7 +478,7 @@ for (const typed of [`${IMPORT_DIR}/`, "swagger-petstore", "/demo/api/../swagger
     await expect(treeItem(page, "pet.http").getByRole("img", { name: "Unsaved changes" })).toBeVisible();
     const before = await fileText(page, `${IMPORT_DIR}/pet.http`);
 
-    await importOpenApiButton(page).click();
+    await openImportOpenApi(page);
     const importer = importWizard(page);
     // The source is a URL by default; these load the mock's spec file.
     await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();

@@ -3,14 +3,14 @@
 // What the core generates in each mode is covered by crates/httpdesk-core/tests/openapi.rs;
 // the mock's generation mirrors it for the mock's petstore, which has no Secrets.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, fileText, importOpenApiButton, importSummaryShown, mockState, openApp } from "./helpers";
+import { dialog, fileText, openImportOpenApi, importSummaryShown, mockState, openApp } from "./helpers";
 
 const PET_FILE = "/demo/swagger-petstore/pet.http";
 
 /** Opens the importer and loads the mock's specification, up to the options. */
 async function loadSpec(page: Page) {
   await openApp(page);
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = dialog(page, "Import OpenAPI specification");
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();

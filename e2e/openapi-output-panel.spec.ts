@@ -4,7 +4,7 @@
 // scrolling at the app's default window size; and a one-line outcome in the footer says
 // what will be written, from the dry run, so it takes no room from the options.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialogSettled, importOpenApiButton, importSummary, importWizard, mockState, openApp } from "./helpers";
+import { dialogSettled, openImportOpenApi, importSummary, importWizard, mockState, openApp } from "./helpers";
 
 // The app window's default size (src-tauri/tauri.conf.json).
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -12,7 +12,7 @@ test.use({ viewport: { width: 1440, height: 900 } });
 /** Opens the importer and loads the mock's specification, up to the output panel. */
 async function loadSpec(page: Page, query = ""): Promise<{ importer: Locator; panel: Locator }> {
   await openApp(page, query);
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = importWizard(page);
   // The source is a URL by default; these load the mock's spec file.
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
