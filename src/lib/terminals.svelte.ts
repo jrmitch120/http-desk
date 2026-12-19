@@ -15,6 +15,7 @@ import { currentOS } from "./platform";
 import { terminalEditKey, terminalKeyRoute } from "./terminalKeys";
 import { textFieldAttrs } from "./textField";
 import { terminalLinks } from "./terminalLinks";
+import { useWebgl } from "./terminalRenderer";
 import { cleanTitle, terminalTab, type TerminalTab } from "./terminalTab";
 import type { SendOrigin } from "./types";
 
@@ -196,6 +197,7 @@ export class Terminal {
     container.appendChild(this.element);
     if (!this.xterm.element) {
       this.xterm.open(this.element);
+      useWebgl(this.xterm);
       // The emulator's own input, drawn by xterm.js: like every text field of the app's, the OS leaves it alone.
       for (const [name, value] of Object.entries(textFieldAttrs)) this.xterm.textarea?.setAttribute(name, String(value));
     }
