@@ -20,6 +20,7 @@ import {
   treeItem,
   treeMenu,
   type ForwardedCommand,
+  markProtected
 } from "./helpers";
 import { startTerminals } from "./terminalTabs";
 
@@ -53,7 +54,7 @@ const environments = (page: Page) => dialog(page, "Environments");
 /** Marks the selected environment (`local`) a Production environment. */
 async function localIsProduction(page: Page) {
   await page.getByRole("button", { name: "Manage environments" }).click();
-  await environments(page).getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(environments(page));
   await environments(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments(page)).toBeHidden();
 }
