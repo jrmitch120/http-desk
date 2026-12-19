@@ -212,14 +212,14 @@ test("a Terminal run asks the Runner's up-front questions naming its Terminal; d
   await openApp(page);
   await localIsProduction(page);
   await startTerminals(page, 1);
-  const production = dialog(page, "Run against production?");
+  const production = dialog(page, 'Run against "local"?');
 
   const declined = ran(page, runCommand(["api/pets.http"]));
   await expect(production).toContainText("• POST Create pet");
   await expect(production).toContainText("A program in Terminal 1 asked to run these requests.");
   await production.getByRole("button", { name: "Cancel" }).click();
   expect(await declined).toEqual({
-    error: { code: "declined", message: "The user chose not to run these requests against a production environment, so nothing was sent." },
+    error: { code: "declined", message: "The user chose not to run these requests against a protected environment, so nothing was sent." },
   });
   expect(await sentRequests(page)).toEqual([]);
 
@@ -232,7 +232,7 @@ test("while a Terminal run's question is open, a send from another Terminal isn'
   await openApp(page);
   await localIsProduction(page);
   await startTerminals(page, 2);
-  const production = dialog(page, "Run against production?");
+  const production = dialog(page, 'Run against "local"?');
 
   const run = ran(page, runCommand(["api/pets.http"]));
   await expect(production).toBeVisible();

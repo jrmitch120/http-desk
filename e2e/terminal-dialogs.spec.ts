@@ -18,7 +18,7 @@ async function localIsProduction(page: Page) {
   await environments(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments(page)).toBeHidden();
 }
-const production = (page: Page) => dialog(page, "Send to production?");
+const production = (page: Page) => page.getByRole("dialog", { name: /^Send \w+ to "local"\?$/ });
 const trust = (page: Page) => dialog(page, "Run this workspace's scripts?");
 
 test("with a Production environment selected, a Terminal send asks first, naming the Terminal; accepting sends", async ({ page }) => {
@@ -28,7 +28,7 @@ test("with a Production environment selected, a Terminal send asks first, naming
 
   const waiting = terminalReply(page, sendCommand("api/pets.http", "Create pet"));
 
-  await expect(production(page)).toContainText('"local" is a production environment. Send this POST request anyway?');
+  await expect(production(page)).toContainText('"local" is protected, so HttpDesk asks before sending anything but GET, HEAD or OPTIONS.');
   await expect(production(page)).toContainText("A program in Terminal 1 asked to send this request.");
   // The program waits, and nothing goes out, until the user answers.
   expect(await answered(waiting)).toBe(false);
@@ -46,7 +46,7 @@ test("declining the production confirmation is a refusal, and nothing is sent", 
   const waiting = terminalReply(page, sendCommand("api/pets.http", "Create pet"));
   await production(page).getByRole("button", { name: "Cancel" }).click();
 
-  expect(await waiting).toEqual({ error: { code: "declined", message: "The user chose not to send this request to a production environment, so nothing was sent." } });
+  expect(await waiting).toEqual({ error: { code: "declined", message: "The user chose not to send this request to a protected environment, so nothing was sent." } });
   expect(await sentRequests(page)).toEqual([]);
 });
 

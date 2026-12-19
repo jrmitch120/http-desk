@@ -16,7 +16,7 @@ async function localIsProduction(page: Page) {
   await environments(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments(page)).toBeHidden();
 }
-const production = (page: Page) => dialog(page, "Send to production?");
+const production = (page: Page) => page.getByRole("dialog", { name: /^Send \w+ to "local"\?$/ });
 const trust = (page: Page) => dialog(page, "Run this workspace's scripts?");
 const PROMPTS = `?asSent=1&prompts=${encodeURIComponent("baseUrl Where to send it;pass")}`;
 const promptForm = (page: Page) => dialog(page, "Values for this request");
@@ -32,7 +32,7 @@ async function pendingOnProduction(page: Page, terminal = 1) {
   return waiting;
 }
 
-test("let go of while its Production confirmation is open, a send says so and the confirmation stays; answering it sends, marked with the Terminal in History", async ({ page }) => {
+test("let go of while its protected-environment confirmation is open, a send says so and the confirmation stays; answering it sends, marked with the Terminal in History", async ({ page }) => {
   await openApp(page);
   await localIsProduction(page);
   await startTerminals(page, 1);
@@ -41,7 +41,7 @@ test("let go of while its Production confirmation is open, a send says so and th
     pending: {
       reason: "waiting-for-user",
       dialog: "production-confirmation",
-      message: "HttpDesk is waiting for the user to answer the Production confirmation for Create pet. The send carries on in the window, where the user can finish or cancel it.",
+      message: "HttpDesk is waiting for the user to answer the protected-environment confirmation for Create pet. The send carries on in the window, where the user can finish or cancel it.",
     },
   });
   // Nothing went out, and the question is still the user's to answer.
@@ -203,7 +203,7 @@ test("response of a Pending send answers at once with what it waits on, and the 
     pending: {
       reason: "waiting-for-user",
       dialog: "production-confirmation",
-      message: "HttpDesk is waiting for the user to answer the Production confirmation for Create pet. The send carries on in the window, where the user can finish or cancel it.",
+      message: "HttpDesk is waiting for the user to answer the protected-environment confirmation for Create pet. The send carries on in the window, where the user can finish or cancel it.",
     },
   });
   await expect(production(page)).toBeVisible();
@@ -267,7 +267,7 @@ test("response --wait of a Pending send the user declines answers declined", asy
   await production(page).getByRole("button", { name: "Cancel" }).click();
 
   expect(await waiting).toEqual({
-    error: { code: "declined", message: "The user chose not to send this request to a production environment, so nothing was sent." },
+    error: { code: "declined", message: "The user chose not to send this request to a protected environment, so nothing was sent." },
   });
 });
 

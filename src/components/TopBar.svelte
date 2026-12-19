@@ -18,8 +18,6 @@
     ]);
   }
 
-  // In the list a Protected environment's shield follows its name; for the selected one it takes the globe's place instead.
-  const PROTECTED_MARK = { icon: "shield-alert", label: "Protected", color: "var(--danger)", listOnly: true };
   const envProtected = $derived(!!app.envName && app.environmentSettings(app.envName).production === true);
 
   // Every environment in the workspace (ADR-0004). With a request open, names its folder
@@ -34,8 +32,6 @@
         value: name,
         label: name,
         note: tab && !own?.environments.some((e) => e.name === name) ? note : undefined,
-        // Protected (stored as `production`) comes from the app settings, as for the send guard.
-        mark: app.environmentSettings(name).production ? PROTECTED_MARK : undefined,
       })),
     ];
   });

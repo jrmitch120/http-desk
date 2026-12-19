@@ -179,11 +179,6 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
     define with "not defined for api/".
   - `badge` per option (`{ text, tone? }`, `tone` being a [Badge](#badge)'s) shows a
     Badge after the option's label, in the list and on the trigger.
-  - `mark` per option (`{ icon, label, color?, listOnly? }`) shows an icon after the
-    option's label, in the list and (unless `listOnly`) on the trigger, as an image named
-    `label`. The environment picker marks Protected environments with a red
-    `shield-alert` named "Protected" in the list only: the top bar shows it in the
-    globe's place for the selected one.
   - `create(query)` offers a `Use <value>` item when the typed text matches no option
     (the method dropdown's custom methods); return `null` to offer nothing.
   - Borderless (the top bar's environment picker): the caller sets `border-color` and

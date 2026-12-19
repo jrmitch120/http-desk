@@ -905,7 +905,7 @@ Decisions made during implementation, beyond the plan above:
 * **Protected environments and colours.** An environment's Settings tab in the
   Environments modal sets its Sending (Standard or Protected, stored as `production`) and
   its colour, with a line saying they are kept on this computer only. A Protected
-  environment shows a red shield with ! by its name in the modal's list and title row and the picker's list, and in the globe's place in the top bar when selected. Both are stored in the app settings
+  environment shows a red shield with ! by its name in the modal's list and title row, and in the globe's place in the top bar when selected (the picker's list doesn't mark it). Both are stored in the app settings
   (`environmentSettings`, keyed by workspace root, then environment name), never in the
   env files, so other tools don't see extra keys they'd read as variables. Renaming an
   environment in the modal carries them over, deleting it drops them, and duplicating it
@@ -3035,7 +3035,7 @@ build on). JSON lines, one request and one reply per connection:
 {"version":2,"token":"9f2c…","command":"status","args":{}}
 {"result":{"workspace":"/work/shop","environment":"dev","production":false,"tab":{"file":"/work/shop/api/pets.http","request":"List pets"},"trusted":true}}
 {"error":{"code":"not-ready","message":"HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed."}}
-{"pending":{"reason":"waiting-for-user","dialog":"production-confirmation","message":"HttpDesk is waiting for the user to answer the Production confirmation for Create pet. …"}}
+{"pending":{"reason":"waiting-for-user","dialog":"production-confirmation","message":"HttpDesk is waiting for the user to answer the protected-environment confirmation for Create pet. …"}}
 ```
 
 The shell reads at most 64 KB, within 5 seconds of the connection. It checks the

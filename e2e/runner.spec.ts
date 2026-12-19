@@ -79,8 +79,8 @@ test("with a Production environment, one confirmation lists the unsafe requests,
   await expect(environments).toBeHidden();
 
   await runFile(page, "api", "pets.http");
-  const confirm = dialog(page, "Run against production?");
-  await expect(confirm).toContainText('"local" is a production environment. This run sends:\n• POST Create pet');
+  const confirm = dialog(page, 'Run against "local"?');
+  await expect(confirm).toContainText('"local" is protected. This run sends:\n• POST Create pet');
   await expect(confirm).not.toContainText("List pets");
   await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
   await confirm.getByRole("button", { name: "Cancel" }).click();

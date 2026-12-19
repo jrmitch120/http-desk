@@ -41,7 +41,7 @@ async function localIsProduction(page: Page) {
   await environments(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments(page)).toBeHidden();
 }
-const production = (page: Page) => dialog(page, "Run against production?");
+const production = (page: Page) => dialog(page, 'Run against "local"?');
 
 /** Sets the workspace's delay between a Run's requests, in the Runner panel. */
 async function delayBetweenRequests(page: Page, ms: number) {
@@ -54,7 +54,7 @@ async function delayBetweenRequests(page: Page, ms: number) {
   await expect.poll(async () => (await mockState(page, "settings")).runnerOptions).toEqual({ "/demo": { delayMs: ms, stopOnFailure: false } });
 }
 
-test("let go of while its Production confirmation is open, a Terminal run says so and the confirmation stays; answering it runs the Run in the window", async ({
+test("let go of while its protected-environment confirmation is open, a Terminal run says so and the confirmation stays; answering it runs the Run in the window", async ({
   page,
 }) => {
   await openApp(page);
@@ -68,7 +68,7 @@ test("let go of while its Production confirmation is open, a Terminal run says s
       reason: "waiting-for-user",
       dialog: "production-confirmation",
       message:
-        "HttpDesk is waiting for the user to answer the Production confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
+        "HttpDesk is waiting for the user to answer the protected-environment confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
     },
   });
   await expect(production(page)).toContainText("A program in Terminal 1 asked to run these requests.");

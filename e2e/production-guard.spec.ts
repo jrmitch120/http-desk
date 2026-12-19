@@ -26,14 +26,15 @@ async function pickColour(page: Page, colour: string) {
   await environments(page).getByRole("radio", { name: colour, exact: true }).click();
 }
 
-test("a POST with a production environment asks first; Cancel doesn't send", async ({ page }) => {
+test("a POST with a Protected environment asks first; Cancel doesn't send", async ({ page }) => {
   await openApp(page);
   await editLocal(page, () => markProduction(page));
   await openRequest(page, ["api", "pets.http"], "Create pet");
 
   await send(page);
-  const confirm = dialog(page, "Send to production?");
-  await expect(confirm).toContainText('"local" is a production environment. Send this POST request anyway?');
+  const confirm = page.getByRole("dialog", { name: /^Send \w+ to "local"\?$/ });
+  await expect(confirm).toHaveAccessibleName('Send POST to "local"?');
+  await expect(confirm).toContainText('"local" is protected, so HttpDesk asks before sending anything but GET, HEAD or OPTIONS.');
   await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(confirm).toBeHidden();
@@ -44,14 +45,14 @@ test("a POST with a production environment asks first; Cancel doesn't send", asy
   await expect.poll(async () => (await sentRequests(page)).map((r) => r.method)).toEqual(["POST"]);
 });
 
-test("a GET with a production environment sends without asking", async ({ page }) => {
+test("a GET with a Protected environment sends without asking", async ({ page }) => {
   await openApp(page);
   await editLocal(page, () => markProduction(page));
   await openRequest(page, ["api", "pets.http"], "List pets");
 
   await send(page);
   await expect.poll(async () => (await sentRequests(page)).map((r) => r.method)).toEqual(["GET"]);
-  await expect(dialog(page, "Send to production?")).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: /^Send \w+ to "local"\?$/ })).toHaveCount(0);
 });
 
 test("production and colour survive a restart and stay out of the env files", async ({ page }) => {

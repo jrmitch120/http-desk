@@ -15,7 +15,7 @@ fn pendings() -> Vec<Value> {
         user("trust", "HttpDesk is waiting for the user to answer the trust question for x."),
         user(
             "production-confirmation",
-            "HttpDesk is waiting for the user to answer the Production confirmation for x.",
+            "HttpDesk is waiting for the user to answer the protected-environment confirmation for x.",
         ),
         user("prompt-form", "HttpDesk is waiting for the user to answer the Prompt form for x."),
         user(

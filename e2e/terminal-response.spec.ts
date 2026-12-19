@@ -226,7 +226,7 @@ test("while its send is going out, response answers at once that it waits on the
 
 // #361: `response` reports the request's latest send, whoever made it, never an older response.
 
-const production = (page: Page) => dialog(page, "Send to production?");
+const production = (page: Page) => page.getByRole("dialog", { name: /^Send \w+ to "local"\?$/ });
 /** Marks the selected environment (`local`) a Production environment. */
 async function localIsProduction(page: Page) {
   await page.getByRole("button", { name: "Manage environments" }).click();
@@ -249,7 +249,7 @@ test("after a Terminal send the user declines, response says declined, though th
 
   expect(await refused(page, "api/pets.http", "Create pet")).toEqual({
     code: "declined",
-    message: "The user chose not to send this request to a production environment, so nothing was sent.",
+    message: "The user chose not to send this request to a protected environment, so nothing was sent.",
   });
   // The window still shows the response before it.
   await expect(status(page)).toContainText("201");

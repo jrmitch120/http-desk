@@ -49,7 +49,7 @@ const IN_PROGRESS = "A Run is in progress in HttpDesk, so nothing was sent. Wait
 const DECLINED: Record<Extract<RunOutcome, { kind: "declined" }>["asked"], string> = {
   prompts: "The user cancelled the form asking for the run's Prompt variables, so nothing was sent.",
   server: "The user chose not to send the Session's tokens to servers they haven't been sent to, so nothing was sent.",
-  production: "The user chose not to run these requests against a production environment, so nothing was sent.",
+  production: "The user chose not to run these requests against a protected environment, so nothing was sent.",
   trust: "The user cancelled the question about running this workspace's scripts, so nothing was sent.",
 };
 

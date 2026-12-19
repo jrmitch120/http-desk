@@ -1,6 +1,6 @@
 // #212: the top bar's environment control shows only colour the user chose, and
-// marks a Protected environment with a red shield (named "Protected"): in the
-// globe's place for the selected one, and after its name in the picker. The mocked workspace (`/demo`) starts with
+// marks a selected Protected environment with a red shield (named "Protected")
+// in the globe's place; the picker's list doesn't mark it. The mocked workspace (`/demo`) starts with
 // `local` selected; `staging` is its other environment.
 import { expect, test, type Page } from "@playwright/test";
 import { dialog, markProtected, openApp, openRequest } from "./helpers";
@@ -91,7 +91,7 @@ test("No environment keeps the control's width and looks muted", async ({ page }
   await expect(icon(page)).toHaveCSS("color", await token(page, "--muted"));
 });
 
-test("Protected options in the picker show the shield; the not-defined note still shows", async ({ page }) => {
+test("the picker's options carry no Protected mark; the not-defined note still shows", async ({ page }) => {
   // `?folderEnvs=1`: api/ has env files of its own with `qa`, which samples/ doesn't define.
   await openApp(page, "?folderEnvs=1");
   await editEnvironment(page, "staging", () => markProduction(page));
@@ -100,6 +100,5 @@ test("Protected options in the picker show the shield; the not-defined note stil
   await control(page).click();
   const options = picker(page).getByRole("option");
   await expect(options).toHaveText(["No environment", "local", "staging", "qanot defined for samples/"]);
-  await expect(options.getByRole("img", { name: "Protected" })).toHaveCount(1);
-  await expect(options.filter({ hasText: /^staging/ }).getByRole("img", { name: "Protected" })).toHaveCSS("color", await token(page, "--danger"));
+  await expect(options.getByRole("img", { name: "Protected" })).toHaveCount(0);
 });

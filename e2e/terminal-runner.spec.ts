@@ -152,7 +152,7 @@ test("runner answers while a Run's or a Terminal send's dialog is open, saying w
   await openApp(page);
   await localIsProduction(page);
   await startTerminals(page, 2);
-  const production = dialog(page, "Run against production?");
+  const production = dialog(page, 'Run against "local"?');
 
   const run = terminalCommand(page, runCommand(["api/pets.http"]));
   await expect(production).toBeVisible();
@@ -161,7 +161,7 @@ test("runner answers while a Run's or a Terminal send's dialog is open, saying w
       reason: "waiting-for-user",
       dialog: "production-confirmation",
       message:
-        "HttpDesk is waiting for the user to answer the Production confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
+        "HttpDesk is waiting for the user to answer the protected-environment confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
     },
   });
   await production.getByRole("button", { name: "Run" }).click();
@@ -178,7 +178,7 @@ test("runner answers while a Run's or a Terminal send's dialog is open, saying w
 test("runner answers while the user's own Run asks its questions, saying which dialog it waits on", async ({ page }) => {
   await openApp(page);
   await localIsProduction(page);
-  const production = dialog(page, "Run against production?");
+  const production = dialog(page, 'Run against "local"?');
 
   await treeItem(page, "api").click();
   await treeMenu(page, "pets.http", "Run file");
@@ -188,7 +188,7 @@ test("runner answers while the user's own Run asks its questions, saying which d
       reason: "waiting-for-user",
       dialog: "production-confirmation",
       message:
-        "HttpDesk is waiting for the user to answer the Production confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
+        "HttpDesk is waiting for the user to answer the protected-environment confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
     },
   });
   await production.getByRole("button", { name: "Cancel" }).click();

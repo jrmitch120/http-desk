@@ -48,7 +48,7 @@ test("Send first goes through the production confirmation", async ({ page }) => 
   await send(page);
 
   await blocked(page).getByRole("button", { name: "Send `createPet` first" }).click();
-  const confirm = dialog(page, "Send to production?");
+  const confirm = page.getByRole("dialog", { name: /^Send \w+ to "local"\?$/ });
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(confirm).toBeHidden();
   expect(await sentRequests(page)).toEqual([]);
