@@ -1,6 +1,6 @@
 // #212: the top bar's environment control shows only colour the user chose, and
-// marks a Production environment with the red "Prod" badge, in the control and
-// on its option in the picker. The mocked workspace (`/demo`) starts with
+// marks a Protected environment with a red shield (named "Protected"), in the
+// control and on its option in the picker. The mocked workspace (`/demo`) starts with
 // `local` selected; `staging` is its other environment.
 import { expect, test, type Page } from "@playwright/test";
 import { dialog, markProtected, openApp, openRequest } from "./helpers";
@@ -58,24 +58,24 @@ test("a selected environment with a colour shows that colour", async ({ page }) 
   await expect(icon(page)).toHaveCSS("color", "rgb(91, 157, 255)");
 });
 
-test("a selected Production environment shows a red Prod badge, even when coloured green", async ({ page }) => {
+test("a selected Protected environment shows a red shield, even when coloured green", async ({ page }) => {
   await openApp(page);
   await editEnvironment(page, "local", async () => {
     await markProduction(page);
     await pickColour(page, "Green");
   });
-  const prod = control(page).getByText("Prod", { exact: true });
-  await expect(prod).toBeVisible();
-  await expect(prod).toHaveCSS("color", await token(page, "--danger"));
+  const shield = control(page).getByRole("img", { name: "Protected" });
+  await expect(shield).toBeVisible();
+  await expect(shield).toHaveCSS("color", await token(page, "--danger"));
 
   await choose(page, "staging");
   await expect(control(page)).toHaveText("staging");
-  await expect(control(page).getByText("Prod", { exact: true })).toHaveCount(0);
+  await expect(control(page).getByRole("img", { name: "Protected" })).toHaveCount(0);
 });
 
 test("No environment keeps the control's width and looks muted", async ({ page }) => {
   await openApp(page);
-  await editEnvironment(page, "local", () => markProduction(page)); // its Prod badge takes no extra width either
+  await editEnvironment(page, "local", () => markProduction(page)); // its shield takes no extra width either
   const box = page.locator(".topbar .env");
   const width = async () => (await box.boundingBox())!.width;
   const selected = await width();
@@ -86,7 +86,7 @@ test("No environment keeps the control's width and looks muted", async ({ page }
   await expect(icon(page)).toHaveCSS("color", await token(page, "--muted"));
 });
 
-test("Production options in the picker show the Prod badge; the not-defined note still shows", async ({ page }) => {
+test("Protected options in the picker show the shield; the not-defined note still shows", async ({ page }) => {
   // `?folderEnvs=1`: api/ has env files of its own with `qa`, which samples/ doesn't define.
   await openApp(page, "?folderEnvs=1");
   await editEnvironment(page, "staging", () => markProduction(page));
@@ -94,8 +94,7 @@ test("Production options in the picker show the Prod badge; the not-defined note
 
   await control(page).click();
   const options = picker(page).getByRole("option");
-  await expect(options).toHaveText(["No environment", "local", "stagingProd", "qanot defined for samples/"]);
-  const prod = options.getByText("Prod", { exact: true });
-  await expect(prod).toHaveCount(1);
-  await expect(options.filter({ hasText: /^staging/ }).getByText("Prod", { exact: true })).toHaveCSS("color", await token(page, "--danger"));
+  await expect(options).toHaveText(["No environment", "local", "staging", "qanot defined for samples/"]);
+  await expect(options.getByRole("img", { name: "Protected" })).toHaveCount(1);
+  await expect(options.filter({ hasText: /^staging/ }).getByRole("img", { name: "Protected" })).toHaveCSS("color", await token(page, "--danger"));
 });

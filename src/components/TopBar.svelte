@@ -18,7 +18,7 @@
     ]);
   }
 
-  const PRODUCTION_BADGE = { text: "Prod", tone: "danger" } as const;
+  const PROTECTED_MARK = { icon: "shield", label: "Protected", color: "var(--danger)" };
 
   // Every environment in the workspace (ADR-0004). With a request open, names its folder
   // doesn't define are marked: picking one sends that request with no environment.
@@ -32,8 +32,8 @@
         value: name,
         label: name,
         note: tab && !own?.environments.some((e) => e.name === name) ? note : undefined,
-        // Production comes from the app settings, as for the production send guard.
-        badge: app.environmentSettings(name).production ? PRODUCTION_BADGE : undefined,
+        // Protected (stored as `production`) comes from the app settings, as for the send guard.
+        mark: app.environmentSettings(name).production ? PROTECTED_MARK : undefined,
       })),
     ];
   });

@@ -178,8 +178,10 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
     trigger). The environment picker marks names the active request's folder doesn't
     define with "not defined for api/".
   - `badge` per option (`{ text, tone? }`, `tone` being a [Badge](#badge)'s) shows a
-    Badge after the option's label, in the list and on the trigger. The environment
-    picker marks production environments with a red "Prod".
+    Badge after the option's label, in the list and on the trigger.
+  - `mark` per option (`{ icon, label, color? }`) shows an icon after the option's label,
+    in the list and on the trigger, as an image named `label`. The environment picker
+    marks Protected environments with a red shield named "Protected".
   - `create(query)` offers a `Use <value>` item when the typed text matches no option
     (the method dropdown's custom methods); return `null` to offer nothing.
   - Borderless (the top bar's environment picker): the caller sets `border-color` and

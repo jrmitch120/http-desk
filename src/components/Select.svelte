@@ -8,8 +8,10 @@
     color?: string;
     /** A short remark after the option in the list, muted (the environment picker: "not defined for api/"). */
     note?: string;
-    /** A Badge after the option's label, in the list and on the trigger (the environment picker: a red "Prod"). */
+    /** A Badge after the option's label, in the list and on the trigger. */
     badge?: { text: string; tone?: BadgeTone };
+    /** An icon after the option's label, in the list and on the trigger, named for screen readers (the environment picker: a Protected environment's red shield). */
+    mark?: { icon: string; label: string; color?: string };
   }
 </script>
 
@@ -164,6 +166,7 @@
 >
   <span class="value" class:placeholder={!current && placeholder !== undefined} style:color={current?.color}>{current?.label ?? (placeholder !== undefined && !value ? placeholder : value)}</span>
   {#if current?.badge}<Badge tone={current.badge.tone}>{current.badge.text}</Badge>{/if}
+  {#if current?.mark}<span class="mark" role="img" aria-label={current.mark.label} style:color={current.mark.color}><Icon name={current.mark.icon} size={14} /></span>{/if}
   <Icon name="chevron-down" size={size === "sm" ? 11 : 12} />
 </button>
 
@@ -197,7 +200,7 @@
         >
           <span class="check">{#if !item.created && item.value === value}<Icon name="check" size={12} stroke={2.4} />{/if}</span><span class="label"
             >{item.label}</span
-          >{#if item.badge}<Badge tone={item.badge.tone}>{item.badge.text}</Badge>{/if}{#if item.note}<span class="note">{item.note}</span>{/if}
+          >{#if item.badge}<Badge tone={item.badge.tone}>{item.badge.text}</Badge>{/if}{#if item.mark}<span class="mark" role="img" aria-label={item.mark.label} style:color={item.mark.color}><Icon name={item.mark.icon} size={14} /></span>{/if}{#if item.note}<span class="note">{item.note}</span>{/if}
         </div>
       {/each}
     </div>
@@ -305,6 +308,14 @@
   .label {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .mark {
+    display: inline-flex;
+    flex: none;
+    margin: 0 2px;
+  }
+  .select-trigger .mark :global(svg) {
+    color: inherit;
   }
   .note {
     margin-left: auto;
