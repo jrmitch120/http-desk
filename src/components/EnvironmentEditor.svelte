@@ -137,7 +137,7 @@
   /** An environment's Sending: Standard, or Protected (the `production` setting). */
   const sendingOptions = [
     { value: "standard", label: "Standard", description: "Requests send straight away" },
-    { value: "protected", label: "Protected", icon: "shield", tone: "var(--danger)", description: "Asks before sending anything but GET, HEAD or OPTIONS" },
+    { value: "protected", label: "Protected", icon: "shield-alert", tone: "var(--danger)", description: "Asks before sending anything but GET, HEAD or OPTIONS" },
   ] as const;
   const PROTECTED_TIP = "Protected: asks before sending anything but GET, HEAD or OPTIONS";
 
@@ -719,7 +719,7 @@
                 ondragend={endEnvDrag}>
                 <span class="env-icon" style:color={color ? envColorShade(color, app.effectiveTheme) : null}><Icon name="layers" size={14} /></span>
                 <span class="ellipsis grow">{env.name}</span>
-                {#if meta[env.name]?.production}<span class="protected" role="img" aria-label="Protected" use:tooltip={PROTECTED_TIP}><Icon name="shield" size={14} /></span>{/if}
+                {#if meta[env.name]?.production}<span class="protected" role="img" aria-label="Protected" use:tooltip={PROTECTED_TIP}><Icon name="shield-alert" size={14} /></span>{/if}
                 {#if activeEnv === env.name}<Badge tone="success">Active</Badge>{/if}
                 <span class="count">{countOf(env.variables)}</span>
               </div>
@@ -739,7 +739,7 @@
                 <div class="name">
                   <strong class="ellipsis">{selected}</strong>
                   {#if meta[selected]?.production}
-                    <span class="protected" role="img" aria-label="Protected" use:tooltip={PROTECTED_TIP}><Icon name="shield" size={16} /></span>
+                    <span class="protected" role="img" aria-label="Protected" use:tooltip={PROTECTED_TIP}><Icon name="shield-alert" size={16} /></span>
                   {/if}
                 </div>
               {/if}

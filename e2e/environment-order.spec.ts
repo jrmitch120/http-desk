@@ -116,7 +116,10 @@ test("the Protected shield and colour move with the environment", async ({ page 
   await expect(rows(page).nth(1).locator(".env-icon")).toHaveCSS("color", "rgb(91, 157, 255)");
   await save(page);
   expect((await mockState(page, "settings")).environmentSettings["/demo"]).toEqual({ prod: { production: true, color: "blue" } });
-  expect(await pickerNames(page)).toEqual(["No environment", "prodProd", "local", "staging"]);
+  expect(await pickerNames(page)).toEqual(["No environment", "prod", "local", "staging"]);
+  await control(page).click();
+  await expect(pickerOptions(page).nth(1).getByRole("img", { name: "Protected" })).toBeVisible();
+  await page.keyboard.press("Escape");
 });
 
 test("environments the order doesn't include come after it in first-found order, and other workspaces' orders are kept", async ({ page }) => {

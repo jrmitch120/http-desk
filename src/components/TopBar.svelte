@@ -18,7 +18,9 @@
     ]);
   }
 
-  const PROTECTED_MARK = { icon: "shield", label: "Protected", color: "var(--danger)" };
+  // In the list a Protected environment's shield follows its name; for the selected one it takes the globe's place instead.
+  const PROTECTED_MARK = { icon: "shield-alert", label: "Protected", color: "var(--danger)", listOnly: true };
+  const envProtected = $derived(!!app.envName && app.environmentSettings(app.envName).production === true);
 
   // Every environment in the workspace (ADR-0004). With a request open, names its folder
   // doesn't define are marked: picking one sends that request with no environment.
@@ -65,7 +67,11 @@
        ⌘, / Ctrl+, opens it. The sidebar collapses from its own header (Sidebar.svelte). -->
   <div class="group">
     <div class="env" class:none={!app.envName} class:tinted={!!app.envColor} style:--env-color={app.envColor ? envColorShade(app.envColor, app.effectiveTheme) : null}>
-      <Icon name="globe" size={14} />
+      {#if envProtected}
+        <span class="protected" role="img" aria-label="Protected" use:tooltip={"Protected: asks before sending anything but GET, HEAD or OPTIONS"}><Icon name="shield-alert" size={14} /></span>
+      {:else}
+        <Icon name="globe" size={14} />
+      {/if}
       <Select
         bind:this={envSelect}
         class="env-select"
@@ -156,6 +162,11 @@
     color: var(--env-color);
     border-color: var(--env-color);
     background: color-mix(in srgb, var(--env-color) 12%, var(--panel-2));
+  }
+  /* A Protected environment's shield, red whatever the environment's colour. */
+  .env .protected {
+    display: flex;
+    color: var(--danger);
   }
   .env :global(.env-select) {
     height: 28px;

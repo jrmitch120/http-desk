@@ -10,8 +10,8 @@
     note?: string;
     /** A Badge after the option's label, in the list and on the trigger. */
     badge?: { text: string; tone?: BadgeTone };
-    /** An icon after the option's label, in the list and on the trigger, named for screen readers (the environment picker: a Protected environment's red shield). */
-    mark?: { icon: string; label: string; color?: string };
+    /** An icon after the option's label, in the list and (unless `listOnly`) on the trigger, named for screen readers (the environment picker: a Protected environment's red shield, in the list only, as the top bar shows it in the globe's place). */
+    mark?: { icon: string; label: string; color?: string; listOnly?: boolean };
   }
 </script>
 
@@ -166,7 +166,7 @@
 >
   <span class="value" class:placeholder={!current && placeholder !== undefined} style:color={current?.color}>{current?.label ?? (placeholder !== undefined && !value ? placeholder : value)}</span>
   {#if current?.badge}<Badge tone={current.badge.tone}>{current.badge.text}</Badge>{/if}
-  {#if current?.mark}<span class="mark" role="img" aria-label={current.mark.label} style:color={current.mark.color}><Icon name={current.mark.icon} size={14} /></span>{/if}
+  {#if current?.mark && !current.mark.listOnly}<span class="mark" role="img" aria-label={current.mark.label} style:color={current.mark.color}><Icon name={current.mark.icon} size={14} /></span>{/if}
   <Icon name="chevron-down" size={size === "sm" ? 11 : 12} />
 </button>
 

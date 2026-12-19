@@ -905,7 +905,7 @@ Decisions made during implementation, beyond the plan above:
 * **Protected environments and colours.** An environment's Settings tab in the
   Environments modal sets its Sending (Standard or Protected, stored as `production`) and
   its colour, with a line saying they are kept on this computer only. A Protected
-  environment shows a red shield by its name in the modal's list and title row. Both are stored in the app settings
+  environment shows a red shield with ! by its name in the modal's list and title row and the picker's list, and in the globe's place in the top bar when selected. Both are stored in the app settings
   (`environmentSettings`, keyed by workspace root, then environment name), never in the
   env files, so other tools don't see extra keys they'd read as variables. Renaming an
   environment in the modal carries them over, deleting it drops them, and duplicating it

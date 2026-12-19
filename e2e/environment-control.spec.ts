@@ -1,6 +1,6 @@
 // #212: the top bar's environment control shows only colour the user chose, and
-// marks a Protected environment with a red shield (named "Protected"), in the
-// control and on its option in the picker. The mocked workspace (`/demo`) starts with
+// marks a Protected environment with a red shield (named "Protected"): in the
+// globe's place for the selected one, and after its name in the picker. The mocked workspace (`/demo`) starts with
 // `local` selected; `staging` is its other environment.
 import { expect, test, type Page } from "@playwright/test";
 import { dialog, markProtected, openApp, openRequest } from "./helpers";
@@ -10,6 +10,8 @@ const control = (page: Page) => page.getByRole("combobox", { name: "Active envir
 const picker = (page: Page) => page.getByRole("listbox", { name: "Active environment" });
 /** The globe icon at the start of the control. */
 const icon = (page: Page) => page.locator(".topbar .env > svg").first();
+/** The red shield that takes the globe's place for a Protected environment. */
+const shield = (page: Page) => page.locator(".topbar .env").getByRole("img", { name: "Protected" });
 
 /** The theme's value of a colour token, as the browser computes it. */
 const token = (page: Page, name: string) =>
@@ -58,19 +60,22 @@ test("a selected environment with a colour shows that colour", async ({ page }) 
   await expect(icon(page)).toHaveCSS("color", "rgb(91, 157, 255)");
 });
 
-test("a selected Protected environment shows a red shield, even when coloured green", async ({ page }) => {
+test("a selected Protected environment shows a red shield in the globe's place, even when coloured green", async ({ page }) => {
   await openApp(page);
   await editEnvironment(page, "local", async () => {
     await markProduction(page);
     await pickColour(page, "Green");
   });
-  const shield = control(page).getByRole("img", { name: "Protected" });
-  await expect(shield).toBeVisible();
-  await expect(shield).toHaveCSS("color", await token(page, "--danger"));
+  await expect(shield(page)).toBeVisible();
+  await expect(shield(page)).toHaveCSS("color", await token(page, "--danger"));
+  await expect(icon(page)).toHaveCount(0);
+  // Not a second time after the name.
+  await expect(control(page).getByRole("img", { name: "Protected" })).toHaveCount(0);
 
   await choose(page, "staging");
   await expect(control(page)).toHaveText("staging");
-  await expect(control(page).getByRole("img", { name: "Protected" })).toHaveCount(0);
+  await expect(shield(page)).toHaveCount(0);
+  await expect(icon(page)).toBeVisible();
 });
 
 test("No environment keeps the control's width and looks muted", async ({ page }) => {

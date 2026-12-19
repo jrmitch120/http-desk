@@ -179,9 +179,11 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
     define with "not defined for api/".
   - `badge` per option (`{ text, tone? }`, `tone` being a [Badge](#badge)'s) shows a
     Badge after the option's label, in the list and on the trigger.
-  - `mark` per option (`{ icon, label, color? }`) shows an icon after the option's label,
-    in the list and on the trigger, as an image named `label`. The environment picker
-    marks Protected environments with a red shield named "Protected".
+  - `mark` per option (`{ icon, label, color?, listOnly? }`) shows an icon after the
+    option's label, in the list and (unless `listOnly`) on the trigger, as an image named
+    `label`. The environment picker marks Protected environments with a red
+    `shield-alert` named "Protected" in the list only: the top bar shows it in the
+    globe's place for the selected one.
   - `create(query)` offers a `Use <value>` item when the typed text matches no option
     (the method dropdown's custom methods); return `null` to offer nothing.
   - Borderless (the top bar's environment picker): the caller sets `border-color` and
@@ -690,7 +692,7 @@ double-click.
   row's midpoint); Shared isn't draggable and nothing drops above it.
 - A move is pending until Save, like every edit in the modal. In a sub-folder it
   rearranges only that folder's names in the workspace's one order.
-- A Protected environment's row shows a red shield (`shield`, tooltip and name
+- A Protected environment's row shows a red shield (`shield-alert`, tooltip and name
   "Protected") after its name; the active one shows the Active badge.
 
 The selected environment's title row holds only its name (with the same shield when
