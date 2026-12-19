@@ -3,8 +3,8 @@
 // shell types the Agent command without its prompt (`withoutPrompt`). The mock records what
 // it was asked to start, and shows the line it would type.
 import { expect, test } from "@playwright/test";
-import { menuClick, mockState, openApp } from "./helpers";
-import { input as terminalInput, panel as terminalPanel, screen as terminalScreen, tabs as terminalTabs } from "./terminalTabs";
+import { menuClick, mockState, openApp, terminalText } from "./helpers";
+import { input as terminalInput, panel as terminalPanel, tabs as terminalTabs } from "./terminalTabs";
 import { agentStarts, CLAUDE_CHOSEN } from "./askAgent";
 
 const chosen = (command: string) => `agent=${encodeURIComponent(command)}`;
@@ -17,7 +17,7 @@ test("⌘⇧A opens a new Terminal, focused, with the chosen agent started and a
   await expect(terminalTabs(page)).toHaveCount(1);
   await expect(terminalInput(page)).toBeFocused();
   expect(await agentStarts(page)).toEqual([{ cwd: "/demo", command: "claude {prompt}", prompt: null }]);
-  await expect(terminalScreen(page)).toContainText("$ claude");
+  await expect.poll(() => terminalText(page)).toContain("$ claude");
 });
 
 for (const platform of ["windows", "linux"]) {
@@ -28,8 +28,8 @@ for (const platform of ["windows", "linux"]) {
     await expect(terminalTabs(page)).toHaveCount(1);
     await expect(terminalInput(page)).toBeFocused();
     // The option that takes the prompt goes with it: `gemini -i` alone would want a value.
-    await expect(terminalScreen(page)).toContainText("$ gemini");
-    await expect(terminalScreen(page)).not.toContainText("-i");
+    await expect.poll(() => terminalText(page)).toContain("$ gemini");
+    await expect.poll(() => terminalText(page)).not.toContain("-i");
 
     // Ctrl+Shift combos are the app's in a focused Terminal, so the shell gets nothing.
     await page.keyboard.press("Control+Shift+A");
@@ -78,7 +78,7 @@ test("a Custom command's option that takes the prompt is left out with it", asyn
 
   await page.keyboard.press("Meta+Shift+A");
 
-  await expect(terminalScreen(page)).toContainText("$ aider --yes");
+  await expect.poll(() => terminalText(page)).toContain("$ aider --yes");
 });
 
 test("with no agent chosen, Start Agent starts Claude Code and keeps it as the Agent command", async ({ page }) => {
@@ -89,7 +89,7 @@ test("with no agent chosen, Start Agent starts Claude Code and keeps it as the A
   await expect(terminalTabs(page)).toHaveCount(1);
   await expect(terminalInput(page)).toBeFocused();
   expect(await agentStarts(page)).toEqual([{ cwd: "/demo", command: "claude {prompt}", prompt: null }]);
-  await expect(terminalScreen(page)).toContainText("$ claude");
+  await expect.poll(() => terminalText(page)).toContain("$ claude");
   await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
   await expect.poll(async () => (await mockState(page, "settings")).agentCommand).toBe("claude {prompt}");
 });

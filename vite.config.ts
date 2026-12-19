@@ -1,11 +1,14 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { textCoreWasm } from "./scripts/textCoreWasm";
+import { crispBlockGlyphs } from "./scripts/crispBlockGlyphs";
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  plugins: [svelte(), textCoreWasm()],
+  plugins: [svelte(), textCoreWasm(), crispBlockGlyphs()],
+  // Not pre-bundled in dev, so crispBlockGlyphs transforms it as it does in builds.
+  optimizeDeps: { exclude: ["@xterm/addon-webgl"] },
   clearScreen: false,
   server: {
     port: 1420,

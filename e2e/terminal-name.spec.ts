@@ -4,8 +4,8 @@
 // shell exit (`terminalExit`). The tab's text and tooltip: `terminalTab`
 // (src/lib/terminalTab.ts, unit-tested there).
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, menuClick, openApp } from "./helpers";
-import { expectTooltip, field, input, mock, panel, program, rename, running, screen, startTerminals, strip, tabs, type TerminalMock } from "./terminalTabs";
+import { dialog, menuClick, openApp, terminalText } from "./helpers";
+import { expectTooltip, field, input, mock, panel, program, rename, running,  startTerminals, strip, tabs, type TerminalMock } from "./terminalTabs";
 
 const exit = (page: Page, id: number) => page.evaluate((i) => (window as unknown as { __mock: TerminalMock }).__mock.terminalExit(i, 0), id);
 
@@ -54,14 +54,14 @@ test("double-clicking a tab that isn't showing shows its Terminal and renames it
   await tabs(page).nth(0).dblclick();
 
   await expect(tabs(page).nth(0)).toHaveAttribute("aria-selected", "true");
-  await expect(screen(page)).toContainText("terminal 1");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
   await expect(field(page)).toBeFocused();
   await page.keyboard.type("scratch");
   await page.keyboard.press("Enter");
 
   await expect(tabs(page)).toHaveText(["scratch", "zsh"]);
   await expect(input(page)).toBeFocused();
-  await expect(screen(page)).toContainText("terminal 1");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
 });
 
 test("a tab's context menu renames its Terminal, and closes it", async ({ page }) => {
@@ -80,7 +80,7 @@ test("a tab's context menu renames its Terminal, and closes it", async ({ page }
 
   await expect(tabs(page)).toHaveText(["logs", "zsh"]);
   await expect(input(page)).toBeFocused();
-  await expect(screen(page)).toContainText("terminal 1");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
 
   await tabs(page).nth(1).click({ button: "right" });
   await page.getByRole("menu", { name: "Terminal zsh" }).getByRole("menuitem", { name: "Close" }).click();
@@ -313,7 +313,7 @@ test("a rename survives the tab's text changing underneath, and ends without err
 
   await expect(tabs(page)).toHaveText(["my agent"]);
   await expect(field(page)).toHaveCount(0);
-  await expect(screen(page)).toContainText("terminal 2");
+  await expect.poll(() => terminalText(page)).toContain("terminal 2");
   // The next one is renamed afresh.
   await tabs(page).nth(0).dblclick();
   await expect(field(page)).toHaveValue("my agent");

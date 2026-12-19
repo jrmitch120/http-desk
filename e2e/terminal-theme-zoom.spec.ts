@@ -3,27 +3,40 @@
 // in for the OS appearance (as in theme.spec.ts). `?zoom=page` has the mock zoom
 // the page when the app sets the webview zoom, as the webview does.
 import { expect, test, type Page } from "@playwright/test";
-import { menuClick, openApp } from "./helpers";
+import { menuClick, openApp, pixel, terminalCell, terminalFind, terminalText } from "./helpers";
 
 const DARK = { background: "rgb(34, 35, 39)", foreground: "rgb(228, 229, 232)" };
 const LIGHT = { background: "rgb(255, 255, 255)", foreground: "rgb(31, 32, 36)" };
 
 const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
 const input = (page: Page) => panel(page).getByRole("textbox", { name: "Terminal input" });
-const screen = (page: Page) => panel(page).locator(".xterm-rows");
 
-/** The colour the Terminal's text is drawn in, and the colour behind it. */
-const colours = (page: Page) =>
-  screen(page).evaluate((rows) => {
-    let behind: Element | null = rows;
-    while (behind && getComputedStyle(behind).backgroundColor === "rgba(0, 0, 0, 0)") behind = behind.parentElement;
-    return { background: behind ? getComputedStyle(behind).backgroundColor : null, foreground: getComputedStyle(rows).color };
-  });
+/** The middle of a cell. */
+const middle = (cell: { x: number; y: number; width: number; height: number }) => [cell.x + cell.width / 2, cell.y + cell.height / 2] as const;
 
+/**
+ * The colour the Terminal's text is drawn in and the colour behind it, as the
+ * screen shows them: the middle of the full block `showTerminal` printed, and of
+ * the last cell, where nothing is.
+ */
+async function colours(page: Page) {
+  const block = (await terminalFind(page, "█"))!;
+  const empty = (await terminalText(page)).split("\n").length;
+  return {
+    background: await pixel(page, ...middle(await terminalCell(page, empty, 0))),
+    foreground: await pixel(page, ...middle(await terminalCell(page, block.row, block.col))),
+  };
+}
+
+/** Shows the Terminal panel, and has its shell print a full block (█) in the text's colour. */
 async function showTerminal(page: Page) {
   await page.keyboard.press("Control+`");
   await expect(input(page)).toBeFocused();
-  await expect(screen(page)).toContainText("$");
+  await expect.poll(() => terminalText(page)).toContain("$");
+  await page.evaluate((bytes) => {
+    (window as unknown as { __mock: { terminalOutput: (id: number, bytes: number[]) => void } }).__mock.terminalOutput(1, bytes);
+  }, [...new TextEncoder().encode("█\r\n")]);
+  await expect.poll(() => terminalText(page)).toContain("█");
 }
 
 test("choosing another theme recolours an open Terminal", async ({ page }) => {
@@ -54,21 +67,21 @@ test("a Terminal hidden while the theme changed has the new colours when shown, 
   await openApp(page, "?theme=dark");
   await showTerminal(page);
   await page.keyboard.type("before");
-  await expect(screen(page)).toContainText("before");
+  await expect.poll(() => terminalText(page)).toContain("before");
   await page.getByRole("button", { name: /^Hide panel/ }).click();
   await expect(panel(page)).toBeHidden();
 
   await menuClick(page, "theme-light");
   await page.keyboard.press("Control+`");
 
-  await expect(screen(page)).toContainText("before");
+  await expect.poll(() => terminalText(page)).toContain("before");
   expect(await colours(page)).toEqual(LIGHT);
 });
 
 type FakeTerminal = { cols: number; rows: number };
 const shell = (page: Page) => page.evaluate(() => (window as unknown as { __mock: { terminals: FakeTerminal[] } }).__mock.terminals[0]);
 /** How tall a line of the Terminal's text is drawn, in the window's pixels. */
-const lineHeight = (page: Page) => screen(page).locator("> div").first().evaluate((line) => line.getBoundingClientRect().height);
+const lineHeight = async (page: Page) => (await terminalCell(page, 0, 0)).height;
 
 test("Zoom In draws the Terminal's text larger and tells the shell the smaller grid; Actual Size puts both back", async ({ page }) => {
   await openApp(page, "?zoom=page");

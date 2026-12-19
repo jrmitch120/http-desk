@@ -3,40 +3,30 @@
 // `open_terminal_link`; the mock records what it was asked to open
 // (`__mock.openedUrls`) and refuses what the shell refuses.
 import { expect, test, type Page } from "@playwright/test";
-import { mockState, openApp } from "./helpers";
+import { mockState, openApp, terminalCell, terminalFind, terminalText } from "./helpers";
 
 const LOGIN = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
 const input = (page: Page) => panel(page).getByRole("textbox", { name: "Terminal input" });
-const screen = (page: Page) => panel(page).locator(".xterm-rows");
 
 /** Shows the Terminal panel, and has its shell print `text`. */
 async function terminalPrinting(page: Page, text: string) {
   await page.keyboard.press("Control+`");
   await expect(input(page)).toBeFocused();
-  await expect(screen(page)).toContainText("$");
+  await expect.poll(() => terminalText(page)).toContain("$");
   await page.evaluate((bytes) => {
     (window as unknown as { __mock: { terminalOutput: (id: number, bytes: number[]) => void } }).__mock.terminalOutput(1, bytes);
   }, [...new TextEncoder().encode(text)]);
-  await expect(screen(page)).toContainText(text.trim().split(/\s+/).at(-1)!);
+  await expect.poll(() => terminalText(page)).toContain(text.trim().split(/\s+/).at(-1)!);
 }
 
-/** Clicks the middle of `text` on the Terminal's screen, holding `modifiers`. */
+/** Clicks the middle of `text` on the Terminal's  holding `modifiers`. */
 async function clickText(page: Page, text: string, modifiers: ("Meta" | "Control" | "Shift" | "Alt")[] = []) {
-  const cols = await page.evaluate(() => (window as unknown as { __mock: { terminals: { cols: number }[] } }).__mock.terminals[0].cols);
-  const at = await screen(page).evaluate((rows, [text, cols]) => {
-    for (const row of rows.children) {
-      const start = (row.textContent ?? "").indexOf(text);
-      if (start < 0) continue;
-      // The emulator's cells are all one width: the screen's over its columns.
-      const box = row.getBoundingClientRect();
-      const cell = document.querySelector(".xterm-screen")!.getBoundingClientRect().width / cols;
-      return { x: box.left + (start + text.length / 2) * cell, y: box.top + box.height / 2 };
-    }
-    return null;
-  }, [text, cols] as const);
-  expect(at, `${text} is on the screen`).not.toBeNull();
+  const found = await terminalFind(page, text);
+  expect(found, `${text} is on the screen`).not.toBeNull();
+  const first = await terminalCell(page, found!.row, found!.col);
+  const at = { x: first.x + (text.length / 2) * first.width, y: first.y + first.height / 2 };
   // A person's pointer arrives before it presses.
   await page.mouse.move(at!.x, at!.y);
   for (const key of modifiers) await page.keyboard.down(key);

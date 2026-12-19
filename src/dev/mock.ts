@@ -22,6 +22,7 @@ import { envVariables, isDynamic, makeVarProvider, MASK, requestVariable, SECRET
 import type { AgentInstructionsPlan, AuthPart, Environment, EnvironmentSet, ExchangeShape, FileProblems, OpenText, PortabilityMark, RequestProblems, HistoryBodyKept, HistoryEntry, HistoryEntryLink, HistoryQuery, HistorySummary, HttpFile, HttpResponse, JsonShape, MessageShape, Request, ResponseCookie, ResponseKind, RunRequestReport, SendError, SendErrorKind, SendOrigin, SentRequest, StoredCookie, ServerUrlChange, UpdateConflict } from "../lib/types";
 import type { ForwardedCommand } from "../lib/terminalCommands.svelte";
 import { withoutPrompt } from "../lib/askAgent";
+import { terminalAt } from "../lib/terminals.svelte";
 
 /** What the shell rejects with for a response id whose body has been released. */
 const RESPONSE_GONE = "Response is no longer available";
@@ -1177,6 +1178,10 @@ function letGoOfTerminalCommand(id: number): void {
   },
   /** Terminal `id`'s shell writes `bytes`, as one message. */
   terminalOutput,
+  /** What the Terminal on show draws (`Terminal.screen`), or null with none on show. */
+  terminalScreen() {
+    return terminalAt(document.querySelector(".terminal-emulator"))?.screen ?? null;
+  },
   /** Terminal `id`'s shell writes `lines` lines, 64 KB a message, like a noisy program. */
   terminalFlood(id: number, lines: number) {
     const text = new TextEncoder().encode(Array.from({ length: lines }, (_, i) => `line ${i + 1}\r\n`).join(""));

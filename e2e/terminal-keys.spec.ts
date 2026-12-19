@@ -5,7 +5,7 @@
 // shell's. The mock's fake Terminal records what is written to it
 // (`__mock.terminals[].written`) and echoes it.
 import { expect, test, type Page } from "@playwright/test";
-import { activeTab, clipboard, menuClick, menuItem, mockState, openApp, openRequest, requestTabs as tabs, searchBox, setClipboard, urlBar } from "./helpers";
+import { activeTab, clipboard, menuClick, menuItem, mockState, openApp, openRequest, requestTabs as tabs, searchBox, setClipboard, terminalCell, terminalText, urlBar } from "./helpers";
 
 type FakeTerminal = { id: number; cwd: string; cols: number; rows: number; written: string };
 type TerminalMock = { terminals: FakeTerminal[]; terminalOutput: (id: number, bytes: number[]) => void };
@@ -20,7 +20,6 @@ const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
 /** Where a Terminal takes the keyboard (xterm.js's own input). */
 const input = (page: Page) => panel(page).getByRole("textbox", { name: "Terminal input" });
 /** What the Terminal shows. */
-const screen = (page: Page) => panel(page).locator(".xterm-rows");
 const menuItems = (page: Page) => page.getByRole("menu").getByRole("menuitem");
 const item = (page: Page, name: string) => page.getByRole("menu").getByRole("menuitem", { name, exact: true });
 
@@ -148,7 +147,7 @@ test("on macOS, ⌘S still saves and ⌘T still opens a tab while a Terminal is 
 async function echoHello(page: Page) {
   await page.keyboard.type("echo hello");
   await page.keyboard.press("Enter");
-  await expect(screen(page)).toContainText("$ echo hello");
+  await expect.poll(() => terminalText(page)).toContain("$ echo hello");
 }
 
 test("on macOS, ⌘K clears the focused Terminal and doesn't search; with focus elsewhere it still searches", async ({ page }) => {
@@ -157,9 +156,9 @@ test("on macOS, ⌘K clears the focused Terminal and doesn't search; with focus 
 
   await page.keyboard.press("Meta+K");
 
-  await expect(screen(page)).not.toContainText("echo hello");
+  await expect.poll(() => terminalText(page)).not.toContain("echo hello");
   // The prompt's own line stays.
-  await expect(screen(page)).toContainText("$");
+  await expect.poll(() => terminalText(page)).toContain("$");
   expect(await lastKeyPrevented(page)).toBe(true);
   await page.waitForTimeout(200);
   await expect(input(page)).toBeFocused();
@@ -179,7 +178,7 @@ for (const platform of ["windows", "linux"]) {
     await page.keyboard.press("Control+K");
 
     await expect.poll(() => written(page)).toBe("echo hello\r\x0b");
-    await expect(screen(page)).toContainText("echo hello");
+    await expect.poll(() => terminalText(page)).toContain("echo hello");
     await expect(input(page)).toBeFocused();
   });
 }
@@ -193,7 +192,7 @@ test("View → Clear Terminal clears the Terminal; it's greyed out without one, 
 
   await menuClick(page, "clear-terminal");
 
-  await expect(screen(page)).not.toContainText("echo hello");
+  await expect.poll(() => terminalText(page)).not.toContain("echo hello");
 
   await openApp(page, "?platform=windows");
   await expect.poll(() => menuItem(page, "clear-terminal")).toMatchObject({ label: "Clear Terminal" });
@@ -227,9 +226,8 @@ for (const platform of ["windows", "linux"]) {
     await openWithTerminal(page, platform);
     await echoHello(page);
     // A double-click on the "l" of "$ echo hello" selects the word.
-    const row = (await screen(page).locator("> div").first().boundingBox())!;
-    const { cols } = (await terminals(page))[0];
-    await page.mouse.dblclick(row.x + (row.width / cols) * 9.5, row.y + row.height / 2);
+    const cell = await terminalCell(page, 0, 9);
+    await page.mouse.dblclick(cell.x + cell.width / 2, cell.y + cell.height / 2);
 
     await page.keyboard.press("Control+Shift+C");
 
@@ -300,8 +298,8 @@ test("the Terminal's menu selects all, copies, pastes and clears, and leaves foc
   await rightClick(page);
   await item(page, "Clear").click();
 
-  await expect(screen(page)).not.toContainText("echo hello");
-  await expect(screen(page)).toContainText("$ ls -la");
+  await expect.poll(() => terminalText(page)).not.toContain("echo hello");
+  await expect.poll(() => terminalText(page)).toContain("$ ls -la");
   await expect(input(page)).toBeFocused();
 });
 
