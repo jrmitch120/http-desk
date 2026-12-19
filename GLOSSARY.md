@@ -232,8 +232,12 @@ _Avoid_: launch agent, new agent session, agent terminal
 
 **Terminal panel**:
 The bottom panel that holds the workspace's Terminals, one tab each.
-Hiding it leaves its Terminals running.
+Hiding it leaves its Terminals running. It is picked in the panel switcher, the row of panel names at the top of the bottom panel area.
 _Avoid_: terminal drawer, console
+
+**Active Terminal**:
+The Terminal the Terminal panel shows, its tab the selected one. Showing the Terminal panel, or clicking Terminal in the panel switcher, puts focus in it.
+_Avoid_: current terminal, selected terminal
 
 ### OpenAPI
 

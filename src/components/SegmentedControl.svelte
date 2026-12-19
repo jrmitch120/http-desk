@@ -21,15 +21,16 @@
   interface Props {
     options: readonly SegmentedOption<T>[];
     value: T;
-    /** `via`: picked with the pointer (a click) or the keyboard (arrow keys, Home, End). */
-    onchange: (value: T, via: "pointer" | "keyboard") => void;
+    onchange: (value: T) => void;
+    /** An option clicked (or pressed with Enter or Space), the checked one too; after `onchange`. Arrow keys don't call it. */
+    onpick?: (value: T) => void;
     /** Accessible name of the group. */
     label: string;
     /** Shows the choice but doesn't let it change (e.g. while a filter fixes the view). */
     disabled?: boolean;
   }
 
-  let { options, value, onchange, label, disabled = false }: Props = $props();
+  let { options, value, onchange, onpick, label, disabled = false }: Props = $props();
 
   const buttons: HTMLButtonElement[] = $state([]);
   // The one option reachable by Tab: the checked one, or the first if none is.
@@ -48,7 +49,7 @@
     else return;
     e.preventDefault();
     buttons[to]?.focus();
-    if (options[to].value !== value) onchange(options[to].value, "keyboard");
+    if (options[to].value !== value) onchange(options[to].value);
   }
 </script>
 
@@ -61,7 +62,7 @@
       tabindex={i === tabStop ? 0 : -1}
       {disabled}
       bind:this={buttons[i]}
-      onclick={() => o.value !== value && onchange(o.value, "pointer")}
+      onclick={() => (o.value !== value && onchange(o.value), onpick?.(o.value))}
       use:tooltip={o.tooltip ?? null}
     >
       {#if o.icon}<Icon name={o.icon} size={13} />{/if}{o.label}
