@@ -1,4 +1,4 @@
-// How a Terminal's emulator draws: with WebGL where the webview has it, so
+// How a Terminal's emulator draws (ADR-0020): with WebGL where the webview has it, so
 // block elements and box drawing (U+2500–U+259F: the Claude Code logo, TUI borders)
 // are drawn by xterm.js to fill their cells. The DOM renderer draws them with the
 // font, and the bundled JetBrains Mono subsets don't have them: they fall back to a

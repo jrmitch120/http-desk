@@ -1,4 +1,4 @@
-// Vite plugin: xterm.js's WebGL renderer draws a block element (U+2580–U+259F) as
+// Vite plugin (ADR-0020): xterm.js's WebGL renderer draws a block element (U+2580–U+259F) as
 // rectangles at eighths of a cell, unrounded. Where a cell's width or height in
 // device pixels is odd, two pieces of one glyph (the quadrants of ▛, in the Claude
 // Code logo) each cover half of the pixel they share, and it shows as a faint line.
