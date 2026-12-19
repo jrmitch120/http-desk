@@ -8,7 +8,7 @@
 // auth-authorization-code-form.spec.ts); `?oddSwitches=1` adds `odd`, with `PKCE` written
 // as an object and `Acquire Automatically` as text.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, LOCAL_SECURITY, mockState, openApp, openRequest, sentRequests } from "./helpers";
+import { dialog, environmentAction, LOCAL_SECURITY, mockState, openApp, openRequest, sentRequests } from "./helpers";
 
 const modal = (page: Page) => page.getByRole("dialog", { name: "Environments" });
 const names = (page: Page) => modal(page).getByRole("listbox", { name: "Auth configurations" }).getByRole("option");
@@ -113,8 +113,8 @@ test("a configuration created in the form is saved with its client secret as a S
   await expect(variables.locator(".kv-row:not(.ghost)").nth(1).locator("input.c-name")).toHaveValue("clientSecret");
   await expect(variables.locator(".kv-row:not(.ghost)").nth(1).getByRole("button", { name: "Secret", exact: true })).toHaveAttribute("aria-pressed", "true");
 
-  // Use selects staging for sending once the modal is saved.
-  await modal(page).getByRole("button", { name: "Use", exact: true }).click();
+  // Set active selects staging for sending once the modal is saved.
+  await modal(page).getByRole("button", { name: "Set active", exact: true }).click();
   await save(page).click();
   await expect(modal(page)).toBeHidden();
   const files = await mockState(page, "envFiles");
@@ -311,13 +311,13 @@ test("saving keeps what the form has no field for: unknown keys, hand-written va
 
 test("duplicating or renaming an environment takes its Auth configurations along", async ({ page }) => {
   await authConfigurations(page);
-  await modal(page).getByRole("button", { name: "Duplicate", exact: true }).click();
+  await environmentAction(modal(page), "Duplicate");
   await expect(nameTexts(page)).toHaveText(["api"]);
-  await modal(page).getByRole("button", { name: "Rename", exact: true }).click();
+  await environmentAction(modal(page), "Rename…");
   await answer(page, "Rename environment", "qa");
   await expect(nameTexts(page)).toHaveText(["api"]);
   await modal(page).locator("aside .env", { hasText: "local" }).click();
-  await modal(page).getByRole("button", { name: "Rename", exact: true }).click();
+  await environmentAction(modal(page), "Rename…");
   await answer(page, "Rename environment", "dev");
   await save(page).click();
   await expect(modal(page)).toBeHidden();

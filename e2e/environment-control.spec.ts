@@ -3,7 +3,7 @@
 // on its option in the picker. The mocked workspace (`/demo`) starts with
 // `local` selected; `staging` is its other environment.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, openApp, openRequest } from "./helpers";
+import { dialog, markProtected, openApp, openRequest } from "./helpers";
 
 const environments = (page: Page) => dialog(page, "Environments");
 const control = (page: Page) => page.getByRole("combobox", { name: "Active environment" });
@@ -31,11 +31,11 @@ async function editEnvironment(page: Page, env: string, edit: () => Promise<void
   await expect(environments(page)).toBeHidden();
 }
 
-const markProduction = (page: Page) => environments(page).getByRole("checkbox", { name: "Production" }).click();
+const markProduction = (page: Page) => markProtected(environments(page));
 
 async function pickColour(page: Page, colour: string) {
-  await environments(page).getByRole("combobox", { name: "Colour" }).click();
-  await page.getByRole("option", { name: colour, exact: true }).click();
+  await environments(page).getByRole("radio", { name: "Settings", exact: true }).click();
+  await environments(page).getByRole("radio", { name: colour, exact: true }).click();
 }
 
 async function choose(page: Page, env: string) {

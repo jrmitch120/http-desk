@@ -22,8 +22,7 @@ import {
   terminalReply as reply,
   treeItem,
   treeMenu,
-  urlBar,
-} from "./helpers";
+  urlBar, markProtected } from "./helpers";
 
 /** What `httpdesk response` gets for a request with a response. */
 const held = (page: Page, file: string, request: string, full = false) => answered(page, requestCommand("response", file, request, { full }));
@@ -231,7 +230,7 @@ const production = (page: Page) => dialog(page, "Send to production?");
 /** Marks the selected environment (`local`) a Production environment. */
 async function localIsProduction(page: Page) {
   await page.getByRole("button", { name: "Manage environments" }).click();
-  await dialog(page, "Environments").getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(dialog(page, "Environments"));
   await dialog(page, "Environments").getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog(page, "Environments")).toBeHidden();
 }

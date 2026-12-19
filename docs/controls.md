@@ -73,6 +73,8 @@ Its e2e test measures those, and may expect the dialog to grow.
 | You need | Use |
 |---|---|
 | One of 2–8 short, fixed options, all visible | [SegmentedControl](#segmentedcontrol) |
+| One of 2–4 options that each need a line saying what they do (an environment's Sending) | [ChoiceCards](#choicecards) |
+| An environment's colour | [ColorSwatches](#colorswatches) |
 | One value from a longer, dynamic or custom list, or a choice in a grid cell | [Select](#select) |
 | Commands, or a button that opens a list of choices applied at once | [Menu](#menu) |
 | Turning a setting or a whole request section on or off | [Toggle](#toggle) |
@@ -131,6 +133,32 @@ pill buttons for one exclusive choice; an ARIA `radiogroup` of `radio` buttons.
   since they're always pretty-printed. Put a tooltip on a wrapper to say why.
 - It wraps onto a second row when narrow. Past about eight options, or with long labels,
   use a Select.
+
+### ChoiceCards
+
+`ChoiceCards.svelte`, with `type ChoiceCard` from its module script. Bordered cards side
+by side, each a label and a line under it saying what picking it does; an ARIA
+`radiogroup` of `radio` buttons, with the label as each radio's name and the line as its
+description. The environment Settings' Sending (Standard, Protected) uses it.
+
+- Props: `options` (`{ value, label, description, icon?, tone? }[]`), `value`,
+  `onchange(value)`, `label` (the group's accessible name, required).
+- The checked card is edged and faintly tinted in its `tone` (a CSS colour; the accent if
+  left out), which colours its icon too: Protected is `var(--danger)`. No radio circle:
+  the edge is the mark, so an icon beside the label isn't mistaken for a second radio.
+- Keyboard and control as SegmentedControl: Tab reaches the checked card, arrows and
+  Home/End move and select (wrapping); it never changes `value` itself.
+- Cards wrap onto more rows when narrow (at least 200px each, the group at most 560px).
+
+### ColorSwatches
+
+`ColorSwatches.svelte`. An environment's colour as a row of round swatches, "No color"
+(an empty circle, struck through) first, then `ENV_COLORS` in the given theme's shade; an
+ARIA `radiogroup` of `radio` buttons named after the colour, which is also each
+swatch's tooltip.
+
+- Props: `value` (an `EnvColor` or null), `onchange(value)`, `theme`, `label?` ("Color").
+- The checked swatch has a ring in the text colour; keyboard as SegmentedControl.
 
 ### Select
 
@@ -660,6 +688,16 @@ double-click.
   row's midpoint); Shared isn't draggable and nothing drops above it.
 - A move is pending until Save, like every edit in the modal. In a sub-folder it
   rearranges only that folder's names in the workspace's one order.
+- A Protected environment's row shows a red shield (`shield`, tooltip and name
+  "Protected") after its name; the active one shows the Active badge.
+
+The selected environment's title row holds only its name (with the same shield when
+Protected), **Set active** (Active, disabled, for the one requests are sent with; Save &
+set active for one not saved yet) and a menu button, **Environment actions**, with
+Rename…, Duplicate and Delete environment… (the matrix column header's items). Its
+tabs are Variables, Auth configurations and Settings; Settings holds Sending
+([ChoiceCards](#choicecards)) and Color ([ColorSwatches](#colorswatches)), which are
+kept in the app settings, not the env files, as its last line says.
 
 ### use:rovingTabs
 

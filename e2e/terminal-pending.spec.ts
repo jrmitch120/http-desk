@@ -5,14 +5,14 @@
 // user's to finish, decline or cancel, marked with its Terminal as usual, even after
 // that Terminal has closed.
 import { expect, test, type Page } from "@playwright/test";
-import { cancelTerminalCommand, dialog, forwarded, letGoOfTerminalCommand, mockState, openApp, requestCommand, sendCommand, sentRequests, terminalCommand, terminalReply } from "./helpers";
+import { cancelTerminalCommand, dialog, forwarded, letGoOfTerminalCommand, mockState, openApp, requestCommand, sendCommand, sentRequests, terminalCommand, terminalReply, markProtected } from "./helpers";
 import { rename, startTerminals, tabs } from "./terminalTabs";
 
 const environments = (page: Page) => dialog(page, "Environments");
 /** Marks the selected environment (`local`) a Production environment. */
 async function localIsProduction(page: Page) {
   await page.getByRole("button", { name: "Manage environments" }).click();
-  await environments(page).getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(environments(page));
   await environments(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments(page)).toBeHidden();
 }

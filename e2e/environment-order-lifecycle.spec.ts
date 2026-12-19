@@ -2,13 +2,12 @@
 // duplicate and delete (all pending until Save), and names missing from the files.
 // `?moreEnvs=1`: the root's files define `local`, `staging` and `prod`, in that order.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, mockState, openApp, treeItem } from "./helpers";
+import { dialog, environmentAction, mockState, openApp, treeItem } from "./helpers";
 
 const environments = (page: Page) => dialog(page, "Environments");
 const rows = (page: Page) => environments(page).locator("aside .list .env");
 const row = (page: Page, name: string) => rows(page).filter({ has: page.locator(".ellipsis", { hasText: new RegExp(`^${name}$`) }) });
 const rowNames = (page: Page) => rows(page).locator(".ellipsis");
-const head = (page: Page) => environments(page).locator(".main-head");
 const control = (page: Page) => page.getByRole("combobox", { name: "Active environment" });
 const pickerOptions = (page: Page) => page.getByRole("listbox", { name: "Active environment" }).getByRole("option");
 const savedOrder = async (page: Page) => (await mockState(page, "settings")).envOrder?.["/demo"];
@@ -62,7 +61,7 @@ test("a renamed environment keeps its position", async ({ page }) => {
   await openEnvironments(page);
   await moveToTop(page, "prod");
   await row(page, "local").click();
-  await head(page).getByRole("button", { name: "Rename" }).click();
+  await environmentAction(environments(page), "Rename…");
   await answerPrompt(page, "Rename environment", "dev");
   await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "dev", "staging"]);
   await save(page);
@@ -75,7 +74,7 @@ test("a duplicate goes right after the original", async ({ page }) => {
   await openEnvironments(page);
   await moveToTop(page, "prod");
   await row(page, "prod").click();
-  await head(page).getByRole("button", { name: "Duplicate" }).click();
+  await environmentAction(environments(page), "Duplicate");
   await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "prod copy", "local", "staging"]);
   await save(page);
   expect(await savedOrder(page)).toEqual(["prod", "prod copy", "local", "staging"]);
@@ -91,7 +90,7 @@ test("deleting an environment takes it out of the order, so a new one of that na
 
   await openEnvironments(page);
   await row(page, "staging").click();
-  await head(page).getByRole("button", { name: "Delete" }).click();
+  await environmentAction(environments(page), "Delete environment…");
   await dialog(page, "Delete environment").getByRole("button", { name: "Delete" }).click();
   await expect(rowNames(page)).toHaveText(["Shared variables", "local", "prod"]);
   await save(page);
@@ -117,7 +116,7 @@ test("a name in the order that's missing from the files isn't shown, is kept on 
   await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local", "staging"]);
   await addEnvironment(page, "dev");
   await row(page, "local").click();
-  await head(page).getByRole("button", { name: "Rename" }).click();
+  await environmentAction(environments(page), "Rename…");
   await answerPrompt(page, "Rename environment", "local2");
   await expect(rowNames(page)).toHaveText(["Shared variables", "prod", "local2", "staging", "dev"]);
   await save(page);
@@ -144,7 +143,7 @@ test.describe("across folders", () => {
   }
   async function deleteEnvironment(page: Page, name: string) {
     await row(page, name).click();
-    await head(page).getByRole("button", { name: "Delete" }).click();
+    await environmentAction(environments(page), "Delete environment…");
     await dialog(page, "Delete environment").getByRole("button", { name: "Delete" }).click();
   }
 
@@ -166,7 +165,7 @@ test.describe("across folders", () => {
     await openEnvironments(page);
     await showFolder(page, "api/");
     await row(page, "local").click();
-    await head(page).getByRole("button", { name: "Rename" }).click();
+    await environmentAction(environments(page), "Rename…");
     await answerPrompt(page, "Rename environment", "dev");
     await save(page);
     expect(await savedOrder(page)).toEqual(["local", "dev", "staging", "prod", "qa"]);

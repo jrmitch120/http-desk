@@ -902,13 +902,14 @@ Decisions made during implementation, beyond the plan above:
   file starts hiding a farther one. That covers the checks strip's "Add X to <env>" (the
   quick fix carries `dir`) and Extract to an environment or all of them (each folder's
   pair is loaded, changed and saved).
-* **Production environments and colours.** An environment can be marked production and
-  given a colour in the Environments modal (in the environment's title row, with an ⓘ
-  saying where they are kept). Both are stored in the app settings
+* **Protected environments and colours.** An environment's Settings tab in the
+  Environments modal sets its Sending (Standard or Protected, stored as `production`) and
+  its colour, with a line saying they are kept on this computer only. A Protected
+  environment shows a red shield by its name in the modal's list and title row. Both are stored in the app settings
   (`environmentSettings`, keyed by workspace root, then environment name), never in the
   env files, so other tools don't see extra keys they'd read as variables. Renaming an
   environment in the modal carries them over, deleting it drops them, and duplicating it
-  copies them. Sending anything but GET, HEAD or OPTIONS with a production environment
+  copies them. Sending anything but GET, HEAD or OPTIONS with a Protected environment
   first asks through the shared Dialog (Cancel focused), naming the environment
   and the method; Cancel doesn't send. What counts is the environment the request is
   sent with (`app.sentEnvironment(path)`): a request whose folders don't define the

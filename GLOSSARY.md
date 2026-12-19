@@ -43,14 +43,15 @@ It overrides any other variable of the same name, and its value is never written
 The answer is remembered for the request in the Session, with the servers it has been sent to; a Terminal send or Terminal run asks again before it goes to another server.
 _Avoid_: input variable, ask variable
 
-**Production environment**:
-An environment the user has marked as production: sending anything but GET, HEAD or OPTIONS with it selected asks for confirmation first.
-The mark is an app setting, not part of the env files.
-_Avoid_: live environment, protected environment
+**Protected environment**:
+An environment whose Sending is set to Protected (in its Settings), rather than Standard: sending anything but GET, HEAD or OPTIONS with it selected asks for confirmation first.
+The setting is an app setting, not part of the env files; the settings file and the code call it `production`.
+Many users name an environment "production", so the UI calls the setting Protected and never uses "production" for it.
+_Avoid_: production environment, live environment
 
 **Environment order**:
 The order the user has put a workspace's environments in, by name, which every list of environments follows; the shared variables always come first and aren't part of it.
-Like the Production mark, it is an app setting kept per workspace, not part of the env files; an environment it doesn't place yet comes after those it does.
+Like the Protected setting, it is an app setting kept per workspace, not part of the env files; an environment it doesn't place yet comes after those it does.
 _Avoid_: environment sort, environment position
 
 ### Authentication

@@ -7,7 +7,7 @@
 // send take 2 s, and `?prompts=` declares Prompt variables on List pets.
 // #145: the Runner's options (a delay, stop on first failure) and Re-run failed.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, menuClick, mockState, openApp, openRequest, sentRequests, treeItem, treeMenu, urlBar } from "./helpers";
+import { dialog, menuClick, mockState, openApp, openRequest, sentRequests, treeItem, treeMenu, urlBar, markProtected } from "./helpers";
 
 const runner = (page: Page) => page.getByRole("region", { name: "Runner" });
 const row = (page: Page, name: string) => runner(page).getByRole("listitem").filter({ hasText: name });
@@ -74,7 +74,7 @@ test("with a Production environment, one confirmation lists the unsafe requests,
   await openApp(page);
   await page.getByRole("button", { name: "Manage environments" }).click();
   const environments = dialog(page, "Environments");
-  await environments.getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(environments);
   await environments.getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments).toBeHidden();
 

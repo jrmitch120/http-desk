@@ -4,7 +4,7 @@
 // the answer. Declining is a refusal; the program going away (the shell says so:
 // `terminal-command-cancelled`) closes the dialog and cancels the send.
 import { expect, test, type Page } from "@playwright/test";
-import { cancelTerminalCommand, dialog, mockState, openApp, openRequest, forwarded, sendCommand, sentRequests, terminalCommand, terminalReply, userSends } from "./helpers";
+import { cancelTerminalCommand, dialog, mockState, openApp, openRequest, forwarded, sendCommand, sentRequests, terminalCommand, terminalReply, userSends, markProtected } from "./helpers";
 import { rename, startTerminals, tabs } from "./terminalTabs";
 
 /** Whether `waiting` has been answered yet. */
@@ -14,7 +14,7 @@ const environments = (page: Page) => dialog(page, "Environments");
 /** Marks the selected environment (`local`) a Production environment. */
 async function localIsProduction(page: Page) {
   await page.getByRole("button", { name: "Manage environments" }).click();
-  await environments(page).getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(environments(page));
   await environments(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments(page)).toBeHidden();
 }

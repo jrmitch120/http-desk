@@ -7,7 +7,7 @@
 // or stop, even after its Terminal has closed. (As for a Pending send:
 // terminal-pending.spec.ts.)
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, forwarded, letGoOfTerminalCommand, menuClick, mockState, openApp, sentRequests, terminalCommand, type ForwardedCommand } from "./helpers";
+import { dialog, forwarded, letGoOfTerminalCommand, menuClick, mockState, openApp, sentRequests, terminalCommand, type ForwardedCommand, markProtected } from "./helpers";
 import { startTerminals, tabs } from "./terminalTabs";
 
 const runner = (page: Page) => page.getByRole("region", { name: "Runner" });
@@ -37,7 +37,7 @@ const environments = (page: Page) => dialog(page, "Environments");
 /** Marks the selected environment (`local`) a Production environment. */
 async function localIsProduction(page: Page) {
   await page.getByRole("button", { name: "Manage environments" }).click();
-  await environments(page).getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(environments(page));
   await environments(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments(page)).toBeHidden();
 }
