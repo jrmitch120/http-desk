@@ -6,8 +6,8 @@
 // The tab's text, tooltip and title cleaning: `terminalTab` (src/lib/terminalTab.ts,
 // unit-tested there).
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, menuClick, openApp } from "./helpers";
-import { expectTooltip, field, mock, program, rename, screen, startTerminals, strip, tabs, type TerminalMock } from "./terminalTabs";
+import { dialog, menuClick, openApp, terminalText } from "./helpers";
+import { expectTooltip, field, mock, program, rename,  startTerminals, strip, tabs, type TerminalMock } from "./terminalTabs";
 
 /** Terminal `id` prints `text` (escape sequences and all). */
 const print = (page: Page, id: number, text: string) =>
@@ -41,7 +41,7 @@ test("a title set while only the shell runs isn't shown: the tab keeps the shell
   await setTitle(page, 1, "me@host: ~/code");
   await print(page, 1, "prompt done");
 
-  await expect(screen(page)).toContainText("prompt done");
+  await expect.poll(() => terminalText(page)).toContain("prompt done");
   await expect(tabs(page)).toHaveText(["zsh"]);
   await expect(tabs(page).nth(0)).toHaveAccessibleName("zsh");
 
@@ -158,7 +158,7 @@ test("a Terminal name wins over a title; clearing the name shows the program's c
   await setTitle(page, 1, "✶ Write the tests");
   await print(page, 1, "working");
 
-  await expect(screen(page)).toContainText("working");
+  await expect.poll(() => terminalText(page)).toContain("working");
   await expect(tabs(page)).toHaveText(["agent"]);
   await expectTooltip(page, 0, "agent — claude");
 

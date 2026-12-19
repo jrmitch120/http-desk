@@ -224,6 +224,22 @@ export class Terminal {
     this.xterm.focus();
   }
 
+  /**
+   * What its screen shows: its size in cells, and its text, a row a line (a row
+   * the line above wrapped onto joined to it), trailing blanks left off. For the
+   * browser tests (`__mock.terminalScreen`): the WebGL renderer draws no text in the DOM.
+   */
+  get screen(): { cols: number; rows: number; text: string } {
+    const { cols, rows, buffer } = this.xterm;
+    let text = "";
+    for (let row = 0; row < rows; row++) {
+      const line = buffer.active.getLine(buffer.active.viewportY + row);
+      if (!line) break;
+      text += (row > 0 && !line.isWrapped ? "\n" : "") + line.translateToString(true);
+    }
+    return { cols, rows, text };
+  }
+
   /** What the Terminal's tab says, and its tooltip (`terminalTab`). */
   get tab(): TerminalTab {
     return terminalTab({ number: this.number, name: this.name, title: this.terminalTitle, program: this.program, shell: this.shell, foregroundSeen: foregroundSeen() });

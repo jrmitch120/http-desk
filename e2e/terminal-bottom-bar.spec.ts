@@ -7,7 +7,7 @@
 // program is in its foreground (`__mock.terminalProgram`). `?platform=windows`
 // is where the foreground program can't be seen.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { hasRing, openApp, tabTo } from "./helpers";
+import { hasRing, openApp, tabTo, terminalText } from "./helpers";
 import { tabs } from "./terminalTabs";
 
 type TerminalMock = {
@@ -147,7 +147,7 @@ test("a click on the item shows the Terminal panel and its Terminal, and another
   await expect(terminalItem(page)).toHaveAttribute("aria-pressed", "true");
   // The same Terminal, not a new one, with the keyboard in it.
   await expect(tabs(page)).toHaveCount(1);
-  await expect(panel(page).locator(".xterm-rows")).toContainText("still here");
+  await expect.poll(() => terminalText(page)).toContain("still here");
   await expect(input(page)).toBeFocused();
 
   // Another panel showing: the click shows the Terminal panel instead.

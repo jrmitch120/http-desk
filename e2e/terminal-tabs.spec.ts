@@ -4,7 +4,7 @@
 // (`terminalExit`) and makes starts fail (`__mock.terminalFails`).
 // `?platform=windows` is where the foreground program can't be seen.
 import { expect, test, type Page } from "@playwright/test";
-import { menuClick, menuItem, openApp, openRequest, urlBar } from "./helpers";
+import { menuClick, menuItem, openApp, openRequest, urlBar, terminalText } from "./helpers";
 
 type FakeTerminal = { id: number; cwd: string; written: string; program: string | null };
 type TerminalMock = {
@@ -26,7 +26,6 @@ const exit = (page: Page, id: number) => page.evaluate((i) => (window as unknown
 
 const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
 const input = (page: Page) => panel(page).getByRole("textbox", { name: "Terminal input" });
-const screen = (page: Page) => panel(page).locator(".xterm-rows");
 const tabs = (page: Page) => page.getByRole("tablist", { name: "Terminals" }).getByRole("tab");
 const selected = (page: Page) => page.getByRole("tablist", { name: "Terminals" }).getByRole("tab", { selected: true });
 
@@ -39,7 +38,7 @@ async function startTerminals(page: Page, count: number) {
     await expect(input(page)).toBeFocused();
     await expect.poll(() => running(page)).toHaveLength(n);
     await page.keyboard.type(`terminal ${n}`);
-    await expect(screen(page)).toContainText(`terminal ${n}`);
+    await expect.poll(() => terminalText(page)).toContain(`terminal ${n}`);
   }
 }
 
@@ -49,7 +48,7 @@ for (const platform of ["mac", "windows", "linux"]) {
     await page.keyboard.press("Control+`");
     await expect(tabs(page)).toHaveCount(1);
     await page.keyboard.type("first");
-    await expect(screen(page)).toContainText("first");
+    await expect.poll(() => terminalText(page)).toContain("first");
 
     // From inside a Terminal.
     await page.keyboard.press("Control+Shift+Backquote");
@@ -59,7 +58,7 @@ for (const platform of ["mac", "windows", "linux"]) {
     await expect(input(page)).toBeFocused();
     await expect.poll(() => mock(page, (m) => m.terminals)).toMatchObject([{ id: 1, cwd: "/demo" }, { id: 2, cwd: "/demo" }]);
     // The new one's own screen.
-    await expect(screen(page)).not.toContainText("first");
+    await expect.poll(() => terminalText(page)).not.toContain("first");
     await page.keyboard.type("second");
     await expect.poll(() => mock(page, (m) => m.terminals.map((t) => t.written))).toEqual(["first", "second"]);
   });
@@ -138,19 +137,19 @@ test("View → Next Terminal and Previous Terminal go through the tabs and round
   await menuClick(page, "next-terminal");
 
   await expect(tabs(page).nth(0)).toHaveAttribute("aria-selected", "true");
-  await expect(screen(page)).toContainText("terminal 1");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
   await expect(input(page)).toBeFocused();
 
   await menuClick(page, "next-terminal");
 
   await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
-  await expect(screen(page)).toContainText("terminal 2");
+  await expect.poll(() => terminalText(page)).toContain("terminal 2");
 
   await menuClick(page, "previous-terminal");
   await menuClick(page, "previous-terminal");
 
   await expect(tabs(page).nth(2)).toHaveAttribute("aria-selected", "true");
-  await expect(screen(page)).toContainText("terminal 3");
+  await expect.poll(() => terminalText(page)).toContain("terminal 3");
   await expect(input(page)).toBeFocused();
   // Typing goes to the one shown.
   await page.keyboard.type("!");
@@ -164,8 +163,8 @@ test("clicking a tab shows that Terminal, with its output, and focuses it", asyn
   await tabs(page).nth(0).click();
 
   await expect(tabs(page).nth(0)).toHaveAttribute("aria-selected", "true");
-  await expect(screen(page)).toContainText("terminal 1");
-  await expect(screen(page)).not.toContainText("terminal 2");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
+  await expect.poll(() => terminalText(page)).not.toContain("terminal 2");
   await expect(input(page)).toBeFocused();
   // Nothing was restarted.
   expect(await running(page)).toEqual([1, 2]);
@@ -188,7 +187,7 @@ test("the tabs take arrow keys: Left and Right move focus round them, Enter show
   await page.keyboard.press("Enter");
 
   await expect(tabs(page).nth(0)).toHaveAttribute("aria-selected", "true");
-  await expect(screen(page)).toContainText("terminal 1");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
 });
 
 test("View → Close Terminal ends the Terminal showing; the next one takes its place and the keyboard", async ({ page }) => {
@@ -203,14 +202,14 @@ test("View → Close Terminal ends the Terminal showing; the next one takes its 
   // Its shell is gone, not only its tab.
   await expect.poll(() => running(page)).toEqual([1, 3]);
   await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
-  await expect(screen(page)).toContainText("terminal 3");
+  await expect.poll(() => terminalText(page)).toContain("terminal 3");
   await expect(input(page)).toBeFocused();
 
   // The last tab: the one before takes its place.
   await menuClick(page, "close-terminal");
 
   await expect.poll(() => running(page)).toEqual([1]);
-  await expect(screen(page)).toContainText("terminal 1");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
   await expect(input(page)).toBeFocused();
 });
 
@@ -225,12 +224,12 @@ test("a tab's × ends that Terminal, whether or not it's the one showing", async
   await expect(tabs(page)).toHaveCount(2);
   await expect.poll(() => running(page)).toEqual([2, 3]);
   await expect(selected(page)).toHaveCount(1);
-  await expect(screen(page)).toContainText("terminal 3");
+  await expect.poll(() => terminalText(page)).toContain("terminal 3");
 
   await selected(page).getByRole("button", { name: "Close Terminal" }).click();
 
   await expect.poll(() => running(page)).toEqual([2]);
-  await expect(screen(page)).toContainText("terminal 2");
+  await expect.poll(() => terminalText(page)).toContain("terminal 2");
   await expect(input(page)).toBeFocused();
 });
 
@@ -242,7 +241,7 @@ test("a middle-click on a tab ends its Terminal", async ({ page }) => {
 
   await expect(tabs(page)).toHaveCount(1);
   await expect.poll(() => running(page)).toEqual([2]);
-  await expect(screen(page)).toContainText("terminal 2");
+  await expect.poll(() => terminalText(page)).toContain("terminal 2");
 });
 
 test("closing the last Terminal hides the panel and gives focus back; showing the panel again starts a fresh one", async ({ page }) => {
@@ -262,8 +261,8 @@ test("closing the last Terminal hides the panel and gives focus back; showing th
 
   await expect(tabs(page)).toHaveCount(1);
   await expect.poll(() => running(page)).toEqual([3]);
-  await expect(screen(page)).toContainText("$");
-  await expect(screen(page)).not.toContainText("terminal");
+  await expect.poll(() => terminalText(page)).toContain("$");
+  await expect.poll(() => terminalText(page)).not.toContain("terminal");
 });
 
 test("a shell that exits closes its tab and leaves the others; the keyboard isn't taken from elsewhere", async ({ page }) => {
@@ -276,12 +275,12 @@ test("a shell that exits closes its tab and leaves the others; the keyboard isn'
   await exit(page, 1);
 
   await expect(tabs(page)).toHaveCount(2);
-  await expect(screen(page)).toContainText("terminal 3");
+  await expect.poll(() => terminalText(page)).toContain("terminal 3");
 
   await exit(page, 3);
 
   await expect(tabs(page)).toHaveCount(1);
-  await expect(screen(page)).toContainText("terminal 2");
+  await expect.poll(() => terminalText(page)).toContain("terminal 2");
   await expect(urlBar(page)).toBeFocused();
   expect(await running(page)).toEqual([2]);
 });
@@ -332,13 +331,13 @@ test("a shell that can't start keeps its tab, which says why, beside the Termina
 
   await expect(tabs(page)).toHaveCount(2);
   await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
-  await expect(screen(page)).toContainText("Could not start /bin/zsh: No such file or directory");
+  await expect.poll(() => terminalText(page)).toContain("Could not start /bin/zsh: No such file or directory");
   await expect(tabs(page)).toHaveText(["zsh", "Terminal"]);
   expect(await running(page)).toEqual([1]);
 
   // The one that started is still there, and the failed one closes like any other.
   await tabs(page).nth(0).click();
-  await expect(screen(page)).toContainText("terminal 1");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
   await tabs(page).nth(1).click({ button: "middle" });
   await expect(tabs(page)).toHaveCount(1);
   await expect(panel(page)).toBeVisible();
@@ -355,7 +354,7 @@ test("hiding the panel keeps every Terminal and its tab", async ({ page }) => {
 
   await expect(tabs(page)).toHaveCount(2);
   await expect(tabs(page).nth(0)).toHaveAttribute("aria-selected", "true");
-  await expect(screen(page)).toContainText("terminal 1");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
   expect(await running(page)).toEqual([1, 2]);
 });
 
@@ -387,6 +386,6 @@ test("the Terminal's own menu starts another Terminal and closes the one showing
 
   await expect(tabs(page)).toHaveCount(1);
   await expect.poll(() => running(page)).toEqual([1]);
-  await expect(screen(page)).toContainText("terminal 1");
+  await expect.poll(() => terminalText(page)).toContain("terminal 1");
   await expect(input(page)).toBeFocused();
 });

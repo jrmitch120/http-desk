@@ -2,7 +2,7 @@
 // (src/dev/mock.ts) echoes what is written to it; `__mock.terminals` lists the
 // ones running, and `__mock.terminalOutput` / `terminalExit` stand in for a shell.
 import { expect, test, type Page } from "@playwright/test";
-import { hasRing, menuClick, menuItem, openApp, openRequest, treeItem, urlBar } from "./helpers";
+import { hasRing, menuClick, menuItem, openApp, openRequest, pixel, terminalCell, terminalFind, terminalText, treeItem, urlBar } from "./helpers";
 
 type FakeTerminal = { id: number; cwd: string; cols: number; rows: number; written: string; bytes: number[]; acked: number };
 type TerminalMock = {
@@ -22,7 +22,6 @@ const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
 /** Where a Terminal takes the keyboard (xterm.js's own input). */
 const input = (page: Page) => panel(page).getByRole("textbox", { name: "Terminal input" });
 /** What the Terminal shows. */
-const screen = (page: Page) => panel(page).locator(".xterm-rows");
 
 /** Shows the Terminal panel with Ctrl+` and waits for its Terminal to be running. */
 async function showTerminal(page: Page) {
@@ -109,14 +108,14 @@ test("what is typed goes to the shell, and what the shell writes shows", async (
 
   await expect.poll(async () => (await terminals(page))[0].written).toBe("echo héllo\r");
   // The fake Terminal echoes it.
-  await expect(screen(page)).toContainText("$ echo héllo");
+  await expect.poll(() => terminalText(page)).toContain("$ echo héllo");
 });
 
 test("hiding the panel, or switching to another, keeps the Terminal and its output; showing it again starts no new shell", async ({ page }) => {
   await openApp(page);
   await showTerminal(page);
   await page.keyboard.type("still here");
-  await expect(screen(page)).toContainText("still here");
+  await expect.poll(() => terminalText(page)).toContain("still here");
 
   await page.getByRole("radio", { name: "Session" }).click();
   await expect(panel(page)).toBeHidden();
@@ -124,13 +123,13 @@ test("hiding the panel, or switching to another, keeps the Terminal and its outp
   await mock(page, (m) => m.terminalOutput(1, [...new TextEncoder().encode(" and more")]));
   await page.getByRole("radio", { name: "Terminal" }).click();
 
-  await expect(screen(page)).toContainText("still here and more");
+  await expect.poll(() => terminalText(page)).toContain("still here and more");
 
   await page.getByRole("button", { name: /^Hide panel/ }).click();
   await expect(panel(page)).toBeHidden();
   await page.keyboard.press("Control+`");
 
-  await expect(screen(page)).toContainText("still here and more");
+  await expect.poll(() => terminalText(page)).toContain("still here and more");
   await expect(input(page)).toBeFocused();
   // Typing still reaches the same shell.
   await page.keyboard.type("!");
@@ -162,6 +161,34 @@ test("the shell is started at the size the Terminal has, and follows the panel w
   await expect.poll(async () => (await terminals(page))[0].rows).toBeGreaterThan(first.rows);
 });
 
+test("block elements fill their cells, with no seam between cells side by side or one above the other (the Claude Code logo)", async ({ page }) => {
+  await openApp(page, "?platform=windows");
+  await showTerminal(page);
+
+  // On a line of their own after the prompt: two rows of two full blocks (█), then a quadrant pair (▛▜) as the logo draws.
+  await mock(page, (m) => m.terminalOutput(1, [...new TextEncoder().encode("\r\n██\r\n██\r\n▛▜\r\n")]));
+  await expect.poll(() => terminalText(page)).toContain("██\n██\n▛▜");
+
+  const { row, col } = (await terminalFind(page, "██"))!;
+  expect(col).toBe(0);
+  const cell = await terminalCell(page, row, col);
+  const block = await pixel(page, cell.x + cell.width / 2, cell.y + cell.height / 2);
+  const right = cell.x + cell.width;
+  const bottom = cell.y + cell.height;
+  // Just either side of the line between the first two cells, and between the two rows; and the top of the quadrants.
+  for (const [x, y] of [
+    [right - 0.5, cell.y + cell.height / 2],
+    [right + 0.5, cell.y + cell.height / 2],
+    [cell.x + cell.width / 2, bottom - 0.5],
+    [cell.x + cell.width / 2, bottom + 0.5],
+    [right, bottom],
+    [right - 0.5, bottom + cell.height + 0.5],
+    [right + 0.5, bottom + cell.height + 0.5],
+  ] as const) {
+    expect(await pixel(page, x, y), `at ${x - cell.x}, ${y - cell.y} from the first block's corner`).toBe(block);
+  }
+});
+
 test("a character whose bytes arrive in two messages shows whole", async ({ page }) => {
   await openApp(page);
   await showTerminal(page);
@@ -171,15 +198,15 @@ test("a character whose bytes arrive in two messages shows whole", async ({ page
   await mock(page, (m) => m.terminalOutput(1, [0x93, 0xf0]));
   await mock(page, (m) => m.terminalOutput(1, [0x9f, 0x98, 0x80, 0x3e]));
 
-  await expect(screen(page)).toContainText("<✓😀>");
-  await expect(screen(page)).not.toContainText("�");
+  await expect.poll(() => terminalText(page)).toContain("<✓😀>");
+  await expect.poll(() => terminalText(page)).not.toContain("�");
 });
 
 test("opening another workspace ends the Terminal and hides the panel; the new workspace starts none", async ({ page }) => {
   await openApp(page, "?roots=/work/shop&recent=/work/shop");
   await showTerminal(page);
   await page.keyboard.type("old workspace");
-  await expect(screen(page)).toContainText("old workspace");
+  await expect.poll(() => terminalText(page)).toContain("old workspace");
 
   await menuClick(page, "open-recent:/work/shop");
 
@@ -190,8 +217,8 @@ test("opening another workspace ends the Terminal and hides the panel; the new w
   // The new workspace gets its own, in its folder, once the panel is shown.
   await page.keyboard.press("Control+`");
   await expect.poll(() => terminals(page)).toMatchObject([{ id: 2, cwd: "/work/shop" }]);
-  await expect(screen(page)).toContainText("$");
-  await expect(screen(page)).not.toContainText("old workspace");
+  await expect.poll(() => terminalText(page)).toContain("$");
+  await expect.poll(() => terminalText(page)).not.toContain("old workspace");
 });
 
 test("restoring a workspace starts no shell, and nothing about the Terminal is saved", async ({ page }) => {
@@ -200,7 +227,7 @@ test("restoring a workspace starts no shell, and nothing about the Terminal is s
   await openRequest(page, ["api", "pets.http"], "List pets");
   await showTerminal(page);
   await page.keyboard.type("secret");
-  await expect(screen(page)).toContainText("secret");
+  await expect.poll(() => terminalText(page)).toContain("secret");
   // The Layout is saved as it changes.
   await page.getByRole("radio", { name: "Session" }).click();
   await page.getByRole("radio", { name: "Terminal" }).click();
@@ -240,7 +267,7 @@ test("a shell that can't start leaves the Terminal open, saying why", async ({ p
 
   await page.keyboard.press("Control+`");
 
-  await expect(screen(page)).toContainText("Could not start /bin/zsh: No such file or directory");
+  await expect.poll(() => terminalText(page)).toContain("Could not start /bin/zsh: No such file or directory");
   await expect(panel(page)).toBeVisible();
 });
 
@@ -255,7 +282,7 @@ test("a flood of output leaves the window responsive, and the Terminal ends on i
   await expect(panel(page)).toBeHidden({ timeout: 2000 });
   await page.keyboard.press("Control+`");
 
-  await expect(screen(page)).toContainText("line 200000", { timeout: 20_000 });
+  await expect.poll(() => terminalText(page), { timeout: 20_000 }).toContain("line 200000");
 });
 
 test("the page tells the shell side how much output it has drawn, as it draws it, and nothing for a little", async ({ page }) => {
@@ -263,7 +290,7 @@ test("the page tells the shell side how much output it has drawn, as it draws it
   await showTerminal(page);
   const acked = async () => (await terminals(page))[0].acked;
   await page.keyboard.type("a few keys");
-  await expect(screen(page)).toContainText("a few keys");
+  await expect.poll(() => terminalText(page)).toContain("a few keys");
   // A quiet Terminal costs no messages.
   expect(await acked()).toBe(0);
 
@@ -272,7 +299,7 @@ test("the page tells the shell side how much output it has drawn, as it draws it
 
   // "$ ", the keys echoed, then "line N\r\n" for each line.
   const sent = 2 + "a few keys".length + Array.from({ length: lines }, (_, i) => `line ${i + 1}\r\n`.length).reduce((a, b) => a + b);
-  await expect(screen(page)).toContainText(`line ${lines}`, { timeout: 20_000 });
+  await expect.poll(() => terminalText(page), { timeout: 20_000 }).toContain(`line ${lines}`);
   // All of it but the last step's worth, which waits for more.
   await expect.poll(acked).toBeGreaterThan(sent - 128 * 1024);
   expect(await acked()).toBeLessThanOrEqual(sent);
@@ -285,11 +312,11 @@ test("a mouse report with bytes that are no text reaches the shell byte for byte
   expect(cols).toBeGreaterThan(110);
   // A program asks for mouse clicks (as `vim` and `htop` do), in the encoding of one byte per coordinate.
   await mock(page, (m) => m.terminalOutput(1, [...new TextEncoder().encode("\x1b[?1000h")]));
-  const box = (await screen(page).boundingBox())!;
+  const cell = await terminalCell(page, 0, 100);
   const before = (await terminals(page))[0].bytes.length;
 
-  // In column 101 or so of the first row: its byte is 32 + the column, above 127.
-  await page.mouse.click(box.x + (box.width / cols) * 100.5, box.y + 4);
+  // In column 101 of the first row: its byte is 32 + the column, above 127.
+  await page.mouse.click(cell.x + cell.width / 2, cell.y + cell.height / 2);
 
   await expect.poll(async () => (await terminals(page))[0].bytes.length).toBe(before + 12);
   const report = (await terminals(page))[0].bytes.slice(before);

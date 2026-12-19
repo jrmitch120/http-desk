@@ -3,6 +3,7 @@
 // test read them, tell one which program is in its foreground, make one print or
 // make its shell exit.
 import { expect, type Locator, type Page } from "@playwright/test";
+import { terminalText } from "./helpers";
 
 /** A fake Terminal, as `__mock.terminals` lists it. */
 export type FakeTerminal = { id: number; written: string };
@@ -41,11 +42,6 @@ export function input(page: Page): Locator {
   return panel(page).getByRole("textbox", { name: "Terminal input" });
 }
 
-/** The showing Terminal's screen, as drawn. */
-export function screen(page: Page): Locator {
-  return panel(page).locator(".xterm-rows");
-}
-
 /** The Terminal panel's tab strip. */
 export function strip(page: Page): Locator {
   return page.getByRole("tablist", { name: "Terminals" });
@@ -70,7 +66,7 @@ export async function startTerminals(page: Page, count: number): Promise<void> {
     await expect(input(page)).toBeFocused();
     await expect.poll(() => running(page)).toHaveLength(n);
     await page.keyboard.type(`terminal ${n}`);
-    await expect(screen(page)).toContainText(`terminal ${n}`);
+    await expect.poll(() => terminalText(page)).toContain(`terminal ${n}`);
   }
   await expect(tabs(page)).toHaveText(Array(count).fill("zsh"));
 }

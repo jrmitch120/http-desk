@@ -591,3 +591,54 @@ export async function showAllFiles(page: Page): Promise<void> {
   await expect(showAllFilesButton(page)).toHaveAttribute("aria-pressed", "true");
   await expect(treeItem(page, ".env")).toBeVisible();
 }
+
+/** What the Terminal on show draws (`__mock.terminalScreen`), or null with none on show. */
+type TerminalScreen = { cols: number; rows: number; text: string } | null;
+const terminalScreen = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __mock: { terminalScreen: () => TerminalScreen } }).__mock.terminalScreen());
+
+/**
+ * The text the Terminal on show draws, a row a line ("" with none on show). Its
+ * WebGL renderer draws no text in the DOM, so poll this:
+ * `expect.poll(() => terminalText(page)).toContain("$ ls")`.
+ */
+export async function terminalText(page: Page): Promise<string> {
+  return (await terminalScreen(page))?.text ?? "";
+}
+
+/** The box, in the page, of the Terminal on show's cell at `row` and `col` (both from 0). */
+export async function terminalCell(page: Page, row: number, col: number): Promise<{ x: number; y: number; width: number; height: number }> {
+  const screen = await terminalScreen(page);
+  const grid = await page.getByRole("region", { name: "Terminal" }).locator(".xterm-screen").boundingBox();
+  expect(screen && grid, "a Terminal is on show").toBeTruthy();
+  const width = grid!.width / screen!.cols;
+  const height = grid!.height / screen!.rows;
+  return { x: grid!.x + col * width, y: grid!.y + row * height, width, height };
+}
+
+/** Where `text` first shows on the Terminal on show: its row and column (from 0), or null. */
+export async function terminalFind(page: Page, text: string): Promise<{ row: number; col: number } | null> {
+  const screen = await terminalScreen(page);
+  const rows = (screen?.text ?? "").split("\n").flatMap((line) => (line === "" ? [""] : line.match(new RegExp(`.{1,${screen!.cols}}`, "gu"))!));
+  for (const [row, line] of rows.entries()) {
+    const col = line.indexOf(text);
+    if (col >= 0) return { row, col };
+  }
+  return null;
+}
+
+/** The colour of the page's pixel at `x`, `y`, as the screen shows it: `rgb(r, g, b)`. */
+export async function pixel(page: Page, x: number, y: number): Promise<string> {
+  const png = (await page.screenshot({ clip: { x, y, width: 1, height: 1 }, scale: "css" })).toString("base64");
+  return page.evaluate(async (png) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+    return `rgb(${r}, ${g}, ${b})`;
+  }, png);
+}
