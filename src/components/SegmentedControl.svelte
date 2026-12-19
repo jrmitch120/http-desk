@@ -21,7 +21,8 @@
   interface Props {
     options: readonly SegmentedOption<T>[];
     value: T;
-    onchange: (value: T) => void;
+    /** `via`: picked with the pointer (a click) or the keyboard (arrow keys, Home, End). */
+    onchange: (value: T, via: "pointer" | "keyboard") => void;
     /** Accessible name of the group. */
     label: string;
     /** Shows the choice but doesn't let it change (e.g. while a filter fixes the view). */
@@ -47,7 +48,7 @@
     else return;
     e.preventDefault();
     buttons[to]?.focus();
-    if (options[to].value !== value) onchange(options[to].value);
+    if (options[to].value !== value) onchange(options[to].value, "keyboard");
   }
 </script>
 
@@ -60,7 +61,7 @@
       tabindex={i === tabStop ? 0 : -1}
       {disabled}
       bind:this={buttons[i]}
-      onclick={() => o.value !== value && onchange(o.value)}
+      onclick={() => o.value !== value && onchange(o.value, "pointer")}
       use:tooltip={o.tooltip ?? null}
     >
       {#if o.icon}<Icon name={o.icon} size={13} />{/if}{o.label}

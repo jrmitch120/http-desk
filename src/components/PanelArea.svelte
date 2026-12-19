@@ -4,7 +4,9 @@
   resizable split. A new panel is a `PanelId`, a line in PANELS and a command
   that shows it (src/lib/commands.ts). A panel's command asks for focus
   (`app.panelFocusWanted`): it goes where the panel's line says (`focus`), else to
-  the panel's list (`focusList`), else to the panel's body. It's marked `data-panel-area`, for code that asks whether focus is in it.
+  the panel's list (`focusList`), else to the panel's body. Clicking the Terminal in
+  the switcher asks for focus too, so the active Terminal (the one last shown) takes
+  the keyboard; arrow keys in the switcher leave focus there. It's marked `data-panel-area`, for code that asks whether focus is in it.
 -->
 <script lang="ts">
   import { tick, type Component } from "svelte";
@@ -30,6 +32,12 @@
 
   const shown = $derived(PANELS.find((p) => p.value === app.panel) ?? PANELS[0]);
 
+  /** A panel picked in the switcher. Clicked, the Terminal panel puts focus in its active Terminal, the one last shown. */
+  function pick(panel: PanelId, via: "pointer" | "keyboard") {
+    if (panel === "terminal" && via === "pointer") app.panelFocusWanted = true;
+    app.panel = panel;
+  }
+
   let body: HTMLElement | undefined = $state();
   // Once the panel asked for has rendered (it mounts with this area, or replaces the one shown).
   $effect(() => {
@@ -43,7 +51,7 @@
 
 <div class="panel-area" data-panel-area>
   <div class="head">
-    <SegmentedControl options={PANELS} value={shown.value} label="Panels" onchange={(p) => (app.panel = p)} />
+    <SegmentedControl options={PANELS} value={shown.value} label="Panels" onchange={pick} />
     <!-- The Terminal panel's own header: a tab per Terminal, and New Terminal. -->
     {#if shown.value === "terminal"}<TerminalTabs />{/if}
     <span class="spacer"></span>
