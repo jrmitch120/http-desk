@@ -34,16 +34,15 @@ test("the Collapse sidebar button ends the sidebar header and collapses it to a 
   expect(await rail(page).getByRole("button").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual(["Explorer", "History"]);
 });
 
-test("the collapse button follows a divider, and its tooltip shows the shortcut", async ({ page }) => {
+test("the collapse button ends the header, and its tooltip shows the shortcut", async ({ page }) => {
   await openApp(page);
   const head = aside(page).locator(".head");
-  // The last control in the header, after the divider.
+  // The header's last control, at its end.
   const last = head.locator("button").last();
   await expect(last).toHaveAccessibleName("Collapse sidebar");
-  await expect(head.locator(".divider")).toBeVisible();
-  const divider = (await head.locator(".divider").boundingBox())!;
+  const sidebar = (await aside(page).boundingBox())!;
   const button = (await last.boundingBox())!;
-  expect(divider.x).toBeLessThan(button.x);
+  expect(button.x + button.width).toBeGreaterThan(sidebar.x + sidebar.width - 10);
 
   await collapseButton(page).hover();
   await expect(page.getByRole("tooltip")).toHaveText("Collapse sidebar (⌘B)");
@@ -55,10 +54,10 @@ test("the collapse button's tooltip shows Ctrl+B on Windows and Linux", async ({
   await expect(page.getByRole("tooltip")).toHaveText("Collapse sidebar (Ctrl+B)");
 });
 
-// Too narrow for one row, the Explorer's actions wrap onto a second row and Collapse
-// sidebar (after its divider) goes with them; History has no actions, so it stays.
+// The header holds only the view switch and Collapse sidebar, so at the minimum width
+// both views keep them on one row, Collapse sidebar at its end.
 for (const view of ["Explorer", "History"] as const) {
-  test(`the header fits at the minimum width on the ${view} view, the collapse button ${view === "Explorer" ? "wrapped with the actions" : "on its first row"}`, async ({ page }) => {
+  test(`the header fits one row at the minimum width on the ${view} view`, async ({ page }) => {
     await openApp(page);
     if (view === "History") await aside(page).getByRole("radio", { name: "History" }).click();
     await separator(page).focus();
@@ -69,19 +68,14 @@ for (const view of ["Explorer", "History"] as const) {
     const collapse = (await collapseButton(page).boundingBox())!;
     const views = (await aside(page).getByRole("radiogroup", { name: "Sidebar" }).boundingBox())!;
     const middle = (b: { y: number; height: number }) => b.y + b.height / 2;
-    // At the end of its row.
+    // At the end of the switch's row.
     expect(collapse.x + collapse.width).toBeLessThanOrEqual(sidebar.x + sidebar.width);
     expect(collapse.x + collapse.width).toBeGreaterThan(sidebar.x + sidebar.width - 10);
-    if (view === "History") {
-      expect(Math.abs(middle(collapse) - middle(views))).toBeLessThanOrEqual(2);
-    } else {
-      expect(collapse.y).toBeGreaterThan(views.y + views.height);
-      const add = (await aside(page).getByRole("button", { name: "New .http file" }).boundingBox())!;
-      expect(Math.abs(middle(collapse) - middle(add))).toBeLessThanOrEqual(2);
-    }
-    // Every header control inside the sidebar.
-    for (const box of await aside(page).locator(".head button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()))) {
-      expect(box.right).toBeLessThanOrEqual(sidebar.x + sidebar.width);
+    expect(Math.abs(middle(collapse) - middle(views))).toBeLessThanOrEqual(1);
+    if (view === "Explorer") {
+      // The New button still fits beside the search box.
+      const add = (await aside(page).getByRole("button", { name: "New", exact: true }).boundingBox())!;
+      expect(add.x + add.width).toBeLessThanOrEqual(sidebar.x + sidebar.width);
     }
   });
 }

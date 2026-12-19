@@ -17,6 +17,7 @@
   import Badge from "./Badge.svelte";
   import Icon from "./Icon.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import { menu } from "../lib/menu.svelte";
   import { focusList, rovingList } from "../lib/rovingList";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import WorkspaceHistory from "./WorkspaceHistory.svelte";
@@ -80,6 +81,21 @@
   $effect(() => {
     if (hits.length) document.getElementById(`search-hit-${selected}`)?.scrollIntoView({ block: "nearest" });
   });
+
+  let newButton: HTMLButtonElement | undefined = $state();
+  function newMenu(e: MouseEvent) {
+    if (menu.isOpenFrom(newButton)) return menu.close(false);
+    menu.show(
+      e,
+      [
+        { label: "New .http file", icon: "plus", action: () => app.createFile(app.root!) },
+        { label: "New folder", icon: "folder", action: () => app.createFolder(app.root!) },
+        { separator: true },
+        { label: "Import OpenAPI…", icon: "import", action: () => (app.modal = "openapi") },
+      ],
+      { anchor: newButton, align: "end", label: "New" },
+    );
+  }
 
   function collapseAll() {
     app.expanded = { [app.root!]: true };
@@ -252,56 +268,46 @@
 </script>
 
 <div class="sidebar">
+  <!-- As tall as the tab bar beside it, with the same divider below, so the two rows'
+       controls share a centre line. -->
   <div class="head">
-    <!-- The view's own controls and Collapse sidebar (after a divider) are one group
-         that wraps onto a second row together when the pane is too narrow. -->
     <div class="views"><SegmentedControl label="Sidebar" options={VIEWS} value={app.sidebarView} onchange={(v) => (app.sidebarView = v)} /></div>
-    <div class="tools">
-      {#if app.sidebarView === "explorer"}
-        <!-- Beside the switch (small icon buttons): they fit there at the default width (280 px) and wider. -->
-        <div class="actions">
-          <button class="icon-btn small" aria-label="New .http file" use:tooltip onclick={() => app.createFile(app.root!)}><Icon name="plus" /></button>
-          <button class="icon-btn small" aria-label="New folder" use:tooltip onclick={() => app.createFolder(app.root!)}><Icon name="folder" /></button>
-          <button class="icon-btn small" aria-label="Import OpenAPI" use:tooltip onclick={() => (app.modal = "openapi")}><Icon name="import" /></button>
-          <button class="icon-btn small" aria-label="Refresh" use:tooltip onclick={() => app.refreshTree()}><Icon name="refresh" /></button>
-          <button class="icon-btn small" aria-label="Collapse all" use:tooltip onclick={collapseAll}><Icon name="fold" /></button>
-          <button
-            class="icon-btn small"
-            class:active={app.showAllFiles}
-            aria-label="Show all files"
-            aria-pressed={app.showAllFiles}
-            use:tooltip
-            onclick={() => void app.setShowAllFiles(!app.showAllFiles)}><Icon name="explorer" /></button
-          >
-        </div>
-      {/if}
-      <span class="divider" aria-hidden="true"></span>
-      <button
-        class="icon-btn small"
-        aria-label="Collapse sidebar"
-        use:tooltip={`Collapse sidebar (${shortcutHint("toggle-sidebar")})`}
-        onclick={() => runCommand("toggle-sidebar")}><Icon name="sidebar-collapse" /></button
-      >
-    </div>
+    <button
+      class="icon-btn"
+      aria-label="Collapse sidebar"
+      use:tooltip={`Collapse sidebar (${shortcutHint("toggle-sidebar")})`}
+      onclick={() => runCommand("toggle-sidebar")}><Icon name="sidebar-collapse" /></button
+    >
   </div>
 
   {#if app.sidebarView === "history"}
     <WorkspaceHistory />
   {:else}
-  <div class="search">
-    <Icon name="search" size={13} />
-    <input
-      {...textFieldAttrs}
-      bind:this={searchInput}
-      bind:value={query}
-      placeholder="Search requests"
-      onkeydown={onSearchKey}
-      role="combobox"
-      aria-expanded={!!query.trim() && hits.length > 0}
-      aria-controls="search-results"
-      aria-activedescendant={hits.length ? `search-hit-${selected}` : undefined}
-    />
-    {#if query}<button class="icon-btn" aria-label="Clear search" use:tooltip onclick={() => (query = "")}><Icon name="x" size={12} /></button>{/if}
+  <div class="search-row">
+    <div class="search">
+      <Icon name="search" size={13} />
+      <input
+        {...textFieldAttrs}
+        bind:this={searchInput}
+        bind:value={query}
+        placeholder="Search requests"
+        onkeydown={onSearchKey}
+        role="combobox"
+        aria-expanded={!!query.trim() && hits.length > 0}
+        aria-controls="search-results"
+        aria-activedescendant={hits.length ? `search-hit-${selected}` : undefined}
+      />
+      {#if query}<button class="icon-btn" aria-label="Clear search" use:tooltip onclick={() => (query = "")}><Icon name="x" size={12} /></button>{/if}
+    </div>
+    <button
+      bind:this={newButton}
+      class="icon-btn new"
+      aria-label="New"
+      aria-haspopup="menu"
+      aria-expanded={menu.isOpenFrom(newButton)}
+      use:tooltip={"New .http file, folder or OpenAPI import"}
+      onclick={newMenu}><Icon name="plus" /></button
+    >
   </div>
 
   <div class="scroll">
@@ -401,6 +407,19 @@
       </div>
     {/if}
   </div>
+
+  <!-- How the tree is shown: under it, so the header keeps to the view switch. -->
+  <div class="foot">
+    <button class="btn small ghost" use:tooltip={"Collapse all folders"} onclick={collapseAll}><Icon name="fold" size={14} />Collapse all</button>
+    <button
+      class="btn small ghost"
+      class:on={app.showAllFiles}
+      aria-label="Show all files"
+      aria-pressed={app.showAllFiles}
+      use:tooltip={app.showAllFiles ? "Show all files: on, so other files are listed too" : "Show all files: off, so only request files are listed"}
+      onclick={() => void app.setShowAllFiles(!app.showAllFiles)}><Icon name="explorer" size={14} />All files</button
+    >
+  </div>
   {/if}
 </div>
 
@@ -410,47 +429,62 @@
     display: flex;
     flex-direction: column;
   }
-  /* At the default width (280 px) the switch, the Explorer's buttons and Collapse
-     sidebar share one row, so each is a little tighter here than elsewhere. */
+  /* The tab bar's height and divider (TabBar.svelte), so the view switch and Collapse
+     sidebar centre on the same line as the tabs and its New request button (6 px down
+     from the row's top there, as here with the 1 px above). */
   .head {
+    height: 38px;
+    flex: none;
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
+    justify-content: space-between;
     gap: 4px;
-    padding: 8px 4px 4px 8px;
+    padding: 1px 6px 0 8px;
+    border-bottom: 1px solid var(--border);
   }
   .views {
     flex: none;
   }
-  .views :global(.segmented button) {
-    padding: 0 var(--space-1);
-  }
-  /* At the row's end, or wrapped whole onto the next row, still at the end. As tall
-     as the view switch, so it centres on the switch's row. */
-  .tools {
+  .search-row {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 6px;
+    margin: 8px 10px;
+  }
+  /* As tall as the search field beside it, framed like it. */
+  .new {
+    width: 28px;
     height: 28px;
-    margin-left: auto;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
   }
-  .actions {
+  .new[aria-expanded="true"] {
+    background: var(--hover);
+  }
+  .foot {
+    flex: none;
     display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 32px;
+    padding: 0 6px;
+    border-top: 1px solid var(--border);
   }
-  /* A notch under .small, so the six fit beside the switch at 280 px; square, so a
-     hover's background sits evenly around the icon. (Collapse sidebar stays .small:
-     History's Clear button lines up under it.) */
-  .actions .icon-btn {
-    width: 20px;
-    height: 20px;
+  .foot .btn {
+    color: var(--muted);
+    padding: 0 6px;
   }
-  .divider {
-    width: 1px;
-    height: 16px;
-    background: var(--border);
+  .foot .btn:hover {
+    color: var(--text);
+  }
+  .foot .btn.on {
+    color: var(--accent);
+    background: var(--accent-soft);
   }
   .search {
-    margin: 4px 10px 8px;
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 6px;

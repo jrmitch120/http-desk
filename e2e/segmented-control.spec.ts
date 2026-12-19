@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, importOpenApiButton, openApp, openRequest, sentRequests } from "./helpers";
+import { dialog, openImportOpenApi, openApp, openRequest, sentRequests } from "./helpers";
 
 type Sent = { body: { mode: string }; headers: { items: { name: string; value: string }[] } };
 
@@ -126,7 +126,7 @@ test("the OpenAPI importer's switches are the same radiogroup", async ({ page })
   await page.getByRole("button", { name: "Body" }).click();
   const look = await pick(bodyModes(page), "JSON");
 
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = dialog(page, "Import OpenAPI specification");
   const source = importer.getByRole("radiogroup", { name: "Specification source" });
   // URL comes first and is the default.

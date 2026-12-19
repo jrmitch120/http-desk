@@ -4,7 +4,7 @@
 // where the response is now too; clicking it or ⌥⌘R / Ctrl+Alt+R moves the response,
 // and the choice is kept in settings.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { bodyEditor, openApp, openRequest, urlBar } from "./helpers";
+import { bodyEditor, openApp, openRequest, urlBar, openSettings } from "./helpers";
 
 const moveButton = (scope: Page | Locator) => scope.getByRole("button", { name: /^Move response (below|to the right)$/ });
 const split = (page: Page) => page.getByRole("separator", { name: "Resize request and response" });
@@ -38,7 +38,7 @@ test("the topbar has no Response position button", async ({ page }) => {
   await openApp(page);
   await openRequest(page, ["api", "pets.http"], "List pets");
   const topbar = page.getByRole("banner");
-  await expect(topbar.getByRole("button", { name: "Settings" })).toBeVisible();
+  await expect(topbar.getByRole("button", { name: "Manage environments" })).toBeVisible();
   await expect(topbar.getByRole("button", { name: /response/i })).toHaveCount(0);
 });
 
@@ -146,7 +146,7 @@ test("the icon is the Settings choice a click picks", async ({ page }) => {
   await openApp(page);
   await openRequest(page, ["api", "pets.http"], "List pets");
   const offersBelow = await moveButton(page).locator("svg").innerHTML();
-  await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+  await openSettings(page);
   const below = page.getByRole("radiogroup", { name: "Response position" }).getByRole("radio", { name: "Response below" });
   expect(await below.locator("svg").innerHTML()).toBe(offersBelow);
 });

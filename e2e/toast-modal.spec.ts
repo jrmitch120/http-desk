@@ -2,12 +2,12 @@
 // open the stack sits above its footer, and opening one clears the success and info toasts
 // shown before it, which report what came before it (UX re-review N1).
 import { expect, test, type Page } from "@playwright/test";
-import { importOpenApiButton, importSummaryShown, importWizard, openApp } from "./helpers";
+import { openImportOpenApi, importSummaryShown, importWizard, openApp } from "./helpers";
 
 async function loadSpec(page: Page, query = "") {
   await page.setViewportSize({ width: 1280, height: 720 });
   await openApp(page, query);
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   const importer = importWizard(page);
   await importer.getByRole("radiogroup", { name: "Specification source" }).getByRole("radio", { name: "File" }).click();
   await importer.getByPlaceholder("/path/to/openapi.yaml").fill("/demo/openapi.yaml");
@@ -40,7 +40,7 @@ test("opening a modal clears the success toast shown before it", async ({ page }
   await importer.getByRole("button", { name: /^Generate \d+ requests?$/ }).click();
   const toast = page.locator(".toast.success", { hasText: "Generated 5 requests" });
   await expect(toast).toBeVisible();
-  await importOpenApiButton(page).click();
+  await openImportOpenApi(page);
   await expect(importWizard(page)).toBeVisible();
   await expect(toast).toHaveCount(0);
 });

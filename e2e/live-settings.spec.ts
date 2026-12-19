@@ -51,7 +51,7 @@ test("the idle timeout refuses a keystroke a number can't take, leaving the rest
 test("a paste a number field can't take is refused whole, not stripped into another number", async ({ page }) => {
   // Linux, where the Edit menu's Paste is the app's own command (as a paste lands in a field).
   await openApp(page, "?platform=linux");
-  await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+  await menuClick(page, "settings");
   const settings = await showSettingsPage(page, "Requests");
   const idle = settings.getByRole("textbox", { name: "Idle timeout" });
   const size = settings.getByRole("textbox", { name: "Maximum body size" });

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { dialog, openApp, openRequest, selectedText, treeItem, treeMenu } from "./helpers";
+import { dialog, openApp, openRequest, selectedText, treeItem, treeMenu, newMenuItem } from "./helpers";
 
 // Every name prompt keeps everything typed: "ABC" stays "ABC", not "C".
 interface Case {
@@ -47,7 +47,7 @@ const cases: Case[] = [
   {
     name: "new folder",
     open: async (page) => {
-      await page.getByRole("button", { name: "New folder", exact: true }).click();
+      await newMenuItem(page, "New folder");
       return "New folder";
     },
     result: (page) => treeItem(page, "ABC"),
