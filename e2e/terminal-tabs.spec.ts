@@ -2,7 +2,8 @@
 // mock's fake Terminals (src/dev/mock.ts) run `zsh`; a test tells one which
 // program is in its foreground (`__mock.terminalProgram`), makes its shell exit
 // (`terminalExit`) and makes starts fail (`__mock.terminalFails`).
-// `?platform=windows` is where the foreground program can't be seen.
+// `?platform=windows` is where the foreground program can't be seen. Clicking
+// Terminal in the panel switcher focuses the active Terminal; arrow keys there don't.
 import { expect, test, type Page } from "@playwright/test";
 import { menuClick, menuItem, openApp, openRequest, urlBar, terminalText } from "./helpers";
 
@@ -168,6 +169,56 @@ test("clicking a tab shows that Terminal, with its output, and focuses it", asyn
   await expect(input(page)).toBeFocused();
   // Nothing was restarted.
   expect(await running(page)).toEqual([1, 2]);
+});
+
+test("clicking Terminal in the panel switcher puts focus back in the Terminal last shown", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 3);
+  await tabs(page).nth(1).click();
+  await expect(input(page)).toBeFocused();
+
+  await page.getByRole("radio", { name: "Session" }).click();
+  await expect(panel(page)).toBeHidden();
+  await page.getByRole("radio", { name: "Terminal" }).click();
+
+  await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(input(page)).toBeFocused();
+  await page.keyboard.type("!");
+  await expect.poll(() => mock(page, (m) => m.terminals.map((t) => t.written))).toEqual(["terminal 1", "terminal 2!", "terminal 3"]);
+});
+
+test("clicking Terminal in the panel switcher while the Terminal panel shows puts focus back in its Terminal", async ({ page }) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await startTerminals(page, 2);
+  await tabs(page).nth(0).click();
+  await urlBar(page).click();
+  await expect(input(page)).not.toBeFocused();
+
+  await page.getByRole("radio", { name: "Terminal" }).click();
+
+  await expect(input(page)).toBeFocused();
+  await page.keyboard.type("!");
+  await expect.poll(() => mock(page, (m) => m.terminals.map((t) => t.written))).toEqual(["terminal 1!", "terminal 2"]);
+});
+
+test("clicking Terminal in the panel switcher with no Terminal yet starts one with focus in it", async ({ page }) => {
+  await openApp(page);
+  await page.keyboard.press("Meta+j");
+  await page.getByRole("radio", { name: "Terminal" }).click();
+
+  await expect(input(page)).toBeFocused();
+  await expect.poll(() => running(page)).toEqual([1]);
+});
+
+test("arrow keys in the panel switcher leave focus there, on Terminal too", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  await page.getByRole("radio", { name: "Problems" }).click();
+  await page.keyboard.press("ArrowRight");
+
+  await expect(panel(page)).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Terminal" })).toBeFocused();
 });
 
 test("the tabs take arrow keys: Left and Right move focus round them, Enter shows the focused one", async ({ page }) => {

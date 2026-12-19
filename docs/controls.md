@@ -109,7 +109,11 @@ Its e2e test measures those, and may expect the dialog to grow.
 pill buttons for one exclusive choice; an ARIA `radiogroup` of `radio` buttons.
 
 - Props: `options` (`{ value, label, icon?, count?, tooltip? }[]`), `value`, `onchange(value)`,
-  `label` (the group's accessible name, required), `disabled?`.
+  `onpick?(value)`, `label` (the group's accessible name, required), `disabled?`.
+- `onpick` runs when an option is clicked (or pressed with Enter or Space), the checked one
+  included, after any `onchange`; arrow keys don't run it. Use it only for something a
+  deliberate pick does beyond selecting: the panel switcher moves focus into the Terminal
+  with it, while arrowing through the switcher leaves focus on the switcher.
 - `tooltip` puts a tooltip on one option, for a shortcut that picks it (the sidebar's
   Explorer and History hint Focus Explorer and Focus History).
 - `count` shows a number after the label and is part of the option's name ("Headers 4").

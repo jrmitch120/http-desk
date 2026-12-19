@@ -4,7 +4,11 @@
   resizable split. A new panel is a `PanelId`, a line in PANELS and a command
   that shows it (src/lib/commands.ts). A panel's command asks for focus
   (`app.panelFocusWanted`): it goes where the panel's line says (`focus`), else to
-  the panel's list (`focusList`), else to the panel's body. It's marked `data-panel-area`, for code that asks whether focus is in it.
+  the panel's list (`focusList`), else to the panel's body. Clicking a panel in the
+  panel switcher asks for focus too when its line says so (`focusOnClick`: the
+  Terminal panel, so its active Terminal takes the keyboard), even if it already
+  shows; arrow keys in the switcher leave focus there. It's marked
+  `data-panel-area`, for code that asks whether focus is in it.
 -->
 <script lang="ts">
   import { tick, type Component } from "svelte";
@@ -21,11 +25,11 @@
   import { focusList } from "../lib/rovingList";
 
   const problems = $derived(app.problems.count);
-  const PANELS: { value: PanelId; label: string; component: Component; command: CommandId; count?: number; focus?: () => void }[] = $derived([
+  const PANELS: { value: PanelId; label: string; component: Component; command: CommandId; count?: number; focus?: () => void; focusOnClick?: boolean }[] = $derived([
     { value: "session", label: "Session", component: SessionPanel, command: "toggle-session" },
     { value: "runner", label: "Runner", component: RunnerPanel, command: "toggle-runner" },
     { value: "problems", label: "Problems", component: ProblemsPanel, command: "toggle-problems", count: problems || undefined },
-    { value: "terminal", label: "Terminal", component: TerminalPanel, command: "toggle-terminal", focus: () => app.terminals.focus() },
+    { value: "terminal", label: "Terminal", component: TerminalPanel, command: "toggle-terminal", focus: () => app.terminals.focus(), focusOnClick: true },
   ]);
 
   const shown = $derived(PANELS.find((p) => p.value === app.panel) ?? PANELS[0]);
@@ -43,7 +47,9 @@
 
 <div class="panel-area" data-panel-area>
   <div class="head">
-    <SegmentedControl options={PANELS} value={shown.value} label="Panels" onchange={(p) => (app.panel = p)} />
+    <SegmentedControl options={PANELS} value={shown.value} label="Panels" onchange={(p) => (app.panel = p)}
+      onpick={(p) => PANELS.find((line) => line.value === p)?.focusOnClick && (app.panelFocusWanted = true)}
+    />
     <!-- The Terminal panel's own header: a tab per Terminal, and New Terminal. -->
     {#if shown.value === "terminal"}<TerminalTabs />{/if}
     <span class="spacer"></span>

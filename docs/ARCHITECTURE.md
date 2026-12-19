@@ -1365,7 +1365,10 @@ Decisions made during implementation, beyond the plan above:
   panel's command (⌘J, ⇧⌘M, Show Runner) shows its panel and puts focus in its list
   (`app.togglePanel` asks with `panelFocusWanted`, and `PanelArea` focuses the list with
   `focusList`, else the panel itself); with the panel showing and focus elsewhere it only
-  focuses the list, and from inside the panel it hides it (#195). Below the panel
+  focuses the list, and from inside the panel it hides it (#195). Clicking Terminal in
+  the panel switcher asks the same way, the Terminal panel already showing or not
+  (`focusOnClick` on its line in `PANELS`), so the active Terminal takes the keyboard;
+  arrow keys in the switcher leave focus on it. Below the panel
   area, App.svelte puts the **bottom bar** (`BottomBar.svelte`, a `<footer>`, role
   contentinfo, named "Bottom bar"; it pairs with the top bar). It is not the **response
   status bar**, the strip at the top of the response pane in ResponseViewer (status, time,
