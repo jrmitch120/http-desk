@@ -184,6 +184,9 @@ test("block elements fill their cells, with no seam between cells side by side o
     [right, bottom],
     [right - 0.5, bottom + cell.height + 0.5],
     [right + 0.5, bottom + cell.height + 0.5],
+    // Inside ▛, where its two upper quadrants meet: mid-pixel when a cell's width is odd.
+    [cell.x + cell.width / 2 - 0.5, bottom + cell.height + cell.height / 4],
+    [cell.x + cell.width / 2 + 0.5, bottom + cell.height + cell.height / 4],
   ] as const) {
     expect(await pixel(page, x, y), `at ${x - cell.x}, ${y - cell.y} from the first block's corner`).toBe(block);
   }
