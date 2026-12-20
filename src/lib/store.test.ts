@@ -5312,4 +5312,72 @@ describe("Discard changes (#411)", () => {
       expect(app.dirtyDocs()).toEqual([ELSEWHERE]);
     });
   });
+
+  describe("on the Explorer selection (#414)", () => {
+    const OTHER = "/ws/api/v2/orders.http";
+    const NOTES = "/ws/docs/notes.http";
+    const LEFT = "/ws/left.http";
+    async function editFile(p: string) {
+      readHttpFile.mockResolvedValueOnce(BOOKS());
+      const doc = (await app.loadDoc(p))!;
+      doc.file.requests[0].url = "https://x/books?edited";
+    }
+
+    it("discards a selected request, a selected file and the Request files under a selected folder, after one confirmation naming how many files", async () => {
+      const [list, create] = await openAll(BOOKS());
+      app.requestFor(list)!.url = "https://x/books?edited";
+      app.requestFor(create)!.url = "https://x/books/new";
+      await editFile(OTHER);
+      await editFile(NOTES);
+      await editFile(LEFT);
+      const rows = [{ path: PATH, key: list.key }, { path: "/ws/api/v2" }, { path: NOTES }];
+      expect(app.hasUnsavedEditsIn(rows)).toBe(true);
+
+      readHttpFile.mockImplementation(async () => BOOKS());
+      const discarding = app.discardChanges({ kind: "selection", rows });
+      await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+      expect(app.dialog!.message).toContain("3 files");
+      expect(app.dialog!.buttons.map((b) => b.label)).toEqual(["Cancel", "Discard changes"]);
+      app.closeDialog("discard");
+      await discarding;
+
+      // Only the selected request of its file: the other keeps its edits.
+      expect(app.requestFor(list)!.url).toBe("https://x/books");
+      expect(app.requestFor(create)!.url).toBe("https://x/books/new");
+      expect(app.dirtyDocs().sort()).toEqual([PATH, LEFT].sort());
+      expect(app.hasUnsavedEditsIn(rows)).toBe(false);
+    });
+
+    it("Cancel discards nothing", async () => {
+      await editFile(OTHER);
+      await editFile(NOTES);
+      const discarding = app.discardChanges({ kind: "selection", rows: [{ path: OTHER }, { path: NOTES }] });
+      await answer("cancel");
+      await discarding;
+
+      expect(app.dirtyDocs().sort()).toEqual([OTHER, NOTES].sort());
+    });
+
+    it("asks nothing when only one file is affected, however many of its rows are selected", async () => {
+      const [list, create] = await openAll(BOOKS());
+      app.requestFor(list)!.url = "https://x/books?edited";
+      app.requestFor(create)!.url = "https://x/books/new";
+      await editFile(NOTES);
+      readHttpFile.mockImplementation(async () => BOOKS());
+
+      // A request whose file is selected too is discarded with the file, once.
+      await app.discardChanges({ kind: "selection", rows: [{ path: PATH, key: list.key }, { path: PATH, key: create.key }, { path: "/ws/api" }, { path: "/ws/docs/other.http" }] });
+
+      expect(app.dialog).toBeNull();
+      expect(app.dirtyDocs()).toEqual([NOTES]);
+      expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id]);
+    });
+
+    it("has nothing to discard when no selected row has unsaved edits", async () => {
+      const [list, create] = await openAll(BOOKS());
+      app.requestFor(create)!.url = "https://x/books/new";
+      await editFile(NOTES);
+      expect(app.hasUnsavedEditsIn([{ path: PATH, key: list.key }, { path: "/ws/api/v2" }])).toBe(false);
+    });
+  });
 });

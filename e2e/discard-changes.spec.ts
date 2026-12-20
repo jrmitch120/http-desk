@@ -79,3 +79,42 @@ test("a folder's menu asks once, naming how many files, before discarding them a
   await expect(treeItem(page, "pets.http").locator(".dot")).toHaveCount(0);
   await expect(treeItem(page, "orders.http").locator(".dot")).toHaveCount(0);
 });
+
+// #414: on a row of the Explorer selection, Discard changes acts on the whole selection.
+test("a selected row's menu discards the selection's edits, asking once when several files are affected", async ({
+  page,
+}) => {
+  await openApp(page, "?subfolder=1");
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await editUrl(page);
+  await openRequest(page, ["v2", "orders.http"], "List orders");
+  await editUrl(page);
+  // ⌘-click keeps the active request (List orders) in the selection.
+  await treeItem(page, "List pets").click({ modifiers: ["Meta"] });
+  await treeItem(page, "orders.http").click({ modifiers: ["Meta"] });
+
+  await treeMenu(page, "List pets", "Discard changes");
+  const confirm = dialog(page, "Discard changes");
+  await expect(confirm).toContainText("2 files");
+  await confirm.getByRole("button", { name: "Discard changes" }).click();
+
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(treeItem(page, "pets.http").locator(".dot")).toHaveCount(0);
+  await expect(treeItem(page, "orders.http").locator(".dot")).toHaveCount(0);
+});
+
+test("a selected row with no edits of its own offers Discard changes for the rest of the selection; one file asks nothing", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  const url = await urlBar(page).innerText();
+  await editUrl(page);
+  expect(await menuItems(page, "Create pet")).not.toContain("Discard changes");
+  await treeItem(page, "Create pet").click({ modifiers: ["Meta"] });
+
+  await treeMenu(page, "Create pet", "Discard changes");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(treeItem(page, "List pets").locator(".dot")).toHaveCount(0);
+  await expect(urlBar(page)).toHaveText(url);
+});
