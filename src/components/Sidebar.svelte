@@ -21,7 +21,7 @@
   import { focusList, rovingList } from "../lib/rovingList";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import WorkspaceHistory from "./WorkspaceHistory.svelte";
-  import type { SidebarView } from "../lib/store.svelte";
+  import type { ExplorerRow, SidebarView } from "../lib/store.svelte";
   import { textFieldAttrs } from "../lib/textField";
   import { handFocusOver } from "../lib/modal.svelte";
 
@@ -98,7 +98,7 @@
   }
 
   function collapseAll() {
-    app.expanded = { [app.root!]: true };
+    app.collapseAll();
   }
 
   function onSearchKey(e: KeyboardEvent) {
@@ -202,6 +202,9 @@
   const requestOf = (row: HTMLElement | undefined) =>
     row?.dataset.file && row.dataset.key ? { path: row.dataset.file, key: row.dataset.key } : undefined;
 
+  /** The Explorer row a row element shows: its request, else its folder or file. */
+  const rowOf = (row: HTMLElement): ExplorerRow | undefined => requestOf(row) ?? (row.dataset.path ? { path: row.dataset.path } : undefined);
+
   /** What was typed for type-ahead, and when it was last typed to. */
   let typed = "";
   let typedAt = 0;
@@ -229,8 +232,8 @@
 
   /**
    * Up/Down/Home/End move; Right expands, then enters; Left collapses, then goes to the
-   * parent. On requests, Space toggles one in the selection, Shift+Up/Down extend it,
-   * and Escape goes back to just the open request. Typing a name moves to it (type-ahead).
+   * parent. On a row of any kind, Space toggles it in the selection and Shift+Up/Down
+   * extend the selection; Escape goes back to just the open request. Typing a name moves to it (type-ahead).
    */
   function onTreeKey(e: KeyboardEvent) {
     const row = e.target;
@@ -239,16 +242,16 @@
     const i = all.indexOf(row);
     const expanded = row.getAttribute("aria-expanded");
     const path = row.dataset.path;
-    const request = requestOf(row);
+    const current = rowOf(row);
     let to: HTMLElement | undefined;
-    if (e.key === " " && request) {
-      app.selectRequest(request.path, request.key, "toggle");
+    if (e.key === " " && current && !typeAheadKey(e)) {
+      app.selectRow(current, "toggle");
     } else if (e.key === "Escape" && (app.treeSelection.length || app.selectedPath !== null)) {
       app.clearTreeSelection();
     } else if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       to = all[i + (e.key === "ArrowDown" ? 1 : -1)];
-      const next = requestOf(to);
-      if (next) app.selectRequest(next.path, next.key, "range", request);
+      const next = to && rowOf(to);
+      if (next) app.selectRow(next, "range", current);
     } else if (e.key === "ArrowDown") to = all[i + 1];
     else if (e.key === "ArrowUp") to = all[i - 1];
     else if (e.key === "Home") to = all[0];
@@ -257,7 +260,7 @@
       if (expanded === "false" && path) app.expanded[path] = true;
       else if (expanded === "true" && level(all[i + 1]) > level(row)) to = all[i + 1];
     } else if (e.key === "ArrowLeft") {
-      if (expanded === "true" && path) app.expanded[path] = false;
+      if (expanded === "true" && path) app.collapse(path);
       else to = all.slice(0, i).reverse().find((r) => level(r) === level(row) - 1);
     } else if (typeAheadKey(e)) {
       to = typeAhead(all, i, e.key);

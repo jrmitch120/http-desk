@@ -355,6 +355,14 @@ export interface RequestRef {
   key: string;
 }
 
+/** A row of the Explorer: a folder or file (its path), or a request (its file and key). */
+export interface ExplorerRow {
+  path: string;
+  key?: string;
+}
+
+const sameRow = (a: ExplorerRow, b: ExplorerRow) => a.path === b.path && a.key === b.key;
+
 /** A tab the user closed (Reopen Closed Tab): what it showed, and where it sat in the tab bar. */
 type ClosedTab = ({ kind: "request" } & RequestRef & { index: number }) | { kind: "file"; path: string; index: number };
 
@@ -445,15 +453,16 @@ class AppStore {
   private appliedTheme: AppSettings["theme"] | undefined = undefined;
   toasts = $state<Toast[]>([]);
   expanded = $state<Record<string, boolean>>({});
-  /** The requests picked in the explorer with ⌘/Ctrl- or Shift-click, Space or
-   *  Shift+arrows; none means the explorer's selection is the active request. */
-  treeSelection = $state<RequestRef[]>([]);
+  /** The Explorer selection: the rows (folders, files and requests, mixed) picked with
+   *  ⌘/Ctrl- or Shift-click, Space or Shift+arrows; none means the selection is the
+   *  selected path (`selectPath`), else the active request. Read it with `selectedRows`. */
+  treeSelection = $state<ExplorerRow[]>([]);
   /** A row selected in the Explorer that isn't a request (an other file, with Show all
    *  files on), with the tab that was active then: it is the selection until a request is
    *  selected or another tab becomes active. Read it with `selectedPath`. */
   private pathSelection = $state<{ path: string; tab: string | null } | null>(null);
-  /** Where a Shift-click range starts: the request last clicked or toggled. */
-  private selectionAnchor: RequestRef | null = null;
+  /** Where a Shift-click range starts: the row last clicked or toggled. */
+  private selectionAnchor: ExplorerRow | null = null;
   modal = $state<ModalKind>(null);
   /** Set by Update import… in the Explorer: the import folder the Import wizard opens on,
    *  in update mode, loading the spec from the recorded source. The wizard takes it. */
@@ -2592,7 +2601,7 @@ class AppStore {
    *  that row alone, until a request is selected or another tab becomes active. */
   selectPath(path: string) {
     this.treeSelection = [];
-    this.selectionAnchor = null;
+    this.selectionAnchor = { path };
     this.pathSelection = { path, tab: this.activeTabId };
   }
 
@@ -2618,11 +2627,11 @@ class AppStore {
     else if (folder !== undefined) this.selectPath(folder);
   }
 
-  /** The requests selected in the explorer: those picked, else the active request (in a file view, the one under its cursor).
-   *  None while another row is selected (`selectedPath`). */
-  get selectedRequests(): RequestRef[] {
+  /** The Explorer selection: the rows picked, else the selected path, else the active
+   *  request (in a file view, the one under its cursor). */
+  get selectedRows(): ExplorerRow[] {
     if (this.treeSelection.length) return this.treeSelection;
-    if (this.selectedPath !== null) return [];
+    if (this.selectedPath !== null) return [{ path: this.selectedPath }];
     const tab = this.activeTab;
     if (tab?.kind === "file") {
       const key = this.requestUnderCursor(tab);
@@ -2631,47 +2640,75 @@ class AppStore {
     return tab ? [{ path: tab.path, key: tab.key }] : [];
   }
 
-  /** Whether the explorer shows the request as selected. */
-  isTreeSelected(path: string, key: string): boolean {
-    return this.selectedRequests.some((r) => r.path === path && r.key === key);
+  /** The requests selected in the explorer: the request rows of the selection (`selectedRows`). */
+  get selectedRequests(): RequestRef[] {
+    return this.selectedRows.filter((r): r is RequestRef => r.key !== undefined);
+  }
+
+  /** Whether the explorer shows the row (a folder or file, or with `key` a request) as selected. */
+  isTreeSelected(path: string, key?: string): boolean {
+    return this.selectedRows.some((r) => sameRow(r, { path, key }));
   }
 
   /**
-   * Selects a request in the explorer. `only`: a plain click, which goes back to
-   * selecting just the active request. `toggle` (⌘/Ctrl-click, Space): adds or removes
-   * it, keeping what's selected, the active request included. `range` (Shift-click,
-   * Shift+arrows): selects the requests the explorer shows from the last one clicked
-   * or toggled (else `start`, else the active request) to this one.
+   * Selects a row in the explorer, whatever its kind. `only`: a plain click, which drops
+   * the picked rows, going back to the active request (a click on a request opens it).
+   * `toggle` (⌘/Ctrl-click, Space): adds or removes the row, keeping what's selected, the
+   * active request included. `range` (Shift-click, Shift+arrows): selects the rows the
+   * explorer shows from the last one clicked or toggled (else `start`, else the first
+   * selected) to this one.
    */
-  selectRequest(path: string, key: string, how: "only" | "toggle" | "range", start?: RequestRef) {
-    const ref = { path, key };
+  selectRow(row: ExplorerRow, how: "only" | "toggle" | "range", start?: ExplorerRow) {
+    row = row.key === undefined ? { path: row.path } : { path: row.path, key: row.key };
     this.pathSelection = null;
     if (how === "only") {
       this.treeSelection = [];
     } else if (how === "range") {
-      const anchor = this.selectionAnchor ?? start ?? this.selectedRequests[0] ?? ref;
-      const rows = this.shownRequests();
-      const at = (r: RequestRef) => rows.findIndex((x) => x.path === r.path && x.key === r.key);
-      const [from, to] = [at(anchor), at(ref)];
-      this.treeSelection = from < 0 || to < 0 ? [ref] : rows.slice(Math.min(from, to), Math.max(from, to) + 1);
-      this.selectionAnchor = from < 0 ? ref : anchor;
+      const anchor = this.selectionAnchor ?? start ?? this.selectedRows[0] ?? row;
+      const rows = this.shownRows();
+      const at = (r: ExplorerRow) => rows.findIndex((x) => sameRow(x, r));
+      const [from, to] = [at(anchor), at(row)];
+      this.treeSelection = from < 0 || to < 0 ? [row] : rows.slice(Math.min(from, to), Math.max(from, to) + 1);
+      this.selectionAnchor = from < 0 ? row : anchor;
       return;
     } else {
-      const picked = this.selectedRequests;
-      this.treeSelection = this.isTreeSelected(path, key) ? picked.filter((r) => r.path !== path || r.key !== key) : [...picked, ref];
+      const picked = this.selectedRows;
+      this.treeSelection = picked.some((r) => sameRow(r, row)) ? picked.filter((r) => !sameRow(r, row)) : [...picked, row];
     }
-    this.selectionAnchor = ref;
+    this.selectionAnchor = row;
   }
 
-  /** The request rows the explorer shows, top to bottom: those of expanded files in expanded folders. */
-  private shownRequests(): RequestRef[] {
-    const walk = (n: TreeNode): RequestRef[] => {
-      if (!this.expanded[n.path]) return [];
-      if (n.kind === "dir") return (n.children ?? []).flatMap(walk);
-      if (fileKindOf(n) !== "request") return [];
-      return (this.docs[n.path]?.file.requests ?? []).map((r) => ({ path: n.path, key: r._key! }));
+  /** The rows the explorer shows, top to bottom: folders and files, then, under an
+   *  expanded folder its children, under an expanded Request file its requests. */
+  private shownRows(): ExplorerRow[] {
+    const walk = (n: TreeNode): ExplorerRow[] => {
+      const row = { path: n.path };
+      if (!this.expanded[n.path]) return [row];
+      if (n.kind === "dir") return [row, ...(n.children ?? []).flatMap(walk)];
+      if (fileKindOf(n) !== "request") return [row];
+      return [row, ...(this.docs[n.path]?.file.requests ?? []).map((r) => ({ path: n.path, key: r._key! }))];
     };
     return (this.tree?.children ?? []).flatMap(walk);
+  }
+
+  /** Collapses a folder or Request file in the Explorer, deselecting the rows it now
+   *  hides (the row itself stays selected if it was). */
+  collapse(path: string) {
+    this.expanded[path] = false;
+    this.deselectHidden((r) => r.path.startsWith(path + "/") || (r.path === path && r.key !== undefined));
+  }
+
+  /** Collapse All: every folder and file collapsed but the workspace's root, deselecting
+   *  the rows that hides. */
+  collapseAll() {
+    const root = this.root!;
+    this.expanded = { [root]: true };
+    this.deselectHidden((r) => r.key !== undefined || dirname(r.path) !== root);
+  }
+
+  private deselectHidden(hidden: (r: ExplorerRow) => boolean) {
+    if (this.treeSelection.some(hidden)) this.treeSelection = this.treeSelection.filter((r) => !hidden(r));
+    if (this.pathSelection && hidden({ path: this.pathSelection.path })) this.pathSelection = null;
   }
 
   /** Goes back to the explorer selecting just the active request. */

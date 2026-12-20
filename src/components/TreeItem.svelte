@@ -26,7 +26,8 @@
   let dropping = $state(false);
 
   function toggle() {
-    app.expanded[node.path] = !open;
+    if (open) app.collapse(node.path);
+    else app.expanded[node.path] = true;
   }
 
   // Load requests whenever a Request file is expanded (by click, import, new request, …).
@@ -123,12 +124,18 @@
     other: { icon: () => "file", expandable: false, muted: true, menu: shownFileMenu, activate: () => {} },
   };
   const behaviour = $derived(behaviourByKind[folderOrFileKind]);
-  const selected = $derived(app.selectedPath === node.path);
+  const selected = $derived(app.isTreeSelected(node.path));
 
-  /** A click expands or collapses an expandable row, and selects any other. */
-  function click() {
-    if (behaviour.expandable) toggle();
-    else app.selectPath(node.path);
+  /** ⌘-click (Ctrl-click off macOS) toggles the row in the Explorer selection and
+   *  Shift-click selects a range, neither expanding it. A plain click drops the selection
+   *  and expands or collapses an expandable row, or selects any other. */
+  function click(e: MouseEvent) {
+    if (toggling(e)) app.selectRow({ path: node.path }, "toggle");
+    else if (e.shiftKey) app.selectRow({ path: node.path }, "range");
+    else if (behaviour.expandable) {
+      app.selectRow({ path: node.path }, "only");
+      toggle();
+    } else app.selectPath(node.path);
   }
 
   function contextMenu(e: MouseEvent) {
@@ -141,12 +148,12 @@
    * it there instead.
    */
   function openRequest(key: string, preview = true) {
-    app.selectRequest(node.path, key, "only");
+    app.selectRow({ path: node.path, key }, "only");
     if (app.activeTab?.kind === "file" && app.activeTab.path === node.path) app.openFileView(node.path, { key }, { preview });
     else app.openRequest(node.path, { key }, { preview });
   }
 
-  /** ⌘ held (Ctrl off macOS): the click toggles the request in the selection. */
+  /** ⌘ held (Ctrl off macOS): the click toggles the row in the selection. */
   const toggling = (e: MouseEvent) => (currentOS() === "mac" ? e.metaKey : e.ctrlKey);
 
   /** A double-click opens a kept tab: the Preview tab its first click opened, kept. */
@@ -158,8 +165,8 @@
   /** ⌘-click (Ctrl-click off macOS) toggles the request in the selection and Shift-click
    *  selects a range, neither opening it; a plain click opens it. */
   function clickRequest(e: MouseEvent, key: string) {
-    if (toggling(e)) app.selectRequest(node.path, key, "toggle");
-    else if (e.shiftKey) app.selectRequest(node.path, key, "range");
+    if (toggling(e)) app.selectRow({ path: node.path, key }, "toggle");
+    else if (e.shiftKey) app.selectRow({ path: node.path, key }, "range");
     else openRequest(key);
   }
 
@@ -221,7 +228,7 @@
   tabindex="-1"
   use:tooltip={{ text: node.path, slow: true }}
   onclick={click}
-  ondblclick={() => !behaviour.expandable && behaviour.activate()}
+  ondblclick={(e) => !behaviour.expandable && !e.shiftKey && !toggling(e) && behaviour.activate()}
   onkeydown={(e) => plainEnter(e) && behaviour.activate()}
   oncontextmenu={contextMenu}
   ondragstart={(e) => e.dataTransfer?.setData("text/x-httpdesk-path", node.path)}
