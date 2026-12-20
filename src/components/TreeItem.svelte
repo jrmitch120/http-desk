@@ -68,11 +68,16 @@
     { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
   ];
 
-  /** Discard changes, offered only while there are unsaved edits to throw away (GLOSSARY). */
-  const discardItem = (scope: DiscardScope): MenuItem[] =>
-    app.hasUnsavedEdits(scope.path, scope.kind === "request" ? scope.key : undefined)
-      ? [{ label: "Discard changes", icon: "undo", danger: true, action: () => app.discardChanges(scope) }]
-      : [];
+  /** Discard changes, offered only while there are unsaved edits to throw away (GLOSSARY).
+   *  On a row of a selection of several rows, it acts on the whole selection, as the menu
+   *  opened. */
+  function discardItem(scope: Exclude<DiscardScope, { kind: "selection" }>): MenuItem[] {
+    const key = scope.kind === "request" ? scope.key : undefined;
+    const rows = app.isTreeSelected(scope.path, key) ? [...app.selectedRows] : [];
+    const target: DiscardScope = rows.length > 1 ? { kind: "selection", rows } : scope;
+    const has = target.kind === "selection" ? app.hasUnsavedEditsIn(target.rows) : app.hasUnsavedEdits(scope.path, key);
+    return has ? [{ label: "Discard changes", icon: "undo", danger: true, action: () => app.discardChanges(target) }] : [];
+  }
 
   const dirMenu = (): MenuItem[] => [
     { label: "New .http file", icon: "plus", action: () => app.createFile(node.path) },
