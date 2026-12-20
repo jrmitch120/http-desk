@@ -132,7 +132,7 @@ export interface RunnerHost {
   loadDoc(path: string): Promise<Doc | null>;
   isRequestDirty(path: string, key: string): boolean;
   updateSettings(patch: Partial<AppSettings>): Promise<boolean>;
-  /** The production environment a send of `method` from the file at `path` needs confirming for, if any. */
+  /** The Protected environment a send of `method` from the file at `path` needs confirming for, if any. */
   guardedEnvironment(path: string, method: string): string | null;
   releaseResponse(response: HttpResponse | undefined): void;
   /** A send of a Terminal run finished: the shell may have recorded it in History. */
@@ -581,10 +581,10 @@ export class RunnerStore {
       return env ? [{ env, line: `${verbOf(e.args.request.method)} ${displayName(e.args.request)}` }] : [];
     });
     if (!guarded.length) return true;
-    const envs = joinAnd([...new Set(guarded.map((g) => `"${g.env}"`))]);
+    const names = [...new Set(guarded.map((g) => `"${g.env}"`))];
     const r = await this.host.choose(
-      "Run against production?",
-      `${envs} ${guarded.length > 1 && envs.includes(" and ") ? "are production environments" : "is a production environment"}. This run sends:\n${guarded.map((g) => `• ${g.line}`).join("\n")}`,
+      names.length > 1 ? "Run against protected environments?" : `Run against ${names[0]}?`,
+      `${joinAnd(names)} ${names.length > 1 ? "are" : "is"} protected. This run sends:\n${guarded.map((g) => `• ${g.line}`).join("\n")}`,
       [
         { ...CANCEL, focus: true },
         { label: "Run", value: "run", role: "primary", danger: true },

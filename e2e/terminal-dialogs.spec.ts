@@ -4,7 +4,7 @@
 // the answer. Declining is a refusal; the program going away (the shell says so:
 // `terminal-command-cancelled`) closes the dialog and cancels the send.
 import { expect, test, type Page } from "@playwright/test";
-import { cancelTerminalCommand, dialog, mockState, openApp, openRequest, forwarded, sendCommand, sentRequests, terminalCommand, terminalReply, userSends } from "./helpers";
+import { cancelTerminalCommand, dialog, mockState, openApp, openRequest, forwarded, sendCommand, sentRequests, terminalCommand, terminalReply, userSends, markProtected } from "./helpers";
 import { rename, startTerminals, tabs } from "./terminalTabs";
 
 /** Whether `waiting` has been answered yet. */
@@ -14,11 +14,11 @@ const environments = (page: Page) => dialog(page, "Environments");
 /** Marks the selected environment (`local`) a Production environment. */
 async function localIsProduction(page: Page) {
   await page.getByRole("button", { name: "Manage environments" }).click();
-  await environments(page).getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(environments(page));
   await environments(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments(page)).toBeHidden();
 }
-const production = (page: Page) => dialog(page, "Send to production?");
+const production = (page: Page) => page.getByRole("dialog", { name: /^Send \w+ to "local"\?$/ });
 const trust = (page: Page) => dialog(page, "Run this workspace's scripts?");
 
 test("with a Production environment selected, a Terminal send asks first, naming the Terminal; accepting sends", async ({ page }) => {
@@ -28,7 +28,7 @@ test("with a Production environment selected, a Terminal send asks first, naming
 
   const waiting = terminalReply(page, sendCommand("api/pets.http", "Create pet"));
 
-  await expect(production(page)).toContainText('"local" is a production environment. Send this POST request anyway?');
+  await expect(production(page)).toContainText('"local" is protected, so HttpDesk asks before sending anything but GET, HEAD or OPTIONS.');
   await expect(production(page)).toContainText("A program in Terminal 1 asked to send this request.");
   // The program waits, and nothing goes out, until the user answers.
   expect(await answered(waiting)).toBe(false);
@@ -46,7 +46,7 @@ test("declining the production confirmation is a refusal, and nothing is sent", 
   const waiting = terminalReply(page, sendCommand("api/pets.http", "Create pet"));
   await production(page).getByRole("button", { name: "Cancel" }).click();
 
-  expect(await waiting).toEqual({ error: { code: "declined", message: "The user chose not to send this request to a production environment, so nothing was sent." } });
+  expect(await waiting).toEqual({ error: { code: "declined", message: "The user chose not to send this request to a protected environment, so nothing was sent." } });
   expect(await sentRequests(page)).toEqual([]);
 });
 
@@ -58,7 +58,7 @@ test("a GET to a Production environment doesn't ask, and the user's own send has
 
   await openRequest(page, ["api", "pets.http"], "Create pet");
   await userSends(page);
-  await expect(production(page)).toContainText("Send this POST request anyway?");
+  await expect(production(page)).toHaveAccessibleName('Send POST to "local"?');
   await expect(production(page)).not.toContainText("Terminal");
 });
 

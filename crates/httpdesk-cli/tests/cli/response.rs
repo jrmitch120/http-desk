@@ -167,7 +167,7 @@ fn a_request_not_sent_yet_says_so_and_exits_4() {
 fn a_latest_send_that_got_no_response_is_reported_with_its_code_and_exit_as_send_reported_it() {
     let ws = Workspace::new();
     for (code, message, exit) in [
-        ("declined", "The user chose not to send this request to a production environment, so nothing was sent.", 4),
+        ("declined", "The user chose not to send this request to a protected environment, so nothing was sent.", 4),
         ("cancelled", "The send was cancelled in HttpDesk.", 4),
         ("send-failed", "Connection refused: Nothing is listening on 127.0.0.1:8765. Is the server running?", 1),
         ("blocked", "Body file not found: ./missing.json", 4),
@@ -264,14 +264,14 @@ fn a_latest_send_still_going_exits_5_saying_what_it_waits_on() {
     let reply = pending(
         "waiting-for-user",
         Some("production-confirmation"),
-        "HttpDesk is waiting for the user to answer the Production confirmation for x.",
+        "HttpDesk is waiting for the user to answer the protected-environment confirmation for x.",
     );
     let app = FakeApp::replying(reply.clone());
 
     let run = ws.httpdesk_with(&app.env(), &["response", "a.http#x"]);
     assert_eq!(
         (run.stdout.as_str(), run.stderr.as_str(), run.code),
-        ("", "httpdesk: pending: HttpDesk is waiting for the user to answer the Production confirmation for x.\n", 5)
+        ("", "httpdesk: pending: HttpDesk is waiting for the user to answer the protected-environment confirmation for x.\n", 5)
     );
 
     let run = ws.httpdesk_with(&app.env(), &["response", "--json", "a.http#x"]);

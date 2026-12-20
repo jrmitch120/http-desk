@@ -902,13 +902,16 @@ Decisions made during implementation, beyond the plan above:
   file starts hiding a farther one. That covers the checks strip's "Add X to <env>" (the
   quick fix carries `dir`) and Extract to an environment or all of them (each folder's
   pair is loaded, changed and saved).
-* **Production environments and colours.** An environment can be marked production and
-  given a colour in the Environments modal (in the environment's title row, with an ⓘ
-  saying where they are kept). Both are stored in the app settings
+* **Protected environments and colours.** An environment's Settings tab in the
+  Environments modal sets its Sending (Standard or Protected, stored as `production`) and
+  its colour, with a line saying they are kept on this computer only. A Protected
+  environment shows a red shield with ! (`ProtectedMark.svelte`) by its name in the modal's
+  list and title row, and in the globe's place in the top bar when selected (the picker's
+  list doesn't mark it). Both are stored in the app settings
   (`environmentSettings`, keyed by workspace root, then environment name), never in the
   env files, so other tools don't see extra keys they'd read as variables. Renaming an
   environment in the modal carries them over, deleting it drops them, and duplicating it
-  copies them. Sending anything but GET, HEAD or OPTIONS with a production environment
+  copies them. Sending anything but GET, HEAD or OPTIONS with a Protected environment
   first asks through the shared Dialog (Cancel focused), naming the environment
   and the method; Cancel doesn't send. What counts is the environment the request is
   sent with (`app.sentEnvironment(path)`): a request whose folders don't define the
@@ -3034,7 +3037,7 @@ build on). JSON lines, one request and one reply per connection:
 {"version":2,"token":"9f2c…","command":"status","args":{}}
 {"result":{"workspace":"/work/shop","environment":"dev","production":false,"tab":{"file":"/work/shop/api/pets.http","request":"List pets"},"trusted":true}}
 {"error":{"code":"not-ready","message":"HttpDesk isn't ready: its window is showing a dialog. Try again once it's closed."}}
-{"pending":{"reason":"waiting-for-user","dialog":"production-confirmation","message":"HttpDesk is waiting for the user to answer the Production confirmation for Create pet. …"}}
+{"pending":{"reason":"waiting-for-user","dialog":"production-confirmation","message":"HttpDesk is waiting for the user to answer the protected-environment confirmation for Create pet. …"}}
 ```
 
 The shell reads at most 64 KB, within 5 seconds of the connection. It checks the
@@ -3167,7 +3170,7 @@ under "Live commands, only in a Terminal in HttpDesk", and a test checks the gui
 against that list, so a new live command is one entry there. Each reads its command
 line with `live::command_line` (`--json`, `--help`, `--`, an unknown option; a command's
 own options through a callback), so they all take and refuse options alike.
-`status` prints `connected`, `workspace`, `environment` (with ` (production)`), `tab`
+`status` prints `connected`, `workspace`, `environment` (with ` (protected)`), `tab`
 (as a request is addressed, `<file>#<request>`, the file from the working directory)
 and `trusted`, one per line; its JSON is the page's result with `"connected": true`
 first.

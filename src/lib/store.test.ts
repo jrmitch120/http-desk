@@ -2029,12 +2029,12 @@ describe("production guard", () => {
     return tab;
   }
 
-  it("asks before sending a POST with a production environment, naming the environment and method", async () => {
+  it("asks before sending a POST with a Protected environment, naming the environment and method", async () => {
     const tab = await tabFor("POST");
     const sending = app.send(tab.id);
     await vi.waitFor(() => expect(app.dialog).not.toBeNull());
-    expect(app.dialog!.message).toMatch(/POST/);
-    expect(app.dialog!.message).toMatch(/"prod"/);
+    expect(app.dialog!.title).toBe('Send POST to "prod"?');
+    expect(app.dialog!.message).toBe('"prod" is protected, so HttpDesk asks before sending anything but GET, HEAD or OPTIONS.');
     expect(app.dialog!.buttons.find((b) => b.focus)?.value).toBe("cancel");
     app.closeDialog("send");
     await sending;
@@ -2088,7 +2088,7 @@ describe("production guard", () => {
     const [, me] = await openAll(chained());
     app.activeTabId = me.id;
     const sending = app.sendFirst(me.id, "login");
-    expect(await answer("cancel")).toMatch(/production/i);
+    expect(await answer("cancel")).toMatch(/^Send \w+ to "prod"\?$/);
     await sending;
     expect(api.sendRequest).not.toHaveBeenCalled();
   });

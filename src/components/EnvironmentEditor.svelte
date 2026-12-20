@@ -7,16 +7,18 @@
   import { app, CANCEL, type WantedDefinition } from "../lib/store.svelte";
   import type { AuthConfigurationEntry, EnvironmentSet, EnvironmentSettings, EnvVar } from "../lib/types";
   import AuthConfigurations from "./AuthConfigurations.svelte";
-  import { ENV_COLORS, envColor, envColorShade } from "../lib/envColors";
+  import { envColor, envColorShade } from "../lib/envColors";
   import Badge from "./Badge.svelte";
   import Banner from "./Banner.svelte";
-  import Checkbox from "./Checkbox.svelte";
+  import ChoiceCards from "./ChoiceCards.svelte";
+  import ColorSwatches from "./ColorSwatches.svelte";
   import Select, { type SelectOption } from "./Select.svelte";
   import Icon from "./Icon.svelte";
   import KeyValueGrid, { type Column, type GridCell } from "./KeyValueGrid.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { tick, untrack } from "svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import ProtectedMark, { PROTECTED_DOES } from "./ProtectedMark.svelte";
   import Modal from "./Modal.svelte";
   import VarField from "../lib/codemirror/VarField.svelte";
   import { envValueProvider, SHARED } from "../lib/vars";
@@ -25,10 +27,9 @@
   import EnvironmentMatrix from "./EnvironmentMatrix.svelte";
   import { addToAllEnvironments, setCell } from "../lib/envMatrix";
   import { lastNamed } from "../lib/http";
-  import type { MenuItem } from "../lib/menu.svelte";
+  import { menu, type MenuItem } from "../lib/menu.svelte";
   import { environmentsFor, folderLabel, workspaceFolders } from "../lib/envFolders";
   import { textFieldAttrs } from "../lib/textField";
-  import InfoTip from "./InfoTip.svelte";
   import { fullOrder, moveName, orderedNames, placeName, renameName } from "../lib/envOrder";
   import { saveProblems, saveProblemsText, type SaveProblem } from "../lib/authConfiguration";
 
@@ -90,12 +91,13 @@
     if (selectedEnv) selectedEnv.variables = list;
     else set.shared = list;
   }
-  /** What the List view shows of the selected environment. The shared variables have no Auth configurations. */
-  let pane = $state<"variables" | "auth">("variables");
+  /** What the List view shows of the selected environment. The shared variables have no Auth configurations or Settings. */
+  let pane = $state<"variables" | "auth" | "settings">("variables");
   const showing = $derived(selectedEnv ? pane : "variables");
   const paneOptions = $derived([
     { value: "variables", label: "Variables", count: vars.filter((v) => v.name.trim()).length },
     { value: "auth", label: "Auth configurations", count: selectedEnv?.authConfigurations?.length ?? 0 },
+    { value: "settings", label: "Settings" },
   ] as const);
   /** Below the root, what this folder's requests get from its own files as saved and from farther
    *  folders' files (ADR-0004): values here can refer to those, and their Edit opens the supplying folder. */
@@ -133,7 +135,18 @@
   function setMeta(name: string, patch: EnvironmentSettings) {
     meta[name] = { ...meta[name], ...patch };
   }
-  const colorOptions: SelectOption[] = [{ value: "", label: "No colour" }, ...ENV_COLORS.map((c) => ({ value: c.value, label: c.label, color: envColorShade(c.value, app.effectiveTheme) }))];
+  /** An environment's Sending: Standard, or Protected (the `production` setting). */
+  const sendingOptions = [
+    { value: "standard", label: "Standard", description: "Requests send straight away" },
+    { value: "protected", label: "Protected", icon: "shield-alert", tone: "var(--danger)", description: PROTECTED_DOES },
+  ] as const;
+
+  /** The selected environment's Rename, Duplicate and Delete, from the menu button in its title row. */
+  let actionsButton = $state<HTMLButtonElement>();
+  function toggleActions(e: MouseEvent, name: string) {
+    if (menu.isOpenFrom(actionsButton)) return menu.close(false);
+    menu.show(e, environmentActions(name), { anchor: actionsButton, align: "end", label: `Actions for ${name}` });
+  }
 
   /** The Environment order as edited, saved to the app settings, never the env files: the saved
    *  order (names missing from the files kept in place), then the workspace's names it doesn't
@@ -706,7 +719,7 @@
                 ondragend={endEnvDrag}>
                 <span class="env-icon" style:color={color ? envColorShade(color, app.effectiveTheme) : null}><Icon name="layers" size={14} /></span>
                 <span class="ellipsis grow">{env.name}</span>
-                {#if meta[env.name]?.production}<Badge tone="danger">Prod</Badge>{/if}
+                {#if meta[env.name]?.production}<ProtectedMark />{/if}
                 {#if activeEnv === env.name}<Badge tone="success">Active</Badge>{/if}
                 <span class="count">{countOf(env.variables)}</span>
               </div>
@@ -723,45 +736,37 @@
                 <strong>Shared variables</strong>
                 <span class="muted">Available in every environment (<span class="mono">$shared</span>)</span>
               {:else}
-                <strong class="ellipsis">{selected}</strong>
+                <div class="name">
+                  <strong class="ellipsis">{selected}</strong>
+                  {#if meta[selected]?.production}
+                    <ProtectedMark size={16} />
+                  {/if}
+                </div>
               {/if}
             </div>
-            {#if selectedEnv}
-              {@const name = selectedEnv.name}
-              <!-- The environment's settings, in its title row: kept in HttpDesk's settings, not in the env files (the ⓘ). -->
-              <div class="env-options">
-                <Checkbox
-                  checked={!!meta[name]?.production}
-                  onchange={(on) => setMeta(name, { production: on })}
-                  tooltip="Ask before sending anything but GET, HEAD or OPTIONS with this environment"
-                >
-                  Production
-                </Checkbox>
-                <Select
-                  class="env-color"
-                  options={colorOptions}
-                  value={envColor(meta[name]?.color) ?? ""}
-                  onchange={(v) => setMeta(name, { color: v || null })}
-                  label="Colour"
-                  tooltip="Tints the environment picker in the top bar"
-                />
-                <InfoTip label="About Production and Colour" text="Production and Colour are kept in HttpDesk's settings, not in the env files." />
-              </div>
-            {/if}
             <div class="spacer"></div>
             {#if selected !== SHARED}
               {@const inUse = activeEnv === selected && app.envName === selected}
+              {@const name = selected}
               <button
                 class="btn small"
                 disabled={saving || inUse}
-                onclick={() => useEnv(selected)}
-                use:tooltip={onDisk(selected) ? "Select this environment for sending requests" : "Save environments and select this one for sending requests"}
+                onclick={() => useEnv(name)}
+                use:tooltip={inUse ? "Requests are sent with this environment" : onDisk(name) ? "Send requests with this environment" : "Save environments and send requests with this one"}
               >
-                <Icon name="check" size={13} />{inUse ? "In use" : onDisk(selected) ? "Use" : "Save & use"}
+                <Icon name="check" size={13} />{inUse ? "Active" : onDisk(name) ? "Set active" : "Save & set active"}
               </button>
-              <button class="icon-btn" aria-label="Rename" use:tooltip onclick={() => renameEnv(selected)}><Icon name="edit" size={14} /></button>
-              <button class="icon-btn" aria-label="Duplicate" use:tooltip onclick={() => duplicateEnv(selected)}><Icon name="copy" size={14} /></button>
-              <button class="icon-btn danger-hover" aria-label="Delete" use:tooltip onclick={() => deleteEnv(selected)}><Icon name="trash" size={14} /></button>
+              <button
+                bind:this={actionsButton}
+                class="icon-btn"
+                aria-label="Environment actions"
+                aria-haspopup="menu"
+                aria-expanded={menu.isOpenFrom(actionsButton)}
+                use:tooltip={"Rename, Duplicate, Delete"}
+                onclick={(e) => toggleActions(e, name)}
+              >
+                <Icon name="more" size={14} />
+              </button>
             {/if}
             {#if selected === SHARED}
               {@render filterField()}
@@ -779,6 +784,28 @@
           {/if}
 
           {@render secretsWarning()}
+
+          {#if selectedEnv && showing === "settings"}
+            {@const name = selectedEnv.name}
+            <!-- Kept in HttpDesk's settings, not in the env files. -->
+            <div class="settings">
+              <section>
+                <h3>Sending</h3>
+                <ChoiceCards
+                  label="Sending"
+                  options={sendingOptions}
+                  value={meta[name]?.production ? "protected" : "standard"}
+                  onchange={(v) => setMeta(name, { production: v === "protected" })}
+                />
+              </section>
+              <section>
+                <h3>Color</h3>
+                <ColorSwatches value={envColor(meta[name]?.color)} onchange={(color) => setMeta(name, { color })} theme={app.effectiveTheme} />
+                <span class="hint muted">Tints the environment picker in the top bar.</span>
+              </section>
+              <p class="hint muted local"><Icon name="info" size={13} />These settings are only on this computer.</p>
+            </div>
+          {/if}
 
           {#if selectedEnv && showing === "auth"}
             {#key selectedEnv}
@@ -942,15 +969,38 @@
     flex: 1;
     min-width: 0;
   }
-  .env-options {
+  .name {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
-    margin-left: var(--space-3);
+    gap: 6px;
     min-width: 0;
   }
-  .env-options :global(.env-color) {
-    min-width: 120px;
+  .settings {
+    flex: 1;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    padding: var(--space-4) 14px;
+  }
+  .settings section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .settings h3 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .settings .local {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+    max-width: 560px;
   }
   .panes {
     display: flex;
@@ -1018,9 +1068,6 @@
   .filter .input {
     height: 26px;
     width: 160px;
-  }
-  .danger-hover:hover {
-    color: var(--danger);
   }
   .vars {
     flex: 1;

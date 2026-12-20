@@ -62,7 +62,7 @@ fn status_names_a_production_environment_and_a_window_with_nothing_open() {
             json!({ "workspace": ws.root(), "environment": "live", "production": true, "tab": null, "trusted": true })
         ),
         format!(
-            "connected: yes\nworkspace: {}\nenvironment: live (production)\ntab: none\ntrusted: yes\n",
+            "connected: yes\nworkspace: {}\nenvironment: live (protected)\ntab: none\ntrusted: yes\n",
             ws.root().display()
         )
     );

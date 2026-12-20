@@ -20,6 +20,7 @@ import {
   treeItem,
   treeMenu,
   type ForwardedCommand,
+  markProtected
 } from "./helpers";
 import { startTerminals } from "./terminalTabs";
 
@@ -53,7 +54,7 @@ const environments = (page: Page) => dialog(page, "Environments");
 /** Marks the selected environment (`local`) a Production environment. */
 async function localIsProduction(page: Page) {
   await page.getByRole("button", { name: "Manage environments" }).click();
-  await environments(page).getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(environments(page));
   await environments(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments(page)).toBeHidden();
 }
@@ -151,7 +152,7 @@ test("runner answers while a Run's or a Terminal send's dialog is open, saying w
   await openApp(page);
   await localIsProduction(page);
   await startTerminals(page, 2);
-  const production = dialog(page, "Run against production?");
+  const production = dialog(page, 'Run against "local"?');
 
   const run = terminalCommand(page, runCommand(["api/pets.http"]));
   await expect(production).toBeVisible();
@@ -160,7 +161,7 @@ test("runner answers while a Run's or a Terminal send's dialog is open, saying w
       reason: "waiting-for-user",
       dialog: "production-confirmation",
       message:
-        "HttpDesk is waiting for the user to answer the Production confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
+        "HttpDesk is waiting for the user to answer the protected-environment confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
     },
   });
   await production.getByRole("button", { name: "Run" }).click();
@@ -168,16 +169,16 @@ test("runner answers while a Run's or a Terminal send's dialog is open, saying w
 
   // A Terminal send's Production confirmation is open: runner still reads the last Run.
   const send = terminalReply(page, sendCommand("api/pets.http", "Create pet", { terminal: 1 }));
-  await expect(dialog(page, "Send to production?")).toBeVisible();
+  await expect(dialog(page, 'Send POST to "local"?')).toBeVisible();
   expect(await terminalCommand(page, runnerCommand())).toMatchObject({ result: { rows: [{ name: "List pets" }, { name: "Create pet" }, { name: "Get pet image" }], stopped: false } });
-  await dialog(page, "Send to production?").getByRole("button", { name: "Cancel" }).click();
+  await dialog(page, 'Send POST to "local"?').getByRole("button", { name: "Cancel" }).click();
   await send;
 });
 
 test("runner answers while the user's own Run asks its questions, saying which dialog it waits on", async ({ page }) => {
   await openApp(page);
   await localIsProduction(page);
-  const production = dialog(page, "Run against production?");
+  const production = dialog(page, 'Run against "local"?');
 
   await treeItem(page, "api").click();
   await treeMenu(page, "pets.http", "Run file");
@@ -187,7 +188,7 @@ test("runner answers while the user's own Run asks its questions, saying which d
       reason: "waiting-for-user",
       dialog: "production-confirmation",
       message:
-        "HttpDesk is waiting for the user to answer the Production confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
+        "HttpDesk is waiting for the user to answer the protected-environment confirmation for the Run. The Run carries on in the window, where the user can let it start or cancel it.",
     },
   });
   await production.getByRole("button", { name: "Cancel" }).click();

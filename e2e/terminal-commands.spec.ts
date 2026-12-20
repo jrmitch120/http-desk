@@ -5,7 +5,7 @@
 // (crates/httpdesk-core/tests/fixtures/forwarded-commands.json, see its `about`).
 import { expect, test, type Page } from "@playwright/test";
 import shared from "../crates/httpdesk-core/tests/fixtures/forwarded-commands.json" with { type: "json" };
-import { dialog, letGoOfTerminalCommand, menuClick, mockState, openApp, openRequest, terminalCommand, userSends, type ForwardedCommand } from "./helpers";
+import { dialog, letGoOfTerminalCommand, menuClick, mockState, openApp, openRequest, terminalCommand, userSends, type ForwardedCommand, markProtected } from "./helpers";
 
 interface Case {
   name: string;
@@ -54,10 +54,10 @@ for (const c of shared.cases as Case[]) {
   });
 }
 
-test("status says a Production environment is one, that a trusted workspace is, and names a file view by its file alone", async ({ page }) => {
+test("status says a Protected environment is one, that a trusted workspace is, and names a file view by its file alone", async ({ page }) => {
   await openApp(page, "?trusted=1");
   await page.getByRole("button", { name: "Manage environments" }).click();
-  await dialog(page, "Environments").getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(dialog(page, "Environments"));
   await dialog(page, "Environments").getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog(page, "Environments")).toBeHidden();
   await openRequest(page, ["api", "pets.http"], "List pets");

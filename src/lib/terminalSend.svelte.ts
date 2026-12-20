@@ -190,7 +190,7 @@ function unparsed(name: string): Refusal {
 
 const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], string> = {
   prompts: "The user cancelled the form asking for the request's Prompt variables, so nothing was sent.",
-  production: "The user chose not to send this request to a production environment, so nothing was sent.",
+  production: "The user chose not to send this request to a protected environment, so nothing was sent.",
   trust: "The user cancelled the question about running this workspace's scripts, so nothing was sent.",
   server: "The user chose not to send the Session's values for this request to a server they haven't been sent to, so nothing was sent.",
 };
@@ -198,7 +198,7 @@ const DECLINED: Record<Extract<SendOutcome, { kind: "declined" }>["asked"], stri
 /** How a Pending send (or run) names the dialog it waits on, in a sentence. */
 export const DIALOG_SAID: Record<SendDialog, string> = {
   trust: "trust question",
-  "production-confirmation": "Production confirmation",
+  "production-confirmation": "protected-environment confirmation",
   "prompt-form": "Prompt form",
   "new-server-confirmation": "new-server confirmation",
 };

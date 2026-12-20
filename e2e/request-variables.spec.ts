@@ -4,7 +4,7 @@
 // A send that reads a request not sent in this Session is blocked with its own
 // report and a "Send `createPet` first" that goes through the normal send.
 import { expect, test, type Page } from "@playwright/test";
-import { activeTab, completionReady, dialog, openApp, openRequest, sentRequests, tab, urlBar } from "./helpers";
+import { activeTab, completionReady, dialog, openApp, openRequest, sentRequests, tab, urlBar, markProtected } from "./helpers";
 
 const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true }).click();
 const blocked = (page: Page) => page.getByRole("alert").filter({ hasText: "Request not sent in this Session" });
@@ -41,14 +41,14 @@ test("Send first goes through the production confirmation", async ({ page }) => 
   await openApp(page, "?chain=1");
   await page.getByRole("button", { name: "Manage environments" }).click();
   const environments = dialog(page, "Environments");
-  await environments.getByRole("checkbox", { name: "Production" }).click();
+  await markProtected(environments);
   await environments.getByRole("button", { name: "Save", exact: true }).click();
   await expect(environments).toBeHidden();
   await openRequest(page, ["api", "pets.http"], "Get pet image");
   await send(page);
 
   await blocked(page).getByRole("button", { name: "Send `createPet` first" }).click();
-  const confirm = dialog(page, "Send to production?");
+  const confirm = page.getByRole("dialog", { name: /^Send \w+ to "local"\?$/ });
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(confirm).toBeHidden();
   expect(await sentRequests(page)).toEqual([]);

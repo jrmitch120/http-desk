@@ -660,3 +660,15 @@ export async function pixel(page: Page, x: number, y: number): Promise<string> {
     return `rgb(${r}, ${g}, ${b})`;
   }, png);
 }
+
+/** In the Environments modal (`environments`), makes the selected environment Protected: its Settings tab's Sending. */
+export async function markProtected(environments: Locator): Promise<void> {
+  await environments.getByRole("radio", { name: "Settings", exact: true }).click();
+  await environments.getByRole("radio", { name: "Protected", exact: true }).click();
+}
+
+/** In the Environments modal (`environments`), picks one of the selected environment's actions (Rename…, Duplicate, Delete environment…). */
+export async function environmentAction(environments: Locator, item: "Rename…" | "Duplicate" | "Delete environment…"): Promise<void> {
+  await environments.getByRole("button", { name: "Environment actions" }).click();
+  await environments.page().getByRole("menuitem", { name: item }).click();
+}

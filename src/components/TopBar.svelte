@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import Select, { type SelectOption } from "./Select.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import ProtectedMark from "./ProtectedMark.svelte";
   import { runCommand, shortcutHint } from "../lib/commands";
   import { updates } from "../lib/updates.svelte";
 
@@ -18,7 +19,7 @@
     ]);
   }
 
-  const PRODUCTION_BADGE = { text: "Prod", tone: "danger" } as const;
+  const envProtected = $derived(!!app.envName && app.environmentSettings(app.envName).production === true);
 
   // Every environment in the workspace (ADR-0004). With a request open, names its folder
   // doesn't define are marked: picking one sends that request with no environment.
@@ -32,8 +33,6 @@
         value: name,
         label: name,
         note: tab && !own?.environments.some((e) => e.name === name) ? note : undefined,
-        // Production comes from the app settings, as for the production send guard.
-        badge: app.environmentSettings(name).production ? PRODUCTION_BADGE : undefined,
       })),
     ];
   });
@@ -65,7 +64,11 @@
        ⌘, / Ctrl+, opens it. The sidebar collapses from its own header (Sidebar.svelte). -->
   <div class="group">
     <div class="env" class:none={!app.envName} class:tinted={!!app.envColor} style:--env-color={app.envColor ? envColorShade(app.envColor, app.effectiveTheme) : null}>
-      <Icon name="globe" size={14} />
+      {#if envProtected}
+        <ProtectedMark />
+      {:else}
+        <Icon name="globe" size={14} />
+      {/if}
       <Select
         bind:this={envSelect}
         class="env-select"

@@ -4,7 +4,7 @@
 // `?moreEnvs=1`: the root's files define `local`, `staging` and `prod`, in that
 // order; the mocked workspace (`/demo`) starts with `local` selected.
 import { expect, test, type Page } from "@playwright/test";
-import { dialog, mockState, openApp, treeItem } from "./helpers";
+import { dialog, mockState, openApp, treeItem, markProtected } from "./helpers";
 
 const environments = (page: Page) => dialog(page, "Environments");
 /** The sidebar's rows, Shared variables first. */
@@ -102,21 +102,21 @@ test("Cancel discards a move", async ({ page }) => {
   await expect(rowNames(page)).toHaveText(["Shared variables", "local", "staging", "prod"]);
 });
 
-test("the Prod badge and colour move with the environment", async ({ page }) => {
+test("the Protected shield and colour move with the environment", async ({ page }) => {
   await openApp(page, "?moreEnvs=1");
   await openEnvironments(page);
   await row(page, "prod").click();
-  await environments(page).getByRole("checkbox", { name: "Production" }).click();
-  await environments(page).getByRole("combobox", { name: "Colour" }).click();
-  await page.getByRole("option", { name: "Blue", exact: true }).click();
+  await markProtected(environments(page));
+  await environments(page).getByRole("radio", { name: "Blue", exact: true }).click();
   await row(page, "prod").click();
   await page.keyboard.press("Alt+ArrowUp");
   await page.keyboard.press("Alt+ArrowUp");
-  await expect(rows(page).nth(1)).toHaveText(/^\s*prod\s+Prod\s+1$/);
+  await expect(rows(page).nth(1)).toHaveText(/^\s*prod\s+1$/);
+  await expect(rows(page).nth(1).getByRole("img", { name: "Protected" })).toBeVisible();
   await expect(rows(page).nth(1).locator(".env-icon")).toHaveCSS("color", "rgb(91, 157, 255)");
   await save(page);
   expect((await mockState(page, "settings")).environmentSettings["/demo"]).toEqual({ prod: { production: true, color: "blue" } });
-  expect(await pickerNames(page)).toEqual(["No environment", "prodProd", "local", "staging"]);
+  expect(await pickerNames(page)).toEqual(["No environment", "prod", "local", "staging"]);
 });
 
 test("environments the order doesn't include come after it in first-found order, and other workspaces' orders are kept", async ({ page }) => {

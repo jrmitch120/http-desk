@@ -293,7 +293,7 @@ fn a_send_the_user_declined_in_its_dialog_exits_4_with_what_they_declined() {
     let ws = Workspace::new();
     for message in [
         "The user cancelled the form asking for the request's Prompt variables, so nothing was sent.",
-        "The user chose not to send this request to a production environment, so nothing was sent.",
+        "The user chose not to send this request to a protected environment, so nothing was sent.",
         "The user cancelled the question about running this workspace's scripts, so nothing was sent.",
     ] {
         let app = FakeApp::replying(refusal("declined", message));
@@ -397,7 +397,7 @@ fn each_refusal_of_a_send_prints_its_reason_and_exits_4_and_with_json_has_its_co
         ("wrong-environment", "The environment selected in HttpDesk is \"local\", not \"staging\", so nothing was sent."),
         ("already-sending", "x is already being sent. Wait for that send to finish."),
         ("blocked", "Couldn't read a file: Could not read file /w/body.json: No such file or directory (os error 2)"),
-        ("declined", "The user chose not to send this request to a production environment, so nothing was sent."),
+        ("declined", "The user chose not to send this request to a protected environment, so nothing was sent."),
     ] {
         let app = FakeApp::replying(refusal(code, message));
 

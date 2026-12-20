@@ -2410,19 +2410,19 @@ class AppStore {
   }
 
   /** The environment a send of `method` from the file at `path` needs confirming for:
-   *  the one it's sent with, if that's a production environment and the method isn't
+   *  the one it's sent with, if that's a Protected environment and the method isn't
    *  GET, HEAD or OPTIONS. */
   private guardedEnvironment(path: string, method: string): string | null {
     const env = this.sentEnvironment(path);
     return env && this.environmentSettings(env).production && !SAFE_METHODS.has(verbOf(method)) ? env : null;
   }
 
-  /** Asks before sending with production environment `env`. True to go ahead. */
+  /** Asks before sending with Protected environment `env`. True to go ahead. */
   private async confirmProductionSend(env: string, method: string, asker?: SendAsker): Promise<boolean> {
     const verb = verbOf(method);
     const r = await this.choose(
-      "Send to production?",
-      `"${env}" is a production environment. Send this ${verb} request anyway?`,
+      `Send ${verb} to "${env}"?`,
+      `"${env}" is protected, so HttpDesk asks before sending anything but GET, HEAD or OPTIONS.`,
       [
         { ...CANCEL, focus: true },
         { label: `Send ${verb}`, value: "send", role: "primary", danger: true },
