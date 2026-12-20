@@ -4,13 +4,16 @@ import type { FileEdit, SourceEdit } from "./textViews.svelte";
 import type { Doc } from "./store.svelte";
 import type { HttpFile, Request } from "./types";
 
-/** A request a Delete removed from its file. */
-export interface DeletedRequest {
+/** A request as a Delete or Discard changes found it, in the file at `path`. */
+interface RequestBefore {
   path: string;
-  /** As it was removed, with the text that preceded it (`leading`), which went on to what followed it. */
   request: Request;
-  /** The request that preceded it then (null: it was the first). */
+  /** The request that preceded it in the file then (null: it was the first), where it goes back if it's gone. */
   after: string | null;
+}
+
+/** A request a Delete removed from its file, `request` with the text that preceded it (`leading`), which went on to what followed it. */
+export interface DeletedRequest extends RequestBefore {
   /** Whether the Delete saved its file (it was clean): Undo saves it back. */
   saved: boolean;
 }
@@ -43,13 +46,9 @@ export interface DiscardedDoc {
 }
 
 /** A request whose unsaved edits Discard changes threw away (the rest of its file kept its own). */
-export interface DiscardedRequest {
-  path: string;
-  request: Request;
+export interface DiscardedRequest extends RequestBefore {
   /** Held by an Orphaned tab, not in the file. */
   orphan: boolean;
-  /** The request that preceded it in the file (null: it was the first), where it goes back if the discard dropped it. */
-  after: string | null;
   source: SourceEdit | null;
 }
 

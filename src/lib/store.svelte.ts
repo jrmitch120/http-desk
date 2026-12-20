@@ -386,10 +386,24 @@ export function outermostRows(rows: ExplorerRow[]): { paths: string[]; requests:
 }
 
 /** The first few of `names`, quoted, for a confirmation: "a", "b", "c" and 2 more. */
-export function fewNames(names: string[], few = 3): string {
+export function fewNames(names: string[]): string {
+  const few = 3;
   const quoted = names.map((n) => `"${n}"`);
   return joinAnd(quoted.length > few ? [...quoted.slice(0, few), `${quoted.length - few} more`] : quoted);
 }
+
+/** How many of each kind, for a message: "2 requests, 1 file and 3 folders", leaving out the kinds there are none of. */
+function countedKinds(counts: [count: number, noun: string][]): string {
+  return joinAnd(counts.filter(([n]) => n).map(([n, noun]) => counted(n, noun)));
+}
+
+/** Request `key` of `doc` as last saved (it must have been). */
+function savedRequest(doc: Doc, key: string): Request {
+  return { ...JSON.parse(doc.saved[key]), _key: key };
+}
+
+/** A request the Explorer is acting on, loaded. */
+type LoadedRequest = RequestRef & { req: Request };
 
 /** A tab the user closed (Reopen Closed Tab): what it showed, and where it sat in the tab bar. */
 type ClosedTab = ({ kind: "request" } & RequestRef & { index: number }) | { kind: "file"; path: string; index: number };
@@ -1620,7 +1634,7 @@ class AppStore {
     const doc = this.docs[path];
     if (!doc || this.refused(path)) return;
     this.texts.drop(path, sourceView(key));
-    const saved = doc.saved[key] ? { ...JSON.parse(doc.saved[key]), _key: key } : null;
+    const saved = doc.saved[key] ? savedRequest(doc, key) : null;
     const idx = doc.file.requests.findIndex((r) => r._key === key);
     if (idx >= 0) {
       if (saved) doc.file.requests[idx] = saved;
@@ -1723,7 +1737,7 @@ class AppStore {
     const before = this.unsavedState(old);
     this.texts.drop(path, fileView);
     for (const r of [...old.file.requests, ...old.orphans]) this.texts.drop(path, sourceView(r._key!));
-    const asSaved = (key: string): Request => ({ ...JSON.parse(old.saved[key]), _key: key });
+    const asSaved = (key: string) => savedRequest(old, key);
     const savedKeys = old.savedOrder ? old.savedOrder.split(",") : [];
     const known = (r: Request, position: number | null): KnownRequest => ({ key: r._key!, name: r.name, method: r.method, url: r.url, position });
     const savedOrphans = old.orphans.filter((r) => old.saved[r._key!]).map((r) => asSaved(r._key!));
@@ -1750,7 +1764,7 @@ class AppStore {
       source: doc.sources[key] ?? null,
     };
     this.fromElsewhere(() => this.revertRequest(path, key));
-    if (!this.findRequest(path, key)) for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+    if (!this.findRequest(path, key)) this.closeRequestTabs(path, key);
     return discarded;
   }
 
@@ -2095,11 +2109,6 @@ class AppStore {
     await this.openRequest(path, { key: copy._key });
   }
 
-  /** Delete on one request: the Explorer selection's Delete with that request alone. */
-  deleteRequest(path: string, key: string) {
-    return this.deleteRows([{ path, key }]);
-  }
-
   /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
   async renameRequest(path: string, key: string, fromTab?: string) {
     const doc = await this.loadDoc(path);
@@ -2198,11 +2207,6 @@ class AppStore {
     if (!isRequestFile(path)) await this.loadEnvironments();
   }
 
-  /** Move to Trash on one folder or file: the Explorer selection's Delete with it alone. */
-  deletePath(path: string) {
-    return this.deleteRows([{ path }]);
-  }
-
   /** The rows an action from row `row` (its menu, its keys) acts on: the Explorer selection when the row is in it, else the row alone. */
   actingRows(row: ExplorerRow): ExplorerRow[] {
     return this.isTreeSelected(row.path, row.key) ? [...this.selectedRows] : [row];
@@ -2218,7 +2222,7 @@ class AppStore {
    */
   async deleteRows(rows: ExplorerRow[]) {
     const { paths, requests: refs } = outermostRows(rows);
-    const requests: (RequestRef & { req: Request })[] = [];
+    const requests: LoadedRequest[] = [];
     for (const ref of refs) {
       const req = (await this.loadDoc(ref.path))?.file.requests.find((r) => r._key === ref.key);
       if (req) requests.push({ ...ref, req });
@@ -2227,7 +2231,7 @@ class AppStore {
     if (this.deleteRefused(requests, paths.length + requests.length === 1)) return;
     if (!(await this.confirmDelete(paths, requests))) return;
     const neighbour = this.rowLeftAfter(paths, requests);
-    const dirs = new Set(paths.filter((p) => (this.tree ? findNode(this.tree, p)?.kind === "dir" : false)));
+    const dirs = new Set(paths.filter((p) => this.isDir(p)));
     const removed: DeletedRequest[] = [];
     for (const path of new Set(requests.map((r) => r.path))) removed.push(...(await this.removeRequests(path, requests.filter((r) => r.path === path).map((r) => r.key))));
     const { trashed, permanent } = await this.trashPaths(paths);
@@ -2246,19 +2250,18 @@ class AppStore {
     else if (!removed.length && permanent.length === 1 && !trashed.length) message = `Deleted "${basename(permanent[0])}" permanently.`;
     else {
       const dirs = gone.filter((p) => folders.has(p)).length;
-      const counts: [number, string][] = [
+      message = `Deleted ${countedKinds([
         [removed.length, "request"],
         [gone.length - dirs, "file"],
         [dirs, "folder"],
-      ];
-      message = `Deleted ${joinAnd(counts.filter(([n]) => n).map(([n, noun]) => counted(n, noun)))}.`;
+      ])}.`;
     }
     this.recordUndo(removed.length || trashed.length ? { action: "delete", requests: removed, trashed } : null, message);
   }
 
   /** Whether a view holds text that doesn't parse in a file `requests` would be deleted
    *  from (the request, or the one after it, which takes its leading text), saying why. */
-  private deleteRefused(requests: (RequestRef & { req: Request })[], alone: boolean): boolean {
+  private deleteRefused(requests: LoadedRequest[], alone: boolean): boolean {
     for (const path of new Set(requests.map((r) => r.path))) {
       const all = this.docs[path]?.file.requests ?? [];
       const keys = requests.filter((r) => r.path === path).flatMap(({ key, req }) => {
@@ -2275,7 +2278,7 @@ class AppStore {
   }
 
   /** The one confirmation of a Delete: what goes, where, and the unsaved edits it loses. */
-  private async confirmDelete(paths: string[], requests: (RequestRef & { req: Request })[]): Promise<boolean> {
+  private async confirmDelete(paths: string[], requests: LoadedRequest[]): Promise<boolean> {
     const words = wording();
     const lost = this.dirtyDocs().filter((p) => paths.some((t) => isUnder(t, p))).length;
     const warning = lost ? ` ${counted(lost, "file")} ${lost === 1 ? "has" : "have"} unsaved edits that will be lost.` : "";
@@ -2288,19 +2291,15 @@ class AppStore {
       title = words.moveToTrash;
       message = words.trashQuestion(basename(paths[0])) + warning;
     } else {
-      const isDir = (p: string) => (this.tree ? findNode(this.tree, p)?.kind === "dir" : false);
-      const [dirs, files] = [paths.filter(isDir), paths.filter((p) => !isDir(p))];
-      const counts = (
-        [
-          [requests.length, "request"],
-          [files.length, "file"],
-          [dirs.length, "folder"],
-        ] as const
-      ).filter(([n]) => n);
-      const what = joinAnd(counts.map(([n, noun]) => counted(n, noun)));
+      const dirs = paths.filter((p) => this.isDir(p)).length;
+      const items: [number, string][] = [
+        [paths.length - dirs, "file"],
+        [dirs, "folder"],
+      ];
+      const what = countedKinds([[requests.length, "request"], ...items]);
       const names = fewNames([...requests.map((r) => displayName(r.req)), ...paths.map(basename)]);
       const removed = !requests.length ? "" : requests.length === 1 ? " The request is removed from its file." : " The requests are removed from their files.";
-      const trashed = !paths.length ? "" : ` The ${joinAnd(counts.filter(([, noun]) => noun !== "request").map(([n, noun]) => (n === 1 ? noun : noun + "s")))} go${paths.length === 1 ? "es" : ""} to ${words.trash}.`;
+      const trashed = !paths.length ? "" : ` The ${joinAnd(items.filter(([n]) => n).map(([n, noun]) => (n === 1 ? noun : noun + "s")))} go${paths.length === 1 ? "es" : ""} to ${words.trash}.`;
       title = requests.length ? "Delete" : words.moveToTrash;
       message = `Delete ${what} (${names})?${removed}${trashed}${warning}`;
     }
@@ -2336,10 +2335,20 @@ class AppStore {
         else doc.file.trailing = req.leading + doc.file.trailing;
       }
       doc.file.requests.splice(idx, 1);
-      for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+      this.closeRequestTabs(path, key);
     }
     if (wasClean) await this.save(path);
     return removed;
+  }
+
+  /** Closes the tabs of request `key` of `path`, gone from its file. */
+  private closeRequestTabs(path: string, key: string) {
+    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+  }
+
+  /** Whether `path` is a folder in the Explorer's tree. */
+  private isDir(path: string): boolean {
+    return this.tree ? findNode(this.tree, path)?.kind === "dir" : false;
   }
 
   /**
@@ -3028,11 +3037,6 @@ class AppStore {
       return key ? [{ path: tab.path, key }] : [];
     }
     return tab ? [{ path: tab.path, key: tab.key }] : [];
-  }
-
-  /** The requests selected in the explorer: the request rows of the selection (`selectedRows`). */
-  get selectedRequests(): RequestRef[] {
-    return this.selectedRows.filter((r): r is RequestRef => r.key !== undefined);
   }
 
   /**

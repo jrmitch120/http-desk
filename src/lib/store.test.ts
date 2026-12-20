@@ -1963,7 +1963,7 @@ describe("deleting", () => {
   it("moves to the trash after one confirmation, closing the file's tabs", async () => {
     await openAll(file("List"));
 
-    const deleting = app.deletePath(PATH);
+    const deleting = app.deleteRows([{ path: PATH }]);
     expect(await answer("delete")).toBe("Move to Trash");
     await deleting;
 
@@ -1977,7 +1977,7 @@ describe("deleting", () => {
     deletePath.mockResolvedValue({ kind: "trashUnavailable" });
     await openAll(file("List"));
 
-    const deleting = app.deletePath(PATH);
+    const deleting = app.deleteRows([{ path: PATH }]);
     await answer("delete");
     expect(await answer("delete")).toBe("Couldn't Move to the Trash");
     await deleting;
@@ -1990,7 +1990,7 @@ describe("deleting", () => {
     deletePath.mockResolvedValue({ kind: "trashUnavailable" });
     const tabs = await openAll(file("List"));
 
-    const deleting = app.deletePath(PATH);
+    const deleting = app.deleteRows([{ path: PATH }]);
     await answer("delete");
     await answer("cancel");
     await deleting;
@@ -2112,7 +2112,7 @@ describe("Delete on the Explorer selection (#413)", () => {
     await app.loadDoc(ZOO);
     app.docs[ZOO].file.requests[0].url += "?edited";
 
-    const deleting = app.deletePath(ZOO);
+    const deleting = app.deleteRows([{ path: ZOO }]);
     await vi.waitFor(() => expect(app.dialog).not.toBeNull());
     expect(app.dialog!.message).toBe('Move "zoo.http" to the Trash? 1 file has unsaved edits that will be lost.');
     await answer("cancel");
@@ -3375,7 +3375,7 @@ describe("per-directory environments", () => {
     await app.movePath("/ws/api", "/ws/v1");
     expect(loadFolderEnvironments).toHaveBeenCalledTimes(1);
 
-    const deleting = app.deletePath("/ws/v1");
+    const deleting = app.deleteRows([{ path: "/ws/v1" }]);
     await answer("delete");
     await deleting;
     expect(loadFolderEnvironments).toHaveBeenCalledTimes(2);
@@ -3756,8 +3756,8 @@ describe("Run folder and Run selection", () => {
 
   const sentUrls = () => (api.runRequests.mock.calls[0][0].selection.requests as { request: { url: string } }[]).map((r) => r.request.url);
   const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
-  /** The selected requests as "file name/request name", for reading. */
-  const selected = () => app.selectedRequests.map((r) => `${basename(r.path)}/${app.docs[r.path].file.requests.find((q) => q._key === r.key)!.name}`);
+  /** The selected requests (not files or folders) as "file name/request name", for reading. */
+  const selected = () => app.selectedRows.filter((r) => r.key !== undefined).map((r) => `${basename(r.path)}/${app.docs[r.path].file.requests.find((q) => q._key === r.key)!.name}`);
 
   it("Run folder sends every request of every file under it, subfolders included, in the order the tree shows them", async () => {
     await app.openRequest(PATH, { index: 1 });
@@ -4779,7 +4779,7 @@ describe("the file view and request tabs while text doesn't parse (#174)", () =>
 
     await app.duplicateRequest(PATH, list.key);
     await app.renameRequest(PATH, list.key);
-    await app.deleteRequest(PATH, create.key);
+    await app.deleteRows([{ path: PATH, key: create.key }]);
     await app.addRequest(PATH);
     await app.restoreRequest(PATH, list.key, "### List\nGET https://example.com/restored\n");
     await app.editDefinition(list.id, { kind: "file", name: "token", add: true });
@@ -4799,7 +4799,7 @@ describe("the file view and request tabs while text doesn't parse (#174)", () =>
     const held = `The source of "Create" doesn't parse, so it can't be changed until it does. Fix the text, or save the file and choose what to keep.`;
 
     await app.renameRequest(PATH, create.key);
-    await app.deleteRequest(PATH, create.key);
+    await app.deleteRows([{ path: PATH, key: create.key }]);
     await app.restoreRequest(PATH, create.key, "### Create\nPOST https://example.com/restored\n");
     expect(app.dialog).toBeNull();
     expect(errors()).toEqual([held, held, held]);
@@ -4846,11 +4846,11 @@ describe("the request under a file view's cursor (#167)", () => {
 
   it("is the explorer's selection while the file view is active", async () => {
     await app.openFileView(PATH);
-    expect(app.selectedRequests).toEqual([]);
+    expect(app.selectedRows).toEqual([]);
     app.setFileCursor(fileTab().id, 1);
-    expect(app.selectedRequests).toEqual([{ path: PATH, key: keyOf("Create") }]);
+    expect(app.selectedRows).toEqual([{ path: PATH, key: keyOf("Create") }]);
     app.setFileCursor(fileTab().id, null);
-    expect(app.selectedRequests).toEqual([]);
+    expect(app.selectedRows).toEqual([]);
   });
 
   it("is sent from its own tab, opened and made active, when the file view sends", async () => {
@@ -4879,7 +4879,7 @@ describe("the request under a file view's cursor (#167)", () => {
     await app.openFileView(PATH);
     await app.texts.edit(PATH, fileView, TEXT.replace("POST {{host}}/books", "POST {{host}}/books and more"));
     app.setFileCursor(fileTab().id, 0);
-    expect(app.selectedRequests).toEqual([]);
+    expect(app.selectedRows).toEqual([]);
     await app.send(fileTab().id);
     expect(api.sendRequest).not.toHaveBeenCalled();
     expect(app.activeTab).toBe(fileTab());
@@ -5409,7 +5409,7 @@ describe("Discard changes (#411)", () => {
     doc.file.header.variables.push({ name: "host", value: "https://x" });
     await app.addRequest(PATH, { ...newRequest("Archive"), method: "POST", url: "https://x/archive" });
     const archive = app.activeTab as RequestTab;
-    const deleting = app.deleteRequest(PATH, create.key);
+    const deleting = app.deleteRows([{ path: PATH, key: create.key }]);
     await answer("delete");
     await deleting;
     expect(app.hasUnsavedEdits(PATH)).toBe(true);
