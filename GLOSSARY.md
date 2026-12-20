@@ -154,6 +154,11 @@ The sidebar tree of a workspace's folders and files, where Request files expand 
 Other files are listed only while the **Show all files** switch (one app setting, off by default) is on; listing a file never makes it part of the collection.
 _Avoid_: file tree, sidebar, navigator
 
+**Explorer selection**:
+The rows the user has picked in the Explorer: folders, files and requests, mixed.
+Delete and Discard changes act on every row in it; Run selection and the Multi-request edits act on its requests, a folder or file standing for every request in it, each counted once.
+_Avoid_: multi-select, checked items, tree selection
+
 ### Editing
 
 **Layout**:
