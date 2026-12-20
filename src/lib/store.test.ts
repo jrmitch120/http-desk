@@ -5478,6 +5478,20 @@ describe("Discard changes (#411)", () => {
       expect([app.texts.lock(list), app.texts.lock(create)]).toEqual([null, null]);
     });
 
+    it("isn't offered on a request while its file view text doesn't parse; the file's still is", async () => {
+      const [list] = await openAll(parsed());
+      await app.openFileView(PATH);
+      await app.texts.edit(PATH, fileView, TEXT.replace("GET {{host}}/books", "GET {{host}}/books/all"));
+      await app.texts.edit(PATH, fileView, TEXT.replace("GET {{host}}/books", "GET {{host}}/books/all and more"));
+      expect(app.texts.isInvalid(PATH, fileView)).toBe(true);
+      expect(app.isRequestDirty(PATH, list.key)).toBe(true);
+
+      expect(app.hasUnsavedEdits(PATH, list.key)).toBe(false);
+      expect(app.hasUnsavedEditsIn([{ path: PATH, key: list.key }])).toBe(false);
+      expect(app.hasUnsavedEdits(PATH)).toBe(true);
+      expect(app.hasUnsavedEditsIn([{ path: PATH }, { path: PATH, key: list.key }])).toBe(true);
+    });
+
     it("a request whose Source view text doesn't parse is put back as last saved", async () => {
       const [list, create] = await openAll(parsed());
       await app.texts.edit(PATH, sourceView(create.key), "### Create\nPOST {{host}}/books and more\n");

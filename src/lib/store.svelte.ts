@@ -1635,10 +1635,12 @@ class AppStore {
 
   /**
    * Whether Discard changes has anything to throw away at `path`: request `key` of it, the
-   * Request file, or (for a folder) any Request file under it with unsaved edits.
+   * Request file, or (for a folder) any Request file under it with unsaved edits. Not a
+   * request while a view's text that doesn't parse refuses it (`refused`): Discard on its
+   * file is the way out then.
    */
   hasUnsavedEdits(path: string, key?: string): boolean {
-    if (key !== undefined) return this.isRequestDirty(path, key);
+    if (key !== undefined) return this.isRequestDirty(path, key) && !this.texts.blocked(path);
     return this.dirtyDocs().some((p) => isUnder(path, p));
   }
 
