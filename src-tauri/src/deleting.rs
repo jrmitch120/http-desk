@@ -322,11 +322,9 @@ pub fn to_trash(trash: &dyn TrashBin, path: &Path) -> Result<DeleteOutcome, Stri
     })
 }
 
-/// Moves trash item `item` back to `to`, its path before. Never over anything at `to`.
+/// Moves trash item `item` back to `to`, its path before. Never over anything at `to`
+/// (the trash's own `restore` guarantees it).
 pub fn restore(trash: &dyn TrashBin, item: &str, to: &Path) -> Result<RestoreOutcome, String> {
-    if std::fs::symlink_metadata(to).is_ok() {
-        return Ok(RestoreOutcome::PathTaken);
-    }
     trash.restore(item, to).map_err(|e| format!("Could not restore {}: {e}", to.display()))
 }
 
