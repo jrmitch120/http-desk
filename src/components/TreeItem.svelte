@@ -1,6 +1,6 @@
 <script lang="ts">
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { app } from "../lib/store.svelte";
+  import { app, type DiscardScope } from "../lib/store.svelte";
   import { menu, type MenuItem } from "../lib/menu.svelte";
   import { currentOS, plainEnter } from "../lib/platform";
   import { basename, dirname, displayName, joinPath, workspaceRelativePath } from "../lib/http";
@@ -67,10 +67,17 @@
     { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
   ];
 
+  /** Discard changes, offered only while there are unsaved edits to throw away (GLOSSARY). */
+  const discardItem = (scope: DiscardScope): MenuItem[] =>
+    app.hasUnsavedEdits(scope.path, scope.kind === "request" ? scope.key : undefined)
+      ? [{ label: "Discard changes", icon: "undo", danger: true, action: () => app.discardChanges(scope) }]
+      : [];
+
   const dirMenu = (): MenuItem[] => [
     { label: "New .http file", icon: "plus", action: () => app.createFile(node.path) },
     { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
     { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
+    ...discardItem({ kind: "folder", path: node.path }),
     { separator: true },
     { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "folder", path: node.path }) },
     { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "folder", path: node.path }) },
@@ -83,6 +90,7 @@
     { label: "Run file", icon: "send", disabled: app.running, action: () => app.runFile(node.path) },
     { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
     { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
+    ...discardItem({ kind: "file", path: node.path }),
     { separator: true },
     { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "file", path: node.path }) },
     { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "file", path: node.path }) },
@@ -173,6 +181,7 @@
       ...runSelection,
       { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) },
       { label: "Duplicate", icon: "copy", action: () => app.duplicateRequest(node.path, key) },
+      ...discardItem({ kind: "request", path: node.path, key }),
       { label: "Ask agent about this request…", icon: "bot", action: () => app.askAgentAboutRequest(node.path, key) },
       { separator: true },
       ...selectionEdits,

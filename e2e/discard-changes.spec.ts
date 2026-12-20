@@ -1,0 +1,81 @@
+// Discard changes in the Explorer menus (#411): offered only on a row with unsaved
+// edits (or something under it with some), it puts what's there back as on disk.
+import { expect, test, type Page } from "@playwright/test";
+import {
+  dialog,
+  openApp,
+  openRequest,
+  treeItem,
+  treeMenu,
+  urlBar,
+} from "./helpers";
+
+/** Types at the end of the active request tab's URL. */
+async function editUrl(page: Page) {
+  await urlBar(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("?x=1");
+}
+
+async function menuItems(page: Page, label: string): Promise<string[]> {
+  await treeItem(page, label).click({ button: "right" });
+  const items = await page.getByRole("menuitem").allInnerTexts();
+  await page.keyboard.press("Escape");
+  return items.map((s) => s.trim());
+}
+
+test("a request's menu offers Discard changes only while it has unsaved edits, which it throws away", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  const url = await urlBar(page).innerText();
+  expect(await menuItems(page, "List pets")).not.toContain("Discard changes");
+  expect(await menuItems(page, "pets.http")).not.toContain("Discard changes");
+  expect(await menuItems(page, "api")).not.toContain("Discard changes");
+
+  await editUrl(page);
+  await expect(treeItem(page, "List pets").locator(".dot")).toBeVisible();
+  expect(await menuItems(page, "Create pet")).not.toContain("Discard changes");
+
+  await treeMenu(page, "List pets", "Discard changes");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(urlBar(page)).toHaveText(url);
+  await expect(treeItem(page, "List pets").locator(".dot")).toHaveCount(0);
+  await expect(treeItem(page, "pets.http").locator(".dot")).toHaveCount(0);
+});
+
+test("a file's menu discards every unsaved edit in it without asking; its tabs stay open", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  const url = await urlBar(page).innerText();
+  await editUrl(page);
+  await expect(treeItem(page, "pets.http").locator(".dot")).toBeVisible();
+
+  await treeMenu(page, "pets.http", "Discard changes");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(treeItem(page, "pets.http").locator(".dot")).toHaveCount(0);
+  await expect(urlBar(page)).toHaveText(url);
+});
+
+test("a folder's menu asks once, naming how many files, before discarding them all", async ({
+  page,
+}) => {
+  await openApp(page, "?subfolder=1");
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await editUrl(page);
+  await openRequest(page, ["v2", "orders.http"], "List orders");
+  await editUrl(page);
+  await expect(treeItem(page, "orders.http").locator(".dot")).toBeVisible();
+
+  await treeMenu(page, "api", "Discard changes");
+  const confirm = dialog(page, "Discard changes");
+  await expect(confirm).toContainText("2 files");
+  await confirm.getByRole("button", { name: "Discard changes" }).click();
+
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(treeItem(page, "pets.http").locator(".dot")).toHaveCount(0);
+  await expect(treeItem(page, "orders.http").locator(".dot")).toHaveCount(0);
+});
