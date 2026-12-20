@@ -192,6 +192,11 @@ The authorization that the other requests of a Request file agree on: every one 
 A new request in that file starts with it, and with each **Shared header**, a header every other request of the file has with the same value. It is read from the file each time, never stored.
 _Avoid_: default authorization, inherited auth, folder default
 
+**Discard changes**:
+Throwing away the unsaved edits of a request, of a Request file, or of every Request file in a folder or the Explorer selection, so each reads again as it is on disk.
+Saved edits aren't touched: HttpDesk knows nothing of version control, so this never means reverting to a commit.
+_Avoid_: revert (that is Revert to last valid, for text that doesn't parse), reset, git discard
+
 **Orphaned tab**:
 An open tab whose request no longer exists in the file on disk (the file was deleted, or the request was changed beyond recognition by another editor).
 It keeps the user's edits and last response, and saving writes the request back into the file.
