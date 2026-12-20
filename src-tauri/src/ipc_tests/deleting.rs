@@ -33,8 +33,8 @@ impl Fixture {
 fn delete_moves_files_and_folders_to_the_trash() {
     let f = Fixture::new();
 
-    assert_eq!(f.h.ok("delete_path", json!({ "path": f.root.join("a.http") })), "trashed");
-    assert_eq!(f.h.ok("delete_path", json!({ "path": f.root.join("dir") })), "trashed");
+    assert_eq!(f.h.ok("delete_path", json!({ "path": f.root.join("a.http") }))["kind"], "trashed");
+    assert_eq!(f.h.ok("delete_path", json!({ "path": f.root.join("dir") }))["kind"], "trashed");
 
     assert!(!f.root.join("a.http").exists() && !f.root.join("dir").exists());
     assert_eq!(f.h.trashed(), vec!["a.http", "dir"]);
@@ -45,11 +45,87 @@ fn delete_reports_an_unavailable_trash_and_leaves_everything_in_place() {
     let f = Fixture::new();
     f.h.trash_unavailable();
 
-    assert_eq!(f.h.ok("delete_path", json!({ "path": f.root.join("a.http") })), "trashUnavailable");
-    assert_eq!(f.h.ok("delete_path", json!({ "path": f.root.join("dir") })), "trashUnavailable");
+    assert_eq!(f.h.ok("delete_path", json!({ "path": f.root.join("a.http") })), json!({ "kind": "trashUnavailable" }));
+    assert_eq!(f.h.ok("delete_path", json!({ "path": f.root.join("dir") })), json!({ "kind": "trashUnavailable" }));
 
     assert_eq!(std::fs::read_to_string(f.root.join("a.http")).unwrap(), "GET https://a\n");
     assert_eq!(std::fs::read_to_string(f.root.join("dir/inner.http")).unwrap(), "GET https://inner\n");
+}
+
+impl Fixture {
+    /// Moves `name` to the trash, returning the trash item `restore_from_trash` names.
+    fn trash(&self, name: &str) -> serde_json::Value {
+        let out = self.h.ok("delete_path", json!({ "path": self.root.join(name) }));
+        assert_eq!(out["kind"], "trashed", "{out}");
+        assert!(out["item"].is_string(), "the trash reported its item: {out}");
+        out["item"].clone()
+    }
+
+    fn restore(&self, item: &serde_json::Value, name: &str) -> serde_json::Value {
+        self.h.ok("restore_from_trash", json!({ "item": item, "path": self.root.join(name) }))
+    }
+}
+
+#[test]
+fn restore_puts_trashed_files_and_folders_back_at_their_paths() {
+    let f = Fixture::new();
+    let file = f.trash("a.http");
+    let dir = f.trash("dir");
+
+    assert_eq!(f.restore(&file, "a.http"), "restored");
+    assert_eq!(f.restore(&dir, "dir"), "restored");
+
+    assert_eq!(std::fs::read_to_string(f.root.join("a.http")).unwrap(), "GET https://a\n");
+    assert_eq!(std::fs::read_to_string(f.root.join("dir/inner.http")).unwrap(), "GET https://inner\n");
+    assert!(f.h.trashed().is_empty(), "nothing left in the trash");
+}
+
+#[test]
+fn restore_never_overwrites_a_taken_path() {
+    let f = Fixture::new();
+    let file = f.trash("a.http");
+    let dir = f.trash("dir");
+    std::fs::write(f.root.join("a.http"), "GET https://newer\n").unwrap();
+    std::fs::write(f.root.join("dir"), "a file where the folder was\n").unwrap();
+
+    assert_eq!(f.restore(&file, "a.http"), "pathTaken");
+    assert_eq!(f.restore(&dir, "dir"), "pathTaken");
+
+    assert_eq!(std::fs::read_to_string(f.root.join("a.http")).unwrap(), "GET https://newer\n");
+    assert_eq!(std::fs::read_to_string(f.root.join("dir")).unwrap(), "a file where the folder was\n");
+    assert_eq!(f.h.trashed(), vec!["a.http", "dir"], "both stay in the trash");
+}
+
+#[test]
+fn restore_reports_an_item_no_longer_in_the_trash() {
+    let f = Fixture::new();
+    let file = f.trash("a.http");
+    std::fs::remove_file(f.h.trash_bin.path().join("a.http")).unwrap();
+
+    assert_eq!(f.restore(&file, "a.http"), "notInTrash");
+    assert_eq!(f.restore(&json!("never trashed"), "b.http"), "notInTrash");
+
+    assert!(!f.root.join("a.http").exists());
+}
+
+#[test]
+fn watcher_ignores_our_own_restores() {
+    use std::time::Duration;
+    use tauri::Listener;
+    let f = Fixture::new();
+    let file = f.trash("a.http");
+    let dir = f.trash("dir");
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    f.h.webview.listen_any("workspace-changed", move |e| {
+        let _ = tx.send(e.payload().to_string());
+    });
+    super::changed_paths(&rx, Duration::from_millis(600));
+
+    f.restore(&file, "a.http");
+    f.restore(&dir, "dir");
+
+    let own = super::changed_paths(&rx, Duration::from_secs(2));
+    assert!(own.is_empty(), "own restores were reported: {own:?}");
 }
 
 #[test]

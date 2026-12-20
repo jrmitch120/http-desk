@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   createDir: vi.fn(),
   renamePath: vi.fn(),
   deletePath: vi.fn(),
+  restoreFromTrash: vi.fn(),
   deletePermanently: vi.fn(),
   pathExists: vi.fn(),
   searchRequests: vi.fn(),
@@ -68,6 +69,7 @@ const {
   createDir,
   renamePath,
   deletePath,
+  restoreFromTrash,
   deletePermanently,
   pathExists,
   searchRequests,
@@ -125,7 +127,7 @@ beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset());
   renamePath.mockResolvedValue(undefined);
   pathExists.mockResolvedValue(true);
-  deletePath.mockResolvedValue("trashed");
+  deletePath.mockImplementation(async (path: string) => ({ kind: "trashed", item: `trash:${path}` }));
   loadFolderEnvironments.mockResolvedValue([]);
   api.releaseResponse.mockResolvedValue(undefined);
   api.workspaceProblems.mockResolvedValue([]);
@@ -1972,7 +1974,7 @@ describe("deleting", () => {
   });
 
   it("asks before deleting permanently when the trash is unavailable", async () => {
-    deletePath.mockResolvedValue("trashUnavailable");
+    deletePath.mockResolvedValue({ kind: "trashUnavailable" });
     await openAll(file("List"));
 
     const deleting = app.deletePath(PATH);
@@ -1985,7 +1987,7 @@ describe("deleting", () => {
   });
 
   it("leaves the file and its tabs alone when the permanent delete is cancelled", async () => {
-    deletePath.mockResolvedValue("trashUnavailable");
+    deletePath.mockResolvedValue({ kind: "trashUnavailable" });
     const tabs = await openAll(file("List"));
 
     const deleting = app.deletePath(PATH);
@@ -2156,7 +2158,7 @@ describe("Delete on the Explorer selection (#413)", () => {
   });
 
   it("asks once about deleting permanently what the trash couldn't take; Cancel keeps those, the rest stays deleted", async () => {
-    deletePath.mockImplementation(async (p: string) => (p === ZOO ? "trashed" : "trashUnavailable"));
+    deletePath.mockImplementation(async (p: string) => (p === ZOO ? { kind: "trashed", item: "trash:zoo" } : { kind: "trashUnavailable" }));
     await app.openRequest(ZOO, { index: 0 });
     await app.openRequest(PATH, { index: 0 });
 
@@ -2174,7 +2176,7 @@ describe("Delete on the Explorer selection (#413)", () => {
   });
 
   it("deletes permanently all the trash couldn't take when told to", async () => {
-    deletePath.mockResolvedValue("trashUnavailable");
+    deletePath.mockResolvedValue({ kind: "trashUnavailable" });
 
     const deleting = app.deleteRows([{ path: "/ws/api/v2" }, { path: ZOO }]);
     await answer("delete");
@@ -5663,7 +5665,8 @@ describe("Undo Delete and Undo Discard (#415)", () => {
     expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books?edited");
   });
 
-  it("undoes a batch as one step, and names in one toast what it can't restore yet: the trashed items", async () => {
+  it("undoes a batch as one step, and names in one toast the trashed items the backend can't find again (macOS)", async () => {
+    deletePath.mockResolvedValue({ kind: "trashed", item: null });
     await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
     await deleting([{ path: PATH, key: keyOf(PATH, "Book") }, { path: PATH, key: keyOf(PATH, "Unbook") }, { path: "/ws/api/v2" }, { path: ZOO, key: keyOf(ZOO, "Animals") }]);
     expect(undoToast()?.message).toBe("Deleted 3 requests and 1 folder.");
@@ -5677,6 +5680,54 @@ describe("Undo Delete and Undo Discard (#415)", () => {
     expect(disk[PATH].trailing).toBe("");
     expect(names(ZOO)).toEqual(["Animals", "Animal"]);
     expect(app.toasts.map((t) => t.message)).toEqual(['Not restored: "v2" is in the Trash.']);
+    expect(app.undoLabel).toBeNull();
+  });
+
+  it("Undo restores trashed files and folders from the Trash, files with their unsaved edits and dirty dots", async () => {
+    restoreFromTrash.mockResolvedValue("restored");
+    await app.loadDoc(ZOO);
+    app.docs[ZOO].file.requests[1].url = "https://x/animal?edited";
+    const [books] = await openAll(structuredClone(disk[PATH]));
+    app.requestFor(books)!.url = "https://x/books?edited";
+    await deleting([{ path: "/ws/api" }, { path: ZOO }]);
+    expect(app.docs[ZOO]).toBeUndefined();
+    expect(app.tabs).toEqual([]);
+    getTree.mockClear();
+
+    await app.undo();
+
+    expect(restoreFromTrash.mock.calls).toEqual([
+      ["trash:/ws/api", "/ws/api"],
+      ["trash:" + ZOO, ZOO],
+    ]);
+    expect(app.docs[ZOO].file.requests[1].url).toBe("https://x/animal?edited");
+    expect(app.isDocDirty(ZOO)).toBe(true);
+    expect(app.isRequestDirty(ZOO, app.docs[ZOO].file.requests[1]._key!)).toBe(true);
+    expect(app.isRequestDirty(ZOO, app.docs[ZOO].file.requests[0]._key!)).toBe(false);
+    expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books?edited");
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(getTree).toHaveBeenCalled();
+    // No tab reopens; opening the request shows its restored edits.
+    expect(app.tabs).toEqual([]);
+    await app.openRequest(PATH, { index: 0 });
+    expect(app.requestFor(app.activeTab)!.url).toBe("https://x/books?edited");
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.toasts.filter((t) => t.kind !== "info")).toEqual([]);
+  });
+
+  it("Undo restores what it can and names in one toast the items whose path is taken or that are no longer in the Trash, overwriting nothing", async () => {
+    await app.loadDoc(ZOO);
+    app.docs[ZOO].file.requests[1].url = "https://x/animal?edited";
+    await deleting([{ path: "/ws/api/v2" }, { path: PATH }, { path: ZOO }]);
+    restoreFromTrash.mockImplementation(async (_item: string, path: string) => (path === ZOO ? "pathTaken" : path === PATH ? "notInTrash" : "restored"));
+    app.toasts = [];
+
+    await app.undo();
+
+    expect(restoreFromTrash).toHaveBeenCalledTimes(3);
+    expect(app.toasts.map((t) => t.message)).toEqual(['Not restored: "books.http" is no longer in the Trash and "zoo.http"\'s path is taken.']);
+    // The file now at zoo.http's path keeps what it has: no unsaved edits are laid over it.
+    expect(app.docs[ZOO]).toBeUndefined();
     expect(app.undoLabel).toBeNull();
   });
 
@@ -5712,7 +5763,7 @@ describe("Undo Delete and Undo Discard (#415)", () => {
   });
 
   it("a permanent delete leaves nothing to undo", async () => {
-    deletePath.mockResolvedValue("trashUnavailable");
+    deletePath.mockResolvedValue({ kind: "trashUnavailable" });
     await app.loadDoc(PATH);
     await deleting([{ path: PATH, key: keyOf(PATH, "Books") }]);
     const done = app.deleteRows([{ path: ZOO }]);

@@ -69,3 +69,59 @@ test("on Linux, Edit → Undo reads Undo Delete while the Explorer has focus, an
   await expect(treeItem(page, "Create pet")).toBeVisible();
   await expect.poll(async () => (await menuItem(page, "undo"))?.label).toBe("Undo");
 });
+
+// #416: Undo of a Delete brings trashed files and folders back from the Trash (Windows and Linux).
+test("Undo brings a trashed file back from the Trash with its unsaved edits and dirty dot, opening no tab", async ({ page }) => {
+  await openApp(page, "?platform=linux");
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await urlBar(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("?x=1");
+  await expect(treeItem(page, "List pets").locator(".dot")).toBeVisible();
+
+  await treeMenu(page, "pets.http", "Move to Trash");
+  await dialog(page, "Move to Trash").getByRole("button", { name: "Move to Trash" }).click();
+  await expect(treeItem(page, "pets.http")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /List pets/ })).toHaveCount(0);
+
+  await page.locator(".toast", { hasText: 'Moved "pets.http" to the Trash.' }).getByRole("button", { name: "Undo" }).click();
+
+  await expect(treeItem(page, "pets.http")).toBeVisible();
+  await expect.poll(() => fileText(page, "/demo/api/pets.http")).toContain("List pets");
+  await expect.poll(() => fileText(page, "/demo/api/pets.http")).not.toContain("?x=1");
+  await expect(page.getByRole("tab", { name: /List pets/ })).toHaveCount(0);
+  await treeItem(page, "pets.http").click();
+  await expect(treeItem(page, "List pets").locator(".dot")).toBeVisible();
+  await treeItem(page, "List pets").click();
+  await expect(urlBar(page)).toContainText("?x=1");
+});
+
+test("Ctrl+Z in the Explorer brings a trashed folder back with everything in it", async ({ page }) => {
+  await openApp(page, "?platform=windows");
+  await treeItem(page, "samples").click();
+  await expect(treeItem(page, "jetbrains.http")).toBeVisible();
+
+  await treeMenu(page, "samples", "Delete");
+  await dialog(page, "Delete").getByRole("button", { name: "Delete" }).click();
+  await expect(treeItem(page, "samples")).toHaveCount(0);
+
+  await treeItem(page, "api").focus();
+  await page.keyboard.press("Control+z");
+
+  await expect(treeItem(page, "samples")).toBeVisible();
+  await treeItem(page, "samples").click();
+  await expect(treeItem(page, "jetbrains.http")).toBeVisible();
+  await expect(page.locator(".toast", { hasText: "Not restored" })).toHaveCount(0);
+});
+
+test("Undo names a trashed item that is no longer in the Trash", async ({ page }) => {
+  await openApp(page, "?platform=linux&trash=forgetful");
+  await treeMenu(page, "api", "Move to Trash");
+  await dialog(page, "Move to Trash").getByRole("button", { name: "Move to Trash" }).click();
+  await expect(treeItem(page, "api")).toHaveCount(0);
+
+  await page.locator(".toast", { hasText: 'Moved "api" to the Trash.' }).getByRole("button", { name: "Undo" }).click();
+
+  await expect(page.locator(".toast", { hasText: 'Not restored: "api" is no longer in the Trash.' })).toBeVisible();
+  await expect(treeItem(page, "api")).toHaveCount(0);
+});

@@ -20,6 +20,8 @@ enum Expect {
     Dir,
     /// Nothing at this path, nor anywhere below it.
     Absent,
+    /// A file or folder (one put back whole, as from the trash).
+    Present,
 }
 
 #[derive(Clone, Default)]
@@ -54,6 +56,11 @@ impl SelfWrites {
         }
     }
 
+    /// Call before putting a file or folder back at `path` (restoring it from the trash).
+    pub fn restoring(&self, path: &Path) {
+        self.0.lock().unwrap().insert(path.to_path_buf(), Expect::Present);
+    }
+
     /// Call before deleting (or trashing) `path`.
     pub fn removing(&self, path: &Path) {
         self.0.lock().unwrap().insert(path.to_path_buf(), Expect::Absent);
@@ -67,6 +74,7 @@ impl SelfWrites {
                 Expect::Content(hash) => std::fs::read(path).is_ok_and(|b| workspace::content_hash(&b) == hash),
                 Expect::Dir => path.is_dir(),
                 Expect::Absent => !exists(path),
+                Expect::Present => exists(path),
             };
             if !own {
                 map.remove(path);
