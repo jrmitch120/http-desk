@@ -1,6 +1,6 @@
 <script lang="ts">
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { app, type DiscardScope } from "../lib/store.svelte";
+  import { app, type DiscardScope, type ExplorerRow, type MultiEditScope } from "../lib/store.svelte";
   import { menu, type MenuItem } from "../lib/menu.svelte";
   import { currentOS, plainEnter } from "../lib/platform";
   import { basename, dirname, displayName, joinPath, workspaceRelativePath } from "../lib/http";
@@ -79,14 +79,30 @@
     return has ? [{ label: "Discard changes", icon: "undo", danger: true, action: () => app.discardChanges(target) }] : [];
   }
 
+  /** The Explorer selection as the menu opens, when this row (with `key`, a request) is
+   *  in it along with other rows: then Run selection and the Multi-request edits act on
+   *  it. Else they act on the row alone. */
+  const selectionWith = (key?: string): ExplorerRow[] | null =>
+    app.isTreeSelected(node.path, key) && app.selectedRows.length > 1 ? [...app.selectedRows] : null;
+  const runSelectionItem = (): MenuItem => ({ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() });
+  /** Set authorization… and Set header… on the requests `rows` stands for (a selection),
+   *  or on `own`, the row's scope. */
+  const multiEditItems = (own: MultiEditScope, rows: ExplorerRow[] | null): MenuItem[] => {
+    const scope = async (): Promise<MultiEditScope> => (rows ? { kind: "selection", requests: await app.selectionRequests(rows) } : own);
+    return [
+      { label: "Set authorization…", icon: "lock", action: async () => void app.setAuthorization(await scope()) },
+      { label: "Set header…", icon: "rows", action: async () => void app.setHeader(await scope()) },
+    ];
+  };
+
   const dirMenu = (): MenuItem[] => [
     { label: "New .http file", icon: "plus", action: () => app.createFile(node.path) },
     { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
     { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
+    ...(selectionWith() ? [runSelectionItem()] : []),
     ...discardItem({ kind: "folder", path: node.path }),
     { separator: true },
-    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "folder", path: node.path }) },
-    { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "folder", path: node.path }) },
+    ...multiEditItems({ kind: "folder", path: node.path }, selectionWith()),
     ...(node.openapiImport ? [{ separator: true }, { label: "Update import…", icon: "import", action: () => app.updateImport(node.path) }] : []),
     { separator: true },
     ...pathItems(openInTerminal()),
@@ -94,12 +110,12 @@
   const requestFileMenu = (): MenuItem[] => [
     { label: "New request", icon: "plus", action: () => app.addRequest(node.path) },
     { label: "Run file", icon: "send", disabled: app.running, action: () => app.runFile(node.path) },
+    ...(selectionWith() ? [runSelectionItem()] : []),
     { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
     { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
     ...discardItem({ kind: "file", path: node.path }),
     { separator: true },
-    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "file", path: node.path }) },
-    { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "file", path: node.path }) },
+    ...multiEditItems({ kind: "file", path: node.path }, selectionWith()),
     { separator: true },
     ...pathItems(openInTerminal()),
   ];
@@ -177,17 +193,10 @@
 
   function requestMenu(e: MouseEvent, key: string) {
     // A request that's part of the selection can run it (GLOSSARY "Run").
-    const runSelection: MenuItem[] = app.isTreeSelected(node.path, key)
-      ? [{ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() }]
-      : [];
+    const runSelection: MenuItem[] = app.isTreeSelected(node.path, key) ? [runSelectionItem()] : [];
     // A Multi-request edit takes the selection as the menu opened, when the request is in
     // it; else the request alone (a selection of one).
-    const picked = app.isTreeSelected(node.path, key) ? [...app.selectedRequests] : [{ path: node.path, key }];
-    const selectionEdits: MenuItem[] = [
-      { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "selection", requests: picked }) },
-      { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "selection", requests: picked }) },
-      { separator: true },
-    ];
+    const selectionEdits: MenuItem[] = [...multiEditItems({ kind: "selection", requests: [{ path: node.path, key }] }, selectionWith(key)), { separator: true }];
     menu.show(e, [
       { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) },
       ...runSelection,
