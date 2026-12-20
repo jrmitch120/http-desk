@@ -3569,9 +3569,9 @@ describe("Run folder and Run selection", () => {
 
   it("Run selection sends exactly the requests picked across files, in tree order, whatever order they were picked in", async () => {
     await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO), app.loadDoc(ORDERS)]);
-    app.selectRequest(ZOO, keyOf(ZOO, "Animals"), "toggle");
-    app.selectRequest(PATH, keyOf(PATH, "Book"), "toggle");
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Orders"), "toggle");
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animals") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Orders") }, "toggle");
 
     await app.runSelection();
 
@@ -3583,12 +3583,12 @@ describe("Run folder and Run selection", () => {
     await app.openRequest(ORDERS, { index: 0 });
     await app.loadDoc(PATH);
 
-    app.selectRequest(PATH, keyOf(PATH, "Book"), "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
     expect(selected()).toEqual(["orders.http/Orders", "books.http/Book"]);
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Orders"), "toggle");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Orders") }, "toggle");
     expect(selected()).toEqual(["books.http/Book"]);
 
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Order"), "only");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "only");
     await app.openRequest(ORDERS, { key: keyOf(ORDERS, "Order") });
     expect(selected()).toEqual(["orders.http/Order"]);
   });
@@ -3597,14 +3597,76 @@ describe("Run folder and Run selection", () => {
     app.expanded = { "/ws": true, "/ws/api": true, "/ws/api/v2": true, [ORDERS]: true, [PATH]: true };
     await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
     await app.openRequest(ORDERS, { index: 1 });
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Order"), "only");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "only");
 
-    app.selectRequest(PATH, keyOf(PATH, "Book"), "range");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "range");
     expect(selected()).toEqual(["orders.http/Order", "books.http/Books", "books.http/Book"]);
 
     // From the same start, upwards; zoo.http is collapsed, so its request isn't in reach.
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Orders"), "range");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Orders") }, "range");
     expect(selected()).toEqual(["orders.http/Orders", "orders.http/Order"]);
+  });
+
+  /** The Explorer selection's rows, as a folder or file's workspace-relative path or "file name/request name". */
+  const rows = () =>
+    app.selectedRows.map((r) => (r.key ? `${basename(r.path)}/${app.docs[r.path].file.requests.find((q) => q._key === r.key)!.name}` : r.path.slice("/ws/".length)));
+
+  it("⌘/Ctrl-click toggles folders, files and requests in one selection, without expanding anything (#410)", async () => {
+    await app.loadDoc(PATH);
+
+    app.selectRow({ path: "/ws/api" }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    expect(rows()).toEqual(["api", "zoo.http", "books.http/Book"]);
+    expect(app.isTreeSelected("/ws/api")).toBe(true);
+    expect(app.isTreeSelected(ZOO)).toBe(true);
+    expect(app.isTreeSelected(PATH)).toBe(false);
+    expect(app.expanded["/ws/api"]).toBeFalsy();
+
+    app.selectRow({ path: ZOO }, "toggle");
+    expect(rows()).toEqual(["api", "books.http/Book"]);
+  });
+
+  it("Shift-click selects every row the explorer shows from the last one toggled, whatever its kind (#410)", async () => {
+    app.expanded = { "/ws": true, "/ws/api": true, "/ws/api/v2": true, [ORDERS]: true };
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH)]);
+
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+    app.selectRow({ path: ZOO }, "range");
+    // books.http is collapsed: its row is in the range, its requests aren't.
+    expect(rows()).toEqual(["api/v2", "api/v2/orders.http", "orders.http/Orders", "orders.http/Order", "api/books.http", "zoo.http"]);
+
+    // From the same anchor, upwards, a request to a folder.
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "toggle");
+    app.selectRow({ path: "/ws/api" }, "range");
+    expect(rows()).toEqual(["api", "api/v2", "api/v2/orders.http", "orders.http/Orders", "orders.http/Order"]);
+
+    // A plain click drops the picked rows.
+    app.selectRow({ path: "/ws/api" }, "only");
+    expect(rows()).toEqual([]);
+  });
+
+  it("collapsing a folder or file deselects the rows it hides; the collapsed row stays selected (#410)", async () => {
+    app.expanded = { "/ws": true, "/ws/api": true, "/ws/api/v2": true, [ORDERS]: true, [PATH]: true };
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.selectRow({ path: "/ws/api" }, "toggle");
+    app.selectRow({ path: "/ws/api/v2" }, "range");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+
+    app.collapse(ORDERS);
+    expect(app.expanded[ORDERS]).toBe(false);
+    expect(rows()).toEqual(["api", "api/v2", "books.http/Book", "zoo.http"]);
+
+    app.collapse("/ws/api");
+    expect(rows()).toEqual(["api", "zoo.http"]);
+
+    app.expanded["/ws/api"] = true;
+    app.selectRow({ path: PATH }, "toggle");
+    app.collapseAll();
+    expect(app.expanded).toEqual({ "/ws": true });
+    expect(rows()).toEqual(["api", "zoo.http"]);
   });
 });
 
