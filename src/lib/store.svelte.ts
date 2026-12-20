@@ -3067,8 +3067,8 @@ class AppStore {
   /**
    * Selects a row in the explorer, whatever its kind. `only`: a plain click, which drops
    * the picked rows, going back to the active request (a click on a request opens it).
-   * `toggle` (⌘/Ctrl-click, Space): adds or removes the row, keeping what's selected, the
-   * active request included. `range` (Shift-click, Shift+arrows): selects the rows the
+   * `toggle` (⌘/Ctrl-click, Space): adds or removes the row, keeping what's picked (for a
+   * request row with nothing picked, the active request). `range` (Shift-click, Shift+arrows): selects the rows the
    * explorer shows from the last one clicked or toggled (else `start`, else the first
    * selected) to this one.
    */
@@ -3086,7 +3086,9 @@ class AppStore {
       this.selectionAnchor = from < 0 ? row : anchor;
       return;
     } else {
-      const picked = this.selectedRows;
+      // A folder or file is toggled into the picked rows only; a request also into the
+      // active request when nothing is picked.
+      const picked = row.key === undefined ? this.treeSelection : this.selectedRows;
       this.treeSelection = picked.some((r) => sameRow(r, row)) ? picked.filter((r) => !sameRow(r, row)) : [...picked, row];
     }
     this.selectionAnchor = row;
@@ -3109,7 +3111,7 @@ class AppStore {
    *  hides (the row itself stays selected if it was). */
   collapse(path: string) {
     this.expanded[path] = false;
-    this.deselectHidden((r) => r.path.startsWith(path + "/") || (r.path === path && r.key !== undefined));
+    this.deselectHidden((r) => isUnder(path, r.path) && (r.path !== path || r.key !== undefined));
   }
 
   /** Collapse All: every folder and file collapsed but the workspace's root, deselecting

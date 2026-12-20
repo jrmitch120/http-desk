@@ -3888,6 +3888,25 @@ describe("Run folder and Run selection", () => {
     expect(rows()).toEqual([]);
   });
 
+  it("⌘/Ctrl-click on a folder or file with nothing picked selects just that row, not the open request too (#410)", async () => {
+    await app.openRequest(ORDERS, { index: 0 });
+
+    app.selectRow({ path: "/ws/api" }, "toggle");
+    expect(rows()).toEqual(["api"]);
+    app.selectRow({ path: ZOO }, "toggle");
+    expect(rows()).toEqual(["api", "zoo.http"]);
+
+    app.clearTreeSelection();
+    app.selectRow({ path: ZOO }, "toggle");
+    expect(rows()).toEqual(["zoo.http"]);
+  });
+
+  it("collapsing a folder deselects the rows under it with Windows paths too (#410)", () => {
+    app.treeSelection = [{ path: "C:\\ws\\api" }, { path: "C:\\ws\\api\\books.http" }, { path: "C:\\ws\\zoo.http" }];
+    app.collapse("C:\\ws\\api");
+    expect(app.treeSelection).toEqual([{ path: "C:\\ws\\api" }, { path: "C:\\ws\\zoo.http" }]);
+  });
+
   it("collapsing a folder or file deselects the rows it hides; the collapsed row stays selected (#410)", async () => {
     app.expanded = { "/ws": true, "/ws/api": true, "/ws/api/v2": true, [ORDERS]: true, [PATH]: true };
     await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
