@@ -208,7 +208,11 @@ export interface Renaming {
 }
 
 /** What Discard changes throws the unsaved edits of: a request, a Request file, or every Request file under a folder. */
-export type DiscardScope = { kind: "request"; path: string; key: string } | { kind: "file"; path: string } | { kind: "folder"; path: string };
+export type DiscardScope =
+  | { kind: "request"; path: string; key: string }
+  | { kind: "file"; path: string }
+  | { kind: "folder"; path: string }
+  | { kind: "selection"; rows: ExplorerRow[] };
 
 /** Whether `p` is the path `path` or a path under it. */
 const isUnder = (path: string, p: string) => p === path || p.startsWith(path + "/") || p.startsWith(path + "\\");
@@ -1633,15 +1637,21 @@ class AppStore {
     return this.dirtyDocs().some((p) => isUnder(path, p));
   }
 
+  /** Whether Discard changes on the Explorer selection `rows` has anything to throw away. */
+  hasUnsavedEditsIn(rows: ExplorerRow[]): boolean {
+    return rows.some((r) => this.hasUnsavedEdits(r.path, r.key));
+  }
+
   /**
-   * Discard changes (GLOSSARY): throws away the unsaved edits of a request, a Request file
-   * or every Request file under a folder, so each reads again as it is on disk. A request
-   * never saved goes, and its tabs close; the other tabs stay open. Asks first only when
-   * several files are affected.
+   * Discard changes (GLOSSARY): throws away the unsaved edits of a request, a Request file,
+   * every Request file under a folder, or all of these in the Explorer selection, so each
+   * reads again as it is on disk. A request never saved goes, and its tabs close; the other
+   * tabs stay open. Asks first only when several files are affected.
    */
   async discardChanges(scope: DiscardScope) {
     if (scope.kind === "request") return this.discardRequest(scope.path, scope.key);
     if (scope.kind === "file") return this.discardFile(scope.path);
+    if (scope.kind === "selection") return this.discardSelection(scope.rows);
     const paths = this.dirtyDocs().filter((p) => isUnder(scope.path, p));
     if (paths.length > 1) {
       const r = await this.choose("Discard changes", `Discard the unsaved changes in ${counted(paths.length, "file")} in ${basename(scope.path)}?`, [
@@ -1682,6 +1692,27 @@ class AppStore {
     const orphans = [...savedKeys.map(asSaved), ...savedOrphans].filter((r) => unused.has(r._key!) && held.has(r._key!));
     this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, file, orphans, old.saved)));
     for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && !this.findRequest(path, t.key))) this.removeTab(t.id);
+  }
+
+  /**
+   * Discard changes on the Explorer selection `rows`: each selected file, and each Request
+   * file under a selected folder, read from disk again; each other selected request put
+   * back as last saved. Asks once, naming how many files, when several are affected.
+   */
+  private async discardSelection(rows: ExplorerRow[]) {
+    const dirty = this.dirtyDocs();
+    const files = new Set(rows.flatMap((r) => (r.key === undefined ? dirty.filter((p) => isUnder(r.path, p)) : [])));
+    const requests = rows.filter((r): r is RequestRef => r.key !== undefined && !files.has(r.path) && this.isRequestDirty(r.path, r.key));
+    const affected = new Set([...files, ...requests.map((r) => r.path)]);
+    if (affected.size > 1) {
+      const r = await this.choose("Discard changes", `Discard the unsaved changes in ${counted(affected.size, "file")}?`, [
+        CANCEL,
+        { label: "Discard changes", value: "discard", role: "destructive", danger: true },
+      ]);
+      if (r.button !== "discard") return;
+    }
+    for (const p of files) await this.discardFile(p);
+    for (const r of requests) this.discardRequest(r.path, r.key);
   }
 
   /** Discard changes on request `key` of `path`. */
@@ -2785,6 +2816,32 @@ class AppStore {
     return this.selectedRows.filter((r): r is RequestRef => r.key !== undefined);
   }
 
+  /**
+   * The requests the Explorer selection (`rows`, the selection now by default) stands for,
+   * what Run selection and the Multi-request edits act on: a request row itself, a file
+   * row every request in it, a folder row every request in every Request file under it.
+   * In Explorer order, each file's in file order, each request once. Loads the files it
+   * needs.
+   */
+  async selectionRequests(rows: ExplorerRow[] = this.selectedRows): Promise<RequestRef[]> {
+    const whole = new Set<string>();
+    const picked = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (row.key !== undefined) picked.set(row.path, (picked.get(row.path) ?? new Set()).add(row.key));
+      else {
+        const node = this.tree && findNode(this.tree, row.path);
+        for (const path of node ? requestFiles(node) : []) whole.add(path);
+      }
+    }
+    const order = new Map((this.tree ? requestFiles(this.tree) : []).map((path, i) => [path, i]));
+    const rank = (path: string) => order.get(path) ?? order.size;
+    const paths = [...new Set([...whole, ...picked.keys()])].sort((a, b) => rank(a) - rank(b));
+    const docs = await Promise.all(paths.map((path) => this.loadDoc(path)));
+    return paths.flatMap((path, i) =>
+      (docs[i]?.file.requests ?? []).filter((r) => whole.has(path) || picked.get(path)?.has(r._key!)).map((r) => ({ path, key: r._key! })),
+    );
+  }
+
   /** Whether the explorer shows the row (a folder or file, or with `key` a request) as selected. */
   isTreeSelected(path: string, key?: string): boolean {
     return this.selectedRows.some((r) => sameRow(r, { path, key }));
@@ -3056,9 +3113,7 @@ class AppStore {
       get docs() {
         return store.docs;
       },
-      get selectedRequests() {
-        return store.selectedRequests;
-      },
+      selectionRequests: () => store.selectionRequests(),
       get session() {
         return store.session;
       },
