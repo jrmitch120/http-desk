@@ -2,7 +2,7 @@
 // file, refreshing documents the app itself rewrote), Orphaned tabs, search,
 // sending, settings, toasts, startup and watcher resilience.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSettings, EnvironmentSet, ExchangeShape, FileProblems, HistoryEntry, HistorySummary, HttpFile, HttpResponse, OpenText, PortabilityMark, RequestProblems, RunProgress, TestResult, Usage } from "./types";
+import type { AppSettings, EnvironmentSet, ExchangeShape, FileProblems, HistoryEntry, HistorySummary, HttpFile, HttpResponse, OpenText, PortabilityMark, RequestProblems, RunProgress, TestResult, TreeNode, Usage } from "./types";
 import type { ExtractChoice, RequestTab } from "./store.svelte";
 import { basename, newRequest } from "./http";
 import { isNote, portabilityLineMarks, requestChecks } from "./checks";
@@ -1996,6 +1996,212 @@ describe("deleting", () => {
     expect(deletePermanently).not.toHaveBeenCalled();
     expect(app.tabs).toEqual(tabs);
     expect(app.docs[PATH]).toBeDefined();
+  });
+});
+
+describe("Delete on the Explorer selection (#413)", () => {
+  // The tree shows api/v2/orders.http before api/books.http, and zoo.http after api/.
+  const ORDERS = "/ws/api/v2/orders.http";
+  const ZOO = "/ws/zoo.http";
+  const files: Record<string, HttpFile> = {};
+  beforeEach(() => {
+    forceOS("mac");
+    app.root = "/ws";
+    app.expanded = {};
+    app.clearTreeSelection();
+    app.tree = {
+      name: "ws",
+      path: "/ws",
+      kind: "dir",
+      children: [
+        {
+          name: "api",
+          path: "/ws/api",
+          kind: "dir",
+          children: [
+            { name: "v2", path: "/ws/api/v2", kind: "dir", children: [{ name: "orders.http", path: ORDERS, kind: "file" }] },
+            { name: "books.http", path: PATH, kind: "file" },
+          ],
+        },
+        { name: "zoo.http", path: ZOO, kind: "file" },
+      ],
+    };
+    files[ORDERS] = fileOf(["GET", "Orders", "https://x/orders"], ["POST", "Order", "https://x/order"]);
+    files[PATH] = fileOf(["GET", "Books", "https://x/books"], ["POST", "Book", "https://x/book"]);
+    files[ZOO] = fileOf(["GET", "Animals", "https://x/zoo"], ["POST", "Animal", "https://x/animal"]);
+    readHttpFile.mockImplementation(async (path: string) => structuredClone(files[path]));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+  });
+  afterEach(() => forceOS(null));
+
+  const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
+  const names = (path: string) => app.docs[path].file.requests.map((r) => r.name);
+  const savedPaths = () => saveHttpFile.mock.calls.map((c) => c[0]);
+
+  it("deletes the whole selection after one confirmation; what a selected folder or file holds goes with it", async () => {
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.selectRow({ path: "/ws/api" }, "toggle");
+    app.selectRow({ path: PATH }, "toggle");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "toggle");
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animal") }, "toggle");
+
+    const deleting = app.deleteRows(app.actingRows({ path: ZOO, key: keyOf(ZOO, "Animal") }));
+    expect(await answer("delete")).toBe("Delete");
+    await deleting;
+
+    expect(app.dialog).toBeNull();
+    expect(deletePath.mock.calls).toEqual([["/ws/api"]]);
+    expect(names(ZOO)).toEqual(["Animals"]);
+    expect(savedPaths()).toEqual([ZOO]);
+    expect(app.docs[PATH]).toBeUndefined();
+    expect(app.docs[ORDERS]).toBeUndefined();
+    expect(app.treeSelection).toEqual([]);
+  });
+
+  it("from a row that isn't selected, deletes that row alone", async () => {
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Books") }, "toggle");
+
+    const deleting = app.deleteRows(app.actingRows({ path: ZOO, key: keyOf(ZOO, "Animal") }));
+    expect(await answer("delete")).toBe("Delete request");
+    await deleting;
+
+    expect(names(ZOO)).toEqual(["Animals"]);
+    expect(names(PATH)).toEqual(["Books", "Book"]);
+  });
+
+  it("the confirmation counts the requests, files and folders, names the first few, says where they go and warns of unsaved edits lost", async () => {
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.docs[ORDERS].file.requests[0].url += "?edited";
+    app.docs[PATH].file.requests[0].url += "?edited";
+    for (const row of [{ path: ZOO, key: keyOf(ZOO, "Animal") }, { path: ZOO, key: keyOf(ZOO, "Animals") }, { path: "/ws/api/v2" }, { path: PATH }])
+      app.selectRow(row, "toggle");
+
+    const deleting = app.deleteRows(app.selectedRows);
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    expect(app.dialog!.message).toBe(
+      'Delete 2 requests, 1 file and 1 folder ("Animal", "Animals", "v2" and 1 more)? The requests are removed from their files. The file and folder go to the Trash. 2 files have unsaved edits that will be lost.',
+    );
+    expect(app.dialog!.buttons.map((b) => b.label)).toEqual(["Cancel", "Delete"]);
+    expect(await answer("cancel")).toBe("Delete");
+    await deleting;
+
+    expect(deletePath).not.toHaveBeenCalled();
+    expect(names(ZOO)).toEqual(["Animals", "Animal"]);
+  });
+
+  it("folders and files alone are moved to the trash, in the platform's words", async () => {
+    forceOS("windows");
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+
+    const deleting = app.deleteRows(app.selectedRows);
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    expect(app.dialog!.message).toBe('Delete 1 file and 1 folder ("v2" and "zoo.http")? The file and folder go to the Recycle Bin.');
+    expect(app.dialog!.buttons.map((b) => b.label)).toEqual(["Cancel", "Delete"]);
+    await answer("delete");
+    await deleting;
+
+    expect(deletePath.mock.calls).toEqual([["/ws/api/v2"], [ZOO]]);
+  });
+
+  it("a single file with unsaved edits warns they will be lost", async () => {
+    await app.loadDoc(ZOO);
+    app.docs[ZOO].file.requests[0].url += "?edited";
+
+    const deleting = app.deletePath(ZOO);
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    expect(app.dialog!.message).toBe('Move "zoo.http" to the Trash? 1 file has unsaved edits that will be lost.');
+    await answer("cancel");
+    await deleting;
+  });
+
+  it("refuses the whole batch, naming the file, while a view of a request's file doesn't parse", async () => {
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    await app.texts.edit(PATH, sourceView(keyOf(PATH, "Book")), "### Book\nPOST {{host}}/book and more\n");
+    app.selectRow({ path: ZOO }, "toggle");
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animal") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+
+    await app.deleteRows(app.selectedRows);
+
+    expect(app.dialog).toBeNull();
+    expect(errors()).toEqual([
+      'Nothing was deleted: in books.http, the source of "Book" doesn\'t parse, so it can\'t be changed until it does. Fix the text, or save the file and choose what to keep.',
+    ]);
+    expect(deletePath).not.toHaveBeenCalled();
+    expect(names(PATH)).toEqual(["Books", "Book"]);
+  });
+
+  it("saves the clean files requests are deleted from, leaves a dirty one with unsaved edits, and closes the tabs of everything deleted", async () => {
+    await app.openRequest(ZOO, { index: 1 });
+    await app.openRequest(PATH, { index: 0 });
+    await app.openRequest(PATH, { index: 1 });
+    await app.openRequest(ORDERS, { index: 0 });
+    app.requestFor(app.tabs.find((t) => t.path === PATH && t.kind === "request" && app.requestFor(t)!.name === "Books")!)!.url += "?edited";
+    const kept = app.tabs.find((t) => t.path === PATH && t.kind === "request" && app.requestFor(t)!.name === "Books")!;
+    saveHttpFile.mockClear();
+
+    const deleting = app.deleteRows([{ path: ZOO, key: keyOf(ZOO, "Animal") }, { path: PATH, key: keyOf(PATH, "Book") }, { path: "/ws/api/v2" }]);
+    await answer("delete");
+    await deleting;
+
+    expect(savedPaths()).toEqual([ZOO]);
+    expect(names(ZOO)).toEqual(["Animals"]);
+    expect(names(PATH)).toEqual(["Books"]);
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(app.tabs.map((t) => t.id)).toEqual([kept.id]);
+  });
+
+  it("asks once about deleting permanently what the trash couldn't take; Cancel keeps those, the rest stays deleted", async () => {
+    deletePath.mockImplementation(async (p: string) => (p === ZOO ? "trashed" : "trashUnavailable"));
+    await app.openRequest(ZOO, { index: 0 });
+    await app.openRequest(PATH, { index: 0 });
+
+    const deleting = app.deleteRows([{ path: "/ws/api/v2" }, { path: PATH }, { path: ZOO }]);
+    await answer("delete");
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    expect(app.dialog!.message).toBe(`2 items ("v2" and "books.http") can't go to the Trash. Delete them permanently? This can't be undone.`);
+    expect(await answer("cancel")).toBe("Couldn't Move to the Trash");
+    await deleting;
+
+    expect(app.dialog).toBeNull();
+    expect(deletePermanently).not.toHaveBeenCalled();
+    expect(app.tabs.map((t) => t.path)).toEqual([PATH]);
+    expect(app.docs[ZOO]).toBeUndefined();
+  });
+
+  it("deletes permanently all the trash couldn't take when told to", async () => {
+    deletePath.mockResolvedValue("trashUnavailable");
+
+    const deleting = app.deleteRows([{ path: "/ws/api/v2" }, { path: ZOO }]);
+    await answer("delete");
+    await answer("delete");
+    await deleting;
+
+    expect(deletePermanently.mock.calls).toEqual([["/ws/api/v2"], [ZOO]]);
+  });
+
+  it("asks the Explorer to focus the row after the ones deleted, else the one before", async () => {
+    app.expanded = { "/ws": true, "/ws/api": true, "/ws/api/v2": true, [PATH]: true };
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH)]);
+
+    // The shell's tree after the first delete: v2 gone.
+    const tree: TreeNode = JSON.parse(JSON.stringify(app.tree));
+    tree.children![0].children!.shift();
+    api.getTree.mockResolvedValue(tree);
+
+    let deleting = app.deleteRows([{ path: "/ws/api/v2" }, { path: PATH, key: keyOf(PATH, "Books") }]);
+    await answer("delete");
+    await deleting;
+    expect(app.explorerRowWanted).toEqual({ path: PATH });
+
+    deleting = app.deleteRows([{ path: ZOO }]);
+    await answer("delete");
+    await deleting;
+    expect(app.explorerRowWanted).toEqual({ path: PATH, key: keyOf(PATH, "Book") });
   });
 });
 

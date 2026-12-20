@@ -57,7 +57,8 @@
   /** Open in Terminal: a new Terminal in this folder, or in this file's folder. */
   const openInTerminal = (): MenuItem => ({ label: "Open in Terminal", icon: "terminal", action: () => app.newTerminal(isDir ? node.path : dirname(node.path)) });
 
-  /** How every folder and file menu ends: Rename, Reveal, then `extra`, the Copy items and Move to Trash. */
+  /** How every folder and file menu ends: Rename, Reveal, then `extra`, the Copy items and
+   *  Move to Trash, which deletes the Explorer selection when the row is in it. */
   const pathItems = (...extra: MenuItem[]): MenuItem[] => [
     { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
     { label: wording().reveal, icon: "reveal", action: reveal },
@@ -65,7 +66,7 @@
     { separator: true },
     ...copyItems(),
     { separator: true },
-    { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
+    { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deleteRows(app.actingRows({ path: node.path })) },
   ];
 
   /** Discard changes, offered only while there are unsaved edits to throw away (GLOSSARY).
@@ -208,7 +209,8 @@
       ...selectionEdits,
       ...copyItems(),
       { separator: true },
-      { label: "Delete", icon: "trash", danger: true, action: () => app.deleteRequest(node.path, key) },
+      // The Explorer selection when the request is in it, else the request alone.
+      { label: "Delete", icon: "trash", danger: true, action: () => app.deleteRows(app.actingRows({ path: node.path, key })) },
     ]);
   }
 

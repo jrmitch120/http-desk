@@ -9,7 +9,7 @@
   import { app } from "../lib/store.svelte";
   import { usageRows } from "../lib/usages";
   import { runCommand, shortcutHint } from "../lib/commands";
-  import { plainEnter } from "../lib/platform";
+  import { currentOS, matchesShortcut, plainEnter } from "../lib/platform";
   import { errorMessage } from "../lib/api";
   import { basename, joinPath } from "../lib/http";
   import type { SearchHit } from "../lib/types";
@@ -171,6 +171,24 @@
     return () => observer.disconnect();
   });
 
+  // After a Delete: the row the store names (a neighbour of those deleted) takes focus.
+  $effect(() => {
+    const wanted = app.explorerRowWanted;
+    if (!wanted || !treeEl) return;
+    void app.tree;
+    untrack(() => {
+      app.explorerRowWanted = null;
+      const row = rows().find((r) => {
+        const shown = rowOf(r);
+        return shown?.path === wanted.path && shown.key === wanted.key;
+      });
+      if (!row) return;
+      makeCurrent(row);
+      lastRow = rowId(row);
+      row.focus();
+    });
+  });
+
   // Show all files turned off: a file shown only under it, focused or last focused, is
   // about to go, so the folder the store names (`folderReplacingShownFile`) takes its place
   // in the Tab order, for Focus Explorer and for a modal opened from it (at the
@@ -230,10 +248,14 @@
     return order.find((r) => (r.querySelector(".label")?.textContent ?? "").trim().toLowerCase().startsWith(typed));
   }
 
+  /** Delete's key on a row: ⌘⌫ on macOS (plain Backspace does nothing), Delete elsewhere. */
+  const deleteKey = (e: KeyboardEvent) => matchesShortcut(e, currentOS() === "mac" ? { key: "Backspace", mod: true } : { key: "Delete" });
+
   /**
    * Up/Down/Home/End move; Right expands, then enters; Left collapses, then goes to the
    * parent. On a row of any kind, Space toggles it in the selection and Shift+Up/Down
-   * extend the selection; Escape goes back to just the open request. Typing a name moves to it (type-ahead).
+   * extend the selection; Escape goes back to just the open request; Delete (⌘⌫ on
+   * macOS) deletes the selection, else the row. Typing a name moves to it (type-ahead).
    */
   function onTreeKey(e: KeyboardEvent) {
     const row = e.target;
@@ -248,6 +270,8 @@
       app.selectRow(current, "toggle");
     } else if (e.key === "Escape" && (app.treeSelection.length || app.selectedPath !== null)) {
       app.clearTreeSelection();
+    } else if (current && deleteKey(e)) {
+      void app.deleteRows(app.treeSelection.length ? app.selectedRows : app.actingRows(current));
     } else if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       to = all[i + (e.key === "ArrowDown" ? 1 : -1)];
       const next = to && rowOf(to);
