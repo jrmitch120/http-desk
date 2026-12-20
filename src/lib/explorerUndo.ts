@@ -31,7 +31,7 @@ export interface TrashedPath {
   path: string;
   /** Its documents (it, or the files under it) that had unsaved edits, as they were: Undo gives them back. */
   unsaved: Doc[];
-  /** The backend's identifier of the item in the trash, which a restore names; null where it can't find it again (macOS, #417). */
+  /** The backend's identifier of the item in the trash, which a restore names; null where it can't be found again (the trash didn't say where it went). */
   item: string | null;
 }
 

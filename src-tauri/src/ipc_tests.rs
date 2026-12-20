@@ -55,24 +55,26 @@ use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, Moc
 use tauri::webview::InvokeRequest;
 use tauri::Manager;
 
-/// Stands in for the OS trash: entries move into folder `.0` under their own names,
-/// and an item is its path there.
-struct FakeTrash(std::path::PathBuf);
+/// Stands in for the OS trash's folder: entries move into folder `.0`, under their own
+/// names or, when taken, with a number added, as the macOS Trash does. Wrapped in the
+/// same `FolderTrash` macOS uses, so restoring runs the code it runs there.
+struct TestTrashFolder(std::path::PathBuf);
 
-impl crate::deleting::TrashBin for FakeTrash {
-    fn trash(&self, path: &std::path::Path) -> Result<Option<String>, String> {
-        let item = self.0.join(path.file_name().unwrap());
+impl crate::deleting::TrashFolder for TestTrashFolder {
+    fn put(&self, path: &std::path::Path) -> Result<Option<std::path::PathBuf>, String> {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let mut item = self.0.join(&name);
+        let mut n = 1;
+        while item.symlink_metadata().is_ok() {
+            n += 1;
+            item = self.0.join(format!("{name} {n}"));
+        }
         std::fs::rename(path, &item).map_err(|e| e.to_string())?;
-        Ok(Some(item.to_string_lossy().into_owned()))
+        Ok(Some(item))
     }
 
-    fn restore(&self, item: &str, to: &std::path::Path) -> Result<crate::deleting::RestoreOutcome, String> {
-        let item = std::path::Path::new(item);
-        if !item.starts_with(&self.0) || std::fs::symlink_metadata(item).is_err() {
-            return Ok(crate::deleting::RestoreOutcome::NotInTrash);
-        }
-        std::fs::rename(item, to).map_err(|e| e.to_string())?;
-        Ok(crate::deleting::RestoreOutcome::Restored)
+    fn is_trash(&self, dir: &std::path::Path) -> bool {
+        dir.canonicalize().ok() == self.0.canonicalize().ok()
     }
 }
 
@@ -126,7 +128,9 @@ impl Harness {
         super::start_history(app.handle());
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
         let trash_bin = tempfile::tempdir().unwrap();
-        app.state::<super::AppState>().trash.replace(FakeTrash(trash_bin.path().to_path_buf()));
+        app.state::<super::AppState>()
+            .trash
+            .replace(crate::deleting::FolderTrash(TestTrashFolder(trash_bin.path().to_path_buf())));
         Harness { app, webview, cfg, trash_bin }
     }
 

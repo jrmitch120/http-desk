@@ -109,6 +109,49 @@ fn restore_reports_an_item_no_longer_in_the_trash() {
 }
 
 #[test]
+fn restore_takes_back_only_items_in_the_trash() {
+    let f = Fixture::new();
+    std::fs::write(f.root.join("b.http"), "GET https://b\n").unwrap();
+    let file = f.trash("a.http");
+    let nested = f.h.trash_bin.path().join("x");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(nested.join("c.http"), "GET https://c\n").unwrap();
+    // The trash folder, then up to the root and down to b.http.
+    let bin = f.h.trash_bin.path();
+    let up = bin
+        .components()
+        .skip(1)
+        .fold(bin.to_path_buf(), |p, _| p.join(".."))
+        .join(f.root.join("b.http").strip_prefix("/").unwrap());
+    assert!(up.exists());
+
+    // Paths that aren't items in the trash folder: a workspace file, a path the
+    // trash folder's name only leads to, and something inside an item.
+    for item in [json!(f.root.join("b.http")), json!(up), json!(nested.join("c.http")), json!("")] {
+        assert_eq!(f.restore(&item, "c.http"), "notInTrash", "{item}");
+    }
+
+    assert_eq!(std::fs::read_to_string(f.root.join("b.http")).unwrap(), "GET https://b\n");
+    assert!(nested.join("c.http").exists() && !f.root.join("c.http").exists());
+    assert_eq!(f.restore(&file, "a.http"), "restored");
+}
+
+#[test]
+fn entries_trashed_under_one_name_restore_to_their_own_paths() {
+    let f = Fixture::new();
+    std::fs::write(f.root.join("dir/a.http"), "GET https://dir-a\n").unwrap();
+    let outer = f.trash("a.http");
+    let inner = f.trash("dir/a.http");
+    assert_ne!(outer, inner);
+
+    assert_eq!(f.restore(&inner, "dir/a.http"), "restored");
+    assert_eq!(f.restore(&outer, "a.http"), "restored");
+
+    assert_eq!(std::fs::read_to_string(f.root.join("a.http")).unwrap(), "GET https://a\n");
+    assert_eq!(std::fs::read_to_string(f.root.join("dir/a.http")).unwrap(), "GET https://dir-a\n");
+}
+
+#[test]
 fn watcher_ignores_our_own_restores() {
     use std::time::Duration;
     use tauri::Listener;
