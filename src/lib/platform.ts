@@ -157,6 +157,8 @@ export interface Wording {
   trashQuestion: (name: string) => string;
   /** Title of the question asked when the trash can't take it (delete permanently instead?). */
   trashUnavailable: string;
+  /** The trash, as a sentence names it: "the Trash". */
+  trash: string;
 }
 
 const WORDING: Record<OS, Wording> = {
@@ -165,18 +167,21 @@ const WORDING: Record<OS, Wording> = {
     moveToTrash: "Move to Trash",
     trashQuestion: (name) => `Move "${name}" to the Trash?`,
     trashUnavailable: "Couldn't Move to the Trash",
+    trash: "the Trash",
   },
   windows: {
     reveal: "Show in File Explorer",
     moveToTrash: "Delete",
     trashQuestion: (name) => `Move "${name}" to the Recycle Bin?`,
     trashUnavailable: "Couldn't Move to the Recycle Bin",
+    trash: "the Recycle Bin",
   },
   linux: {
     reveal: "Open Containing Folder",
     moveToTrash: "Move to Trash",
     trashQuestion: (name) => `Move "${name}" to the Trash?`,
     trashUnavailable: "Couldn't Move to the Trash",
+    trash: "the Trash",
   },
 };
 

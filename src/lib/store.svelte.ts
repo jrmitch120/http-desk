@@ -363,6 +363,26 @@ export interface ExplorerRow {
 
 const sameRow = (a: ExplorerRow, b: ExplorerRow) => a.path === b.path && a.key === b.key;
 
+/**
+ * What an action on the Explorer selection `rows` acts on, each thing once: the folders
+ * and files not inside another one picked, and the requests whose file or folder isn't
+ * picked (it goes with them).
+ */
+export function outermostRows(rows: ExplorerRow[]): { paths: string[]; requests: RequestRef[] } {
+  const picked = [...new Set(rows.filter((r) => r.key === undefined).map((r) => r.path))];
+  const paths = picked.filter((p) => !picked.some((o) => o !== p && isUnder(o, p)));
+  const requests: RequestRef[] = [];
+  for (const r of rows)
+    if (r.key !== undefined && !paths.some((p) => isUnder(p, r.path)) && !requests.some((q) => sameRow(q, r))) requests.push({ path: r.path, key: r.key });
+  return { paths, requests };
+}
+
+/** The first few of `names`, quoted, for a confirmation: "a", "b", "c" and 2 more. */
+export function fewNames(names: string[], few = 3): string {
+  const quoted = names.map((n) => `"${n}"`);
+  return joinAnd(quoted.length > few ? [...quoted.slice(0, few), `${quoted.length - few} more`] : quoted);
+}
+
 /** A tab the user closed (Reopen Closed Tab): what it showed, and where it sat in the tab bar. */
 type ClosedTab = ({ kind: "request" } & RequestRef & { index: number }) | { kind: "file"; path: string; index: number };
 
@@ -490,6 +510,9 @@ class AppStore {
    *  Explorer, Focus History): on the row last focused, else the list's current row.
    *  Each clears its own once it has, which may be only once it has loaded. */
   explorerFocusWanted = $state(false);
+  /** Set to ask the Explorer to move its focus to this row (after a Delete took the
+   *  focused one); it clears this once it has. */
+  explorerRowWanted = $state<ExplorerRow | null>(null);
   historyFocusWanted = $state(false);
   /** The category the Settings modal shows (`openSettings` selects it). It outlives
    *  the modal, so Settings reopens where it was left, but only for this run: it is
@@ -1857,29 +1880,9 @@ class AppStore {
     await this.openRequest(path, { key: copy._key });
   }
 
-  async deleteRequest(path: string, key: string) {
-    const doc = await this.loadDoc(path);
-    const req = doc?.file.requests.find((r) => r._key === key);
-    if (!doc || !req) return;
-    // The request after it takes the text before it.
-    const next = doc.file.requests[doc.file.requests.indexOf(req) + 1];
-    if (this.refused(path, [key, ...(req.leading && next ? [next._key!] : [])])) return;
-    const r = await this.choose("Delete request", `Delete "${displayName(req)}" from ${basename(path)}?`, [
-      CANCEL,
-      { label: "Delete", value: "delete", role: "primary", danger: true },
-    ]);
-    if (r.button !== "delete") return;
-    const wasClean = !this.isDocDirty(path);
-    // Keep verbatim text that preceded the request (section dividers, notes).
-    const idx = doc.file.requests.indexOf(req);
-    if (req.leading) {
-      const next = doc.file.requests[idx + 1];
-      if (next) next.leading = req.leading + next.leading;
-      else doc.file.trailing = req.leading + doc.file.trailing;
-    }
-    doc.file.requests.splice(idx, 1);
-    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
-    if (wasClean) await this.save(path);
+  /** Delete on one request: the Explorer selection's Delete with that request alone. */
+  deleteRequest(path: string, key: string) {
+    return this.deleteRows([{ path, key }]);
   }
 
   /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
@@ -1980,35 +1983,172 @@ class AppStore {
     if (!isRequestFile(path)) await this.loadEnvironments();
   }
 
-  async deletePath(path: string) {
-    const words = wording();
-    const r = await this.choose(words.moveToTrash, words.trashQuestion(basename(path)), [
-      CANCEL,
-      { label: words.moveToTrash, value: "delete", role: "primary", danger: true },
-    ]);
-    if (r.button !== "delete") return;
-    try {
-      if ((await api.deletePath(path)) === "trashUnavailable") {
-        const ok = await this.choose(words.trashUnavailable, `Delete "${basename(path)}" permanently? This can't be undone.`, [
-          { ...CANCEL, focus: true },
-          { label: "Delete permanently", value: "delete", role: "primary", danger: true },
-        ]);
-        if (ok.button !== "delete") return;
-        await api.deletePermanently(path);
-      }
-    } catch (e) {
-      this.toast("error", errorMessage(e));
-      return;
+  /** Move to Trash on one folder or file: the Explorer selection's Delete with it alone. */
+  deletePath(path: string) {
+    return this.deleteRows([{ path }]);
+  }
+
+  /** The rows an action from row `row` (its menu, its keys) acts on: the Explorer selection when the row is in it, else the row alone. */
+  actingRows(row: ExplorerRow): ExplorerRow[] {
+    return this.isTreeSelected(row.path, row.key) ? [...this.selectedRows] : [row];
+  }
+
+  /**
+   * Delete on Explorer rows `rows` (GLOSSARY "Explorer selection"), after one
+   * confirmation: requests are removed from their files (saved out at once from a file
+   * that was clean, else left as its unsaved edits), folders and files go to the trash,
+   * each with what it holds. Refused as a whole, deleting nothing, while a view of a
+   * request's file holds text that doesn't parse. Their tabs close, the selection clears
+   * and the Explorer's focus goes to a neighbouring row (`explorerRowWanted`).
+   */
+  async deleteRows(rows: ExplorerRow[]) {
+    const { paths, requests: refs } = outermostRows(rows);
+    const requests: (RequestRef & { req: Request })[] = [];
+    for (const ref of refs) {
+      const req = (await this.loadDoc(ref.path))?.file.requests.find((r) => r._key === ref.key);
+      if (req) requests.push({ ...ref, req });
     }
-    const under = (p: string) => p === path || p.startsWith(path + "/") || p.startsWith(path + "\\");
+    if (!paths.length && !requests.length) return;
+    if (this.deleteRefused(requests, paths.length + requests.length === 1)) return;
+    if (!(await this.confirmDelete(paths, requests))) return;
+    const neighbour = this.rowLeftAfter(paths, requests);
+    for (const path of new Set(requests.map((r) => r.path))) await this.removeRequests(path, requests.filter((r) => r.path === path).map((r) => r.key));
+    await this.trashPaths(paths);
+    this.clearTreeSelection();
+    this.explorerRowWanted = neighbour;
+  }
+
+  /** Whether a view holds text that doesn't parse in a file `requests` would be deleted
+   *  from (the request, or the one after it, which takes its leading text), saying why. */
+  private deleteRefused(requests: (RequestRef & { req: Request })[], alone: boolean): boolean {
+    for (const path of new Set(requests.map((r) => r.path))) {
+      const all = this.docs[path]?.file.requests ?? [];
+      const keys = requests.filter((r) => r.path === path).flatMap(({ key, req }) => {
+        const next = all[all.indexOf(req) + 1];
+        return [key, ...(req.leading && next ? [next._key!] : [])];
+      });
+      if (alone) return this.refused(path, keys);
+      const why = this.texts.blocked(path, keys);
+      if (!why) continue;
+      this.toast("error", `Nothing was deleted: in ${basename(path)}, ${why[0].toLowerCase()}${why.slice(1)}. Fix the text, or save the file and choose what to keep.`);
+      return true;
+    }
+    return false;
+  }
+
+  /** The one confirmation of a Delete: what goes, where, and the unsaved edits it loses. */
+  private async confirmDelete(paths: string[], requests: (RequestRef & { req: Request })[]): Promise<boolean> {
+    const words = wording();
+    const lost = this.dirtyDocs().filter((p) => paths.some((t) => isUnder(t, p))).length;
+    const warning = lost ? ` ${counted(lost, "file")} ${lost === 1 ? "has" : "have"} unsaved edits that will be lost.` : "";
+    let title: string;
+    let message: string;
+    if (!paths.length && requests.length === 1) {
+      title = "Delete request";
+      message = `Delete "${displayName(requests[0].req)}" from ${basename(requests[0].path)}?`;
+    } else if (!requests.length && paths.length === 1) {
+      title = words.moveToTrash;
+      message = words.trashQuestion(basename(paths[0])) + warning;
+    } else {
+      const isDir = (p: string) => (this.tree ? findNode(this.tree, p)?.kind === "dir" : false);
+      const [dirs, files] = [paths.filter(isDir), paths.filter((p) => !isDir(p))];
+      const counts = (
+        [
+          [requests.length, "request"],
+          [files.length, "file"],
+          [dirs.length, "folder"],
+        ] as const
+      ).filter(([n]) => n);
+      const what = joinAnd(counts.map(([n, noun]) => counted(n, noun)));
+      const names = fewNames([...requests.map((r) => displayName(r.req)), ...paths.map(basename)]);
+      const removed = !requests.length ? "" : requests.length === 1 ? " The request is removed from its file." : " The requests are removed from their files.";
+      const trashed = !paths.length ? "" : ` The ${joinAnd(counts.filter(([, noun]) => noun !== "request").map(([n, noun]) => (n === 1 ? noun : noun + "s")))} go${paths.length === 1 ? "es" : ""} to ${words.trash}.`;
+      title = requests.length ? "Delete" : words.moveToTrash;
+      message = `Delete ${what} (${names})?${removed}${trashed}${warning}`;
+    }
+    const button = paths.length && !requests.length ? words.moveToTrash : "Delete";
+    const r = await this.choose(title, message, [CANCEL, { label: button, value: "delete", role: "primary", danger: true }]);
+    return r.button === "delete";
+  }
+
+  /** The row the Explorer shows after the rows that `paths` and `requests` delete, else before them. */
+  private rowLeftAfter(paths: string[], requests: RequestRef[]): ExplorerRow | null {
+    const shown = this.shownRows();
+    const gone = (r: ExplorerRow) => paths.some((p) => isUnder(p, r.path)) || requests.some((q) => sameRow(q, r));
+    const first = shown.findIndex(gone);
+    if (first < 0) return null;
+    return shown.slice(first).find((r) => !gone(r)) ?? shown.slice(0, first).reverse().find((r) => !gone(r)) ?? null;
+  }
+
+  /** Removes requests `keys` from the file at `path`, closing their tabs; saves it at once if it was clean. */
+  private async removeRequests(path: string, keys: string[]) {
+    const doc = this.docs[path];
+    if (!doc) return;
+    const wasClean = !this.isDocDirty(path);
+    for (const key of keys) {
+      const idx = doc.file.requests.findIndex((r) => r._key === key);
+      if (idx < 0) continue;
+      // Keep verbatim text that preceded the request (section dividers, notes).
+      const req = doc.file.requests[idx];
+      if (req.leading) {
+        const next = doc.file.requests[idx + 1];
+        if (next) next.leading = req.leading + next.leading;
+        else doc.file.trailing = req.leading + doc.file.trailing;
+      }
+      doc.file.requests.splice(idx, 1);
+      for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+    }
+    if (wasClean) await this.save(path);
+  }
+
+  /**
+   * Moves folders and files `paths` to the trash. Those the trash can't take are deleted
+   * permanently only if one question says so; Cancel keeps them, the rest staying deleted.
+   */
+  private async trashPaths(paths: string[]) {
+    const words = wording();
+    const gone: string[] = [];
+    const untrashable: string[] = [];
+    for (const path of paths) {
+      try {
+        if ((await api.deletePath(path)) === "trashUnavailable") untrashable.push(path);
+        else gone.push(path);
+      } catch (e) {
+        this.toast("error", errorMessage(e));
+      }
+    }
+    if (untrashable.length) {
+      const message =
+        untrashable.length === 1
+          ? `Delete "${basename(untrashable[0])}" permanently? This can't be undone.`
+          : `${counted(untrashable.length, "item")} (${fewNames(untrashable.map(basename))}) can't go to ${words.trash}. Delete them permanently? This can't be undone.`;
+      const ok = await this.choose(words.trashUnavailable, message, [
+        { ...CANCEL, focus: true },
+        { label: "Delete permanently", value: "delete", role: "primary", danger: true },
+      ]);
+      if (ok.button === "delete") {
+        for (const path of untrashable) {
+          try {
+            await api.deletePermanently(path);
+            gone.push(path);
+          } catch (e) {
+            this.toast("error", errorMessage(e));
+          }
+        }
+      }
+    }
+    if (!gone.length) return;
+    const under = (p: string) => gone.some((g) => isUnder(g, p));
     for (const t of this.tabs.filter((t) => under(t.path))) this.removeTab(t.id);
     // Before the docs go: an expanded file node still in the tree would read its file again.
     for (const p of Object.keys(this.expanded).filter(under)) delete this.expanded[p];
     for (const p of Object.keys(this.docs).filter(under)) delete this.docs[p];
-    this.problems.removed(path);
-    this.problems.changed(this.fileLineTargets(path));
+    for (const path of gone) {
+      this.problems.removed(path);
+      this.problems.changed(this.fileLineTargets(path));
+    }
     await this.refreshTree();
-    await this.reloadFolderEnvironments(path);
+    if (!gone.every(isRequestFile)) await this.loadEnvironments();
   }
 
   // ---------------------------------------------------------------- execution
