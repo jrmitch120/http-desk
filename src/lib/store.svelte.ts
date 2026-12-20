@@ -1767,7 +1767,7 @@ class AppStore {
   // ---------------------------------------------------------------- undo
 
   /** The latest Explorer Delete or Discard changes, while it can be undone. In memory only: gone with the workspace. */
-  private undoStep = $state<UndoStep | null>(null);
+  private undoStep = $state.raw<UndoStep | null>(null);
 
   /** "Undo Delete" or "Undo Discard" while the latest Explorer Delete or Discard changes can be undone, else null. */
   get undoLabel(): string | null {

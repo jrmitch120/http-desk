@@ -162,10 +162,12 @@ export type NativeMenu = { label: string; role?: MenuRole; items: NativeEntry[] 
 export interface ItemState {
   enabled: boolean;
   checked: boolean | null;
+  /** What it reads now, for an item whose words change (`Command.menuLabel`); its layout's label if not given. */
+  label?: string;
 }
 
 /** A change to every item with this id; what isn't given stays as it is. */
-export type MenuItemChange = { id: string; enabled?: boolean; checked?: boolean };
+export type MenuItemChange = { id: string; enabled?: boolean; checked?: boolean; label?: string };
 
 /** Each recent workspace's item id: this, then its path. */
 const RECENT_PREFIX = "open-recent:";
@@ -186,13 +188,16 @@ export function menuAction(id: string): MenuAction | null {
  */
 export function nativeMenu(layout: TopMenu[], opts: { os: OS; recents: string[]; state: (id: string) => ItemState }): NativeMenu {
   const { os, recents, state } = opts;
-  const item = (id: string, label: string, shortcut?: Shortcut): NativeEntry => ({
-    kind: "item",
-    id,
-    label: os === "windows" && shortcut ? `${label}\t${formatShortcut(shortcut, "windows")}` : label,
-    accelerator: os === "mac" && shortcut ? accelerator(shortcut) : null,
-    ...state(id),
-  });
+  const item = (id: string, layoutLabel: string, shortcut?: Shortcut): NativeEntry => {
+    const { label = layoutLabel, ...now } = state(id);
+    return {
+      kind: "item",
+      id,
+      label: os === "windows" && shortcut ? `${label}\t${formatShortcut(shortcut, "windows")}` : label,
+      accelerator: os === "mac" && shortcut ? accelerator(shortcut) : null,
+      ...now,
+    };
+  };
   const render = (e: MenuEntry): NativeEntry[] => {
     switch (e.kind) {
       case "command": {

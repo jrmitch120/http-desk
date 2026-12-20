@@ -1032,7 +1032,7 @@ type MenuEntry =
   | { kind: "predefined"; item: string; label: string | null }
   | { kind: "submenu"; label: string; enabled: boolean; items: MenuEntry[] };
 type MenuItemEntry = Extract<MenuEntry, { kind: "item" }>;
-type MenuChange = { id: string; enabled?: boolean; checked?: boolean };
+type MenuChange = { id: string; enabled?: boolean; checked?: boolean; label?: string };
 let menuBar: { label: string; items: MenuEntry[] }[] = [];
 const menuStateChanges: MenuChange[][] = [];
 /** Every item in the menu bar (the same id may be in several menus). */
@@ -2601,6 +2601,7 @@ mockIPC(
           for (const item of menuItems().filter((i) => i.id === change.id)) {
             if (change.enabled !== undefined) item.enabled = change.enabled;
             if (change.checked !== undefined && item.checked !== null) item.checked = change.checked;
+            if (change.label !== undefined) item.label = change.label;
           }
         }
         return null;
