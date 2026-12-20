@@ -77,12 +77,15 @@
     background: linear-gradient(135deg, transparent calc(50% - 0.75px), var(--muted) calc(50% - 0.75px), var(--muted) calc(50% + 0.75px), transparent calc(50% + 0.75px));
     box-shadow: inset 0 0 0 1.5px var(--muted);
   }
+  /* The checked ring is a shadow, not an outline, so the focus ring can show with it. */
   .swatch[aria-checked="true"] {
-    outline: 2px solid var(--text);
-    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text);
+  }
+  .swatch.none[aria-checked="true"] {
+    box-shadow: inset 0 0 0 1.5px var(--muted), 0 0 0 2px var(--bg), 0 0 0 4px var(--text);
   }
   :global(:root[data-focus-marks]) .swatch:focus {
     outline: var(--focus-ring);
-    outline-offset: 2px;
+    outline-offset: var(--focus-ring-offset);
   }
 </style>

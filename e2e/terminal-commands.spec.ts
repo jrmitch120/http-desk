@@ -54,7 +54,7 @@ for (const c of shared.cases as Case[]) {
   });
 }
 
-test("status says a Production environment is one, that a trusted workspace is, and names a file view by its file alone", async ({ page }) => {
+test("status says a Protected environment is one, that a trusted workspace is, and names a file view by its file alone", async ({ page }) => {
   await openApp(page, "?trusted=1");
   await page.getByRole("button", { name: "Manage environments" }).click();
   await markProtected(dialog(page, "Environments"));

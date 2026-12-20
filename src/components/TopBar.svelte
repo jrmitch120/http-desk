@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import Select, { type SelectOption } from "./Select.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import ProtectedMark from "./ProtectedMark.svelte";
   import { runCommand, shortcutHint } from "../lib/commands";
   import { updates } from "../lib/updates.svelte";
 
@@ -64,7 +65,7 @@
   <div class="group">
     <div class="env" class:none={!app.envName} class:tinted={!!app.envColor} style:--env-color={app.envColor ? envColorShade(app.envColor, app.effectiveTheme) : null}>
       {#if envProtected}
-        <span class="protected" role="img" aria-label="Protected" use:tooltip={"Protected: asks before sending anything but GET, HEAD or OPTIONS"}><Icon name="shield-alert" size={14} /></span>
+        <ProtectedMark />
       {:else}
         <Icon name="globe" size={14} />
       {/if}
@@ -158,11 +159,6 @@
     color: var(--env-color);
     border-color: var(--env-color);
     background: color-mix(in srgb, var(--env-color) 12%, var(--panel-2));
-  }
-  /* A Protected environment's shield, red whatever the environment's colour. */
-  .env .protected {
-    display: flex;
-    color: var(--danger);
   }
   .env :global(.env-select) {
     height: 28px;

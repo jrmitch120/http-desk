@@ -41,7 +41,7 @@ fn print(status: &Value) {
     let yes_no = |on: &Value| if on.as_bool() == Some(true) { "yes" } else { "no" };
     println!("connected: yes");
     println!("workspace: {}", status["workspace"].as_str().unwrap_or("none"));
-    let production = if status["production"].as_bool() == Some(true) { " (production)" } else { "" };
+    let production = if status["production"].as_bool() == Some(true) { " (protected)" } else { "" };
     println!("environment: {}{production}", status["environment"].as_str().unwrap_or("none"));
     println!("tab: {}", tab(&status["tab"]));
     println!("trusted: {}", yes_no(&status["trusted"]));

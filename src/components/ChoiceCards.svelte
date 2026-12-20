@@ -112,6 +112,6 @@
   }
   :global(:root[data-focus-marks]) button:focus {
     outline: var(--focus-ring);
-    outline-offset: 2px;
+    outline-offset: var(--focus-ring-offset);
   }
 </style>

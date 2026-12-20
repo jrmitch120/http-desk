@@ -18,6 +18,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { tick, untrack } from "svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
+  import ProtectedMark, { PROTECTED_DOES } from "./ProtectedMark.svelte";
   import Modal from "./Modal.svelte";
   import VarField from "../lib/codemirror/VarField.svelte";
   import { envValueProvider, SHARED } from "../lib/vars";
@@ -137,9 +138,8 @@
   /** An environment's Sending: Standard, or Protected (the `production` setting). */
   const sendingOptions = [
     { value: "standard", label: "Standard", description: "Requests send straight away" },
-    { value: "protected", label: "Protected", icon: "shield-alert", tone: "var(--danger)", description: "Asks before sending anything but GET, HEAD or OPTIONS" },
+    { value: "protected", label: "Protected", icon: "shield-alert", tone: "var(--danger)", description: PROTECTED_DOES },
   ] as const;
-  const PROTECTED_TIP = "Protected: asks before sending anything but GET, HEAD or OPTIONS";
 
   /** The selected environment's Rename, Duplicate and Delete, from the menu button in its title row. */
   let actionsButton = $state<HTMLButtonElement>();
@@ -719,7 +719,7 @@
                 ondragend={endEnvDrag}>
                 <span class="env-icon" style:color={color ? envColorShade(color, app.effectiveTheme) : null}><Icon name="layers" size={14} /></span>
                 <span class="ellipsis grow">{env.name}</span>
-                {#if meta[env.name]?.production}<span class="protected" role="img" aria-label="Protected" use:tooltip={PROTECTED_TIP}><Icon name="shield-alert" size={14} /></span>{/if}
+                {#if meta[env.name]?.production}<ProtectedMark />{/if}
                 {#if activeEnv === env.name}<Badge tone="success">Active</Badge>{/if}
                 <span class="count">{countOf(env.variables)}</span>
               </div>
@@ -739,7 +739,7 @@
                 <div class="name">
                   <strong class="ellipsis">{selected}</strong>
                   {#if meta[selected]?.production}
-                    <span class="protected" role="img" aria-label="Protected" use:tooltip={PROTECTED_TIP}><Icon name="shield-alert" size={16} /></span>
+                    <ProtectedMark size={16} />
                   {/if}
                 </div>
               {/if}
@@ -975,15 +975,6 @@
     gap: 6px;
     min-width: 0;
   }
-  /* A Protected environment's shield, by its name here and in the list. */
-  .protected {
-    display: flex;
-    flex: none;
-  }
-  .env .protected :global(svg),
-  .protected :global(svg) {
-    color: var(--danger);
-  }
   .settings {
     flex: 1;
     overflow: auto;
@@ -1077,9 +1068,6 @@
   .filter .input {
     height: 26px;
     width: 160px;
-  }
-  .danger-hover:hover {
-    color: var(--danger);
   }
   .vars {
     flex: 1;
