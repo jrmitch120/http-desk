@@ -40,7 +40,7 @@ import { chosenAgent, DEFAULT_AGENT_COMMAND, type AskContext, type AskWindow, ty
 import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
-import { putBack, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoStep, type UnsavedDoc } from "./explorerUndo";
+import { undoDelete, undoDiscard, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoHost, type UndoStep, type UnsavedDoc } from "./explorerUndo";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
@@ -1805,120 +1805,9 @@ class AppStore {
   async undo(step: UndoStep | null = this.undoStep) {
     if (!step || step !== this.undoStep) return;
     this.undoStep = null;
-    const failed = step.action === "delete" ? await this.undoDelete(step) : this.undoDiscard(step);
+    const host = this.undoHost();
+    const failed = step.action === "delete" ? await undoDelete(host, step) : undoDiscard(host, step);
     if (failed.length) this.toast("warning", `Not restored: ${joinAnd(failed)}.`);
-  }
-
-  /** Puts back the requests a Delete removed and the items it trashed; what couldn't be, said. */
-  private async undoDelete(step: Extract<UndoStep, { action: "delete" }>): Promise<string[]> {
-    const failed: string[] = [];
-    for (const path of new Set(step.requests.map((r) => r.path))) {
-      const removed = step.requests.filter((r) => r.path === path);
-      const doc = await this.readDoc(path, {});
-      if (!doc || doc.missing) {
-        failed.push(`${basename(path)} is gone`);
-        continue;
-      }
-      if (this.texts.blocked(path, [])) {
-        failed.push(`${basename(path)} has text that doesn't parse`);
-        continue;
-      }
-      const wasClean = !this.isDocDirty(path);
-      this.fromElsewhere(() => {
-        // Last removed first: each went back from where the ones after it left the file.
-        for (const r of [...removed].reverse()) {
-          if (!doc.file.requests.some((q) => q._key === r.request._key)) putBack(doc.file, structuredClone(r.request), r.after, true);
-        }
-      });
-      if (wasClean && removed.some((r) => r.saved)) await this.save(path);
-    }
-    const restored: TrashedPath[] = [];
-    for (const t of step.trashed) {
-      const why = await this.restoreTrashed(t);
-      if (why) failed.push(why);
-      else restored.push(t);
-    }
-    if (restored.length) {
-      await this.refreshTree();
-      if (!restored.every((t) => isRequestFile(t.path))) await this.loadEnvironments();
-      for (const t of restored) {
-        this.problems.changed(this.fileLineTargets(t.path));
-        for (const doc of t.unsaved) {
-          const why = await this.giveBackUnsaved(doc);
-          if (why) failed.push(why);
-        }
-      }
-    }
-    return failed;
-  }
-
-  /** Restores folder or file `t` from the trash to its path, never over anything there; why not, if it can't. */
-  private async restoreTrashed(t: TrashedPath): Promise<string | null> {
-    const name = `"${basename(t.path)}"`;
-    if (t.item === null) return `${name} is in ${wording().trash}`;
-    try {
-      const outcome = await api.restoreFromTrash(t.item, t.path);
-      if (outcome === "pathTaken") return `${name}'s path is taken`;
-      if (outcome === "notInTrash") return `${name} is no longer in ${wording().trash}`;
-      return null;
-    } catch (e) {
-      return `${name} (${errorMessage(e)})`;
-    }
-  }
-
-  /** A restored file's document `before` gets its unsaved edits back, while the file is still as it was saved then. */
-  private async giveBackUnsaved(before: Doc): Promise<string | null> {
-    let file: HttpFile;
-    try {
-      file = await api.readHttpFile(before.path);
-    } catch {
-      return `${basename(before.path)} is gone`;
-    }
-    if (this.docs[before.path] || !this.matchesSaved(before, file)) return `${basename(before.path)} has been changed since`;
-    this.fromElsewhere(() => (this.docs[before.path] = structuredClone(before)));
-    return null;
-  }
-
-  /** Gives the documents and requests a Discard changes threw away their unsaved edits back, where nothing changed since. */
-  private undoDiscard(step: Extract<UndoStep, { action: "discard" }>): string[] {
-    const failed: string[] = [];
-    for (const { before, savedAfter } of step.docs) {
-      const doc = this.docs[before.path];
-      if (!doc || savedState(doc) !== savedAfter || this.isDocDirty(before.path)) {
-        failed.push(`${basename(before.path)} has been changed since`);
-        continue;
-      }
-      const orphanSaved = Object.fromEntries(before.orphans.filter((r) => r._key! in before.saved).map((r) => [r._key!, before.saved[r._key!]]));
-      this.fromElsewhere(
-        () =>
-          (this.docs[before.path] = {
-            ...doc,
-            file: structuredClone(before.file),
-            orphans: structuredClone(before.orphans),
-            saved: { ...orphanSaved, ...doc.saved },
-            sources: { ...before.sources },
-            fileText: before.fileText,
-          }),
-      );
-    }
-    for (const r of step.requests) {
-      const doc = this.docs[r.path];
-      const now = this.findRequest(r.path, r.request._key!);
-      if (!doc || (now && this.isRequestDirty(r.path, r.request._key!))) {
-        failed.push(`"${displayName(r.request)}" has been changed since`);
-        continue;
-      }
-      const request = structuredClone(r.request);
-      this.fromElsewhere(() => {
-        const list = r.orphan ? doc.orphans : doc.file.requests;
-        const at = list.findIndex((q) => q._key === request._key);
-        if (at >= 0) list[at] = request;
-        else if (r.orphan) list.push(request);
-        else putBack(doc.file, request, r.after, false);
-        if (r.source) doc.sources[request._key!] = r.source;
-      });
-    }
-    return failed;
   }
 
   /**
@@ -3314,6 +3203,27 @@ class AppStore {
       toast: (kind, message) => store.toast(kind, message),
       choose: (title, message, buttons, asker) => store.choose(title, message, buttons, asker),
       exchangeShape: (path, name) => store.session.exchangeShape(path, name),
+    };
+  }
+
+  private undoHost(): UndoHost {
+    const store = this;
+    return {
+      get docs() {
+        return store.docs;
+      },
+      readDoc: (path) => store.readDoc(path, {}),
+      blocked: (path) => !!store.texts.blocked(path, []),
+      isDocDirty: (path) => store.isDocDirty(path),
+      isRequestDirty: (path, key) => store.isRequestDirty(path, key),
+      findRequest: (path, key) => store.findRequest(path, key),
+      fromElsewhere: (change) => store.fromElsewhere(change),
+      save: (path) => store.save(path),
+      refreshTree: () => store.refreshTree(),
+      loadEnvironments: () => store.loadEnvironments(),
+      problemsChanged: (path) => store.problems.changed(store.fileLineTargets(path)),
+      matchesSaved: (doc, file) => store.matchesSaved(doc, file),
+      savedState,
     };
   }
 
