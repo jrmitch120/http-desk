@@ -5026,3 +5026,194 @@ describe("Preview tabs (#247)", () => {
     });
   });
 });
+
+describe("Discard changes (#411)", () => {
+  const BOOKS = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]);
+
+  it("on a request puts it back as last saved; its tab stays open, clean", async () => {
+    const [list, create] = await openAll(BOOKS());
+    app.requestFor(list)!.url = "https://x/books?edited";
+    app.requestFor(create)!.url = "https://x/books/new";
+    expect(app.hasUnsavedEdits(PATH, list.key)).toBe(true);
+
+    await app.discardChanges({ kind: "request", path: PATH, key: list.key });
+
+    expect(app.dialog).toBeNull();
+    expect(app.requestFor(list)!.url).toBe("https://x/books");
+    expect(app.isRequestDirty(PATH, list.key)).toBe(false);
+    expect(app.hasUnsavedEdits(PATH, list.key)).toBe(false);
+    expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id]);
+    // Only that request: the other keeps its edits.
+    expect(app.requestFor(create)!.url).toBe("https://x/books/new");
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(readHttpFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("on a request never saved drops it and closes its tab", async () => {
+    const [list] = await openAll(BOOKS());
+    app.requestFor(list)!.url = "https://x/books?edited";
+    await app.addRequest(PATH, { ...newRequest("Archive"), method: "POST", url: "https://x/archive" });
+    const archive = app.activeTab as RequestTab;
+    expect(app.hasUnsavedEdits(PATH, archive.key)).toBe(true);
+
+    await app.discardChanges({ kind: "request", path: PATH, key: archive.key });
+
+    expect(app.docs[PATH].file.requests.map((r) => r.name)).toEqual(["List", "Create"]);
+    expect(app.tabs.map((t) => t.id)).not.toContain(archive.id);
+    expect(app.tabs).toHaveLength(2);
+    expect(app.isRequestDirty(PATH, list.key)).toBe(true);
+  });
+
+  it("on an Orphaned tab's request puts back its last saved state; the tab stays an Orphaned tab", async () => {
+    const [, create] = await openAll(BOOKS());
+    app.requestFor(create)!.url = "https://x/books/new";
+    readHttpFile.mockResolvedValueOnce(fileOf(["GET", "List", "https://x/books"]));
+    await app.reload(PATH);
+    expect(app.isOrphaned(create)).toBe(true);
+
+    await app.discardChanges({ kind: "request", path: PATH, key: create.key });
+
+    expect(app.requestFor(create)!.url).toBe("https://x/books");
+    expect(app.isOrphaned(create)).toBe(true);
+    expect(app.dirtyDocs()).toEqual([]);
+  });
+
+  it("on a file drops every unsaved edit: changed, added and deleted requests, and file variables", async () => {
+    const disk = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"], ["DELETE", "Remove", "https://x/books/1"]);
+    const [list, create, remove] = await openAll(disk());
+    const doc = app.docs[PATH];
+    app.requestFor(list)!.url = "https://x/books?edited";
+    doc.file.header.variables.push({ name: "host", value: "https://x" });
+    await app.addRequest(PATH, { ...newRequest("Archive"), method: "POST", url: "https://x/archive" });
+    const archive = app.activeTab as RequestTab;
+    const deleting = app.deleteRequest(PATH, create.key);
+    await answer("delete");
+    await deleting;
+    expect(app.hasUnsavedEdits(PATH)).toBe(true);
+    expect(app.hasUnsavedEdits("/ws/api")).toBe(true);
+
+    readHttpFile.mockResolvedValueOnce(disk());
+    await app.discardChanges({ kind: "file", path: PATH });
+
+    expect(app.dialog).toBeNull();
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.isDocDirty(PATH)).toBe(false);
+    expect(app.hasUnsavedEdits("/ws/api")).toBe(false);
+    // The request deleted but not saved is back.
+    expect(app.docs[PATH].file.requests.map((r) => r.name)).toEqual(["List", "Create", "Remove"]);
+    expect(app.docs[PATH].file.header.variables).toEqual([]);
+    // Open tabs stay open on the version on disk; the never-saved request's closes.
+    expect(app.tabs.map((t) => t.id)).toEqual([list.id, remove.id]);
+    expect(app.tabs.map((t) => t.id)).not.toContain(archive.id);
+    expect(app.requestFor(list)!.url).toBe("https://x/books");
+    expect(app.isOrphaned(list)).toBe(false);
+  });
+
+  it("on a file keeps tabs on requests whose name, method and URL were all edited", async () => {
+    const [list, create] = await openAll(BOOKS());
+    Object.assign(app.requestFor(list)!, { name: "Everything", method: "PUT", url: "https://x/all" });
+
+    readHttpFile.mockResolvedValueOnce(BOOKS());
+    await app.discardChanges({ kind: "file", path: PATH });
+
+    expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id]);
+    expect(app.requestFor(list)).toMatchObject({ name: "List", method: "GET", url: "https://x/books" });
+    expect(app.isOrphaned(list)).toBe(false);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  describe("while text doesn't parse", () => {
+    // The real core (WASM) reads the text.
+    const TEXT = "@host = https://example.com\n\n### List\nGET {{host}}/books\n\n### Create\nPOST {{host}}/books\n";
+    const parsed = () => invokeCore<HttpFile>("parse_file", { text: TEXT });
+    beforeEach(() => {
+      api.parseFileText.mockImplementation(async (text: string) => invokeCore("parse_file_text", { text }));
+      api.fileText.mockImplementation(async (f: HttpFile) => invokeCore("file_text", { file: f }));
+      api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+      api.requestSource.mockImplementation(async (request: unknown) => invokeCore("request_source", { request }));
+    });
+
+    it("a file whose file view text doesn't parse reads as on disk again, its views clean and editable", async () => {
+      const [list, create] = await openAll(parsed());
+      await app.openFileView(PATH);
+      // An edit that parses, then one that doesn't.
+      await app.texts.edit(PATH, fileView, TEXT.replace("GET {{host}}/books", "GET {{host}}/books/all"));
+      expect(app.requestFor(list)!.url).toBe("{{host}}/books/all");
+      await app.texts.edit(PATH, fileView, TEXT.replace("POST {{host}}/books", "POST {{host}}/books and more"));
+      expect(app.texts.isInvalid(PATH, fileView)).toBe(true);
+      expect(app.hasUnsavedEdits(PATH)).toBe(true);
+
+      readHttpFile.mockResolvedValueOnce(parsed());
+      await app.discardChanges({ kind: "file", path: PATH });
+
+      expect(errors()).toEqual([]);
+      expect(app.texts.isInvalid(PATH, fileView)).toBe(false);
+      expect(app.texts.typed(PATH, fileView)).toBeNull();
+      expect(app.isDocDirty(PATH)).toBe(false);
+      expect(app.requestFor(list)!.url).toBe("{{host}}/books");
+      expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id, app.tabs[2].id]);
+      expect([app.texts.lock(list), app.texts.lock(create)]).toEqual([null, null]);
+    });
+
+    it("a request whose Source view text doesn't parse is put back as last saved", async () => {
+      const [list, create] = await openAll(parsed());
+      await app.texts.edit(PATH, sourceView(create.key), "### Create\nPOST {{host}}/books and more\n");
+      expect(app.texts.isInvalid(PATH, sourceView(create.key))).toBe(true);
+      expect(app.hasUnsavedEdits(PATH, create.key)).toBe(true);
+
+      await app.discardChanges({ kind: "request", path: PATH, key: create.key });
+
+      expect(errors()).toEqual([]);
+      expect(app.texts.isInvalid(PATH, sourceView(create.key))).toBe(false);
+      expect(app.isDocDirty(PATH)).toBe(false);
+      expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id]);
+    });
+  });
+
+  describe("on a folder", () => {
+    const OTHER = "/ws/api/v2/orders.http";
+    const ELSEWHERE = "/ws/docs/notes.http";
+    async function editFiles(...paths: string[]) {
+      for (const p of paths) {
+        readHttpFile.mockResolvedValueOnce(BOOKS());
+        const doc = (await app.loadDoc(p))!;
+        doc.file.requests[0].url = "https://x/books?edited";
+      }
+    }
+
+    it("discards every Request file under it with unsaved edits, after one confirmation naming how many", async () => {
+      await editFiles(PATH, OTHER, ELSEWHERE);
+      expect(app.hasUnsavedEdits("/ws/api")).toBe(true);
+
+      readHttpFile.mockImplementation(async () => BOOKS());
+      const discarding = app.discardChanges({ kind: "folder", path: "/ws/api" });
+      await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+      expect(app.dialog!.message).toContain("2 files");
+      expect(app.dialog!.buttons.map((b) => b.label)).toEqual(["Cancel", "Discard changes"]);
+      app.closeDialog("discard");
+      await discarding;
+
+      expect(app.dirtyDocs()).toEqual([ELSEWHERE]);
+      expect(app.hasUnsavedEdits("/ws/api")).toBe(false);
+    });
+
+    it("Cancel discards nothing", async () => {
+      await editFiles(PATH, OTHER);
+      const discarding = app.discardChanges({ kind: "folder", path: "/ws/api" });
+      await answer("cancel");
+      await discarding;
+
+      expect(app.dirtyDocs().sort()).toEqual([PATH, OTHER]);
+      expect(readHttpFile).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks nothing when only one file under it has unsaved edits", async () => {
+      await editFiles(OTHER, ELSEWHERE);
+      readHttpFile.mockImplementation(async () => BOOKS());
+      await app.discardChanges({ kind: "folder", path: "/ws/api" });
+
+      expect(app.dialog).toBeNull();
+      expect(app.dirtyDocs()).toEqual([ELSEWHERE]);
+    });
+  });
+});

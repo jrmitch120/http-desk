@@ -207,6 +207,12 @@ export interface Renaming {
   dir: string;
 }
 
+/** What Discard changes throws the unsaved edits of: a request, a Request file, or every Request file under a folder. */
+export type DiscardScope = { kind: "request"; path: string; key: string } | { kind: "file"; path: string } | { kind: "folder"; path: string };
+
+/** Whether `p` is the path `path` or a path under it. */
+const isUnder = (path: string, p: string) => p === path || p.startsWith(path + "/") || p.startsWith(path + "\\");
+
 /**
  * What a Multi-request edit is aimed at: every request of a Request file, every request
  * in a folder and the folders below it (files not open included), or the requests
@@ -1565,21 +1571,93 @@ class AppStore {
   }
 
   /**
-   * Puts request `key` of `path` back as last saved (drops it, if it never was). Only
-   * "Don't save" on closing its own tab calls it, so it changes no request another tab
-   * shows: no `fromElsewhere` needed to leave the Preview tab a Preview tab.
+   * Puts request `key` of `path` (in the file, or held by an Orphaned tab) back as last
+   * saved (drops it, if it never was). "Don't save" on closing its own tab calls it, so
+   * changes no request another tab shows; Discard changes calls it from elsewhere.
    */
   private revertRequest(path: string, key: string) {
     const doc = this.docs[path];
     if (!doc || this.refused(path)) return;
     this.texts.drop(path, sourceView(key));
+    const saved = doc.saved[key] ? { ...JSON.parse(doc.saved[key]), _key: key } : null;
     const idx = doc.file.requests.findIndex((r) => r._key === key);
-    if (idx < 0) return;
-    if (doc.saved[key]) {
-      doc.file.requests[idx] = { ...JSON.parse(doc.saved[key]), _key: key };
-    } else {
-      doc.file.requests.splice(idx, 1); // never saved
+    if (idx >= 0) {
+      if (saved) doc.file.requests[idx] = saved;
+      else doc.file.requests.splice(idx, 1); // never saved
+      return;
     }
+    // An Orphaned tab's request.
+    const orphan = doc.orphans.findIndex((r) => r._key === key);
+    if (orphan >= 0 && saved) doc.orphans[orphan] = saved;
+    else if (orphan >= 0) doc.orphans.splice(orphan, 1);
+  }
+
+  /**
+   * Whether Discard changes has anything to throw away at `path`: request `key` of it, the
+   * Request file, or (for a folder) any Request file under it with unsaved edits.
+   */
+  hasUnsavedEdits(path: string, key?: string): boolean {
+    if (key !== undefined) return this.isRequestDirty(path, key);
+    return this.dirtyDocs().some((p) => isUnder(path, p));
+  }
+
+  /**
+   * Discard changes (GLOSSARY): throws away the unsaved edits of a request, a Request file
+   * or every Request file under a folder, so each reads again as it is on disk. A request
+   * never saved goes, and its tabs close; the other tabs stay open. Asks first only when
+   * several files are affected.
+   */
+  async discardChanges(scope: DiscardScope) {
+    if (scope.kind === "request") return this.discardRequest(scope.path, scope.key);
+    if (scope.kind === "file") return this.discardFile(scope.path);
+    const paths = this.dirtyDocs().filter((p) => isUnder(scope.path, p));
+    if (paths.length > 1) {
+      const r = await this.choose("Discard changes", `Discard the unsaved changes in ${counted(paths.length, "file")} in ${basename(scope.path)}?`, [
+        CANCEL,
+        { label: "Discard changes", value: "discard", role: "destructive", danger: true },
+      ]);
+      if (r.button !== "discard") return;
+    }
+    for (const p of paths) await this.discardFile(p);
+  }
+
+  /**
+   * Discard changes on the Request file at `path`: drops the text typed in its views
+   * (whether it parses or not) and reads it from disk again. Each request is found again
+   * as last saved, so its tabs stay on it however it was edited; an Orphaned tab's request
+   * goes back to its last saved state; a request never saved goes, and its tabs close.
+   */
+  private async discardFile(path: string) {
+    const old = this.docs[path];
+    if (!old) return;
+    let file: HttpFile;
+    try {
+      file = await api.readHttpFile(path);
+    } catch (e) {
+      this.toast("error", errorMessage(e));
+      return;
+    }
+    if (this.docs[path] !== old) return; // another workspace, or a reload meanwhile
+    this.texts.drop(path, fileView);
+    for (const r of [...old.file.requests, ...old.orphans]) this.texts.drop(path, sourceView(r._key!));
+    const asSaved = (key: string): Request => ({ ...JSON.parse(old.saved[key]), _key: key });
+    const savedKeys = old.savedOrder ? old.savedOrder.split(",") : [];
+    const known = (r: Request, position: number | null): KnownRequest => ({ key: r._key!, name: r.name, method: r.method, url: r.url, position });
+    const savedOrphans = old.orphans.filter((r) => old.saved[r._key!]).map((r) => asSaved(r._key!));
+    const unused = reattach([...savedKeys.map((k, i) => known(asSaved(k), i)), ...savedOrphans.map((r) => known(r, null))], file.requests);
+    const held = new Set(this.tabs.flatMap((t) => (t.kind === "request" && t.path === path ? [t.key] : [])));
+    // Requests last saved but gone from disk now: their tabs stay Orphaned tabs, unedited.
+    const orphans = [...savedKeys.map(asSaved), ...savedOrphans].filter((r) => unused.has(r._key!) && held.has(r._key!));
+    this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, file, orphans, old.saved)));
+    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && !this.findRequest(path, t.key))) this.removeTab(t.id);
+  }
+
+  /** Discard changes on request `key` of `path`. */
+  private discardRequest(path: string, key: string) {
+    const doc = this.docs[path];
+    if (!doc) return;
+    this.fromElsewhere(() => this.revertRequest(path, key));
+    if (!this.findRequest(path, key)) for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
   }
 
   /**
