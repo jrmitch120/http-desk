@@ -1,16 +1,24 @@
 // The undo step of an Explorer Delete or Discard changes (spec #409): what the store
-// keeps, in memory only, to take back the latest one, and where a request goes back.
+// keeps, in memory only, to take back the latest one, and how Undo puts it back
+// through the store (`UndoHost`, as RunnerStore works through RunnerHost).
+import { api, errorMessage } from "./api";
+import { basename, displayName } from "./http";
+import { wording } from "./platform";
 import type { FileEdit, SourceEdit } from "./textViews.svelte";
 import type { Doc } from "./store.svelte";
+import { isRequestFile } from "./tree";
 import type { HttpFile, Request } from "./types";
 
-/** A request a Delete removed from its file. */
-export interface DeletedRequest {
+/** A request as a Delete or Discard changes found it, in the file at `path`. */
+interface RequestBefore {
   path: string;
-  /** As it was removed, with the text that preceded it (`leading`), which went on to what followed it. */
   request: Request;
-  /** The request that preceded it then (null: it was the first). */
+  /** The request that preceded it in the file then (null: it was the first), where it goes back if it's gone. */
   after: string | null;
+}
+
+/** A request a Delete removed from its file, `request` with the text that preceded it (`leading`), which went on to what followed it. */
+export interface DeletedRequest extends RequestBefore {
   /** Whether the Delete saved its file (it was clean): Undo saves it back. */
   saved: boolean;
 }
@@ -43,13 +51,9 @@ export interface DiscardedDoc {
 }
 
 /** A request whose unsaved edits Discard changes threw away (the rest of its file kept its own). */
-export interface DiscardedRequest {
-  path: string;
-  request: Request;
+export interface DiscardedRequest extends RequestBefore {
   /** Held by an Orphaned tab, not in the file. */
   orphan: boolean;
-  /** The request that preceded it in the file (null: it was the first), where it goes back if the discard dropped it. */
-  after: string | null;
   source: SourceEdit | null;
 }
 
@@ -79,4 +83,139 @@ export function putBack(file: HttpFile, request: Request, after: string | null, 
     else if (!next && file.trailing.startsWith(lead)) file.trailing = file.trailing.slice(lead.length);
   }
   file.requests.splice(at, 0, request);
+}
+
+/** What Undo needs of the store: its documents, and the ways it changes them and the tree. */
+export interface UndoHost {
+  readonly docs: Record<string, Doc>;
+  /** The document of the Request file at `path`, read from disk if it isn't open. */
+  readDoc(path: string): Promise<Doc | null>;
+  /** Whether a view of the file at `path` holds text that doesn't parse, refusing changes from outside it. */
+  blocked(path: string): boolean;
+  isDocDirty(path: string): boolean;
+  isRequestDirty(path: string, key: string): boolean;
+  findRequest(path: string, key: string): Request | undefined;
+  /** Makes a change to requests from outside their tabs (`AppStore.fromElsewhere`). */
+  fromElsewhere(change: () => void): void;
+  save(path: string): Promise<unknown>;
+  refreshTree(): Promise<void>;
+  loadEnvironments(): Promise<void>;
+  /** The app put back `path` (no watcher event follows): the Problems panel looks at it again. */
+  problemsChanged(path: string): void;
+  /** Whether `file`, fresh from disk, is still what `doc` was last loaded or saved as. */
+  matchesSaved(doc: Doc, file: HttpFile): boolean;
+  /** `doc`'s saved state, which a Discard's undo step compares (`DiscardedDoc.savedAfter`). */
+  savedState(doc: Doc): string;
+}
+
+/** Puts back the requests a Delete removed and the items it trashed; what couldn't be, said. */
+export async function undoDelete(host: UndoHost, step: Extract<UndoStep, { action: "delete" }>): Promise<string[]> {
+  const failed: string[] = [];
+  for (const path of new Set(step.requests.map((r) => r.path))) {
+    const removed = step.requests.filter((r) => r.path === path);
+    const doc = await host.readDoc(path);
+    if (!doc || doc.missing) {
+      failed.push(`${basename(path)} is gone`);
+      continue;
+    }
+    if (host.blocked(path)) {
+      failed.push(`${basename(path)} has text that doesn't parse`);
+      continue;
+    }
+    const wasClean = !host.isDocDirty(path);
+    host.fromElsewhere(() => {
+      // Last removed first: each went back from where the ones after it left the file.
+      for (const r of [...removed].reverse()) {
+        if (!doc.file.requests.some((q) => q._key === r.request._key)) putBack(doc.file, structuredClone(r.request), r.after, true);
+      }
+    });
+    if (wasClean && removed.some((r) => r.saved)) await host.save(path);
+  }
+  const restored: TrashedPath[] = [];
+  for (const t of step.trashed) {
+    const why = await restoreTrashed(t);
+    if (why) failed.push(why);
+    else restored.push(t);
+  }
+  if (restored.length) {
+    await host.refreshTree();
+    if (!restored.every((t) => isRequestFile(t.path))) await host.loadEnvironments();
+    for (const t of restored) {
+      host.problemsChanged(t.path);
+      for (const doc of t.unsaved) {
+        const why = await giveBackUnsaved(host, doc);
+        if (why) failed.push(why);
+      }
+    }
+  }
+  return failed;
+}
+
+/** Restores folder or file `t` from the trash to its path, never over anything there; why not, if it can't. */
+async function restoreTrashed(t: TrashedPath): Promise<string | null> {
+  const name = `"${basename(t.path)}"`;
+  if (t.item === null) return `${name} is in ${wording().trash}`;
+  try {
+    const outcome = await api.restoreFromTrash(t.item, t.path);
+    if (outcome === "pathTaken") return `${name}'s path is taken`;
+    if (outcome === "notInTrash") return `${name} is no longer in ${wording().trash}`;
+    return null;
+  } catch (e) {
+    return `${name} (${errorMessage(e)})`;
+  }
+}
+
+/** A restored file's document `before` gets its unsaved edits back, while the file is still as it was saved then. */
+async function giveBackUnsaved(host: UndoHost, before: Doc): Promise<string | null> {
+  let file: HttpFile;
+  try {
+    file = await api.readHttpFile(before.path);
+  } catch {
+    return `${basename(before.path)} is gone`;
+  }
+  if (host.docs[before.path] || !host.matchesSaved(before, file)) return `${basename(before.path)} has been changed since`;
+  host.fromElsewhere(() => (host.docs[before.path] = structuredClone(before)));
+  return null;
+}
+
+/** Gives the documents and requests a Discard changes threw away their unsaved edits back, where nothing changed since. */
+export function undoDiscard(host: UndoHost, step: Extract<UndoStep, { action: "discard" }>): string[] {
+  const failed: string[] = [];
+  for (const { before, savedAfter } of step.docs) {
+    const doc = host.docs[before.path];
+    if (!doc || host.savedState(doc) !== savedAfter || host.isDocDirty(before.path)) {
+      failed.push(`${basename(before.path)} has been changed since`);
+      continue;
+    }
+    const orphanSaved = Object.fromEntries(before.orphans.filter((r) => r._key! in before.saved).map((r) => [r._key!, before.saved[r._key!]]));
+    host.fromElsewhere(
+      () =>
+        (host.docs[before.path] = {
+          ...doc,
+          file: structuredClone(before.file),
+          orphans: structuredClone(before.orphans),
+          saved: { ...orphanSaved, ...doc.saved },
+          sources: { ...before.sources },
+          fileText: before.fileText,
+        }),
+    );
+  }
+  for (const r of step.requests) {
+    const doc = host.docs[r.path];
+    const now = host.findRequest(r.path, r.request._key!);
+    if (!doc || (now && host.isRequestDirty(r.path, r.request._key!))) {
+      failed.push(`"${displayName(r.request)}" has been changed since`);
+      continue;
+    }
+    const request = structuredClone(r.request);
+    host.fromElsewhere(() => {
+      const list = r.orphan ? doc.orphans : doc.file.requests;
+      const at = list.findIndex((q) => q._key === request._key);
+      if (at >= 0) list[at] = request;
+      else if (r.orphan) list.push(request);
+      else putBack(doc.file, request, r.after, false);
+      if (r.source) doc.sources[request._key!] = r.source;
+    });
+  }
+  return failed;
 }

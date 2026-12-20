@@ -40,7 +40,7 @@ import { chosenAgent, DEFAULT_AGENT_COMMAND, type AskContext, type AskWindow, ty
 import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
-import { putBack, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoStep, type UnsavedDoc } from "./explorerUndo";
+import { undoDelete, undoDiscard, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoHost, type UndoStep, type UnsavedDoc } from "./explorerUndo";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
@@ -386,10 +386,24 @@ export function outermostRows(rows: ExplorerRow[]): { paths: string[]; requests:
 }
 
 /** The first few of `names`, quoted, for a confirmation: "a", "b", "c" and 2 more. */
-export function fewNames(names: string[], few = 3): string {
+export function fewNames(names: string[]): string {
+  const few = 3;
   const quoted = names.map((n) => `"${n}"`);
   return joinAnd(quoted.length > few ? [...quoted.slice(0, few), `${quoted.length - few} more`] : quoted);
 }
+
+/** How many of each kind, for a message: "2 requests, 1 file and 3 folders", leaving out the kinds there are none of. */
+function countedKinds(counts: [count: number, noun: string][]): string {
+  return joinAnd(counts.filter(([n]) => n).map(([n, noun]) => counted(n, noun)));
+}
+
+/** Request `key` of `doc` as last saved (it must have been). */
+function savedRequest(doc: Doc, key: string): Request {
+  return { ...JSON.parse(doc.saved[key]), _key: key };
+}
+
+/** A request the Explorer is acting on, loaded. */
+type LoadedRequest = RequestRef & { req: Request };
 
 /** A tab the user closed (Reopen Closed Tab): what it showed, and where it sat in the tab bar. */
 type ClosedTab = ({ kind: "request" } & RequestRef & { index: number }) | { kind: "file"; path: string; index: number };
@@ -1620,7 +1634,7 @@ class AppStore {
     const doc = this.docs[path];
     if (!doc || this.refused(path)) return;
     this.texts.drop(path, sourceView(key));
-    const saved = doc.saved[key] ? { ...JSON.parse(doc.saved[key]), _key: key } : null;
+    const saved = doc.saved[key] ? savedRequest(doc, key) : null;
     const idx = doc.file.requests.findIndex((r) => r._key === key);
     if (idx >= 0) {
       if (saved) doc.file.requests[idx] = saved;
@@ -1635,10 +1649,12 @@ class AppStore {
 
   /**
    * Whether Discard changes has anything to throw away at `path`: request `key` of it, the
-   * Request file, or (for a folder) any Request file under it with unsaved edits.
+   * Request file, or (for a folder) any Request file under it with unsaved edits. Not a
+   * request while a view's text that doesn't parse refuses it (`refused`): Discard on its
+   * file is the way out then.
    */
   hasUnsavedEdits(path: string, key?: string): boolean {
-    if (key !== undefined) return this.isRequestDirty(path, key);
+    if (key !== undefined) return this.isRequestDirty(path, key) && !this.texts.blocked(path);
     return this.dirtyDocs().some((p) => isUnder(path, p));
   }
 
@@ -1721,7 +1737,7 @@ class AppStore {
     const before = this.unsavedState(old);
     this.texts.drop(path, fileView);
     for (const r of [...old.file.requests, ...old.orphans]) this.texts.drop(path, sourceView(r._key!));
-    const asSaved = (key: string): Request => ({ ...JSON.parse(old.saved[key]), _key: key });
+    const asSaved = (key: string) => savedRequest(old, key);
     const savedKeys = old.savedOrder ? old.savedOrder.split(",") : [];
     const known = (r: Request, position: number | null): KnownRequest => ({ key: r._key!, name: r.name, method: r.method, url: r.url, position });
     const savedOrphans = old.orphans.filter((r) => old.saved[r._key!]).map((r) => asSaved(r._key!));
@@ -1748,7 +1764,7 @@ class AppStore {
       source: doc.sources[key] ?? null,
     };
     this.fromElsewhere(() => this.revertRequest(path, key));
-    if (!this.findRequest(path, key)) for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+    if (!this.findRequest(path, key)) this.closeRequestTabs(path, key);
     return discarded;
   }
 
@@ -1789,120 +1805,9 @@ class AppStore {
   async undo(step: UndoStep | null = this.undoStep) {
     if (!step || step !== this.undoStep) return;
     this.undoStep = null;
-    const failed = step.action === "delete" ? await this.undoDelete(step) : this.undoDiscard(step);
+    const host = this.undoHost();
+    const failed = step.action === "delete" ? await undoDelete(host, step) : undoDiscard(host, step);
     if (failed.length) this.toast("warning", `Not restored: ${joinAnd(failed)}.`);
-  }
-
-  /** Puts back the requests a Delete removed and the items it trashed; what couldn't be, said. */
-  private async undoDelete(step: Extract<UndoStep, { action: "delete" }>): Promise<string[]> {
-    const failed: string[] = [];
-    for (const path of new Set(step.requests.map((r) => r.path))) {
-      const removed = step.requests.filter((r) => r.path === path);
-      const doc = await this.readDoc(path, {});
-      if (!doc || doc.missing) {
-        failed.push(`${basename(path)} is gone`);
-        continue;
-      }
-      if (this.texts.blocked(path, [])) {
-        failed.push(`${basename(path)} has text that doesn't parse`);
-        continue;
-      }
-      const wasClean = !this.isDocDirty(path);
-      this.fromElsewhere(() => {
-        // Last removed first: each went back from where the ones after it left the file.
-        for (const r of [...removed].reverse()) {
-          if (!doc.file.requests.some((q) => q._key === r.request._key)) putBack(doc.file, structuredClone(r.request), r.after, true);
-        }
-      });
-      if (wasClean && removed.some((r) => r.saved)) await this.save(path);
-    }
-    const restored: TrashedPath[] = [];
-    for (const t of step.trashed) {
-      const why = await this.restoreTrashed(t);
-      if (why) failed.push(why);
-      else restored.push(t);
-    }
-    if (restored.length) {
-      await this.refreshTree();
-      if (!restored.every((t) => isRequestFile(t.path))) await this.loadEnvironments();
-      for (const t of restored) {
-        this.problems.changed(this.fileLineTargets(t.path));
-        for (const doc of t.unsaved) {
-          const why = await this.giveBackUnsaved(doc);
-          if (why) failed.push(why);
-        }
-      }
-    }
-    return failed;
-  }
-
-  /** Restores folder or file `t` from the trash to its path, never over anything there; why not, if it can't. */
-  private async restoreTrashed(t: TrashedPath): Promise<string | null> {
-    const name = `"${basename(t.path)}"`;
-    if (t.item === null) return `${name} is in ${wording().trash}`;
-    try {
-      const outcome = await api.restoreFromTrash(t.item, t.path);
-      if (outcome === "pathTaken") return `${name}'s path is taken`;
-      if (outcome === "notInTrash") return `${name} is no longer in ${wording().trash}`;
-      return null;
-    } catch (e) {
-      return `${name} (${errorMessage(e)})`;
-    }
-  }
-
-  /** A restored file's document `before` gets its unsaved edits back, while the file is still as it was saved then. */
-  private async giveBackUnsaved(before: Doc): Promise<string | null> {
-    let file: HttpFile;
-    try {
-      file = await api.readHttpFile(before.path);
-    } catch {
-      return `${basename(before.path)} is gone`;
-    }
-    if (this.docs[before.path] || !this.matchesSaved(before, file)) return `${basename(before.path)} has been changed since`;
-    this.fromElsewhere(() => (this.docs[before.path] = structuredClone(before)));
-    return null;
-  }
-
-  /** Gives the documents and requests a Discard changes threw away their unsaved edits back, where nothing changed since. */
-  private undoDiscard(step: Extract<UndoStep, { action: "discard" }>): string[] {
-    const failed: string[] = [];
-    for (const { before, savedAfter } of step.docs) {
-      const doc = this.docs[before.path];
-      if (!doc || savedState(doc) !== savedAfter || this.isDocDirty(before.path)) {
-        failed.push(`${basename(before.path)} has been changed since`);
-        continue;
-      }
-      const orphanSaved = Object.fromEntries(before.orphans.filter((r) => r._key! in before.saved).map((r) => [r._key!, before.saved[r._key!]]));
-      this.fromElsewhere(
-        () =>
-          (this.docs[before.path] = {
-            ...doc,
-            file: structuredClone(before.file),
-            orphans: structuredClone(before.orphans),
-            saved: { ...orphanSaved, ...doc.saved },
-            sources: { ...before.sources },
-            fileText: before.fileText,
-          }),
-      );
-    }
-    for (const r of step.requests) {
-      const doc = this.docs[r.path];
-      const now = this.findRequest(r.path, r.request._key!);
-      if (!doc || (now && this.isRequestDirty(r.path, r.request._key!))) {
-        failed.push(`"${displayName(r.request)}" has been changed since`);
-        continue;
-      }
-      const request = structuredClone(r.request);
-      this.fromElsewhere(() => {
-        const list = r.orphan ? doc.orphans : doc.file.requests;
-        const at = list.findIndex((q) => q._key === request._key);
-        if (at >= 0) list[at] = request;
-        else if (r.orphan) list.push(request);
-        else putBack(doc.file, request, r.after, false);
-        if (r.source) doc.sources[request._key!] = r.source;
-      });
-    }
-    return failed;
   }
 
   /**
@@ -2093,11 +1998,6 @@ class AppStore {
     await this.openRequest(path, { key: copy._key });
   }
 
-  /** Delete on one request: the Explorer selection's Delete with that request alone. */
-  deleteRequest(path: string, key: string) {
-    return this.deleteRows([{ path, key }]);
-  }
-
   /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
   async renameRequest(path: string, key: string, fromTab?: string) {
     const doc = await this.loadDoc(path);
@@ -2196,11 +2096,6 @@ class AppStore {
     if (!isRequestFile(path)) await this.loadEnvironments();
   }
 
-  /** Move to Trash on one folder or file: the Explorer selection's Delete with it alone. */
-  deletePath(path: string) {
-    return this.deleteRows([{ path }]);
-  }
-
   /** The rows an action from row `row` (its menu, its keys) acts on: the Explorer selection when the row is in it, else the row alone. */
   actingRows(row: ExplorerRow): ExplorerRow[] {
     return this.isTreeSelected(row.path, row.key) ? [...this.selectedRows] : [row];
@@ -2216,7 +2111,7 @@ class AppStore {
    */
   async deleteRows(rows: ExplorerRow[]) {
     const { paths, requests: refs } = outermostRows(rows);
-    const requests: (RequestRef & { req: Request })[] = [];
+    const requests: LoadedRequest[] = [];
     for (const ref of refs) {
       const req = (await this.loadDoc(ref.path))?.file.requests.find((r) => r._key === ref.key);
       if (req) requests.push({ ...ref, req });
@@ -2225,7 +2120,7 @@ class AppStore {
     if (this.deleteRefused(requests, paths.length + requests.length === 1)) return;
     if (!(await this.confirmDelete(paths, requests))) return;
     const neighbour = this.rowLeftAfter(paths, requests);
-    const dirs = new Set(paths.filter((p) => (this.tree ? findNode(this.tree, p)?.kind === "dir" : false)));
+    const dirs = new Set(paths.filter((p) => this.isDir(p)));
     const removed: DeletedRequest[] = [];
     for (const path of new Set(requests.map((r) => r.path))) removed.push(...(await this.removeRequests(path, requests.filter((r) => r.path === path).map((r) => r.key))));
     const { trashed, permanent } = await this.trashPaths(paths);
@@ -2244,19 +2139,18 @@ class AppStore {
     else if (!removed.length && permanent.length === 1 && !trashed.length) message = `Deleted "${basename(permanent[0])}" permanently.`;
     else {
       const dirs = gone.filter((p) => folders.has(p)).length;
-      const counts: [number, string][] = [
+      message = `Deleted ${countedKinds([
         [removed.length, "request"],
         [gone.length - dirs, "file"],
         [dirs, "folder"],
-      ];
-      message = `Deleted ${joinAnd(counts.filter(([n]) => n).map(([n, noun]) => counted(n, noun)))}.`;
+      ])}.`;
     }
     this.recordUndo(removed.length || trashed.length ? { action: "delete", requests: removed, trashed } : null, message);
   }
 
   /** Whether a view holds text that doesn't parse in a file `requests` would be deleted
    *  from (the request, or the one after it, which takes its leading text), saying why. */
-  private deleteRefused(requests: (RequestRef & { req: Request })[], alone: boolean): boolean {
+  private deleteRefused(requests: LoadedRequest[], alone: boolean): boolean {
     for (const path of new Set(requests.map((r) => r.path))) {
       const all = this.docs[path]?.file.requests ?? [];
       const keys = requests.filter((r) => r.path === path).flatMap(({ key, req }) => {
@@ -2273,7 +2167,7 @@ class AppStore {
   }
 
   /** The one confirmation of a Delete: what goes, where, and the unsaved edits it loses. */
-  private async confirmDelete(paths: string[], requests: (RequestRef & { req: Request })[]): Promise<boolean> {
+  private async confirmDelete(paths: string[], requests: LoadedRequest[]): Promise<boolean> {
     const words = wording();
     const lost = this.dirtyDocs().filter((p) => paths.some((t) => isUnder(t, p))).length;
     const warning = lost ? ` ${counted(lost, "file")} ${lost === 1 ? "has" : "have"} unsaved edits that will be lost.` : "";
@@ -2286,19 +2180,15 @@ class AppStore {
       title = words.moveToTrash;
       message = words.trashQuestion(basename(paths[0])) + warning;
     } else {
-      const isDir = (p: string) => (this.tree ? findNode(this.tree, p)?.kind === "dir" : false);
-      const [dirs, files] = [paths.filter(isDir), paths.filter((p) => !isDir(p))];
-      const counts = (
-        [
-          [requests.length, "request"],
-          [files.length, "file"],
-          [dirs.length, "folder"],
-        ] as const
-      ).filter(([n]) => n);
-      const what = joinAnd(counts.map(([n, noun]) => counted(n, noun)));
+      const dirs = paths.filter((p) => this.isDir(p)).length;
+      const items: [number, string][] = [
+        [paths.length - dirs, "file"],
+        [dirs, "folder"],
+      ];
+      const what = countedKinds([[requests.length, "request"], ...items]);
       const names = fewNames([...requests.map((r) => displayName(r.req)), ...paths.map(basename)]);
       const removed = !requests.length ? "" : requests.length === 1 ? " The request is removed from its file." : " The requests are removed from their files.";
-      const trashed = !paths.length ? "" : ` The ${joinAnd(counts.filter(([, noun]) => noun !== "request").map(([n, noun]) => (n === 1 ? noun : noun + "s")))} go${paths.length === 1 ? "es" : ""} to ${words.trash}.`;
+      const trashed = !paths.length ? "" : ` The ${joinAnd(items.filter(([n]) => n).map(([n, noun]) => (n === 1 ? noun : noun + "s")))} go${paths.length === 1 ? "es" : ""} to ${words.trash}.`;
       title = requests.length ? "Delete" : words.moveToTrash;
       message = `Delete ${what} (${names})?${removed}${trashed}${warning}`;
     }
@@ -2334,10 +2224,20 @@ class AppStore {
         else doc.file.trailing = req.leading + doc.file.trailing;
       }
       doc.file.requests.splice(idx, 1);
-      for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+      this.closeRequestTabs(path, key);
     }
     if (wasClean) await this.save(path);
     return removed;
+  }
+
+  /** Closes the tabs of request `key` of `path`, gone from its file. */
+  private closeRequestTabs(path: string, key: string) {
+    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+  }
+
+  /** Whether `path` is a folder in the Explorer's tree. */
+  private isDir(path: string): boolean {
+    return this.tree ? findNode(this.tree, path)?.kind === "dir" : false;
   }
 
   /**
@@ -3028,11 +2928,6 @@ class AppStore {
     return tab ? [{ path: tab.path, key: tab.key }] : [];
   }
 
-  /** The requests selected in the explorer: the request rows of the selection (`selectedRows`). */
-  get selectedRequests(): RequestRef[] {
-    return this.selectedRows.filter((r): r is RequestRef => r.key !== undefined);
-  }
-
   /**
    * The requests the Explorer selection (`rows`, the selection now by default) stands for,
    * what Run selection and the Multi-request edits act on: a request row itself, a file
@@ -3067,8 +2962,8 @@ class AppStore {
   /**
    * Selects a row in the explorer, whatever its kind. `only`: a plain click, which drops
    * the picked rows, going back to the active request (a click on a request opens it).
-   * `toggle` (⌘/Ctrl-click, Space): adds or removes the row, keeping what's selected, the
-   * active request included. `range` (Shift-click, Shift+arrows): selects the rows the
+   * `toggle` (⌘/Ctrl-click, Space): adds or removes the row, keeping what's picked (for a
+   * request row with nothing picked, the active request). `range` (Shift-click, Shift+arrows): selects the rows the
    * explorer shows from the last one clicked or toggled (else `start`, else the first
    * selected) to this one.
    */
@@ -3086,7 +2981,9 @@ class AppStore {
       this.selectionAnchor = from < 0 ? row : anchor;
       return;
     } else {
-      const picked = this.selectedRows;
+      // A folder or file is toggled into the picked rows only; a request also into the
+      // active request when nothing is picked.
+      const picked = row.key === undefined ? this.treeSelection : this.selectedRows;
       this.treeSelection = picked.some((r) => sameRow(r, row)) ? picked.filter((r) => !sameRow(r, row)) : [...picked, row];
     }
     this.selectionAnchor = row;
@@ -3109,7 +3006,7 @@ class AppStore {
    *  hides (the row itself stays selected if it was). */
   collapse(path: string) {
     this.expanded[path] = false;
-    this.deselectHidden((r) => r.path.startsWith(path + "/") || (r.path === path && r.key !== undefined));
+    this.deselectHidden((r) => isUnder(path, r.path) && (r.path !== path || r.key !== undefined));
   }
 
   /** Collapse All: every folder and file collapsed but the workspace's root, deselecting
@@ -3306,6 +3203,27 @@ class AppStore {
       toast: (kind, message) => store.toast(kind, message),
       choose: (title, message, buttons, asker) => store.choose(title, message, buttons, asker),
       exchangeShape: (path, name) => store.session.exchangeShape(path, name),
+    };
+  }
+
+  private undoHost(): UndoHost {
+    const store = this;
+    return {
+      get docs() {
+        return store.docs;
+      },
+      readDoc: (path) => store.readDoc(path, {}),
+      blocked: (path) => !!store.texts.blocked(path, []),
+      isDocDirty: (path) => store.isDocDirty(path),
+      isRequestDirty: (path, key) => store.isRequestDirty(path, key),
+      findRequest: (path, key) => store.findRequest(path, key),
+      fromElsewhere: (change) => store.fromElsewhere(change),
+      save: (path) => store.save(path),
+      refreshTree: () => store.refreshTree(),
+      loadEnvironments: () => store.loadEnvironments(),
+      problemsChanged: (path) => store.problems.changed(store.fileLineTargets(path)),
+      matchesSaved: (doc, file) => store.matchesSaved(doc, file),
+      savedState,
     };
   }
 

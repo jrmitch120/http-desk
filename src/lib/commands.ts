@@ -178,14 +178,19 @@ function editCommand(id: CommandId & keyof EditActions, label: string): Command 
 }
 
 /**
- * Linux's Edit → Undo: while the Explorer has focus and there is a Delete or Discard
- * changes to take back, it reads "Undo Delete" or "Undo Discard" and runs Undo;
- * elsewhere it's the text field's or editor's own.
+ * Undo, wrapping Linux's Edit → Undo: while the Explorer has focus and there is a
+ * Delete or Discard changes to take back, ⌘Z (Ctrl+Z off macOS) runs Undo, and on
+ * Linux the menu item reads "Undo Delete" or "Undo Discard" and runs it too;
+ * elsewhere the key and the item are the text field's or editor's own.
  */
 function explorerUndo(edit: Command): Command {
   const explorer = () => focusInExplorer() && app.undoLabel !== null;
   return {
     ...edit,
+    // An alias, never shown: off Linux the menu's Undo is the OS's own (ADR-0005).
+    aliases: [{ mod: true, key: "z" }],
+    keysWhen: explorer,
+    keysNote: "Explorer focused",
     enabled: () => explorer() || edit.enabled(),
     menuLabel: () => (explorer() ? app.undoLabel! : edit.label),
     run: () => (explorer() ? void app.undo() : edit.run()),
@@ -597,7 +602,7 @@ export function shortcutHint(id: CommandId): string {
 export function commandForKey(e: KeyPress): Command | undefined {
   const os = currentOS();
   return COMMANDS.find(
-    (c) => (!c.keysOn || c.keysOn.includes(os)) && (!c.keysWhen || c.keysWhen()) && [c.shortcut, ...(c.aliases ?? [])].some((s) => s && matchesShortcut(e, s, os)),
+    (c) => (!c.keysOn || c.keysOn.includes(os)) && [c.shortcut, ...(c.aliases ?? [])].some((s) => s && matchesShortcut(e, s, os)) && (!c.keysWhen || c.keysWhen()),
   );
 }
 

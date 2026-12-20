@@ -206,7 +206,7 @@ export function focusedEditActions(): EditActions {
 /** Whether focus is in the Explorer (or was, as `focusedEditActions`), where Undo takes back a Delete or Discard changes. Reactive: follows focus. */
 export function focusInExplorer(): boolean {
   focusChanges();
-  return !!document.activeElement?.closest('[role="tree"][aria-label="Explorer"]');
+  return !!globalThis.document?.activeElement?.closest("[data-explorer]");
 }
 
 /** The edit items for an editor. */
