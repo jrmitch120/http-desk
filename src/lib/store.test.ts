@@ -3579,6 +3579,40 @@ describe("Run folder and Run selection", () => {
     expect(app.runner!.title).toBe("3 selected requests");
   });
 
+  it("Run selection on a mixed selection sends the picked requests and every request in the picked files and folders, in tree order, each once (#412)", async () => {
+    await app.loadDoc(ZOO);
+    // Picked bottom-up; the folder and its file aren't loaded or expanded. Animals is picked with its file.
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animals") }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+    app.selectRow({ path: PATH }, "toggle");
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+
+    await app.runSelection();
+
+    expect(sentUrls()).toEqual(["https://x/orders", "https://x/order", "https://x/books", "https://x/book", "https://x/zoo"]);
+    expect(app.runner!.title).toBe("5 selected requests");
+  });
+
+  it("Set header on a mixed selection changes the picked requests and every request in the picked files and folders, each once (#412)", async () => {
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+    await Promise.all([app.loadDoc(ZOO), app.loadDoc(PATH)]);
+    app.selectRow({ path: ZOO }, "toggle");
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animals") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+
+    const setting = app.setHeader({ kind: "selection", requests: await app.selectionRequests() });
+    await vi.waitFor(() => expect(app.settingHeader).not.toBeNull());
+    app.closeSettingHeader({ change: { op: "set", name: "X-Trace", value: "on" }, replace: true });
+    expect(await setting).toBe(true);
+
+    const traced = (path: string) => app.docs[path].file.requests.filter((r) => r.headers.items.some((h) => h.name === "X-Trace")).map((r) => r.name);
+    expect(traced(ORDERS)).toEqual(["Orders", "Order"]);
+    expect(traced(PATH)).toEqual(["Book"]);
+    expect(traced(ZOO)).toEqual(["Animals"]);
+    expect(app.toasts.at(-1)!.message).toBe("Set X-Trace on 4 requests in 3 files.");
+  });
+
   it("⌘/Ctrl-click adds to the open request and toggles; a plain click goes back to just the open request", async () => {
     await app.openRequest(ORDERS, { index: 0 });
     await app.loadDoc(PATH);

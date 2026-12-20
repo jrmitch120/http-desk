@@ -2645,6 +2645,32 @@ class AppStore {
     return this.selectedRows.filter((r): r is RequestRef => r.key !== undefined);
   }
 
+  /**
+   * The requests the Explorer selection (`rows`, the selection now by default) stands for,
+   * what Run selection and the Multi-request edits act on: a request row itself, a file
+   * row every request in it, a folder row every request in every Request file under it.
+   * In Explorer order, each file's in file order, each request once. Loads the files it
+   * needs.
+   */
+  async selectionRequests(rows: ExplorerRow[] = this.selectedRows): Promise<RequestRef[]> {
+    const whole = new Set<string>();
+    const picked = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (row.key !== undefined) picked.set(row.path, (picked.get(row.path) ?? new Set()).add(row.key));
+      else {
+        const node = this.tree && findNode(this.tree, row.path);
+        for (const path of node ? requestFiles(node) : []) whole.add(path);
+      }
+    }
+    const order = new Map((this.tree ? requestFiles(this.tree) : []).map((path, i) => [path, i]));
+    const rank = (path: string) => order.get(path) ?? order.size;
+    const paths = [...new Set([...whole, ...picked.keys()])].sort((a, b) => rank(a) - rank(b));
+    const docs = await Promise.all(paths.map((path) => this.loadDoc(path)));
+    return paths.flatMap((path, i) =>
+      (docs[i]?.file.requests ?? []).filter((r) => whole.has(path) || picked.get(path)?.has(r._key!)).map((r) => ({ path, key: r._key! })),
+    );
+  }
+
   /** Whether the explorer shows the row (a folder or file, or with `key` a request) as selected. */
   isTreeSelected(path: string, key?: string): boolean {
     return this.selectedRows.some((r) => sameRow(r, { path, key }));
@@ -2916,9 +2942,7 @@ class AppStore {
       get docs() {
         return store.docs;
       },
-      get selectedRequests() {
-        return store.selectedRequests;
-      },
+      selectionRequests: () => store.selectionRequests(),
       get session() {
         return store.session;
       },

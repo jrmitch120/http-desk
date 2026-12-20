@@ -226,6 +226,21 @@ test("⌘-click picks requests across files, and Run selection runs exactly thos
   await expect(group(page, "samples/jetbrains.http")).toContainText("Post with JSON body");
 });
 
+test("Run selection from a selected folder's menu runs every request under it and the requests picked with it (#412)", async ({ page }) => {
+  await openApp(page, "?subfolder=1&trusted=1");
+  await expand(page, "api", "pets.http");
+
+  await treeItem(page, "Create pet").click({ modifiers: ["Meta"] });
+  await treeItem(page, "v2").click({ modifiers: ["Meta"] });
+  await expect(selectedRows(page)).toHaveCount(2);
+  await treeMenu(page, "v2", "Run selection");
+
+  await expect(state(page, "Create pet", "Passed")).toBeVisible();
+  expect((await sentRequests(page)).map((r) => r.url)).toEqual(["{{baseUrl}}/orders", "{{baseUrl}}/orders", "{{baseUrl}}/pets"]);
+  await expect(group(page, "api/v2/orders.http").getByRole("listitem")).toHaveText([/List orders/, /Create order/]);
+  await expect(group(page, "api/pets.http").getByRole("listitem")).toHaveText([/Create pet/]);
+});
+
 test("Shift-click selects a range without opening it, and a plain click goes back to just the request it opens", async ({ page }) => {
   await openApp(page);
   await expand(page, "api", "pets.http");
