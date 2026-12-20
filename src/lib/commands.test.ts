@@ -136,7 +136,7 @@ describe("commandForKey", () => {
     expect(on("mac", press("q", { metaKey: true }))).toBeUndefined();
   });
 
-  it("finds nothing for the Edit items, whose keys stay the text field's", () => {
+  it("finds nothing for the Edit items, whose keys stay the text field's (Ctrl+Z is Undo only in the Explorer)", () => {
     expect(on("linux", press("c", { ctrlKey: true }))).toBeUndefined();
     expect(on("linux", press("v", { ctrlKey: true }))).toBeUndefined();
     expect(on("linux", press("z", { ctrlKey: true }))).toBeUndefined();
