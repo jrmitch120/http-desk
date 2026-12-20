@@ -1,6 +1,7 @@
 // The undo step of an Explorer Delete or Discard changes (spec #409): what the store
 // keeps, in memory only, to take back the latest one, and where a request goes back.
 import type { FileEdit, SourceEdit } from "./textViews.svelte";
+import type { Doc } from "./store.svelte";
 import type { HttpFile, Request } from "./types";
 
 /** A request a Delete removed from its file. */
@@ -14,7 +15,7 @@ export interface DeletedRequest {
   saved: boolean;
 }
 
-/** A document's unsaved state: what Discard changes threw away, or what a trashed file held. */
+/** A document's unsaved state: what Discard changes threw away. */
 export interface UnsavedDoc {
   path: string;
   file: HttpFile;
@@ -28,14 +29,10 @@ export interface UnsavedDoc {
 /** A folder or file a Delete moved to the trash. */
 export interface TrashedPath {
   path: string;
-  /** The unsaved edits of its documents (it, or the files under it), lost from the window with it. */
-  unsaved: UnsavedDoc[];
-  /**
-   * What the backend reported for the item in the trash, which a restore names. Not
-   * reported yet: restoring trashed items is #416, which plugs in here and in the
-   * store's `restoreTrashed`.
-   */
-  item?: unknown;
+  /** Its documents (it, or the files under it) that had unsaved edits, as they were: Undo gives them back. */
+  unsaved: Doc[];
+  /** The backend's identifier of the item in the trash, which a restore names; null where it can't find it again (macOS, #417). */
+  item: string | null;
 }
 
 /** A Request file whose unsaved edits Discard changes threw away. */

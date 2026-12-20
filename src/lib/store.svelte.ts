@@ -1816,19 +1816,51 @@ class AppStore {
       });
       if (wasClean && removed.some((r) => r.saved)) await this.save(path);
     }
+    const restored: TrashedPath[] = [];
     for (const t of step.trashed) {
       const why = await this.restoreTrashed(t);
       if (why) failed.push(why);
+      else restored.push(t);
+    }
+    if (restored.length) {
+      await this.refreshTree();
+      if (!restored.every((t) => isRequestFile(t.path))) await this.loadEnvironments();
+      for (const t of restored) {
+        this.problems.changed(this.fileLineTargets(t.path));
+        for (const doc of t.unsaved) {
+          const why = await this.giveBackUnsaved(doc);
+          if (why) failed.push(why);
+        }
+      }
     }
     return failed;
   }
 
-  /**
-   * Restores folder or file `t` from the trash, with its documents' unsaved edits; why
-   * not, if it can't. Restoring from the trash is #416: until then each is named.
-   */
+  /** Restores folder or file `t` from the trash to its path, never over anything there; why not, if it can't. */
   private async restoreTrashed(t: TrashedPath): Promise<string | null> {
-    return `"${basename(t.path)}" is in ${wording().trash}`;
+    const name = `"${basename(t.path)}"`;
+    if (t.item === null) return `${name} is in ${wording().trash}`;
+    try {
+      const outcome = await api.restoreFromTrash(t.item, t.path);
+      if (outcome === "pathTaken") return `${name}'s path is taken`;
+      if (outcome === "notInTrash") return `${name} is no longer in ${wording().trash}`;
+      return null;
+    } catch (e) {
+      return `${name} (${errorMessage(e)})`;
+    }
+  }
+
+  /** A restored file's document `before` gets its unsaved edits back, while the file is still as it was saved then. */
+  private async giveBackUnsaved(before: Doc): Promise<string | null> {
+    let file: HttpFile;
+    try {
+      file = await api.readHttpFile(before.path);
+    } catch {
+      return `${basename(before.path)} is gone`;
+    }
+    if (this.docs[before.path] || !this.matchesSaved(before, file)) return `${basename(before.path)} has been changed since`;
+    this.fromElsewhere(() => (this.docs[before.path] = structuredClone(before)));
+    return null;
   }
 
   /** Gives the documents and requests a Discard changes threw away their unsaved edits back, where nothing changed since. */
@@ -2320,10 +2352,12 @@ class AppStore {
     const permanent: string[] = [];
     for (const path of paths) {
       try {
-        if ((await api.deletePath(path)) === "trashUnavailable") untrashable.push(path);
+        const outcome = await api.deletePath(path);
+        if (outcome.kind === "trashUnavailable") untrashable.push(path);
         else {
           gone.push(path);
-          trashed.push({ path, unsaved: this.dirtyDocs().filter((p) => isUnder(path, p)).map((p) => this.unsavedState(this.docs[p])) });
+          const unsaved = this.dirtyDocs().filter((p) => isUnder(path, p)).map((p) => $state.snapshot(this.docs[p]) as Doc);
+          trashed.push({ path, unsaved, item: outcome.item });
         }
       } catch (e) {
         this.toast("error", errorMessage(e));
