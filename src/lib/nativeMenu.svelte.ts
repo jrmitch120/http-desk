@@ -15,8 +15,10 @@ import { currentOS } from "./platform";
 function itemState(id: string): ItemState {
   const action = menuAction(id);
   switch (action?.kind) {
-    case "command":
-      return { enabled: canRun(action.id), checked: command(action.id).checked?.() ?? null };
+    case "command": {
+      const c = command(action.id);
+      return { enabled: canRun(action.id), checked: c.checked?.() ?? null, ...(c.menuLabel ? { label: c.menuLabel() } : {}) };
+    }
     case "recent":
       return { enabled: !modalOpen(), checked: null };
     default:
@@ -68,8 +70,14 @@ export async function startNativeMenu(): Promise<void> {
       const changes: MenuItemChange[] = [];
       for (const [id, before] of shown) {
         const now = itemState(id);
-        if (now.enabled === before.enabled && now.checked === before.checked) continue;
-        changes.push({ id, ...(now.enabled !== before.enabled ? { enabled: now.enabled } : {}), ...(now.checked !== before.checked ? { checked: now.checked ?? false } : {}) });
+        if (now.enabled === before.enabled && now.checked === before.checked && now.label === before.label) continue;
+        // A changing label is an item's whole text: only items with no shortcut in their label (Windows) have one.
+        changes.push({
+          id,
+          ...(now.enabled !== before.enabled ? { enabled: now.enabled } : {}),
+          ...(now.checked !== before.checked ? { checked: now.checked ?? false } : {}),
+          ...(now.label !== before.label && now.label !== undefined ? { label: now.label } : {}),
+        });
         shown.set(id, now);
       }
       if (changes.length) api.setMenuState(changes).catch((e) => console.warn("set_menu_state failed", e));

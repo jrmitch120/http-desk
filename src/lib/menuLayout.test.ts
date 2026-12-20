@@ -193,6 +193,13 @@ describe("the menu the shell builds", () => {
     expect(item(menus, "theme-light")).toMatchObject({ enabled: true, checked: false });
   });
 
+  it("shows an item's label now where its state gives one (Linux's Undo in the Explorer)", () => {
+    const state = (id: string) => ({ enabled: true, checked: null, ...(id === "undo" ? { label: "Undo Delete" } : {}) });
+    const menus = nativeMenu(menuLayout("linux"), { os: "linux", recents: [], state });
+    expect(item(menus, "undo")).toMatchObject({ label: "Undo Delete", enabled: true, checked: null });
+    expect(item(menus, "redo")).toMatchObject({ label: "Redo" });
+  });
+
   it("marks the Window and Help menus, so macOS lists windows and adds Help search", () => {
     expect(render("mac").map((m) => m.role ?? null)).toEqual([null, null, null, null, null, "window", "help"]);
     expect(render("windows").map((m) => m.role ?? null)).toEqual([null, null, null, null, "help"]);

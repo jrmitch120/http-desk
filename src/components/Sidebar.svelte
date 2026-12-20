@@ -257,7 +257,15 @@
    * extend the selection; Escape goes back to just the open request; Delete (⌘⌫ on
    * macOS) deletes the selection, else the row. Typing a name moves to it (type-ahead).
    */
+  /** ⌘Z (Ctrl+Z off macOS): in the Explorer, Undo of the latest Delete or Discard changes; in an editor it stays the editor's. */
+  const undoKey = (e: KeyboardEvent) => matchesShortcut(e, { key: "z", mod: true });
+
   function onTreeKey(e: KeyboardEvent) {
+    if (undoKey(e) && app.undoLabel) {
+      e.preventDefault();
+      void app.undo();
+      return;
+    }
     const row = e.target;
     if (!isRow(row)) return;
     const all = rows();

@@ -40,6 +40,7 @@ import { chosenAgent, DEFAULT_AGENT_COMMAND, type AskContext, type AskWindow, ty
 import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
+import { putBack, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoStep, type UnsavedDoc } from "./explorerUndo";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
@@ -216,6 +217,9 @@ export type DiscardScope =
 
 /** Whether `p` is the path `path` or a path under it. */
 const isUnder = (path: string, p: string) => p === path || p.startsWith(path + "/") || p.startsWith(path + "\\");
+
+/** A document's state on disk as last read or saved: what Undo checks is unchanged before it gives back unsaved edits. */
+const savedState = (doc: Doc) => JSON.stringify([doc.savedOrder, doc.savedHeader, doc.savedRest, doc.savedOrder.split(",").map((k) => doc.saved[k])]);
 
 /**
  * What a Multi-request edit is aimed at: every request of a Request file, every request
@@ -880,6 +884,7 @@ class AppStore {
       this.activeTabId = null;
       this.expanded = { [info.root]: true };
       this.clearTreeSelection();
+      this.undoStep = null;
       let restored!: () => void;
       this.restored = new Promise((r) => (restored = r));
       try {
@@ -1649,18 +1654,48 @@ class AppStore {
    * tabs stay open. Asks first only when several files are affected.
    */
   async discardChanges(scope: DiscardScope) {
-    if (scope.kind === "request") return this.discardRequest(scope.path, scope.key);
-    if (scope.kind === "file") return this.discardFile(scope.path);
-    if (scope.kind === "selection") return this.discardSelection(scope.rows);
-    const paths = this.dirtyDocs().filter((p) => isUnder(scope.path, p));
-    if (paths.length > 1) {
-      const r = await this.choose("Discard changes", `Discard the unsaved changes in ${counted(paths.length, "file")} in ${basename(scope.path)}?`, [
-        CANCEL,
-        { label: "Discard changes", value: "discard", role: "destructive", danger: true },
-      ]);
-      if (r.button !== "discard") return;
+    let files: string[];
+    let requests: RequestRef[] = [];
+    if (scope.kind === "request") {
+      files = [];
+      requests = [{ path: scope.path, key: scope.key }];
+    } else if (scope.kind === "file") files = [scope.path];
+    else if (scope.kind === "selection") {
+      const dirty = this.dirtyDocs();
+      const rows = scope.rows;
+      files = [...new Set(rows.flatMap((r) => (r.key === undefined ? dirty.filter((p) => isUnder(r.path, p)) : [])))];
+      requests = rows.filter((r): r is RequestRef => r.key !== undefined && !files.includes(r.path) && this.isRequestDirty(r.path, r.key));
+      const affected = new Set([...files, ...requests.map((r) => r.path)]);
+      if (affected.size > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(affected.size, "file")}?`))) return;
+    } else {
+      files = this.dirtyDocs().filter((p) => isUnder(scope.path, p));
+      if (files.length > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(files.length, "file")} in ${basename(scope.path)}?`))) return;
     }
-    for (const p of paths) await this.discardFile(p);
+    const docs: DiscardedDoc[] = [];
+    for (const p of files) {
+      const done = await this.discardFile(p);
+      if (done) docs.push(done);
+    }
+    const reverted: DiscardedRequest[] = [];
+    for (const r of requests) {
+      const done = this.discardRequest(r.path, r.key);
+      if (done) reverted.push(done);
+    }
+    if (!docs.length && !reverted.length) return;
+    const step: UndoStep = { action: "discard", docs, requests: reverted };
+    const paths = new Set([...docs.map((d) => d.before.path), ...reverted.map((r) => r.path)]);
+    const message =
+      !docs.length && reverted.length === 1
+        ? `Discarded the unsaved changes to "${displayName(reverted[0].request)}".`
+        : paths.size === 1
+          ? `Discarded the unsaved changes in ${basename([...paths][0])}.`
+          : `Discarded the unsaved changes in ${counted(paths.size, "file")}.`;
+    this.recordUndo(step, message);
+  }
+
+  private async confirmDiscard(message: string): Promise<boolean> {
+    const r = await this.choose("Discard changes", message, [CANCEL, { label: "Discard changes", value: "discard", role: "destructive", danger: true }]);
+    return r.button === "discard";
   }
 
   /**
@@ -1669,17 +1704,21 @@ class AppStore {
    * as last saved, so its tabs stay on it however it was edited; an Orphaned tab's request
    * goes back to its last saved state; a request never saved goes, and its tabs close.
    */
-  private async discardFile(path: string) {
+  private async discardFile(path: string): Promise<DiscardedDoc | null> {
+    if (!this.docs[path]) return null;
+    // Text typed but not yet read is among what's discarded, and what Undo brings back.
+    await this.texts.readNow(path);
     const old = this.docs[path];
-    if (!old) return;
+    if (!old) return null;
     let file: HttpFile;
     try {
       file = await api.readHttpFile(path);
     } catch (e) {
       this.toast("error", errorMessage(e));
-      return;
+      return null;
     }
-    if (this.docs[path] !== old) return; // another workspace, or a reload meanwhile
+    if (this.docs[path] !== old) return null; // another workspace, or a reload meanwhile
+    const before = this.unsavedState(old);
     this.texts.drop(path, fileView);
     for (const r of [...old.file.requests, ...old.orphans]) this.texts.drop(path, sourceView(r._key!));
     const asSaved = (key: string): Request => ({ ...JSON.parse(old.saved[key]), _key: key });
@@ -1692,35 +1731,146 @@ class AppStore {
     const orphans = [...savedKeys.map(asSaved), ...savedOrphans].filter((r) => unused.has(r._key!) && held.has(r._key!));
     this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, file, orphans, old.saved)));
     for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && !this.findRequest(path, t.key))) this.removeTab(t.id);
+    return { before, savedAfter: savedState(this.docs[path]) };
+  }
+
+  /** Discard changes on request `key` of `path`: what it threw away, null if nothing. */
+  private discardRequest(path: string, key: string): DiscardedRequest | null {
+    const doc = this.docs[path];
+    const req = this.findRequest(path, key);
+    if (!doc || !req || this.refused(path)) return null;
+    const at = doc.file.requests.indexOf(req);
+    const discarded: DiscardedRequest = {
+      path,
+      request: $state.snapshot(req) as Request,
+      orphan: at < 0,
+      after: at > 0 ? doc.file.requests[at - 1]._key! : null,
+      source: doc.sources[key] ?? null,
+    };
+    this.fromElsewhere(() => this.revertRequest(path, key));
+    if (!this.findRequest(path, key)) for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+    return discarded;
+  }
+
+  /** What `doc` holds that isn't on disk, kept apart from it (`UnsavedDoc`). */
+  private unsavedState(doc: Doc): UnsavedDoc {
+    return {
+      path: doc.path,
+      file: $state.snapshot(doc.file) as HttpFile,
+      orphans: $state.snapshot(doc.orphans) as Request[],
+      saved: { ...doc.saved },
+      sources: { ...doc.sources },
+      fileText: doc.fileText,
+    };
+  }
+
+  // ---------------------------------------------------------------- undo
+
+  /** The latest Explorer Delete or Discard changes, while it can be undone. In memory only: gone with the workspace. */
+  private undoStep = $state.raw<UndoStep | null>(null);
+
+  /** "Undo Delete" or "Undo Discard" while the latest Explorer Delete or Discard changes can be undone, else null. */
+  get undoLabel(): string | null {
+    return undoLabel(this.undoStep);
+  }
+
+  /** Keeps `step` as the one Undo takes back, replacing any before it, and says what happened in a toast with an Undo button. */
+  private recordUndo(step: UndoStep | null, message: string) {
+    this.undoStep = step;
+    if (!step) return this.toast("info", message);
+    this.toast("info", message, { label: "Undo", run: () => void this.undo(step) });
   }
 
   /**
-   * Discard changes on the Explorer selection `rows`: each selected file, and each Request
-   * file under a selected folder, read from disk again; each other selected request put
-   * back as last saved. Asks once, naming how many files, when several are affected.
+   * Undo: takes back the latest Explorer Delete or Discard changes (`step`, from its
+   * toast, only while it still is the latest), once. Puts back all it can without
+   * overwriting anything or opening tabs, and names the rest in one toast.
    */
-  private async discardSelection(rows: ExplorerRow[]) {
-    const dirty = this.dirtyDocs();
-    const files = new Set(rows.flatMap((r) => (r.key === undefined ? dirty.filter((p) => isUnder(r.path, p)) : [])));
-    const requests = rows.filter((r): r is RequestRef => r.key !== undefined && !files.has(r.path) && this.isRequestDirty(r.path, r.key));
-    const affected = new Set([...files, ...requests.map((r) => r.path)]);
-    if (affected.size > 1) {
-      const r = await this.choose("Discard changes", `Discard the unsaved changes in ${counted(affected.size, "file")}?`, [
-        CANCEL,
-        { label: "Discard changes", value: "discard", role: "destructive", danger: true },
-      ]);
-      if (r.button !== "discard") return;
-    }
-    for (const p of files) await this.discardFile(p);
-    for (const r of requests) this.discardRequest(r.path, r.key);
+  async undo(step: UndoStep | null = this.undoStep) {
+    if (!step || step !== this.undoStep) return;
+    this.undoStep = null;
+    const failed = step.action === "delete" ? await this.undoDelete(step) : this.undoDiscard(step);
+    if (failed.length) this.toast("warning", `Not restored: ${joinAnd(failed)}.`);
   }
 
-  /** Discard changes on request `key` of `path`. */
-  private discardRequest(path: string, key: string) {
-    const doc = this.docs[path];
-    if (!doc) return;
-    this.fromElsewhere(() => this.revertRequest(path, key));
-    if (!this.findRequest(path, key)) for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+  /** Puts back the requests a Delete removed and the items it trashed; what couldn't be, said. */
+  private async undoDelete(step: Extract<UndoStep, { action: "delete" }>): Promise<string[]> {
+    const failed: string[] = [];
+    for (const path of new Set(step.requests.map((r) => r.path))) {
+      const removed = step.requests.filter((r) => r.path === path);
+      const doc = await this.readDoc(path, {});
+      if (!doc || doc.missing) {
+        failed.push(`${basename(path)} is gone`);
+        continue;
+      }
+      if (this.texts.blocked(path, [])) {
+        failed.push(`${basename(path)} has text that doesn't parse`);
+        continue;
+      }
+      const wasClean = !this.isDocDirty(path);
+      this.fromElsewhere(() => {
+        // Last removed first: each went back from where the ones after it left the file.
+        for (const r of [...removed].reverse()) {
+          if (!doc.file.requests.some((q) => q._key === r.request._key)) putBack(doc.file, structuredClone(r.request), r.after, true);
+        }
+      });
+      if (wasClean && removed.some((r) => r.saved)) await this.save(path);
+    }
+    for (const t of step.trashed) {
+      const why = await this.restoreTrashed(t);
+      if (why) failed.push(why);
+    }
+    return failed;
+  }
+
+  /**
+   * Restores folder or file `t` from the trash, with its documents' unsaved edits; why
+   * not, if it can't. Restoring from the trash is #416: until then each is named.
+   */
+  private async restoreTrashed(t: TrashedPath): Promise<string | null> {
+    return `"${basename(t.path)}" is in ${wording().trash}`;
+  }
+
+  /** Gives the documents and requests a Discard changes threw away their unsaved edits back, where nothing changed since. */
+  private undoDiscard(step: Extract<UndoStep, { action: "discard" }>): string[] {
+    const failed: string[] = [];
+    for (const { before, savedAfter } of step.docs) {
+      const doc = this.docs[before.path];
+      if (!doc || savedState(doc) !== savedAfter || this.isDocDirty(before.path)) {
+        failed.push(`${basename(before.path)} has been changed since`);
+        continue;
+      }
+      const orphanSaved = Object.fromEntries(before.orphans.filter((r) => r._key! in before.saved).map((r) => [r._key!, before.saved[r._key!]]));
+      this.fromElsewhere(
+        () =>
+          (this.docs[before.path] = {
+            ...doc,
+            file: structuredClone(before.file),
+            orphans: structuredClone(before.orphans),
+            saved: { ...orphanSaved, ...doc.saved },
+            sources: { ...before.sources },
+            fileText: before.fileText,
+          }),
+      );
+    }
+    for (const r of step.requests) {
+      const doc = this.docs[r.path];
+      const now = this.findRequest(r.path, r.request._key!);
+      if (!doc || (now && this.isRequestDirty(r.path, r.request._key!))) {
+        failed.push(`"${displayName(r.request)}" has been changed since`);
+        continue;
+      }
+      const request = structuredClone(r.request);
+      this.fromElsewhere(() => {
+        const list = r.orphan ? doc.orphans : doc.file.requests;
+        const at = list.findIndex((q) => q._key === request._key);
+        if (at >= 0) list[at] = request;
+        else if (r.orphan) list.push(request);
+        else putBack(doc.file, request, r.after, false);
+        if (r.source) doc.sources[request._key!] = r.source;
+      });
+    }
+    return failed;
   }
 
   /**
@@ -2043,10 +2193,33 @@ class AppStore {
     if (this.deleteRefused(requests, paths.length + requests.length === 1)) return;
     if (!(await this.confirmDelete(paths, requests))) return;
     const neighbour = this.rowLeftAfter(paths, requests);
-    for (const path of new Set(requests.map((r) => r.path))) await this.removeRequests(path, requests.filter((r) => r.path === path).map((r) => r.key));
-    await this.trashPaths(paths);
+    const dirs = new Set(paths.filter((p) => (this.tree ? findNode(this.tree, p)?.kind === "dir" : false)));
+    const removed: DeletedRequest[] = [];
+    for (const path of new Set(requests.map((r) => r.path))) removed.push(...(await this.removeRequests(path, requests.filter((r) => r.path === path).map((r) => r.key))));
+    const { trashed, permanent } = await this.trashPaths(paths);
     this.clearTreeSelection();
     this.explorerRowWanted = neighbour;
+    this.deleted(removed, trashed, permanent, dirs);
+  }
+
+  /** After a Delete: keeps what Undo puts back (a permanent delete, nothing) and says what happened. */
+  private deleted(removed: DeletedRequest[], trashed: TrashedPath[], permanent: string[], folders: Set<string>) {
+    const gone = [...trashed.map((t) => t.path), ...permanent];
+    if (!removed.length && !gone.length) return;
+    let message: string;
+    if (removed.length === 1 && !gone.length) message = `Deleted "${displayName(removed[0].request)}" from ${basename(removed[0].path)}.`;
+    else if (!removed.length && trashed.length === 1 && !permanent.length) message = `Moved "${basename(trashed[0].path)}" to ${wording().trash}.`;
+    else if (!removed.length && permanent.length === 1 && !trashed.length) message = `Deleted "${basename(permanent[0])}" permanently.`;
+    else {
+      const dirs = gone.filter((p) => folders.has(p)).length;
+      const counts: [number, string][] = [
+        [removed.length, "request"],
+        [gone.length - dirs, "file"],
+        [dirs, "folder"],
+      ];
+      message = `Deleted ${joinAnd(counts.filter(([n]) => n).map(([n, noun]) => counted(n, noun)))}.`;
+    }
+    this.recordUndo(removed.length || trashed.length ? { action: "delete", requests: removed, trashed } : null, message);
   }
 
   /** Whether a view holds text that doesn't parse in a file `requests` would be deleted
@@ -2111,16 +2284,18 @@ class AppStore {
     return shown.slice(first).find((r) => !gone(r)) ?? shown.slice(0, first).reverse().find((r) => !gone(r)) ?? null;
   }
 
-  /** Removes requests `keys` from the file at `path`, closing their tabs; saves it at once if it was clean. */
-  private async removeRequests(path: string, keys: string[]) {
+  /** Removes requests `keys` from the file at `path`, closing their tabs; saves it at once if it was clean. Returns what Undo puts back. */
+  private async removeRequests(path: string, keys: string[]): Promise<DeletedRequest[]> {
     const doc = this.docs[path];
-    if (!doc) return;
+    if (!doc) return [];
     const wasClean = !this.isDocDirty(path);
+    const removed: DeletedRequest[] = [];
     for (const key of keys) {
       const idx = doc.file.requests.findIndex((r) => r._key === key);
       if (idx < 0) continue;
       // Keep verbatim text that preceded the request (section dividers, notes).
       const req = doc.file.requests[idx];
+      removed.push({ path, request: $state.snapshot(req) as Request, after: idx > 0 ? doc.file.requests[idx - 1]._key! : null, saved: wasClean });
       if (req.leading) {
         const next = doc.file.requests[idx + 1];
         if (next) next.leading = req.leading + next.leading;
@@ -2130,20 +2305,26 @@ class AppStore {
       for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
     }
     if (wasClean) await this.save(path);
+    return removed;
   }
 
   /**
    * Moves folders and files `paths` to the trash. Those the trash can't take are deleted
    * permanently only if one question says so; Cancel keeps them, the rest staying deleted.
    */
-  private async trashPaths(paths: string[]) {
+  private async trashPaths(paths: string[]): Promise<{ trashed: TrashedPath[]; permanent: string[] }> {
     const words = wording();
     const gone: string[] = [];
     const untrashable: string[] = [];
+    const trashed: TrashedPath[] = [];
+    const permanent: string[] = [];
     for (const path of paths) {
       try {
         if ((await api.deletePath(path)) === "trashUnavailable") untrashable.push(path);
-        else gone.push(path);
+        else {
+          gone.push(path);
+          trashed.push({ path, unsaved: this.dirtyDocs().filter((p) => isUnder(path, p)).map((p) => this.unsavedState(this.docs[p])) });
+        }
       } catch (e) {
         this.toast("error", errorMessage(e));
       }
@@ -2162,13 +2343,14 @@ class AppStore {
           try {
             await api.deletePermanently(path);
             gone.push(path);
+            permanent.push(path);
           } catch (e) {
             this.toast("error", errorMessage(e));
           }
         }
       }
     }
-    if (!gone.length) return;
+    if (!gone.length) return { trashed, permanent };
     const under = (p: string) => gone.some((g) => isUnder(g, p));
     for (const t of this.tabs.filter((t) => under(t.path))) this.removeTab(t.id);
     // Before the docs go: an expanded file node still in the tree would read its file again.
@@ -2180,6 +2362,7 @@ class AppStore {
     }
     await this.refreshTree();
     if (!gone.every(isRequestFile)) await this.loadEnvironments();
+    return { trashed, permanent };
   }
 
   // ---------------------------------------------------------------- execution

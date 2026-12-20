@@ -9,7 +9,7 @@ import { isRequestTab } from "./tabView";
 import { updates } from "./updates.svelte";
 import { DOCUMENTATION_URL, openLink, RELEASE_NOTES_URL, reportIssue } from "./about";
 import { modalOpen } from "./modal.svelte";
-import { focusedEditActions, type EditActions } from "./editMenu";
+import { focusedEditActions, focusInExplorer, type EditActions } from "./editMenu";
 import { showFocusMarks } from "./focusMarks";
 import { currentOS, formatShortcut, matchesShortcut, type KeyPress, type OS, type Shortcut } from "./platform";
 import type { AppSettings, ResponsePosition } from "./types";
@@ -102,6 +102,8 @@ export interface Command {
   underModal?: boolean;
   /** For a choice or a toggle the menu shows ticked (a layout, a theme, the .http source, the sidebar). */
   checked?(): boolean;
+  /** What its menu item reads now, when that changes with what it would do (Linux's Edit → Undo: "Undo Delete"); `label` otherwise. */
+  menuLabel?(): string;
   run(): void;
 }
 
@@ -172,6 +174,21 @@ function editCommand(id: CommandId & keyof EditActions, label: string): Command 
       return !!action && !action.disabled;
     },
     run: () => focusedEditActions()[id]?.run(),
+  };
+}
+
+/**
+ * Linux's Edit → Undo: while the Explorer has focus and there is a Delete or Discard
+ * changes to take back, it reads "Undo Delete" or "Undo Discard" and runs Undo;
+ * elsewhere it's the text field's or editor's own.
+ */
+function explorerUndo(edit: Command): Command {
+  const explorer = () => focusInExplorer() && app.undoLabel !== null;
+  return {
+    ...edit,
+    enabled: () => explorer() || edit.enabled(),
+    menuLabel: () => (explorer() ? app.undoLabel! : edit.label),
+    run: () => (explorer() ? void app.undo() : edit.run()),
   };
 }
 
@@ -508,7 +525,7 @@ const COMMANDS: Command[] = [
   themeChoice("theme-system", "System", "system"),
   themeChoice("theme-light", "Light", "light"),
   themeChoice("theme-dark", "Dark", "dark"),
-  editCommand("undo", "Undo"),
+  explorerUndo(editCommand("undo", "Undo")),
   editCommand("redo", "Redo"),
   editCommand("cut", "Cut"),
   editCommand("copy", "Copy"),

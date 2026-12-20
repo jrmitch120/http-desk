@@ -95,6 +95,13 @@ impl<R: Runtime> Item<R> {
             Item::Check(c) => c.set_enabled(enabled),
         }
     }
+
+    fn set_text(&self, text: &str) -> tauri::Result<()> {
+        match self {
+            Item::Plain(i) => i.set_text(text),
+            Item::Check(c) => c.set_text(text),
+        }
+    }
 }
 
 /// The page's items in the menu bar now, by id. One id can have several (Save
@@ -137,9 +144,11 @@ pub struct ItemChange {
     id: String,
     enabled: Option<bool>,
     checked: Option<bool>,
+    /// Its whole text now, for an item whose words change (Linux's Edit → Undo: "Undo Delete").
+    label: Option<String>,
 }
 
-/// Greys out, enables, ticks or unticks every item with each change's id.
+/// Greys out, enables, ticks, unticks or relabels every item with each change's id.
 #[tauri::command]
 pub fn set_menu_state<R: Runtime>(app: AppHandle<R>, changes: Vec<ItemChange>) -> Result<(), String> {
     let menu = app.state::<NativeMenu<R>>();
@@ -148,6 +157,9 @@ pub fn set_menu_state<R: Runtime>(app: AppHandle<R>, changes: Vec<ItemChange>) -
         for item in items.get(&change.id).into_iter().flatten() {
             if let Some(enabled) = change.enabled {
                 item.set_enabled(enabled).map_err(crate::err)?;
+            }
+            if let Some(label) = &change.label {
+                item.set_text(label).map_err(crate::err)?;
             }
             if let (Item::Check(c), Some(checked)) = (item, change.checked) {
                 c.set_checked(checked).map_err(crate::err)?;
