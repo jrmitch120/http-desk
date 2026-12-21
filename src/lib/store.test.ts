@@ -2305,7 +2305,7 @@ describe("Duplicate on the Explorer selection (#425)", () => {
     ]);
 
     expect(errors()).toEqual([
-      "Not duplicated: in books.http, the text in books.http's file view doesn't parse, so books.http can't be changed until it does. Fix the text, or save the file and choose what to keep.",
+      "Not duplicated: books.http (the text in books.http's file view doesn't parse, so books.http can't be changed until it does). Fix the text, or save the file and choose what to keep.",
     ]);
     expect(names(PATH)).toEqual(["Books", "Book"]);
     expect(names(ORDERS)).toEqual(["Orders", "Order", "Order copy"]);
@@ -6278,15 +6278,53 @@ describe("Move on the Explorer selection (#423)", () => {
     ]);
   });
 
+  it("reloads environments as each single move does: only when a moved row isn't a Request file", async () => {
+    renamePath.mockImplementation(async (_from: string, to: string) => {
+      if (to === "/ws/dest/v2") throw `${to} already exists`;
+    });
+    loadEnvironments.mockClear();
+
+    await app.moveRows([{ path: "/ws/api/v2" }, { path: ZOO }], DEST);
+
+    expect(renamePath.mock.calls.map((c) => c[0])).toEqual(["/ws/api/v2", ZOO]);
+    expect(loadEnvironments).not.toHaveBeenCalled();
+
+    renamePath.mockReset();
+    renamePath.mockResolvedValue(undefined);
+    await app.moveRows([{ path: "/ws/api/v2" }, { path: PATH }], DEST);
+
+    expect(loadEnvironments).toHaveBeenCalled();
+  });
+
+  it("the Explorer selection follows the rows it moved, and what was inside them", async () => {
+    await app.loadDoc(ORDERS);
+    const orders = keyOf(ORDERS, "Orders");
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+    app.selectRow({ path: ORDERS, key: orders }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+
+    await app.moveRows(app.actingRows({ path: ZOO }), DEST);
+
+    expect(app.treeSelection).toEqual([{ path: "/ws/dest/v2" }, { path: "/ws/dest/v2/orders.http", key: orders }, { path: "/ws/dest/zoo.http" }]);
+  });
+
+  it("the Explorer selection follows a single move", async () => {
+    app.selectRow({ path: ZOO }, "toggle");
+
+    await app.movePath(ZOO, "/ws/dest/zoo.http");
+
+    expect(app.treeSelection).toEqual([{ path: "/ws/dest/zoo.http" }]);
+  });
+
   it("the drag carries the selection from a selected row of several, else the row alone", async () => {
     app.selectRow({ path: "/ws/api/v2" }, "toggle");
     app.selectRow({ path: ZOO }, "toggle");
-    expect(app.draggedRows({ path: ZOO })).toEqual([{ path: "/ws/api/v2" }, { path: ZOO }]);
-    expect(app.draggedRows({ path: PATH })).toEqual([{ path: PATH }]);
+    expect(app.actingRows({ path: ZOO })).toEqual([{ path: "/ws/api/v2" }, { path: ZOO }]);
+    expect(app.actingRows({ path: PATH })).toEqual([{ path: PATH }]);
 
     app.clearTreeSelection();
     app.selectRow({ path: ZOO }, "toggle");
-    expect(app.draggedRows({ path: ZOO })).toEqual([{ path: ZOO }]);
+    expect(app.actingRows({ path: ZOO })).toEqual([{ path: ZOO }]);
   });
 
   it("one row refused alone shows the error as a single move does today", async () => {

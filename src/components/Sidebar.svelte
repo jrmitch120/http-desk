@@ -12,7 +12,7 @@
   import { currentOS, matchesShortcut, plainEnter } from "../lib/platform";
   import { errorMessage } from "../lib/api";
   import { basename } from "../lib/http";
-  import { draggedRows } from "../lib/treeDrag";
+  import { droppedRows } from "../lib/treeDrag";
   import type { SearchHit } from "../lib/types";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
@@ -417,7 +417,7 @@
         ondragleave={() => (rootDrop = false)}
         ondrop={(e) => {
           rootDrop = false;
-          const rows = draggedRows(e);
+          const rows = droppedRows(e);
           if (rows && e.target === e.currentTarget) app.moveRows(rows, app.root!);
         }}
       >
