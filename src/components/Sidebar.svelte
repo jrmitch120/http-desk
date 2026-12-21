@@ -9,7 +9,7 @@
   import { app } from "../lib/store.svelte";
   import { usageRows } from "../lib/usages";
   import { runCommand, shortcutHint } from "../lib/commands";
-  import { plainEnter } from "../lib/platform";
+  import { currentOS, matchesShortcut, plainEnter } from "../lib/platform";
   import { errorMessage } from "../lib/api";
   import { basename, joinPath } from "../lib/http";
   import type { SearchHit } from "../lib/types";
@@ -21,7 +21,7 @@
   import { focusList, rovingList } from "../lib/rovingList";
   import SegmentedControl, { type SegmentedOption } from "./SegmentedControl.svelte";
   import WorkspaceHistory from "./WorkspaceHistory.svelte";
-  import type { SidebarView } from "../lib/store.svelte";
+  import type { ExplorerRow, SidebarView } from "../lib/store.svelte";
   import { textFieldAttrs } from "../lib/textField";
   import { handFocusOver } from "../lib/modal.svelte";
 
@@ -98,7 +98,7 @@
   }
 
   function collapseAll() {
-    app.expanded = { [app.root!]: true };
+    app.collapseAll();
   }
 
   function onSearchKey(e: KeyboardEvent) {
@@ -171,6 +171,24 @@
     return () => observer.disconnect();
   });
 
+  // After a Delete: the row the store names (a neighbour of those deleted) takes focus.
+  $effect(() => {
+    const wanted = app.explorerRowWanted;
+    if (!wanted || !treeEl) return;
+    void app.tree;
+    untrack(() => {
+      app.explorerRowWanted = null;
+      const row = rows().find((r) => {
+        const shown = rowOf(r);
+        return shown?.path === wanted.path && shown.key === wanted.key;
+      });
+      if (!row) return;
+      makeCurrent(row);
+      lastRow = rowId(row);
+      row.focus();
+    });
+  });
+
   // Show all files turned off: a file shown only under it, focused or last focused, is
   // about to go, so the folder the store names (`folderReplacingShownFile`) takes its place
   // in the Tab order, for Focus Explorer and for a modal opened from it (at the
@@ -202,6 +220,9 @@
   const requestOf = (row: HTMLElement | undefined) =>
     row?.dataset.file && row.dataset.key ? { path: row.dataset.file, key: row.dataset.key } : undefined;
 
+  /** The Explorer row a row element shows: its request, else its folder or file. */
+  const rowOf = (row: HTMLElement): ExplorerRow | undefined => requestOf(row) ?? (row.dataset.path ? { path: row.dataset.path } : undefined);
+
   /** What was typed for type-ahead, and when it was last typed to. */
   let typed = "";
   let typedAt = 0;
@@ -227,10 +248,15 @@
     return order.find((r) => (r.querySelector(".label")?.textContent ?? "").trim().toLowerCase().startsWith(typed));
   }
 
+  /** Delete's key on a row: ⌘⌫ on macOS (plain Backspace does nothing), Delete elsewhere. */
+  const deleteKey = (e: KeyboardEvent) => matchesShortcut(e, currentOS() === "mac" ? { key: "Backspace", mod: true } : { key: "Delete" });
+
   /**
    * Up/Down/Home/End move; Right expands, then enters; Left collapses, then goes to the
-   * parent. On requests, Space toggles one in the selection, Shift+Up/Down extend it,
-   * and Escape goes back to just the open request. Typing a name moves to it (type-ahead).
+   * parent. On a row of any kind, Space toggles it in the selection and Shift+Up/Down
+   * extend the selection; Escape goes back to just the open request; Delete (⌘⌫ on
+   * macOS) deletes the selection, else the row. Typing a name moves to it (type-ahead).
+   * ⌘Z (Ctrl+Z off macOS) is the command registry's Undo (commands.ts).
    */
   function onTreeKey(e: KeyboardEvent) {
     const row = e.target;
@@ -239,16 +265,18 @@
     const i = all.indexOf(row);
     const expanded = row.getAttribute("aria-expanded");
     const path = row.dataset.path;
-    const request = requestOf(row);
+    const current = rowOf(row);
     let to: HTMLElement | undefined;
-    if (e.key === " " && request) {
-      app.selectRequest(request.path, request.key, "toggle");
+    if (e.key === " " && current && !typeAheadKey(e)) {
+      app.selectRow(current, "toggle");
     } else if (e.key === "Escape" && (app.treeSelection.length || app.selectedPath !== null)) {
       app.clearTreeSelection();
+    } else if (current && deleteKey(e)) {
+      void app.deleteRows(app.treeSelection.length ? app.selectedRows : app.actingRows(current));
     } else if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       to = all[i + (e.key === "ArrowDown" ? 1 : -1)];
-      const next = requestOf(to);
-      if (next) app.selectRequest(next.path, next.key, "range", request);
+      const next = to && rowOf(to);
+      if (next) app.selectRow(next, "range", current);
     } else if (e.key === "ArrowDown") to = all[i + 1];
     else if (e.key === "ArrowUp") to = all[i - 1];
     else if (e.key === "Home") to = all[0];
@@ -257,7 +285,7 @@
       if (expanded === "false" && path) app.expanded[path] = true;
       else if (expanded === "true" && level(all[i + 1]) > level(row)) to = all[i + 1];
     } else if (e.key === "ArrowLeft") {
-      if (expanded === "true" && path) app.expanded[path] = false;
+      if (expanded === "true" && path) app.collapse(path);
       else to = all.slice(0, i).reverse().find((r) => level(r) === level(row) - 1);
     } else if (typeAheadKey(e)) {
       to = typeAhead(all, i, e.key);
@@ -369,6 +397,7 @@
         bind:this={treeEl}
         role="tree"
         aria-label="Explorer"
+        data-explorer
         aria-multiselectable="true"
         tabindex="-1"
         onkeydown={onTreeKey}

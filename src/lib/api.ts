@@ -152,8 +152,13 @@ export const api = {
   createFile: (path: string, content: string) => invoke<void>("create_file", { path, content }),
   createDir: (path: string) => invoke<void>("create_dir", { path }),
   renamePath: (from: string, to: string) => invoke<void>("rename_path", { from, to }),
-  /** Moves to the OS trash; never unlinks. "trashUnavailable" leaves the entry in place. */
-  deletePath: (path: string) => invoke<"trashed" | "trashUnavailable">("delete_path", { path }),
+  /**
+   * Moves to the OS trash; never unlinks. "trashUnavailable" leaves the entry in place.
+   * A trashed entry's `item` names it for `restoreFromTrash`; null where the backend can't find it again.
+   */
+  deletePath: (path: string) => invoke<{ kind: "trashed"; item: string | null } | { kind: "trashUnavailable" }>("delete_path", { path }),
+  /** Moves trash item `item` (from `deletePath`) back to `path`, where it was; never over anything there. */
+  restoreFromTrash: (item: string, path: string) => invoke<"restored" | "pathTaken" | "notInTrash">("restore_from_trash", { item, path }),
   /** Unlinks for good. Only call after the user confirmed it. */
   deletePermanently: (path: string) => invoke<void>("delete_permanently", { path }),
   pathExists: (path: string) => invoke<boolean>("path_exists", { path }),

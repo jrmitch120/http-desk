@@ -203,6 +203,12 @@ export function focusedEditActions(): EditActions {
   return field ? textActions(inputField(field)) : {};
 }
 
+/** Whether focus is in the Explorer (or was, as `focusedEditActions`), where Undo takes back a Delete or Discard changes. Reactive: follows focus. */
+export function focusInExplorer(): boolean {
+  focusChanges();
+  return !!globalThis.document?.activeElement?.closest("[data-explorer]");
+}
+
 /** The edit items for an editor. */
 function editorItems(view: EditorView, e: MouseEvent): MenuItem[] {
   // A right-click outside the selection puts the caret there first, as in a text input.

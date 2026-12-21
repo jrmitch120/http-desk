@@ -46,7 +46,7 @@ mod watcher;
 mod window_state;
 use bodies::{KeptBodies, KeptBody};
 use copying::Clipboard;
-use deleting::{DeleteOutcome, Trash};
+use deleting::{DeleteOutcome, RestoreOutcome, Trash};
 use json_docs::JsonDocs;
 use opening::{Browser, Opener};
 use self_writes::SelfWrites;
@@ -716,6 +716,22 @@ async fn delete_path<R: tauri::Runtime>(app: AppHandle<R>, path: PathBuf) -> Cmd
         let path = state.confine_entry(&path)?;
         state.self_writes.removing(&path);
         deleting::to_trash(&*state.trash.get(), &path)
+    })
+    .await
+}
+
+/// Undo of a Delete: moves trash item `item` (as `delete_path` reported it) back to
+/// `path`, where it was. Never over anything there: it reports `pathTaken` instead.
+#[tauri::command]
+async fn restore_from_trash<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    item: String,
+    path: PathBuf,
+) -> CmdResult<RestoreOutcome> {
+    off_main(app, move |state| {
+        let path = state.confine_entry(&path)?;
+        state.self_writes.restoring(&path);
+        deleting::restore(&*state.trash.get(), &item, &path)
     })
     .await
 }
@@ -2181,6 +2197,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>, after_setup: Aft
             create_dir,
             rename_path,
             delete_path,
+            restore_from_trash,
             delete_permanently,
             path_exists,
             agent_instructions_plan,

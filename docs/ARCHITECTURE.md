@@ -76,13 +76,13 @@ src-tauri/              thin Tauri shell: commands, app state
   confine.rs            workspace confinement for every path a command receives
   watcher.rs            file watcher
   self_writes.rs        self-write suppression for the watcher
-  deleting.rs           trash, and the confirmed permanent delete
+  deleting.rs           trash, restore from the trash (Undo of a Delete, never over anything), and the confirmed permanent delete
   bodies.rs             response bodies by response id, with their content type and kind, kept until the webview releases them (ADR-0006)
   history.rs            History's own thread: located in the config folder once at setup, opens the store there on first use, writes (then applies retention) and reads in order
   json_docs.rs          the last few bodies parsed as JSON (each with its shape summary), by response id, for the filter bar
   copying.rs            Copy body: puts a kept body on the clipboard (text, or base64 for a binary kind)
   quit.rs               macOS ⌘Q / Dock Quit always go through the window-close flow
-  menu.rs               native menu bar: builds the layout the page sends, reports clicks, greys out and ticks items (ADR-0005)
+  menu.rs               native menu bar: builds the layout the page sends, reports clicks, greys out, ticks and relabels items (Linux's Edit → Undo: "Undo Delete", "Undo Discard") (ADR-0005)
   menu_theme.rs         Windows: puts the menu dropdowns (and Alt+Space) in the Theme setting through uxtheme's preferred app mode; nothing elsewhere (ADR-0011)
   theme.rs              creates the main window in the saved theme and zoom (no dark flash or 100% jump at start-up); set_window_theme
   theme-boot.js         the window's initialization script: sets data-theme before first paint
@@ -802,6 +802,26 @@ workspace, through symlinked folders), whatever way the Output folder is typed.
   `delete_permanently`, the one command that unlinks. That dialog, like OpenAPI's *Overwrite existing files?*, opens with Cancel
   focused, so a stray Enter destroys nothing. A delete from the explorer closes the tabs
   of the deleted files.
+* `delete_path` returns the trash's identifier of the item it trashed, and Undo of a
+  Delete hands it to `restore_from_trash`, which moves the item back to its path. It
+  never overwrites: anything at the path now (an empty folder included) leaves the item
+  in the trash and reports `pathTaken`; an item the trash no longer holds reports
+  `notInTrash`. On Windows and Linux the `trash` crate lists and restores the item (the
+  newest entry trashed from that path; the crate refuses a restore over an existing
+  path). On macOS the crate can't restore, so deleting.rs trashes through
+  NSFileManager's `trashItemAtURL:resultingItemURL:`, which says where the item went,
+  and Undo renames it back from directly inside the volume's Trash folder with an
+  atomic no-replace rename (`renamex_np` with `RENAME_EXCL`; `renameat2` with
+  `RENAME_NOREPLACE` where the same code runs on Linux in tests). `restore` also checks
+  the path itself first (`symlink_metadata`, so a dangling symlink counts as taken).
+* Undo of the latest Explorer Delete or Discard changes (one step, kept in memory, dropped
+  when a workspace opens) is the registry's `undo` command: ⌘Z (Ctrl+Z off macOS) acts on
+  it only while the Explorer has focus (`keysWhen`), and elsewhere stays the editors' own.
+  On Linux, where Edit → Undo is the app's item, it reads "Undo Delete" or "Undo Discard"
+  then. Neither a Delete nor a Discard changes shows a toast saying it happened; only
+  Undo's "Not restored: …" toast names what it couldn't put back. Discard changes is
+  offered in the Explorer's row menus and in a tab's menu (a request tab's request, a
+  File view's file), always in the menu's last group with the other danger items.
 
 ---
 

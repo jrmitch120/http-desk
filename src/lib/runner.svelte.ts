@@ -123,8 +123,8 @@ export interface RunnerHost {
   readonly tree: TreeNode | null;
   readonly tabs: Tab[];
   readonly docs: Record<string, Doc>;
-  /** The requests selected in the explorer. */
-  readonly selectedRequests: RequestRef[];
+  /** The requests the Explorer selection stands for, in Explorer order, each once (loading their files). */
+  selectionRequests(): Promise<RequestRef[]>;
   readonly session: SessionStore;
   readonly trust: Trust;
   /** Shows the Runner panel. */
@@ -242,14 +242,13 @@ export class RunnerStore {
   }
 
   /**
-   * Runs the requests selected in the explorer (`selectedRequests`), across files if
-   * need be, in the order the explorer shows them. Asks first as `runFile` does.
+   * Runs the requests the Explorer selection stands for (`selectionRequests`: picked
+   * requests, and every request in picked files and folders), across files if need be,
+   * in the order the explorer shows them, each once. Asks first as `runFile` does.
    */
   async runSelection() {
-    const { tree, selectedRequests: picked } = this.host;
-    const order = new Map((tree ? requestFiles(tree) : []).map((path, i) => [path, i]));
-    const rank = (path: string) => order.get(path) ?? order.size;
-    const paths = [...new Set(picked.map((r) => r.path))].sort((a, b) => rank(a) - rank(b));
+    const picked = await this.host.selectionRequests();
+    const paths = [...new Set(picked.map((r) => r.path))];
     const entries = await this.entriesOf(paths, (path, key) => picked.some((r) => r.path === path && r.key === key));
     await this.run(`${entries.length} selected ${entries.length === 1 ? "request" : "requests"}`, entries);
   }

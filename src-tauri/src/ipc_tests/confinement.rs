@@ -139,8 +139,15 @@ fn delete_path_is_confined() {
     assert!(f.h.call("delete_path", json!({ "path": f.root })).is_err(), "the workspace itself can't be deleted");
     assert!(f.outside.join("x.http").exists() && f.root.join("a.http").exists());
 
-    f.h.ok("delete_path", json!({ "path": f.root.join("a.http") }));
+    let item = f.h.ok("delete_path", json!({ "path": f.root.join("a.http") }))["item"].clone();
     assert!(!f.root.join("a.http").exists());
+
+    // Restoring goes back inside the workspace only.
+    f.rejected("restore_from_trash", json!({ "item": item, "path": f.dotdot("a.http") }));
+    f.rejected("restore_from_trash", json!({ "item": item, "path": f.outside.join("a.http") }));
+    assert!(!f.outside.join("a.http").exists());
+    f.h.ok("restore_from_trash", json!({ "item": item, "path": f.root.join("a.http") }));
+    assert!(f.root.join("a.http").exists());
 }
 
 #[test]

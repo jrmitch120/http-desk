@@ -227,7 +227,9 @@ is a select-only `combobox` button, and the `listbox` opens in the popup layer.
     item's end; with `options.ticks: "icon"` it sits in the icon column instead, in
     place of the item's icon, so labels and notes line up whichever item is checked
     (the Ask agent popover's agents).
-  - `danger` for destructive commands.
+  - `danger` for destructive commands. Danger items go together in the menu's last
+    group, after a separator, never mixed among other commands (the Explorer's Discard
+    changes and Delete, a tab's Discard changes).
 - Use a menu when picking an item does something now. For a value in a form, use a
   Select.
 

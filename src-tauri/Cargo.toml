@@ -41,6 +41,15 @@ libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
+# Moving to the Trash and restoring from it (deleting.rs). The version trash uses.
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSError",
+  "NSFileManager",
+  "NSPathUtilities",
+  "NSString",
+  "NSURL",
+] }
 
 # Windows menu dropdowns in the Theme setting (menu_theme.rs, ADR-0011), and the named
 # pipe Terminals reach the app by (live/windows.rs, ADR-0016). The same version muda

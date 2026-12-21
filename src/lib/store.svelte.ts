@@ -40,6 +40,7 @@ import { chosenAgent, DEFAULT_AGENT_COMMAND, type AskContext, type AskWindow, ty
 import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
+import { undoDelete, undoDiscard, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoHost, type UndoStep, type UnsavedDoc } from "./explorerUndo";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
@@ -207,6 +208,19 @@ export interface Renaming {
   dir: string;
 }
 
+/** What Discard changes throws the unsaved edits of: a request, a Request file, or every Request file under a folder. */
+export type DiscardScope =
+  | { kind: "request"; path: string; key: string }
+  | { kind: "file"; path: string }
+  | { kind: "folder"; path: string }
+  | { kind: "selection"; rows: ExplorerRow[] };
+
+/** Whether `p` is the path `path` or a path under it. */
+const isUnder = (path: string, p: string) => p === path || p.startsWith(path + "/") || p.startsWith(path + "\\");
+
+/** A document's state on disk as last read or saved: what Undo checks is unchanged before it gives back unsaved edits. */
+const savedState = (doc: Doc) => JSON.stringify([doc.savedOrder, doc.savedHeader, doc.savedRest, doc.savedOrder.split(",").map((k) => doc.saved[k])]);
+
 /**
  * What a Multi-request edit is aimed at: every request of a Request file, every request
  * in a folder and the folders below it (files not open included), or the requests
@@ -349,6 +363,48 @@ export interface RequestRef {
   key: string;
 }
 
+/** A row of the Explorer: a folder or file (its path), or a request (its file and key). */
+export interface ExplorerRow {
+  path: string;
+  key?: string;
+}
+
+const sameRow = (a: ExplorerRow, b: ExplorerRow) => a.path === b.path && a.key === b.key;
+
+/**
+ * What an action on the Explorer selection `rows` acts on, each thing once: the folders
+ * and files not inside another one picked, and the requests whose file or folder isn't
+ * picked (it goes with them).
+ */
+export function outermostRows(rows: ExplorerRow[]): { paths: string[]; requests: RequestRef[] } {
+  const picked = [...new Set(rows.filter((r) => r.key === undefined).map((r) => r.path))];
+  const paths = picked.filter((p) => !picked.some((o) => o !== p && isUnder(o, p)));
+  const requests: RequestRef[] = [];
+  for (const r of rows)
+    if (r.key !== undefined && !paths.some((p) => isUnder(p, r.path)) && !requests.some((q) => sameRow(q, r))) requests.push({ path: r.path, key: r.key });
+  return { paths, requests };
+}
+
+/** The first few of `names`, quoted, for a confirmation: "a", "b", "c" and 2 more. */
+export function fewNames(names: string[]): string {
+  const few = 3;
+  const quoted = names.map((n) => `"${n}"`);
+  return joinAnd(quoted.length > few ? [...quoted.slice(0, few), `${quoted.length - few} more`] : quoted);
+}
+
+/** How many of each kind, for a message: "2 requests, 1 file and 3 folders", leaving out the kinds there are none of. */
+function countedKinds(counts: [count: number, noun: string][]): string {
+  return joinAnd(counts.filter(([n]) => n).map(([n, noun]) => counted(n, noun)));
+}
+
+/** Request `key` of `doc` as last saved (it must have been). */
+function savedRequest(doc: Doc, key: string): Request {
+  return { ...JSON.parse(doc.saved[key]), _key: key };
+}
+
+/** A request the Explorer is acting on, loaded. */
+type LoadedRequest = RequestRef & { req: Request };
+
 /** A tab the user closed (Reopen Closed Tab): what it showed, and where it sat in the tab bar. */
 type ClosedTab = ({ kind: "request" } & RequestRef & { index: number }) | { kind: "file"; path: string; index: number };
 
@@ -439,15 +495,16 @@ class AppStore {
   private appliedTheme: AppSettings["theme"] | undefined = undefined;
   toasts = $state<Toast[]>([]);
   expanded = $state<Record<string, boolean>>({});
-  /** The requests picked in the explorer with ⌘/Ctrl- or Shift-click, Space or
-   *  Shift+arrows; none means the explorer's selection is the active request. */
-  treeSelection = $state<RequestRef[]>([]);
+  /** The Explorer selection: the rows (folders, files and requests, mixed) picked with
+   *  ⌘/Ctrl- or Shift-click, Space or Shift+arrows; none means the selection is the
+   *  selected path (`selectPath`), else the active request. Read it with `selectedRows`. */
+  treeSelection = $state<ExplorerRow[]>([]);
   /** A row selected in the Explorer that isn't a request (an other file, with Show all
    *  files on), with the tab that was active then: it is the selection until a request is
    *  selected or another tab becomes active. Read it with `selectedPath`. */
   private pathSelection = $state<{ path: string; tab: string | null } | null>(null);
-  /** Where a Shift-click range starts: the request last clicked or toggled. */
-  private selectionAnchor: RequestRef | null = null;
+  /** Where a Shift-click range starts: the row last clicked or toggled. */
+  private selectionAnchor: ExplorerRow | null = null;
   modal = $state<ModalKind>(null);
   /** Set by Update import… in the Explorer: the import folder the Import wizard opens on,
    *  in update mode, loading the spec from the recorded source. The wizard takes it. */
@@ -475,6 +532,9 @@ class AppStore {
    *  Explorer, Focus History): on the row last focused, else the list's current row.
    *  Each clears its own once it has, which may be only once it has loaded. */
   explorerFocusWanted = $state(false);
+  /** Set to ask the Explorer to move its focus to this row (after a Delete took the
+   *  focused one); it clears this once it has. */
+  explorerRowWanted = $state<ExplorerRow | null>(null);
   historyFocusWanted = $state(false);
   /** The category the Settings modal shows (`openSettings` selects it). It outlives
    *  the modal, so Settings reopens where it was left, but only for this run: it is
@@ -838,6 +898,7 @@ class AppStore {
       this.activeTabId = null;
       this.expanded = { [info.root]: true };
       this.clearTreeSelection();
+      this.undoStep = null;
       let restored!: () => void;
       this.restored = new Promise((r) => (restored = r));
       try {
@@ -1565,21 +1626,180 @@ class AppStore {
   }
 
   /**
-   * Puts request `key` of `path` back as last saved (drops it, if it never was). Only
-   * "Don't save" on closing its own tab calls it, so it changes no request another tab
-   * shows: no `fromElsewhere` needed to leave the Preview tab a Preview tab.
+   * Puts request `key` of `path` (in the file, or held by an Orphaned tab) back as last
+   * saved (drops it, if it never was). "Don't save" on closing its own tab calls it, so
+   * changes no request another tab shows; Discard changes calls it from elsewhere.
    */
   private revertRequest(path: string, key: string) {
     const doc = this.docs[path];
     if (!doc || this.refused(path)) return;
     this.texts.drop(path, sourceView(key));
+    const saved = doc.saved[key] ? savedRequest(doc, key) : null;
     const idx = doc.file.requests.findIndex((r) => r._key === key);
-    if (idx < 0) return;
-    if (doc.saved[key]) {
-      doc.file.requests[idx] = { ...JSON.parse(doc.saved[key]), _key: key };
-    } else {
-      doc.file.requests.splice(idx, 1); // never saved
+    if (idx >= 0) {
+      if (saved) doc.file.requests[idx] = saved;
+      else doc.file.requests.splice(idx, 1); // never saved
+      return;
     }
+    // An Orphaned tab's request.
+    const orphan = doc.orphans.findIndex((r) => r._key === key);
+    if (orphan >= 0 && saved) doc.orphans[orphan] = saved;
+    else if (orphan >= 0) doc.orphans.splice(orphan, 1);
+  }
+
+  /**
+   * Whether Discard changes has anything to throw away at `path`: request `key` of it, the
+   * Request file, or (for a folder) any Request file under it with unsaved edits. Not a
+   * request while a view's text that doesn't parse refuses it (`refused`): Discard on its
+   * file is the way out then.
+   */
+  hasUnsavedEdits(path: string, key?: string): boolean {
+    if (key !== undefined) return this.isRequestDirty(path, key) && !this.texts.blocked(path);
+    return this.dirtyDocs().some((p) => isUnder(path, p));
+  }
+
+  /** Whether Discard changes on the Explorer selection `rows` has anything to throw away. */
+  hasUnsavedEditsIn(rows: ExplorerRow[]): boolean {
+    return rows.some((r) => this.hasUnsavedEdits(r.path, r.key));
+  }
+
+  /**
+   * Discard changes (GLOSSARY): throws away the unsaved edits of a request, a Request file,
+   * every Request file under a folder, or all of these in the Explorer selection, so each
+   * reads again as it is on disk. A request never saved goes, and its tabs close; the other
+   * tabs stay open. Asks first only when several files are affected.
+   */
+  async discardChanges(scope: DiscardScope) {
+    let files: string[] = [];
+    let requests: RequestRef[] = [];
+    switch (scope.kind) {
+      case "request":
+        requests = [{ path: scope.path, key: scope.key }];
+        break;
+      case "file":
+        files = [scope.path];
+        break;
+      case "folder":
+        files = this.dirtyDocs().filter((p) => isUnder(scope.path, p));
+        if (files.length > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(files.length, "file")} in ${basename(scope.path)}?`))) return;
+        break;
+      case "selection": {
+        const dirty = this.dirtyDocs();
+        files = [...new Set(scope.rows.flatMap((r) => (r.key === undefined ? dirty.filter((p) => isUnder(r.path, p)) : [])))];
+        // As offered alone (`hasUnsavedEdits`): not a request whose file's text doesn't parse.
+        requests = scope.rows.filter((r): r is RequestRef => r.key !== undefined && !files.includes(r.path) && this.hasUnsavedEdits(r.path, r.key));
+        const affected = new Set([...files, ...requests.map((r) => r.path)]);
+        if (affected.size > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(affected.size, "file")}?`))) return;
+        break;
+      }
+    }
+    const docs: DiscardedDoc[] = [];
+    for (const p of files) {
+      const done = await this.discardFile(p);
+      if (done) docs.push(done);
+    }
+    const reverted: DiscardedRequest[] = [];
+    for (const r of requests) {
+      const done = this.discardRequest(r.path, r.key);
+      if (done) reverted.push(done);
+    }
+    if (!docs.length && !reverted.length) return;
+    // No toast says it happened: Undo is ⌘Z (Ctrl+Z off macOS) in the Explorer, and Edit → Undo.
+    this.undoStep = { action: "discard", docs, requests: reverted };
+  }
+
+  private async confirmDiscard(message: string): Promise<boolean> {
+    const r = await this.choose("Discard changes", message, [CANCEL, { label: "Discard changes", value: "discard", role: "destructive", danger: true }]);
+    return r.button === "discard";
+  }
+
+  /**
+   * Discard changes on the Request file at `path`: drops the text typed in its views
+   * (whether it parses or not) and reads it from disk again. Each request is found again
+   * as last saved, so its tabs stay on it however it was edited; an Orphaned tab's request
+   * goes back to its last saved state; a request never saved goes, and its tabs close.
+   */
+  private async discardFile(path: string): Promise<DiscardedDoc | null> {
+    if (!this.docs[path]) return null;
+    // Text typed but not yet read is among what's discarded, and what Undo brings back.
+    await this.texts.readNow(path);
+    const old = this.docs[path];
+    if (!old) return null;
+    let file: HttpFile;
+    try {
+      file = await api.readHttpFile(path);
+    } catch (e) {
+      this.toast("error", errorMessage(e));
+      return null;
+    }
+    if (this.docs[path] !== old) return null; // another workspace, or a reload meanwhile
+    const before = this.unsavedState(old);
+    this.texts.drop(path, fileView);
+    for (const r of [...old.file.requests, ...old.orphans]) this.texts.drop(path, sourceView(r._key!));
+    const asSaved = (key: string) => savedRequest(old, key);
+    const savedKeys = old.savedOrder ? old.savedOrder.split(",") : [];
+    const known = (r: Request, position: number | null): KnownRequest => ({ key: r._key!, name: r.name, method: r.method, url: r.url, position });
+    const savedOrphans = old.orphans.filter((r) => old.saved[r._key!]).map((r) => asSaved(r._key!));
+    const unused = reattach([...savedKeys.map((k, i) => known(asSaved(k), i)), ...savedOrphans.map((r) => known(r, null))], file.requests);
+    const held = new Set(this.tabs.flatMap((t) => (t.kind === "request" && t.path === path ? [t.key] : [])));
+    // Requests last saved but gone from disk now: their tabs stay Orphaned tabs, unedited.
+    const orphans = [...savedKeys.map(asSaved), ...savedOrphans].filter((r) => unused.has(r._key!) && held.has(r._key!));
+    this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, file, orphans, old.saved)));
+    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && !this.findRequest(path, t.key))) this.removeTab(t.id);
+    return { before, savedAfter: savedState(this.docs[path]) };
+  }
+
+  /** Discard changes on request `key` of `path`: what it threw away, null if nothing. */
+  private discardRequest(path: string, key: string): DiscardedRequest | null {
+    const doc = this.docs[path];
+    const req = this.findRequest(path, key);
+    if (!doc || !req || this.refused(path)) return null;
+    const at = doc.file.requests.indexOf(req);
+    const discarded: DiscardedRequest = {
+      path,
+      request: $state.snapshot(req) as Request,
+      orphan: at < 0,
+      after: at > 0 ? doc.file.requests[at - 1]._key! : null,
+      source: doc.sources[key] ?? null,
+    };
+    this.fromElsewhere(() => this.revertRequest(path, key));
+    if (!this.findRequest(path, key)) this.closeRequestTabs(path, key);
+    return discarded;
+  }
+
+  /** What `doc` holds that isn't on disk, kept apart from it (`UnsavedDoc`). */
+  private unsavedState(doc: Doc): UnsavedDoc {
+    return {
+      path: doc.path,
+      file: $state.snapshot(doc.file) as HttpFile,
+      orphans: $state.snapshot(doc.orphans) as Request[],
+      saved: { ...doc.saved },
+      sources: { ...doc.sources },
+      fileText: doc.fileText,
+    };
+  }
+
+  // ---------------------------------------------------------------- undo
+
+  /** The latest Explorer Delete or Discard changes, while it can be undone. In memory only: gone with the workspace. */
+  private undoStep = $state.raw<UndoStep | null>(null);
+
+  /** "Undo Delete" or "Undo Discard" while the latest Explorer Delete or Discard changes can be undone, else null. */
+  get undoLabel(): string | null {
+    return undoLabel(this.undoStep);
+  }
+
+  /**
+   * Undo: takes back the latest Explorer Delete or Discard changes, once. Puts back all
+   * it can without overwriting anything or opening tabs, and names the rest in one toast.
+   */
+  async undo() {
+    const step = this.undoStep;
+    if (!step) return;
+    this.undoStep = null;
+    const host = this.undoHost();
+    const failed = step.action === "delete" ? await undoDelete(host, step) : undoDiscard(host, step);
+    if (failed.length) this.toast("warning", `Not restored: ${joinAnd(failed)}.`);
   }
 
   /**
@@ -1770,31 +1990,6 @@ class AppStore {
     await this.openRequest(path, { key: copy._key });
   }
 
-  async deleteRequest(path: string, key: string) {
-    const doc = await this.loadDoc(path);
-    const req = doc?.file.requests.find((r) => r._key === key);
-    if (!doc || !req) return;
-    // The request after it takes the text before it.
-    const next = doc.file.requests[doc.file.requests.indexOf(req) + 1];
-    if (this.refused(path, [key, ...(req.leading && next ? [next._key!] : [])])) return;
-    const r = await this.choose("Delete request", `Delete "${displayName(req)}" from ${basename(path)}?`, [
-      CANCEL,
-      { label: "Delete", value: "delete", role: "primary", danger: true },
-    ]);
-    if (r.button !== "delete") return;
-    const wasClean = !this.isDocDirty(path);
-    // Keep verbatim text that preceded the request (section dividers, notes).
-    const idx = doc.file.requests.indexOf(req);
-    if (req.leading) {
-      const next = doc.file.requests[idx + 1];
-      if (next) next.leading = req.leading + next.leading;
-      else doc.file.trailing = req.leading + doc.file.trailing;
-    }
-    doc.file.requests.splice(idx, 1);
-    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
-    if (wasClean) await this.save(path);
-  }
-
   /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
   async renameRequest(path: string, key: string, fromTab?: string) {
     const doc = await this.loadDoc(path);
@@ -1893,35 +2088,190 @@ class AppStore {
     if (!isRequestFile(path)) await this.loadEnvironments();
   }
 
-  async deletePath(path: string) {
-    const words = wording();
-    const r = await this.choose(words.moveToTrash, words.trashQuestion(basename(path)), [
-      CANCEL,
-      { label: words.moveToTrash, value: "delete", role: "primary", danger: true },
-    ]);
-    if (r.button !== "delete") return;
-    try {
-      if ((await api.deletePath(path)) === "trashUnavailable") {
-        const ok = await this.choose(words.trashUnavailable, `Delete "${basename(path)}" permanently? This can't be undone.`, [
-          { ...CANCEL, focus: true },
-          { label: "Delete permanently", value: "delete", role: "primary", danger: true },
-        ]);
-        if (ok.button !== "delete") return;
-        await api.deletePermanently(path);
-      }
-    } catch (e) {
-      this.toast("error", errorMessage(e));
-      return;
+  /** The rows an action from row `row` (its menu, its keys) acts on: the Explorer selection when the row is in it, else the row alone. */
+  actingRows(row: ExplorerRow): ExplorerRow[] {
+    return this.isTreeSelected(row.path, row.key) ? [...this.selectedRows] : [row];
+  }
+
+  /**
+   * Delete on Explorer rows `rows` (GLOSSARY "Explorer selection"), after one
+   * confirmation: requests are removed from their files (saved out at once from a file
+   * that was clean, else left as its unsaved edits), folders and files go to the trash,
+   * each with what it holds. Refused as a whole, deleting nothing, while a view of a
+   * request's file holds text that doesn't parse. Their tabs close, the selection clears
+   * and the Explorer's focus goes to a neighbouring row (`explorerRowWanted`).
+   */
+  async deleteRows(rows: ExplorerRow[]) {
+    const { paths, requests: refs } = outermostRows(rows);
+    const requests: LoadedRequest[] = [];
+    for (const ref of refs) {
+      const req = (await this.loadDoc(ref.path))?.file.requests.find((r) => r._key === ref.key);
+      if (req) requests.push({ ...ref, req });
     }
-    const under = (p: string) => p === path || p.startsWith(path + "/") || p.startsWith(path + "\\");
+    if (!paths.length && !requests.length) return;
+    if (this.deleteRefused(requests, paths.length + requests.length === 1)) return;
+    if (!(await this.confirmDelete(paths, requests))) return;
+    const neighbour = this.rowLeftAfter(paths, requests);
+    const removed: DeletedRequest[] = [];
+    for (const path of new Set(requests.map((r) => r.path))) removed.push(...(await this.removeRequests(path, requests.filter((r) => r.path === path).map((r) => r.key))));
+    const { trashed, permanent } = await this.trashPaths(paths);
+    this.clearTreeSelection();
+    this.explorerRowWanted = neighbour;
+    // No toast says it happened: Undo is ⌘Z (Ctrl+Z off macOS) in the Explorer, and Edit → Undo.
+    // A permanent delete, confirmed as such, leaves nothing to undo.
+    if (removed.length || trashed.length) this.undoStep = { action: "delete", requests: removed, trashed };
+    else if (permanent.length) this.undoStep = null;
+  }
+
+  /** Whether a view holds text that doesn't parse in a file `requests` would be deleted
+   *  from (the request, or the one after it, which takes its leading text), saying why. */
+  private deleteRefused(requests: LoadedRequest[], alone: boolean): boolean {
+    for (const path of new Set(requests.map((r) => r.path))) {
+      const all = this.docs[path]?.file.requests ?? [];
+      const keys = requests.filter((r) => r.path === path).flatMap(({ key, req }) => {
+        const next = all[all.indexOf(req) + 1];
+        return [key, ...(req.leading && next ? [next._key!] : [])];
+      });
+      if (alone) return this.refused(path, keys);
+      const why = this.texts.blocked(path, keys);
+      if (!why) continue;
+      this.toast("error", `Nothing was deleted: in ${basename(path)}, ${why[0].toLowerCase()}${why.slice(1)}. Fix the text, or save the file and choose what to keep.`);
+      return true;
+    }
+    return false;
+  }
+
+  /** The one confirmation of a Delete: what goes, where, and the unsaved edits it loses. */
+  private async confirmDelete(paths: string[], requests: LoadedRequest[]): Promise<boolean> {
+    const words = wording();
+    const lost = this.dirtyDocs().filter((p) => paths.some((t) => isUnder(t, p))).length;
+    const warning = lost ? ` ${counted(lost, "file")} ${lost === 1 ? "has" : "have"} unsaved edits that will be lost.` : "";
+    let title: string;
+    let message: string;
+    if (!paths.length && requests.length === 1) {
+      title = "Delete request";
+      message = `Delete "${displayName(requests[0].req)}" from ${basename(requests[0].path)}?`;
+    } else if (!requests.length && paths.length === 1) {
+      title = words.moveToTrash;
+      message = words.trashQuestion(basename(paths[0])) + warning;
+    } else {
+      const dirs = paths.filter((p) => this.isDir(p)).length;
+      const items: [number, string][] = [
+        [paths.length - dirs, "file"],
+        [dirs, "folder"],
+      ];
+      const what = countedKinds([[requests.length, "request"], ...items]);
+      const names = fewNames([...requests.map((r) => displayName(r.req)), ...paths.map(basename)]);
+      const removed = !requests.length ? "" : requests.length === 1 ? " The request is removed from its file." : " The requests are removed from their files.";
+      const trashed = !paths.length ? "" : ` The ${joinAnd(items.filter(([n]) => n).map(([n, noun]) => (n === 1 ? noun : noun + "s")))} go${paths.length === 1 ? "es" : ""} to ${words.trash}.`;
+      title = requests.length ? "Delete" : words.moveToTrash;
+      message = `Delete ${what} (${names})?${removed}${trashed}${warning}`;
+    }
+    const button = paths.length && !requests.length ? words.moveToTrash : "Delete";
+    const r = await this.choose(title, message, [CANCEL, { label: button, value: "delete", role: "primary", danger: true }]);
+    return r.button === "delete";
+  }
+
+  /** The row the Explorer shows after the rows that `paths` and `requests` delete, else before them. */
+  private rowLeftAfter(paths: string[], requests: RequestRef[]): ExplorerRow | null {
+    const shown = this.shownRows();
+    const gone = (r: ExplorerRow) => paths.some((p) => isUnder(p, r.path)) || requests.some((q) => sameRow(q, r));
+    const first = shown.findIndex(gone);
+    if (first < 0) return null;
+    return shown.slice(first).find((r) => !gone(r)) ?? shown.slice(0, first).reverse().find((r) => !gone(r)) ?? null;
+  }
+
+  /** Removes requests `keys` from the file at `path`, closing their tabs; saves it at once if it was clean. Returns what Undo puts back. */
+  private async removeRequests(path: string, keys: string[]): Promise<DeletedRequest[]> {
+    const doc = this.docs[path];
+    if (!doc) return [];
+    const wasClean = !this.isDocDirty(path);
+    const removed: DeletedRequest[] = [];
+    for (const key of keys) {
+      const idx = doc.file.requests.findIndex((r) => r._key === key);
+      if (idx < 0) continue;
+      // Keep verbatim text that preceded the request (section dividers, notes).
+      const req = doc.file.requests[idx];
+      removed.push({ path, request: $state.snapshot(req) as Request, after: idx > 0 ? doc.file.requests[idx - 1]._key! : null, saved: wasClean });
+      if (req.leading) {
+        const next = doc.file.requests[idx + 1];
+        if (next) next.leading = req.leading + next.leading;
+        else doc.file.trailing = req.leading + doc.file.trailing;
+      }
+      doc.file.requests.splice(idx, 1);
+      this.closeRequestTabs(path, key);
+    }
+    if (wasClean) await this.save(path);
+    return removed;
+  }
+
+  /** Closes the tabs of request `key` of `path`, gone from its file. */
+  private closeRequestTabs(path: string, key: string) {
+    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+  }
+
+  /** Whether `path` is a folder in the Explorer's tree. */
+  private isDir(path: string): boolean {
+    return this.tree ? findNode(this.tree, path)?.kind === "dir" : false;
+  }
+
+  /**
+   * Moves folders and files `paths` to the trash. Those the trash can't take are deleted
+   * permanently only if one question says so; Cancel keeps them, the rest staying deleted.
+   */
+  private async trashPaths(paths: string[]): Promise<{ trashed: TrashedPath[]; permanent: string[] }> {
+    const words = wording();
+    const gone: string[] = [];
+    const untrashable: string[] = [];
+    const trashed: TrashedPath[] = [];
+    const permanent: string[] = [];
+    for (const path of paths) {
+      try {
+        const outcome = await api.deletePath(path);
+        if (outcome.kind === "trashUnavailable") untrashable.push(path);
+        else {
+          gone.push(path);
+          const unsaved = this.dirtyDocs().filter((p) => isUnder(path, p)).map((p) => $state.snapshot(this.docs[p]) as Doc);
+          trashed.push({ path, unsaved, item: outcome.item });
+        }
+      } catch (e) {
+        this.toast("error", errorMessage(e));
+      }
+    }
+    if (untrashable.length) {
+      const message =
+        untrashable.length === 1
+          ? `Delete "${basename(untrashable[0])}" permanently? This can't be undone.`
+          : `${counted(untrashable.length, "item")} (${fewNames(untrashable.map(basename))}) can't go to ${words.trash}. Delete them permanently? This can't be undone.`;
+      const ok = await this.choose(words.trashUnavailable, message, [
+        { ...CANCEL, focus: true },
+        { label: "Delete permanently", value: "delete", role: "primary", danger: true },
+      ]);
+      if (ok.button === "delete") {
+        for (const path of untrashable) {
+          try {
+            await api.deletePermanently(path);
+            gone.push(path);
+            permanent.push(path);
+          } catch (e) {
+            this.toast("error", errorMessage(e));
+          }
+        }
+      }
+    }
+    if (!gone.length) return { trashed, permanent };
+    const under = (p: string) => gone.some((g) => isUnder(g, p));
     for (const t of this.tabs.filter((t) => under(t.path))) this.removeTab(t.id);
     // Before the docs go: an expanded file node still in the tree would read its file again.
     for (const p of Object.keys(this.expanded).filter(under)) delete this.expanded[p];
     for (const p of Object.keys(this.docs).filter(under)) delete this.docs[p];
-    this.problems.removed(path);
-    this.problems.changed(this.fileLineTargets(path));
+    for (const path of gone) {
+      this.problems.removed(path);
+      this.problems.changed(this.fileLineTargets(path));
+    }
     await this.refreshTree();
-    await this.reloadFolderEnvironments(path);
+    if (!gone.every(isRequestFile)) await this.loadEnvironments();
+    return { trashed, permanent };
   }
 
   // ---------------------------------------------------------------- execution
@@ -2514,7 +2864,7 @@ class AppStore {
    *  that row alone, until a request is selected or another tab becomes active. */
   selectPath(path: string) {
     this.treeSelection = [];
-    this.selectionAnchor = null;
+    this.selectionAnchor = { path };
     this.pathSelection = { path, tab: this.activeTabId };
   }
 
@@ -2540,11 +2890,11 @@ class AppStore {
     else if (folder !== undefined) this.selectPath(folder);
   }
 
-  /** The requests selected in the explorer: those picked, else the active request (in a file view, the one under its cursor).
-   *  None while another row is selected (`selectedPath`). */
-  get selectedRequests(): RequestRef[] {
+  /** The Explorer selection: the rows picked, else the selected path, else the active
+   *  request (in a file view, the one under its cursor). */
+  get selectedRows(): ExplorerRow[] {
     if (this.treeSelection.length) return this.treeSelection;
-    if (this.selectedPath !== null) return [];
+    if (this.selectedPath !== null) return [{ path: this.selectedPath }];
     const tab = this.activeTab;
     if (tab?.kind === "file") {
       const key = this.requestUnderCursor(tab);
@@ -2553,47 +2903,98 @@ class AppStore {
     return tab ? [{ path: tab.path, key: tab.key }] : [];
   }
 
-  /** Whether the explorer shows the request as selected. */
-  isTreeSelected(path: string, key: string): boolean {
-    return this.selectedRequests.some((r) => r.path === path && r.key === key);
+  /**
+   * The requests the Explorer selection (`rows`, the selection now by default) stands for,
+   * what Run selection and the Multi-request edits act on: a request row itself, a file
+   * row every request in it, a folder row every request in every Request file under it.
+   * In Explorer order, each file's in file order, each request once. Loads the files it
+   * needs.
+   */
+  async selectionRequests(rows: ExplorerRow[] = this.selectedRows): Promise<RequestRef[]> {
+    const whole = new Set<string>();
+    const picked = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (row.key !== undefined) picked.set(row.path, (picked.get(row.path) ?? new Set()).add(row.key));
+      else {
+        const node = this.tree && findNode(this.tree, row.path);
+        for (const path of node ? requestFiles(node) : []) whole.add(path);
+      }
+    }
+    const order = new Map((this.tree ? requestFiles(this.tree) : []).map((path, i) => [path, i]));
+    const rank = (path: string) => order.get(path) ?? order.size;
+    const paths = [...new Set([...whole, ...picked.keys()])].sort((a, b) => rank(a) - rank(b));
+    const docs = await Promise.all(paths.map((path) => this.loadDoc(path)));
+    return paths.flatMap((path, i) =>
+      (docs[i]?.file.requests ?? []).filter((r) => whole.has(path) || picked.get(path)?.has(r._key!)).map((r) => ({ path, key: r._key! })),
+    );
+  }
+
+  /** Whether the explorer shows the row (a folder or file, or with `key` a request) as selected. */
+  isTreeSelected(path: string, key?: string): boolean {
+    return this.selectedRows.some((r) => sameRow(r, { path, key }));
   }
 
   /**
-   * Selects a request in the explorer. `only`: a plain click, which goes back to
-   * selecting just the active request. `toggle` (⌘/Ctrl-click, Space): adds or removes
-   * it, keeping what's selected, the active request included. `range` (Shift-click,
-   * Shift+arrows): selects the requests the explorer shows from the last one clicked
-   * or toggled (else `start`, else the active request) to this one.
+   * Selects a row in the explorer, whatever its kind. `only`: a plain click, which drops
+   * the picked rows, going back to the active request (a click on a request opens it).
+   * `toggle` (⌘/Ctrl-click, Space): adds or removes the row, keeping what's picked (for a
+   * request row with nothing picked, the active request). `range` (Shift-click, Shift+arrows): selects the rows the
+   * explorer shows from the last one clicked or toggled (else `start`, else the first
+   * selected) to this one.
    */
-  selectRequest(path: string, key: string, how: "only" | "toggle" | "range", start?: RequestRef) {
-    const ref = { path, key };
+  selectRow(row: ExplorerRow, how: "only" | "toggle" | "range", start?: ExplorerRow) {
+    row = row.key === undefined ? { path: row.path } : { path: row.path, key: row.key };
     this.pathSelection = null;
     if (how === "only") {
       this.treeSelection = [];
     } else if (how === "range") {
-      const anchor = this.selectionAnchor ?? start ?? this.selectedRequests[0] ?? ref;
-      const rows = this.shownRequests();
-      const at = (r: RequestRef) => rows.findIndex((x) => x.path === r.path && x.key === r.key);
-      const [from, to] = [at(anchor), at(ref)];
-      this.treeSelection = from < 0 || to < 0 ? [ref] : rows.slice(Math.min(from, to), Math.max(from, to) + 1);
-      this.selectionAnchor = from < 0 ? ref : anchor;
+      const anchor = this.selectionAnchor ?? start ?? this.selectedRows[0] ?? row;
+      const rows = this.shownRows();
+      const at = (r: ExplorerRow) => rows.findIndex((x) => sameRow(x, r));
+      const [from, to] = [at(anchor), at(row)];
+      this.treeSelection = from < 0 || to < 0 ? [row] : rows.slice(Math.min(from, to), Math.max(from, to) + 1);
+      this.selectionAnchor = from < 0 ? row : anchor;
       return;
     } else {
-      const picked = this.selectedRequests;
-      this.treeSelection = this.isTreeSelected(path, key) ? picked.filter((r) => r.path !== path || r.key !== key) : [...picked, ref];
+      // A folder or file is toggled into the picked rows only; a request also into the
+      // active request when nothing is picked.
+      const picked = row.key === undefined ? this.treeSelection : this.selectedRows;
+      this.treeSelection = picked.some((r) => sameRow(r, row)) ? picked.filter((r) => !sameRow(r, row)) : [...picked, row];
     }
-    this.selectionAnchor = ref;
+    this.selectionAnchor = row;
   }
 
-  /** The request rows the explorer shows, top to bottom: those of expanded files in expanded folders. */
-  private shownRequests(): RequestRef[] {
-    const walk = (n: TreeNode): RequestRef[] => {
-      if (!this.expanded[n.path]) return [];
-      if (n.kind === "dir") return (n.children ?? []).flatMap(walk);
-      if (fileKindOf(n) !== "request") return [];
-      return (this.docs[n.path]?.file.requests ?? []).map((r) => ({ path: n.path, key: r._key! }));
+  /** The rows the explorer shows, top to bottom: folders and files, then, under an
+   *  expanded folder its children, under an expanded Request file its requests. */
+  private shownRows(): ExplorerRow[] {
+    const walk = (n: TreeNode): ExplorerRow[] => {
+      const row = { path: n.path };
+      if (!this.expanded[n.path]) return [row];
+      if (n.kind === "dir") return [row, ...(n.children ?? []).flatMap(walk)];
+      if (fileKindOf(n) !== "request") return [row];
+      return [row, ...(this.docs[n.path]?.file.requests ?? []).map((r) => ({ path: n.path, key: r._key! }))];
     };
     return (this.tree?.children ?? []).flatMap(walk);
+  }
+
+  /** Collapses a folder or Request file in the Explorer, deselecting the rows it now
+   *  hides (the row itself stays selected if it was). */
+  collapse(path: string) {
+    this.expanded[path] = false;
+    this.deselectHidden((r) => isUnder(path, r.path) && (r.path !== path || r.key !== undefined));
+  }
+
+  /** Collapse All: every folder and file collapsed but the workspace's root, deselecting
+   *  the rows that hides. */
+  collapseAll() {
+    const root = this.root!;
+    this.expanded = { [root]: true };
+    this.deselectHidden((r) => r.key !== undefined || dirname(r.path) !== root);
+  }
+
+  private deselectHidden(hidden: (r: ExplorerRow) => boolean) {
+    if (this.treeSelection.some(hidden)) this.treeSelection = this.treeSelection.filter((r) => !hidden(r));
+    if (this.pathSelection && hidden({ path: this.pathSelection.path })) this.pathSelection = null;
   }
 
   /** Goes back to the explorer selecting just the active request. */
@@ -2780,6 +3181,27 @@ class AppStore {
     };
   }
 
+  private undoHost(): UndoHost {
+    const store = this;
+    return {
+      get docs() {
+        return store.docs;
+      },
+      readDoc: (path) => store.readDoc(path, {}),
+      blocked: (path) => !!store.texts.blocked(path, []),
+      isDocDirty: (path) => store.isDocDirty(path),
+      isRequestDirty: (path, key) => store.isRequestDirty(path, key),
+      findRequest: (path, key) => store.findRequest(path, key),
+      fromElsewhere: (change) => store.fromElsewhere(change),
+      save: (path) => store.save(path),
+      refreshTree: () => store.refreshTree(),
+      loadEnvironments: () => store.loadEnvironments(),
+      problemsChanged: (path) => store.problems.changed(store.fileLineTargets(path)),
+      matchesSaved: (doc, file) => store.matchesSaved(doc, file),
+      savedState,
+    };
+  }
+
   private runnerHost(): RunnerHost {
     const store = this;
     return {
@@ -2801,9 +3223,7 @@ class AppStore {
       get docs() {
         return store.docs;
       },
-      get selectedRequests() {
-        return store.selectedRequests;
-      },
+      selectionRequests: () => store.selectionRequests(),
       get session() {
         return store.session;
       },

@@ -1032,7 +1032,7 @@ type MenuEntry =
   | { kind: "predefined"; item: string; label: string | null }
   | { kind: "submenu"; label: string; enabled: boolean; items: MenuEntry[] };
 type MenuItemEntry = Extract<MenuEntry, { kind: "item" }>;
-type MenuChange = { id: string; enabled?: boolean; checked?: boolean };
+type MenuChange = { id: string; enabled?: boolean; checked?: boolean; label?: string };
 let menuBar: { label: string; items: MenuEntry[] }[] = [];
 const menuStateChanges: MenuChange[][] = [];
 /** Every item in the menu bar (the same id may be in several menus). */
@@ -1462,6 +1462,47 @@ function removeNode(path: string) {
 }
 // `?trash=unavailable` simulates a volume without a trash: `delete_path` refuses.
 const trashUnavailable = new URLSearchParams(location.search).get("trash") === "unavailable";
+// `?trash=forgetful` simulates a trash emptied behind the app's back: every item `delete_path`
+// trashes goes missing from it, so `restore_from_trash` answers "notInTrash".
+const trashForgetful = new URLSearchParams(location.search).get("trash") === "forgetful";
+
+/** What `delete_path` moved to the in-memory trash, by item: a node, everything below it, and its files' contents. */
+type TrashItem = { path: string; node: Node; files: Record<string, unknown>; scripts: Record<string, string>; bodies: string[] };
+const trashBin = new Map<string, TrashItem>();
+let trashItems = 0;
+
+/** Moves `path` and everything below it to the in-memory trash; returns its item. */
+function trashNode(path: string): string {
+  const under = (p: string) => p === path || p.startsWith(path + "/");
+  const node = findNode(tree, path);
+  const item = `mock-trash-${++trashItems}`;
+  if (node) {
+    trashBin.set(item, {
+      path,
+      node: clone(node),
+      files: Object.fromEntries(Object.entries(files).filter(([p]) => under(p)).map(([p, f]) => [p, clone(f)])),
+      scripts: Object.fromEntries(Object.entries(scriptFiles).filter(([p]) => under(p))),
+      bodies: [...bodyFiles].filter(under),
+    });
+  }
+  removeNode(path);
+  if (trashForgetful) trashBin.delete(item);
+  return item;
+}
+
+/** Puts trash item `item` back at `path`, never over anything there. */
+function restoreNode(item: string, path: string): "restored" | "pathTaken" | "notInTrash" {
+  const trashed = trashBin.get(item);
+  if (!trashed || trashed.path !== path) return "notInTrash";
+  if (findNode(tree, path) || path in files || path in scriptFiles || bodyFiles.has(path)) return "pathTaken";
+  if (!findNode(tree, parentOf(path))) addNode(parentOf(path), "dir");
+  findNode(tree, parentOf(path))?.children?.push(trashed.node);
+  Object.assign(files, trashed.files);
+  Object.assign(scriptFiles, trashed.scripts);
+  for (const p of trashed.bodies) bodyFiles.add(p);
+  trashBin.delete(item);
+  return "restored";
+}
 // `?openapiConflicts=1`: OpenAPI generation reports that its target file already exists.
 const openapiConflicts = new URLSearchParams(location.search).get("openapiConflicts") === "1";
 // `?openapiWriteFails=1`: OpenAPI generation can't write its files (the dry run still answers).
@@ -2601,6 +2642,7 @@ mockIPC(
           for (const item of menuItems().filter((i) => i.id === change.id)) {
             if (change.enabled !== undefined) item.enabled = change.enabled;
             if (change.checked !== undefined && item.checked !== null) item.checked = change.checked;
+            if (change.label !== undefined) item.label = change.label;
           }
         }
         return null;
@@ -2655,9 +2697,10 @@ mockIPC(
         moveNode(args.from, args.to);
         return null;
       case "delete_path":
-        if (trashUnavailable) return "trashUnavailable";
-        removeNode(args.path);
-        return "trashed";
+        if (trashUnavailable) return { kind: "trashUnavailable" };
+        return { kind: "trashed", item: trashNode(args.path) };
+      case "restore_from_trash":
+        return restoreNode(args.item, args.path);
       case "delete_permanently":
         removeNode(args.path);
         return null;

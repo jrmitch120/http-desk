@@ -55,6 +55,29 @@ use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, Moc
 use tauri::webview::InvokeRequest;
 use tauri::Manager;
 
+/// Stands in for the OS trash's folder: entries move into folder `.0`, under their own
+/// names or, when taken, with a number added, as the macOS Trash does. Wrapped in the
+/// same `FolderTrash` macOS uses, so restoring runs the code it runs there.
+struct TestTrashFolder(std::path::PathBuf);
+
+impl crate::deleting::TrashFolder for TestTrashFolder {
+    fn put(&self, path: &std::path::Path) -> Result<Option<std::path::PathBuf>, String> {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let mut item = self.0.join(&name);
+        let mut n = 1;
+        while item.symlink_metadata().is_ok() {
+            n += 1;
+            item = self.0.join(format!("{name} {n}"));
+        }
+        std::fs::rename(path, &item).map_err(|e| e.to_string())?;
+        Ok(Some(item))
+    }
+
+    fn is_trash(&self, dir: &std::path::Path) -> bool {
+        dir.canonicalize().ok() == self.0.canonicalize().ok()
+    }
+}
+
 struct Harness {
     app: tauri::App<tauri::test::MockRuntime>,
     webview: tauri::WebviewWindow<tauri::test::MockRuntime>,
@@ -105,10 +128,9 @@ impl Harness {
         super::start_history(app.handle());
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
         let trash_bin = tempfile::tempdir().unwrap();
-        let bin = trash_bin.path().to_path_buf();
         app.state::<super::AppState>()
             .trash
-            .replace(move |path| std::fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string()));
+            .replace(crate::deleting::FolderTrash(TestTrashFolder(trash_bin.path().to_path_buf())));
         Harness { app, webview, cfg, trash_bin }
     }
 
@@ -119,7 +141,7 @@ impl Harness {
 
     /// Makes every move to the trash fail, like a volume without a trash.
     fn trash_unavailable(&self) {
-        self.app.state::<super::AppState>().trash.replace(|_| Err("no trash on this volume".into()));
+        self.app.state::<super::AppState>().trash.replace(crate::deleting::NoTrash);
     }
 
     /// Names of the entries moved to the (fake) trash, sorted.

@@ -2,8 +2,8 @@
 // file, refreshing documents the app itself rewrote), Orphaned tabs, search,
 // sending, settings, toasts, startup and watcher resilience.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSettings, EnvironmentSet, ExchangeShape, FileProblems, HistoryEntry, HistorySummary, HttpFile, HttpResponse, OpenText, PortabilityMark, RequestProblems, RunProgress, TestResult, Usage } from "./types";
-import type { ExtractChoice, RequestTab } from "./store.svelte";
+import type { AppSettings, EnvironmentSet, ExchangeShape, FileProblems, HistoryEntry, HistorySummary, HttpFile, HttpResponse, OpenText, PortabilityMark, RequestProblems, RunProgress, TestResult, TreeNode, Usage } from "./types";
+import type { ExplorerRow, ExtractChoice, RequestTab } from "./store.svelte";
 import { basename, newRequest } from "./http";
 import { isNote, portabilityLineMarks, requestChecks } from "./checks";
 import { makeVarProvider } from "./vars";
@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   createDir: vi.fn(),
   renamePath: vi.fn(),
   deletePath: vi.fn(),
+  restoreFromTrash: vi.fn(),
   deletePermanently: vi.fn(),
   pathExists: vi.fn(),
   searchRequests: vi.fn(),
@@ -68,6 +69,7 @@ const {
   createDir,
   renamePath,
   deletePath,
+  restoreFromTrash,
   deletePermanently,
   pathExists,
   searchRequests,
@@ -125,7 +127,7 @@ beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset());
   renamePath.mockResolvedValue(undefined);
   pathExists.mockResolvedValue(true);
-  deletePath.mockResolvedValue("trashed");
+  deletePath.mockImplementation(async (path: string) => ({ kind: "trashed", item: `trash:${path}` }));
   loadFolderEnvironments.mockResolvedValue([]);
   api.releaseResponse.mockResolvedValue(undefined);
   api.workspaceProblems.mockResolvedValue([]);
@@ -1961,7 +1963,7 @@ describe("deleting", () => {
   it("moves to the trash after one confirmation, closing the file's tabs", async () => {
     await openAll(file("List"));
 
-    const deleting = app.deletePath(PATH);
+    const deleting = app.deleteRows([{ path: PATH }]);
     expect(await answer("delete")).toBe("Move to Trash");
     await deleting;
 
@@ -1972,10 +1974,10 @@ describe("deleting", () => {
   });
 
   it("asks before deleting permanently when the trash is unavailable", async () => {
-    deletePath.mockResolvedValue("trashUnavailable");
+    deletePath.mockResolvedValue({ kind: "trashUnavailable" });
     await openAll(file("List"));
 
-    const deleting = app.deletePath(PATH);
+    const deleting = app.deleteRows([{ path: PATH }]);
     await answer("delete");
     expect(await answer("delete")).toBe("Couldn't Move to the Trash");
     await deleting;
@@ -1985,10 +1987,10 @@ describe("deleting", () => {
   });
 
   it("leaves the file and its tabs alone when the permanent delete is cancelled", async () => {
-    deletePath.mockResolvedValue("trashUnavailable");
+    deletePath.mockResolvedValue({ kind: "trashUnavailable" });
     const tabs = await openAll(file("List"));
 
-    const deleting = app.deletePath(PATH);
+    const deleting = app.deleteRows([{ path: PATH }]);
     await answer("delete");
     await answer("cancel");
     await deleting;
@@ -1996,6 +1998,212 @@ describe("deleting", () => {
     expect(deletePermanently).not.toHaveBeenCalled();
     expect(app.tabs).toEqual(tabs);
     expect(app.docs[PATH]).toBeDefined();
+  });
+});
+
+describe("Delete on the Explorer selection (#413)", () => {
+  // The tree shows api/v2/orders.http before api/books.http, and zoo.http after api/.
+  const ORDERS = "/ws/api/v2/orders.http";
+  const ZOO = "/ws/zoo.http";
+  const files: Record<string, HttpFile> = {};
+  beforeEach(() => {
+    forceOS("mac");
+    app.root = "/ws";
+    app.expanded = {};
+    app.clearTreeSelection();
+    app.tree = {
+      name: "ws",
+      path: "/ws",
+      kind: "dir",
+      children: [
+        {
+          name: "api",
+          path: "/ws/api",
+          kind: "dir",
+          children: [
+            { name: "v2", path: "/ws/api/v2", kind: "dir", children: [{ name: "orders.http", path: ORDERS, kind: "file" }] },
+            { name: "books.http", path: PATH, kind: "file" },
+          ],
+        },
+        { name: "zoo.http", path: ZOO, kind: "file" },
+      ],
+    };
+    files[ORDERS] = fileOf(["GET", "Orders", "https://x/orders"], ["POST", "Order", "https://x/order"]);
+    files[PATH] = fileOf(["GET", "Books", "https://x/books"], ["POST", "Book", "https://x/book"]);
+    files[ZOO] = fileOf(["GET", "Animals", "https://x/zoo"], ["POST", "Animal", "https://x/animal"]);
+    readHttpFile.mockImplementation(async (path: string) => structuredClone(files[path]));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+  });
+  afterEach(() => forceOS(null));
+
+  const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
+  const names = (path: string) => app.docs[path].file.requests.map((r) => r.name);
+  const savedPaths = () => saveHttpFile.mock.calls.map((c) => c[0]);
+
+  it("deletes the whole selection after one confirmation; what a selected folder or file holds goes with it", async () => {
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.selectRow({ path: "/ws/api" }, "toggle");
+    app.selectRow({ path: PATH }, "toggle");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "toggle");
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animal") }, "toggle");
+
+    const deleting = app.deleteRows(app.actingRows({ path: ZOO, key: keyOf(ZOO, "Animal") }));
+    expect(await answer("delete")).toBe("Delete");
+    await deleting;
+
+    expect(app.dialog).toBeNull();
+    expect(deletePath.mock.calls).toEqual([["/ws/api"]]);
+    expect(names(ZOO)).toEqual(["Animals"]);
+    expect(savedPaths()).toEqual([ZOO]);
+    expect(app.docs[PATH]).toBeUndefined();
+    expect(app.docs[ORDERS]).toBeUndefined();
+    expect(app.treeSelection).toEqual([]);
+  });
+
+  it("from a row that isn't selected, deletes that row alone", async () => {
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Books") }, "toggle");
+
+    const deleting = app.deleteRows(app.actingRows({ path: ZOO, key: keyOf(ZOO, "Animal") }));
+    expect(await answer("delete")).toBe("Delete request");
+    await deleting;
+
+    expect(names(ZOO)).toEqual(["Animals"]);
+    expect(names(PATH)).toEqual(["Books", "Book"]);
+  });
+
+  it("the confirmation counts the requests, files and folders, names the first few, says where they go and warns of unsaved edits lost", async () => {
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.docs[ORDERS].file.requests[0].url += "?edited";
+    app.docs[PATH].file.requests[0].url += "?edited";
+    for (const row of [{ path: ZOO, key: keyOf(ZOO, "Animal") }, { path: ZOO, key: keyOf(ZOO, "Animals") }, { path: "/ws/api/v2" }, { path: PATH }])
+      app.selectRow(row, "toggle");
+
+    const deleting = app.deleteRows(app.selectedRows);
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    expect(app.dialog!.message).toBe(
+      'Delete 2 requests, 1 file and 1 folder ("Animal", "Animals", "v2" and 1 more)? The requests are removed from their files. The file and folder go to the Trash. 2 files have unsaved edits that will be lost.',
+    );
+    expect(app.dialog!.buttons.map((b) => b.label)).toEqual(["Cancel", "Delete"]);
+    expect(await answer("cancel")).toBe("Delete");
+    await deleting;
+
+    expect(deletePath).not.toHaveBeenCalled();
+    expect(names(ZOO)).toEqual(["Animals", "Animal"]);
+  });
+
+  it("folders and files alone are moved to the trash, in the platform's words", async () => {
+    forceOS("windows");
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+
+    const deleting = app.deleteRows(app.selectedRows);
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    expect(app.dialog!.message).toBe('Delete 1 file and 1 folder ("v2" and "zoo.http")? The file and folder go to the Recycle Bin.');
+    expect(app.dialog!.buttons.map((b) => b.label)).toEqual(["Cancel", "Delete"]);
+    await answer("delete");
+    await deleting;
+
+    expect(deletePath.mock.calls).toEqual([["/ws/api/v2"], [ZOO]]);
+  });
+
+  it("a single file with unsaved edits warns they will be lost", async () => {
+    await app.loadDoc(ZOO);
+    app.docs[ZOO].file.requests[0].url += "?edited";
+
+    const deleting = app.deleteRows([{ path: ZOO }]);
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    expect(app.dialog!.message).toBe('Move "zoo.http" to the Trash? 1 file has unsaved edits that will be lost.');
+    await answer("cancel");
+    await deleting;
+  });
+
+  it("refuses the whole batch, naming the file, while a view of a request's file doesn't parse", async () => {
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    await app.texts.edit(PATH, sourceView(keyOf(PATH, "Book")), "### Book\nPOST {{host}}/book and more\n");
+    app.selectRow({ path: ZOO }, "toggle");
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animal") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+
+    await app.deleteRows(app.selectedRows);
+
+    expect(app.dialog).toBeNull();
+    expect(errors()).toEqual([
+      'Nothing was deleted: in books.http, the source of "Book" doesn\'t parse, so it can\'t be changed until it does. Fix the text, or save the file and choose what to keep.',
+    ]);
+    expect(deletePath).not.toHaveBeenCalled();
+    expect(names(PATH)).toEqual(["Books", "Book"]);
+  });
+
+  it("saves the clean files requests are deleted from, leaves a dirty one with unsaved edits, and closes the tabs of everything deleted", async () => {
+    await app.openRequest(ZOO, { index: 1 });
+    await app.openRequest(PATH, { index: 0 });
+    await app.openRequest(PATH, { index: 1 });
+    await app.openRequest(ORDERS, { index: 0 });
+    app.requestFor(app.tabs.find((t) => t.path === PATH && t.kind === "request" && app.requestFor(t)!.name === "Books")!)!.url += "?edited";
+    const kept = app.tabs.find((t) => t.path === PATH && t.kind === "request" && app.requestFor(t)!.name === "Books")!;
+    saveHttpFile.mockClear();
+
+    const deleting = app.deleteRows([{ path: ZOO, key: keyOf(ZOO, "Animal") }, { path: PATH, key: keyOf(PATH, "Book") }, { path: "/ws/api/v2" }]);
+    await answer("delete");
+    await deleting;
+
+    expect(savedPaths()).toEqual([ZOO]);
+    expect(names(ZOO)).toEqual(["Animals"]);
+    expect(names(PATH)).toEqual(["Books"]);
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(app.tabs.map((t) => t.id)).toEqual([kept.id]);
+  });
+
+  it("asks once about deleting permanently what the trash couldn't take; Cancel keeps those, the rest stays deleted", async () => {
+    deletePath.mockImplementation(async (p: string) => (p === ZOO ? { kind: "trashed", item: "trash:zoo" } : { kind: "trashUnavailable" }));
+    await app.openRequest(ZOO, { index: 0 });
+    await app.openRequest(PATH, { index: 0 });
+
+    const deleting = app.deleteRows([{ path: "/ws/api/v2" }, { path: PATH }, { path: ZOO }]);
+    await answer("delete");
+    await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+    expect(app.dialog!.message).toBe(`2 items ("v2" and "books.http") can't go to the Trash. Delete them permanently? This can't be undone.`);
+    expect(await answer("cancel")).toBe("Couldn't Move to the Trash");
+    await deleting;
+
+    expect(app.dialog).toBeNull();
+    expect(deletePermanently).not.toHaveBeenCalled();
+    expect(app.tabs.map((t) => t.path)).toEqual([PATH]);
+    expect(app.docs[ZOO]).toBeUndefined();
+  });
+
+  it("deletes permanently all the trash couldn't take when told to", async () => {
+    deletePath.mockResolvedValue({ kind: "trashUnavailable" });
+
+    const deleting = app.deleteRows([{ path: "/ws/api/v2" }, { path: ZOO }]);
+    await answer("delete");
+    await answer("delete");
+    await deleting;
+
+    expect(deletePermanently.mock.calls).toEqual([["/ws/api/v2"], [ZOO]]);
+  });
+
+  it("asks the Explorer to focus the row after the ones deleted, else the one before", async () => {
+    app.expanded = { "/ws": true, "/ws/api": true, "/ws/api/v2": true, [PATH]: true };
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH)]);
+
+    // The shell's tree after the first delete: v2 gone.
+    const tree: TreeNode = JSON.parse(JSON.stringify(app.tree));
+    tree.children![0].children!.shift();
+    api.getTree.mockResolvedValue(tree);
+
+    let deleting = app.deleteRows([{ path: "/ws/api/v2" }, { path: PATH, key: keyOf(PATH, "Books") }]);
+    await answer("delete");
+    await deleting;
+    expect(app.explorerRowWanted).toEqual({ path: PATH });
+
+    deleting = app.deleteRows([{ path: ZOO }]);
+    await answer("delete");
+    await deleting;
+    expect(app.explorerRowWanted).toEqual({ path: PATH, key: keyOf(PATH, "Book") });
   });
 });
 
@@ -3167,7 +3375,7 @@ describe("per-directory environments", () => {
     await app.movePath("/ws/api", "/ws/v1");
     expect(loadFolderEnvironments).toHaveBeenCalledTimes(1);
 
-    const deleting = app.deletePath("/ws/v1");
+    const deleting = app.deleteRows([{ path: "/ws/v1" }]);
     await answer("delete");
     await deleting;
     expect(loadFolderEnvironments).toHaveBeenCalledTimes(2);
@@ -3548,8 +3756,8 @@ describe("Run folder and Run selection", () => {
 
   const sentUrls = () => (api.runRequests.mock.calls[0][0].selection.requests as { request: { url: string } }[]).map((r) => r.request.url);
   const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
-  /** The selected requests as "file name/request name", for reading. */
-  const selected = () => app.selectedRequests.map((r) => `${basename(r.path)}/${app.docs[r.path].file.requests.find((q) => q._key === r.key)!.name}`);
+  /** The selected requests (not files or folders) as "file name/request name", for reading. */
+  const selected = () => app.selectedRows.filter((r) => r.key !== undefined).map((r) => `${basename(r.path)}/${app.docs[r.path].file.requests.find((q) => q._key === r.key)!.name}`);
 
   it("Run folder sends every request of every file under it, subfolders included, in the order the tree shows them", async () => {
     await app.openRequest(PATH, { index: 1 });
@@ -3569,9 +3777,9 @@ describe("Run folder and Run selection", () => {
 
   it("Run selection sends exactly the requests picked across files, in tree order, whatever order they were picked in", async () => {
     await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO), app.loadDoc(ORDERS)]);
-    app.selectRequest(ZOO, keyOf(ZOO, "Animals"), "toggle");
-    app.selectRequest(PATH, keyOf(PATH, "Book"), "toggle");
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Orders"), "toggle");
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animals") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Orders") }, "toggle");
 
     await app.runSelection();
 
@@ -3579,16 +3787,50 @@ describe("Run folder and Run selection", () => {
     expect(app.runner!.title).toBe("3 selected requests");
   });
 
+  it("Run selection on a mixed selection sends the picked requests and every request in the picked files and folders, in tree order, each once (#412)", async () => {
+    await app.loadDoc(ZOO);
+    // Picked bottom-up; the folder and its file aren't loaded or expanded. Animals is picked with its file.
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animals") }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+    app.selectRow({ path: PATH }, "toggle");
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+
+    await app.runSelection();
+
+    expect(sentUrls()).toEqual(["https://x/orders", "https://x/order", "https://x/books", "https://x/book", "https://x/zoo"]);
+    expect(app.runner!.title).toBe("5 selected requests");
+  });
+
+  it("Set header on a mixed selection changes the picked requests and every request in the picked files and folders, each once (#412)", async () => {
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+    await Promise.all([app.loadDoc(ZOO), app.loadDoc(PATH)]);
+    app.selectRow({ path: ZOO }, "toggle");
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animals") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+
+    const setting = app.setHeader({ kind: "selection", requests: await app.selectionRequests() });
+    await vi.waitFor(() => expect(app.settingHeader).not.toBeNull());
+    app.closeSettingHeader({ change: { op: "set", name: "X-Trace", value: "on" }, replace: true });
+    expect(await setting).toBe(true);
+
+    const traced = (path: string) => app.docs[path].file.requests.filter((r) => r.headers.items.some((h) => h.name === "X-Trace")).map((r) => r.name);
+    expect(traced(ORDERS)).toEqual(["Orders", "Order"]);
+    expect(traced(PATH)).toEqual(["Book"]);
+    expect(traced(ZOO)).toEqual(["Animals"]);
+    expect(app.toasts.at(-1)!.message).toBe("Set X-Trace on 4 requests in 3 files.");
+  });
+
   it("⌘/Ctrl-click adds to the open request and toggles; a plain click goes back to just the open request", async () => {
     await app.openRequest(ORDERS, { index: 0 });
     await app.loadDoc(PATH);
 
-    app.selectRequest(PATH, keyOf(PATH, "Book"), "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
     expect(selected()).toEqual(["orders.http/Orders", "books.http/Book"]);
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Orders"), "toggle");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Orders") }, "toggle");
     expect(selected()).toEqual(["books.http/Book"]);
 
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Order"), "only");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "only");
     await app.openRequest(ORDERS, { key: keyOf(ORDERS, "Order") });
     expect(selected()).toEqual(["orders.http/Order"]);
   });
@@ -3597,14 +3839,95 @@ describe("Run folder and Run selection", () => {
     app.expanded = { "/ws": true, "/ws/api": true, "/ws/api/v2": true, [ORDERS]: true, [PATH]: true };
     await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
     await app.openRequest(ORDERS, { index: 1 });
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Order"), "only");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "only");
 
-    app.selectRequest(PATH, keyOf(PATH, "Book"), "range");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "range");
     expect(selected()).toEqual(["orders.http/Order", "books.http/Books", "books.http/Book"]);
 
     // From the same start, upwards; zoo.http is collapsed, so its request isn't in reach.
-    app.selectRequest(ORDERS, keyOf(ORDERS, "Orders"), "range");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Orders") }, "range");
     expect(selected()).toEqual(["orders.http/Orders", "orders.http/Order"]);
+  });
+
+  /** The Explorer selection's rows, as a folder or file's workspace-relative path or "file name/request name". */
+  const rows = () =>
+    app.selectedRows.map((r) => (r.key ? `${basename(r.path)}/${app.docs[r.path].file.requests.find((q) => q._key === r.key)!.name}` : r.path.slice("/ws/".length)));
+
+  it("⌘/Ctrl-click toggles folders, files and requests in one selection, without expanding anything (#410)", async () => {
+    await app.loadDoc(PATH);
+
+    app.selectRow({ path: "/ws/api" }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    expect(rows()).toEqual(["api", "zoo.http", "books.http/Book"]);
+    expect(app.isTreeSelected("/ws/api")).toBe(true);
+    expect(app.isTreeSelected(ZOO)).toBe(true);
+    expect(app.isTreeSelected(PATH)).toBe(false);
+    expect(app.expanded["/ws/api"]).toBeFalsy();
+
+    app.selectRow({ path: ZOO }, "toggle");
+    expect(rows()).toEqual(["api", "books.http/Book"]);
+  });
+
+  it("Shift-click selects every row the explorer shows from the last one toggled, whatever its kind (#410)", async () => {
+    app.expanded = { "/ws": true, "/ws/api": true, "/ws/api/v2": true, [ORDERS]: true };
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH)]);
+
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+    app.selectRow({ path: ZOO }, "range");
+    // books.http is collapsed: its row is in the range, its requests aren't.
+    expect(rows()).toEqual(["api/v2", "api/v2/orders.http", "orders.http/Orders", "orders.http/Order", "api/books.http", "zoo.http"]);
+
+    // From the same anchor, upwards, a request to a folder.
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "toggle");
+    app.selectRow({ path: "/ws/api" }, "range");
+    expect(rows()).toEqual(["api", "api/v2", "api/v2/orders.http", "orders.http/Orders", "orders.http/Order"]);
+
+    // A plain click drops the picked rows.
+    app.selectRow({ path: "/ws/api" }, "only");
+    expect(rows()).toEqual([]);
+  });
+
+  it("⌘/Ctrl-click on a folder or file with nothing picked selects just that row, not the open request too (#410)", async () => {
+    await app.openRequest(ORDERS, { index: 0 });
+
+    app.selectRow({ path: "/ws/api" }, "toggle");
+    expect(rows()).toEqual(["api"]);
+    app.selectRow({ path: ZOO }, "toggle");
+    expect(rows()).toEqual(["api", "zoo.http"]);
+
+    app.clearTreeSelection();
+    app.selectRow({ path: ZOO }, "toggle");
+    expect(rows()).toEqual(["zoo.http"]);
+  });
+
+  it("collapsing a folder deselects the rows under it with Windows paths too (#410)", () => {
+    app.treeSelection = [{ path: "C:\\ws\\api" }, { path: "C:\\ws\\api\\books.http" }, { path: "C:\\ws\\zoo.http" }];
+    app.collapse("C:\\ws\\api");
+    expect(app.treeSelection).toEqual([{ path: "C:\\ws\\api" }, { path: "C:\\ws\\zoo.http" }]);
+  });
+
+  it("collapsing a folder or file deselects the rows it hides; the collapsed row stays selected (#410)", async () => {
+    app.expanded = { "/ws": true, "/ws/api": true, "/ws/api/v2": true, [ORDERS]: true, [PATH]: true };
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.selectRow({ path: "/ws/api" }, "toggle");
+    app.selectRow({ path: "/ws/api/v2" }, "range");
+    app.selectRow({ path: ORDERS, key: keyOf(ORDERS, "Order") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+
+    app.collapse(ORDERS);
+    expect(app.expanded[ORDERS]).toBe(false);
+    expect(rows()).toEqual(["api", "api/v2", "books.http/Book", "zoo.http"]);
+
+    app.collapse("/ws/api");
+    expect(rows()).toEqual(["api", "zoo.http"]);
+
+    app.expanded["/ws/api"] = true;
+    app.selectRow({ path: PATH }, "toggle");
+    app.collapseAll();
+    expect(app.expanded).toEqual({ "/ws": true });
+    expect(rows()).toEqual(["api", "zoo.http"]);
   });
 });
 
@@ -4456,7 +4779,7 @@ describe("the file view and request tabs while text doesn't parse (#174)", () =>
 
     await app.duplicateRequest(PATH, list.key);
     await app.renameRequest(PATH, list.key);
-    await app.deleteRequest(PATH, create.key);
+    await app.deleteRows([{ path: PATH, key: create.key }]);
     await app.addRequest(PATH);
     await app.restoreRequest(PATH, list.key, "### List\nGET https://example.com/restored\n");
     await app.editDefinition(list.id, { kind: "file", name: "token", add: true });
@@ -4476,7 +4799,7 @@ describe("the file view and request tabs while text doesn't parse (#174)", () =>
     const held = `The source of "Create" doesn't parse, so it can't be changed until it does. Fix the text, or save the file and choose what to keep.`;
 
     await app.renameRequest(PATH, create.key);
-    await app.deleteRequest(PATH, create.key);
+    await app.deleteRows([{ path: PATH, key: create.key }]);
     await app.restoreRequest(PATH, create.key, "### Create\nPOST https://example.com/restored\n");
     expect(app.dialog).toBeNull();
     expect(errors()).toEqual([held, held, held]);
@@ -4523,11 +4846,11 @@ describe("the request under a file view's cursor (#167)", () => {
 
   it("is the explorer's selection while the file view is active", async () => {
     await app.openFileView(PATH);
-    expect(app.selectedRequests).toEqual([]);
+    expect(app.selectedRows).toEqual([]);
     app.setFileCursor(fileTab().id, 1);
-    expect(app.selectedRequests).toEqual([{ path: PATH, key: keyOf("Create") }]);
+    expect(app.selectedRows).toEqual([{ path: PATH, key: keyOf("Create") }]);
     app.setFileCursor(fileTab().id, null);
-    expect(app.selectedRequests).toEqual([]);
+    expect(app.selectedRows).toEqual([]);
   });
 
   it("is sent from its own tab, opened and made active, when the file view sends", async () => {
@@ -4556,7 +4879,7 @@ describe("the request under a file view's cursor (#167)", () => {
     await app.openFileView(PATH);
     await app.texts.edit(PATH, fileView, TEXT.replace("POST {{host}}/books", "POST {{host}}/books and more"));
     app.setFileCursor(fileTab().id, 0);
-    expect(app.selectedRequests).toEqual([]);
+    expect(app.selectedRows).toEqual([]);
     await app.send(fileTab().id);
     expect(api.sendRequest).not.toHaveBeenCalled();
     expect(app.activeTab).toBe(fileTab());
@@ -5024,5 +5347,559 @@ describe("Preview tabs (#247)", () => {
       await app.send(fileTab().id);
       expect(shown()).toEqual([["file", false], ["Create", false]]);
     });
+  });
+});
+
+describe("Discard changes (#411)", () => {
+  const BOOKS = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]);
+
+  it("on a request puts it back as last saved; its tab stays open, clean", async () => {
+    const [list, create] = await openAll(BOOKS());
+    app.requestFor(list)!.url = "https://x/books?edited";
+    app.requestFor(create)!.url = "https://x/books/new";
+    expect(app.hasUnsavedEdits(PATH, list.key)).toBe(true);
+
+    await app.discardChanges({ kind: "request", path: PATH, key: list.key });
+
+    expect(app.dialog).toBeNull();
+    expect(app.requestFor(list)!.url).toBe("https://x/books");
+    expect(app.isRequestDirty(PATH, list.key)).toBe(false);
+    expect(app.hasUnsavedEdits(PATH, list.key)).toBe(false);
+    expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id]);
+    // Only that request: the other keeps its edits.
+    expect(app.requestFor(create)!.url).toBe("https://x/books/new");
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(readHttpFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("on a request never saved drops it and closes its tab", async () => {
+    const [list] = await openAll(BOOKS());
+    app.requestFor(list)!.url = "https://x/books?edited";
+    await app.addRequest(PATH, { ...newRequest("Archive"), method: "POST", url: "https://x/archive" });
+    const archive = app.activeTab as RequestTab;
+    expect(app.hasUnsavedEdits(PATH, archive.key)).toBe(true);
+
+    await app.discardChanges({ kind: "request", path: PATH, key: archive.key });
+
+    expect(app.docs[PATH].file.requests.map((r) => r.name)).toEqual(["List", "Create"]);
+    expect(app.tabs.map((t) => t.id)).not.toContain(archive.id);
+    expect(app.tabs).toHaveLength(2);
+    expect(app.isRequestDirty(PATH, list.key)).toBe(true);
+  });
+
+  it("on an Orphaned tab's request puts back its last saved state; the tab stays an Orphaned tab", async () => {
+    const [, create] = await openAll(BOOKS());
+    app.requestFor(create)!.url = "https://x/books/new";
+    readHttpFile.mockResolvedValueOnce(fileOf(["GET", "List", "https://x/books"]));
+    await app.reload(PATH);
+    expect(app.isOrphaned(create)).toBe(true);
+
+    await app.discardChanges({ kind: "request", path: PATH, key: create.key });
+
+    expect(app.requestFor(create)!.url).toBe("https://x/books");
+    expect(app.isOrphaned(create)).toBe(true);
+    expect(app.dirtyDocs()).toEqual([]);
+  });
+
+  it("on a file drops every unsaved edit: changed, added and deleted requests, and file variables", async () => {
+    const disk = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"], ["DELETE", "Remove", "https://x/books/1"]);
+    const [list, create, remove] = await openAll(disk());
+    const doc = app.docs[PATH];
+    app.requestFor(list)!.url = "https://x/books?edited";
+    doc.file.header.variables.push({ name: "host", value: "https://x" });
+    await app.addRequest(PATH, { ...newRequest("Archive"), method: "POST", url: "https://x/archive" });
+    const archive = app.activeTab as RequestTab;
+    const deleting = app.deleteRows([{ path: PATH, key: create.key }]);
+    await answer("delete");
+    await deleting;
+    expect(app.hasUnsavedEdits(PATH)).toBe(true);
+    expect(app.hasUnsavedEdits("/ws/api")).toBe(true);
+
+    readHttpFile.mockResolvedValueOnce(disk());
+    await app.discardChanges({ kind: "file", path: PATH });
+
+    expect(app.dialog).toBeNull();
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.isDocDirty(PATH)).toBe(false);
+    expect(app.hasUnsavedEdits("/ws/api")).toBe(false);
+    // The request deleted but not saved is back.
+    expect(app.docs[PATH].file.requests.map((r) => r.name)).toEqual(["List", "Create", "Remove"]);
+    expect(app.docs[PATH].file.header.variables).toEqual([]);
+    // Open tabs stay open on the version on disk; the never-saved request's closes.
+    expect(app.tabs.map((t) => t.id)).toEqual([list.id, remove.id]);
+    expect(app.tabs.map((t) => t.id)).not.toContain(archive.id);
+    expect(app.requestFor(list)!.url).toBe("https://x/books");
+    expect(app.isOrphaned(list)).toBe(false);
+  });
+
+  it("on a file keeps tabs on requests whose name, method and URL were all edited", async () => {
+    const [list, create] = await openAll(BOOKS());
+    Object.assign(app.requestFor(list)!, { name: "Everything", method: "PUT", url: "https://x/all" });
+
+    readHttpFile.mockResolvedValueOnce(BOOKS());
+    await app.discardChanges({ kind: "file", path: PATH });
+
+    expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id]);
+    expect(app.requestFor(list)).toMatchObject({ name: "List", method: "GET", url: "https://x/books" });
+    expect(app.isOrphaned(list)).toBe(false);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  describe("while text doesn't parse", () => {
+    // The real core (WASM) reads the text.
+    const TEXT = "@host = https://example.com\n\n### List\nGET {{host}}/books\n\n### Create\nPOST {{host}}/books\n";
+    const parsed = () => invokeCore<HttpFile>("parse_file", { text: TEXT });
+    beforeEach(() => {
+      api.parseFileText.mockImplementation(async (text: string) => invokeCore("parse_file_text", { text }));
+      api.fileText.mockImplementation(async (f: HttpFile) => invokeCore("file_text", { file: f }));
+      api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+      api.requestSource.mockImplementation(async (request: unknown) => invokeCore("request_source", { request }));
+    });
+
+    it("a file whose file view text doesn't parse reads as on disk again, its views clean and editable", async () => {
+      const [list, create] = await openAll(parsed());
+      await app.openFileView(PATH);
+      // An edit that parses, then one that doesn't.
+      await app.texts.edit(PATH, fileView, TEXT.replace("GET {{host}}/books", "GET {{host}}/books/all"));
+      expect(app.requestFor(list)!.url).toBe("{{host}}/books/all");
+      await app.texts.edit(PATH, fileView, TEXT.replace("POST {{host}}/books", "POST {{host}}/books and more"));
+      expect(app.texts.isInvalid(PATH, fileView)).toBe(true);
+      expect(app.hasUnsavedEdits(PATH)).toBe(true);
+
+      readHttpFile.mockResolvedValueOnce(parsed());
+      await app.discardChanges({ kind: "file", path: PATH });
+
+      expect(errors()).toEqual([]);
+      expect(app.texts.isInvalid(PATH, fileView)).toBe(false);
+      expect(app.texts.typed(PATH, fileView)).toBeNull();
+      expect(app.isDocDirty(PATH)).toBe(false);
+      expect(app.requestFor(list)!.url).toBe("{{host}}/books");
+      expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id, app.tabs[2].id]);
+      expect([app.texts.lock(list), app.texts.lock(create)]).toEqual([null, null]);
+    });
+
+    it("isn't offered on a request while its file view text doesn't parse; the file's still is", async () => {
+      const [list] = await openAll(parsed());
+      await app.openFileView(PATH);
+      await app.texts.edit(PATH, fileView, TEXT.replace("GET {{host}}/books", "GET {{host}}/books/all"));
+      await app.texts.edit(PATH, fileView, TEXT.replace("GET {{host}}/books", "GET {{host}}/books/all and more"));
+      expect(app.texts.isInvalid(PATH, fileView)).toBe(true);
+      expect(app.isRequestDirty(PATH, list.key)).toBe(true);
+
+      expect(app.hasUnsavedEdits(PATH, list.key)).toBe(false);
+      expect(app.hasUnsavedEditsIn([{ path: PATH, key: list.key }])).toBe(false);
+      expect(app.hasUnsavedEdits(PATH)).toBe(true);
+      expect(app.hasUnsavedEditsIn([{ path: PATH }, { path: PATH, key: list.key }])).toBe(true);
+
+      // Discard changes on a selection leaves such a request alone, with no error.
+      await app.discardChanges({ kind: "selection", rows: [{ path: PATH, key: list.key }] });
+      expect(app.isRequestDirty(PATH, list.key)).toBe(true);
+      expect(app.toasts.filter((t) => t.kind === "error")).toEqual([]);
+    });
+
+    it("a request whose Source view text doesn't parse is put back as last saved", async () => {
+      const [list, create] = await openAll(parsed());
+      await app.texts.edit(PATH, sourceView(create.key), "### Create\nPOST {{host}}/books and more\n");
+      expect(app.texts.isInvalid(PATH, sourceView(create.key))).toBe(true);
+      expect(app.hasUnsavedEdits(PATH, create.key)).toBe(true);
+
+      await app.discardChanges({ kind: "request", path: PATH, key: create.key });
+
+      expect(errors()).toEqual([]);
+      expect(app.texts.isInvalid(PATH, sourceView(create.key))).toBe(false);
+      expect(app.isDocDirty(PATH)).toBe(false);
+      expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id]);
+    });
+  });
+
+  describe("on a folder", () => {
+    const OTHER = "/ws/api/v2/orders.http";
+    const ELSEWHERE = "/ws/docs/notes.http";
+    async function editFiles(...paths: string[]) {
+      for (const p of paths) {
+        readHttpFile.mockResolvedValueOnce(BOOKS());
+        const doc = (await app.loadDoc(p))!;
+        doc.file.requests[0].url = "https://x/books?edited";
+      }
+    }
+
+    it("discards every Request file under it with unsaved edits, after one confirmation naming how many", async () => {
+      await editFiles(PATH, OTHER, ELSEWHERE);
+      expect(app.hasUnsavedEdits("/ws/api")).toBe(true);
+
+      readHttpFile.mockImplementation(async () => BOOKS());
+      const discarding = app.discardChanges({ kind: "folder", path: "/ws/api" });
+      await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+      expect(app.dialog!.message).toContain("2 files");
+      expect(app.dialog!.buttons.map((b) => b.label)).toEqual(["Cancel", "Discard changes"]);
+      app.closeDialog("discard");
+      await discarding;
+
+      expect(app.dirtyDocs()).toEqual([ELSEWHERE]);
+      expect(app.hasUnsavedEdits("/ws/api")).toBe(false);
+    });
+
+    it("Cancel discards nothing", async () => {
+      await editFiles(PATH, OTHER);
+      const discarding = app.discardChanges({ kind: "folder", path: "/ws/api" });
+      await answer("cancel");
+      await discarding;
+
+      expect(app.dirtyDocs().sort()).toEqual([PATH, OTHER]);
+      expect(readHttpFile).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks nothing when only one file under it has unsaved edits", async () => {
+      await editFiles(OTHER, ELSEWHERE);
+      readHttpFile.mockImplementation(async () => BOOKS());
+      await app.discardChanges({ kind: "folder", path: "/ws/api" });
+
+      expect(app.dialog).toBeNull();
+      expect(app.dirtyDocs()).toEqual([ELSEWHERE]);
+    });
+  });
+
+  describe("on the Explorer selection (#414)", () => {
+    const OTHER = "/ws/api/v2/orders.http";
+    const NOTES = "/ws/docs/notes.http";
+    const LEFT = "/ws/left.http";
+    async function editFile(p: string) {
+      readHttpFile.mockResolvedValueOnce(BOOKS());
+      const doc = (await app.loadDoc(p))!;
+      doc.file.requests[0].url = "https://x/books?edited";
+    }
+
+    it("discards a selected request, a selected file and the Request files under a selected folder, after one confirmation naming how many files", async () => {
+      const [list, create] = await openAll(BOOKS());
+      app.requestFor(list)!.url = "https://x/books?edited";
+      app.requestFor(create)!.url = "https://x/books/new";
+      await editFile(OTHER);
+      await editFile(NOTES);
+      await editFile(LEFT);
+      const rows = [{ path: PATH, key: list.key }, { path: "/ws/api/v2" }, { path: NOTES }];
+      expect(app.hasUnsavedEditsIn(rows)).toBe(true);
+
+      readHttpFile.mockImplementation(async () => BOOKS());
+      const discarding = app.discardChanges({ kind: "selection", rows });
+      await vi.waitFor(() => expect(app.dialog).not.toBeNull());
+      expect(app.dialog!.message).toContain("3 files");
+      expect(app.dialog!.buttons.map((b) => b.label)).toEqual(["Cancel", "Discard changes"]);
+      app.closeDialog("discard");
+      await discarding;
+
+      // Only the selected request of its file: the other keeps its edits.
+      expect(app.requestFor(list)!.url).toBe("https://x/books");
+      expect(app.requestFor(create)!.url).toBe("https://x/books/new");
+      expect(app.dirtyDocs().sort()).toEqual([PATH, LEFT].sort());
+      expect(app.hasUnsavedEditsIn(rows)).toBe(false);
+    });
+
+    it("Cancel discards nothing", async () => {
+      await editFile(OTHER);
+      await editFile(NOTES);
+      const discarding = app.discardChanges({ kind: "selection", rows: [{ path: OTHER }, { path: NOTES }] });
+      await answer("cancel");
+      await discarding;
+
+      expect(app.dirtyDocs().sort()).toEqual([OTHER, NOTES].sort());
+    });
+
+    it("asks nothing when only one file is affected, however many of its rows are selected", async () => {
+      const [list, create] = await openAll(BOOKS());
+      app.requestFor(list)!.url = "https://x/books?edited";
+      app.requestFor(create)!.url = "https://x/books/new";
+      await editFile(NOTES);
+      readHttpFile.mockImplementation(async () => BOOKS());
+
+      // A request whose file is selected too is discarded with the file, once.
+      await app.discardChanges({ kind: "selection", rows: [{ path: PATH, key: list.key }, { path: PATH, key: create.key }, { path: "/ws/api" }, { path: "/ws/docs/other.http" }] });
+
+      expect(app.dialog).toBeNull();
+      expect(app.dirtyDocs()).toEqual([NOTES]);
+      expect(app.tabs.map((t) => t.id)).toEqual([list.id, create.id]);
+    });
+
+    it("has nothing to discard when no selected row has unsaved edits", async () => {
+      const [list, create] = await openAll(BOOKS());
+      app.requestFor(create)!.url = "https://x/books/new";
+      await editFile(NOTES);
+      expect(app.hasUnsavedEditsIn([{ path: PATH, key: list.key }, { path: "/ws/api/v2" }])).toBe(false);
+    });
+  });
+});
+
+describe("Undo Delete and Undo Discard (#415)", () => {
+  const ZOO = "/ws/zoo.http";
+  let disk: Record<string, HttpFile>;
+  beforeEach(() => {
+    forceOS("mac");
+    app.root = "/ws";
+    app.expanded = {};
+    app.clearTreeSelection();
+    app.tree = {
+      name: "ws",
+      path: "/ws",
+      kind: "dir",
+      children: [
+        {
+          name: "api",
+          path: "/ws/api",
+          kind: "dir",
+          children: [
+            { name: "v2", path: "/ws/api/v2", kind: "dir", children: [] },
+            { name: "books.http", path: PATH, kind: "file" },
+          ],
+        },
+        { name: "zoo.http", path: ZOO, kind: "file" },
+      ],
+    };
+    const books = fileOf(["GET", "Books", "https://x/books"], ["POST", "Book", "https://x/book"], ["DELETE", "Unbook", "https://x/book/1"]);
+    books.requests[1].leading = "# Writing\n\n";
+    disk = { [PATH]: books, [ZOO]: fileOf(["GET", "Animals", "https://x/zoo"], ["POST", "Animal", "https://x/animal"]) };
+    readHttpFile.mockImplementation(async (path: string) => structuredClone(disk[path]));
+    saveHttpFile.mockImplementation(async (path: string, f: HttpFile) => {
+      disk[path] = structuredClone(f);
+      return structuredClone(f);
+    });
+  });
+  afterEach(() => forceOS(null));
+
+  const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
+  const names = (path: string) => app.docs[path].file.requests.map((r) => r.name);
+  async function deleting(rows: ExplorerRow[]) {
+    const done = app.deleteRows(rows);
+    await answer("delete");
+    await done;
+  }
+
+  it("a Delete, being confirmed, shows no toast; Undo puts the request back with its leading text and saves it back", async () => {
+    await app.loadDoc(PATH);
+    await deleting([{ path: PATH, key: keyOf(PATH, "Book") }]);
+    expect(disk[PATH].requests.map((r) => r.name)).toEqual(["Books", "Unbook"]);
+
+    expect(app.toasts).toEqual([]);
+    expect(app.undoLabel).toBe("Undo Delete");
+    void app.undo();
+    await vi.waitFor(() => expect(names(PATH)).toEqual(["Books", "Book", "Unbook"]));
+
+    await vi.waitFor(() => expect(disk[PATH].requests.map((r) => [r.name, r.leading])).toEqual([["Books", ""], ["Book", "# Writing\n\n"], ["Unbook", ""]]));
+    expect(app.isDocDirty(PATH)).toBe(false);
+    expect(app.undoLabel).toBeNull();
+    expect(errors()).toEqual([]);
+  });
+
+  it("a request deleted from a file with unsaved edits comes back as an unsaved edit", async () => {
+    await app.loadDoc(PATH);
+    app.docs[PATH].file.requests[0].url += "?edited";
+    await deleting([{ path: PATH, key: keyOf(PATH, "Unbook") }]);
+    saveHttpFile.mockClear();
+
+    await app.undo();
+
+    expect(names(PATH)).toEqual(["Books", "Book", "Unbook"]);
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books?edited");
+  });
+
+  it("undoes a batch as one step, and names in one toast the trashed items the backend can't find again (macOS)", async () => {
+    deletePath.mockResolvedValue({ kind: "trashed", item: null });
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    await deleting([{ path: PATH, key: keyOf(PATH, "Book") }, { path: PATH, key: keyOf(PATH, "Unbook") }, { path: "/ws/api/v2" }, { path: ZOO, key: keyOf(ZOO, "Animals") }]);
+    expect(app.toasts).toEqual([]);
+    expect(names(PATH)).toEqual(["Books"]);
+    app.toasts = [];
+
+    await app.undo();
+
+    expect(names(PATH)).toEqual(["Books", "Book", "Unbook"]);
+    expect(disk[PATH].requests.map((r) => [r.name, r.leading])).toEqual([["Books", ""], ["Book", "# Writing\n\n"], ["Unbook", ""]]);
+    expect(disk[PATH].trailing).toBe("");
+    expect(names(ZOO)).toEqual(["Animals", "Animal"]);
+    expect(app.toasts.map((t) => t.message)).toEqual(['Not restored: "v2" is in the Trash.']);
+    expect(app.undoLabel).toBeNull();
+  });
+
+  it("Undo restores trashed files and folders from the Trash, files with their unsaved edits and dirty dots", async () => {
+    restoreFromTrash.mockResolvedValue("restored");
+    await app.loadDoc(ZOO);
+    app.docs[ZOO].file.requests[1].url = "https://x/animal?edited";
+    const [books] = await openAll(structuredClone(disk[PATH]));
+    app.requestFor(books)!.url = "https://x/books?edited";
+    await deleting([{ path: "/ws/api" }, { path: ZOO }]);
+    expect(app.docs[ZOO]).toBeUndefined();
+    expect(app.tabs).toEqual([]);
+    getTree.mockClear();
+
+    await app.undo();
+
+    expect(restoreFromTrash.mock.calls).toEqual([
+      ["trash:/ws/api", "/ws/api"],
+      ["trash:" + ZOO, ZOO],
+    ]);
+    expect(app.docs[ZOO].file.requests[1].url).toBe("https://x/animal?edited");
+    expect(app.isDocDirty(ZOO)).toBe(true);
+    expect(app.isRequestDirty(ZOO, app.docs[ZOO].file.requests[1]._key!)).toBe(true);
+    expect(app.isRequestDirty(ZOO, app.docs[ZOO].file.requests[0]._key!)).toBe(false);
+    expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books?edited");
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(getTree).toHaveBeenCalled();
+    // No tab reopens; opening the request shows its restored edits.
+    expect(app.tabs).toEqual([]);
+    await app.openRequest(PATH, { index: 0 });
+    expect(app.requestFor(app.activeTab)!.url).toBe("https://x/books?edited");
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.toasts.filter((t) => t.kind !== "info")).toEqual([]);
+  });
+
+  it("Undo restores what it can and names in one toast the items whose path is taken or that are no longer in the Trash, overwriting nothing", async () => {
+    await app.loadDoc(ZOO);
+    app.docs[ZOO].file.requests[1].url = "https://x/animal?edited";
+    await deleting([{ path: "/ws/api/v2" }, { path: PATH }, { path: ZOO }]);
+    restoreFromTrash.mockImplementation(async (_item: string, path: string) => (path === ZOO ? "pathTaken" : path === PATH ? "notInTrash" : "restored"));
+    app.toasts = [];
+
+    await app.undo();
+
+    expect(restoreFromTrash).toHaveBeenCalledTimes(3);
+    expect(app.toasts.map((t) => t.message)).toEqual(['Not restored: "books.http" is no longer in the Trash and "zoo.http"\'s path is taken.']);
+    // The file now at zoo.http's path keeps what it has: no unsaved edits are laid over it.
+    expect(app.docs[ZOO]).toBeUndefined();
+    expect(app.undoLabel).toBeNull();
+  });
+
+  it("puts a request back after the request that preceded it if it still exists, else at the end of the file, when the file changed on disk", async () => {
+    await app.loadDoc(PATH);
+    await deleting([{ path: PATH, key: keyOf(PATH, "Unbook") }]);
+    // Edited elsewhere: a request added after Book.
+    disk[PATH].requests.push({ ...newRequest("Rebook"), method: "PUT", url: "https://x/book/2" });
+    await app.reload(PATH);
+    await app.undo();
+    expect(names(PATH)).toEqual(["Books", "Book", "Unbook", "Rebook"]);
+
+    await deleting([{ path: PATH, key: keyOf(PATH, "Unbook") }]);
+    // Edited elsewhere: Book, which preceded Unbook, is gone.
+    disk[PATH].requests = disk[PATH].requests.filter((r) => r.name !== "Book");
+    await app.reload(PATH);
+    await app.undo();
+    expect(names(PATH)).toEqual(["Books", "Rebook", "Unbook"]);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it("only the latest action is undoable, once", async () => {
+    await app.loadDoc(PATH);
+    app.docs[PATH].file.requests[0].url += "?edited";
+    await app.discardChanges({ kind: "file", path: PATH });
+    await deleting([{ path: PATH, key: keyOf(PATH, "Unbook") }]);
+
+    await app.undo();
+    await app.undo();
+
+    expect(names(PATH)).toEqual(["Books", "Book", "Unbook"]);
+    expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books");
+  });
+
+  it("a confirmed Discard changes shows no toast, and stays undoable", async () => {
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.docs[PATH].file.requests[0].url += "?edited";
+    app.docs[ZOO].file.requests[0].url += "?edited";
+    const done = app.discardChanges({ kind: "folder", path: "/ws" });
+    await answer("discard");
+    await done;
+
+    expect(app.isDocDirty(PATH) || app.isDocDirty(ZOO)).toBe(false);
+    expect(app.toasts).toEqual([]);
+    expect(app.undoLabel).toBe("Undo Discard");
+    await app.undo();
+    expect(app.docs[ZOO].file.requests[0].url).toBe("https://x/zoo?edited");
+  });
+
+  it("a permanent delete leaves nothing to undo", async () => {
+    deletePath.mockResolvedValue({ kind: "trashUnavailable" });
+    await app.loadDoc(PATH);
+    await deleting([{ path: PATH, key: keyOf(PATH, "Books") }]);
+    const done = app.deleteRows([{ path: ZOO }]);
+    await answer("delete");
+    await answer("delete");
+    await done;
+
+    expect(deletePermanently).toHaveBeenCalledWith(ZOO);
+    expect(app.undoLabel).toBeNull();
+    expect(app.toasts).toEqual([]);
+  });
+
+  it("Undo of Discard changes on a file brings back exactly the unsaved edits discarded", async () => {
+    const tabs = await openAll(structuredClone(disk[PATH]));
+    const doc = app.docs[PATH];
+    doc.file.requests[0].url = "https://x/books?edited";
+    doc.file.header.variables.push({ name: "host", value: "https://x" });
+    await app.addRequest(PATH, { ...newRequest("Archive"), method: "POST", url: "https://x/archive" });
+    const added = app.docs[PATH].file.requests.at(-1)!._key!;
+
+    await app.discardChanges({ kind: "file", path: PATH });
+    expect(app.isDocDirty(PATH)).toBe(false);
+    expect(app.toasts).toEqual([]);
+    expect(app.undoLabel).toBe("Undo Discard");
+
+    await app.undo();
+
+    expect(names(PATH)).toEqual(["Books", "Book", "Unbook", "Archive"]);
+    expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books?edited");
+    expect(app.docs[PATH].file.header.variables).toEqual([{ name: "host", value: "https://x" }]);
+    expect(app.isRequestDirty(PATH, added)).toBe(true);
+    expect(app.isRequestDirty(PATH, tabs[1].key)).toBe(false);
+    // No tab reopens: the never-saved request's tab closed with the discard.
+    expect(app.tabs.map((t) => t.id)).toEqual(tabs.map((t) => t.id));
+    expect(saveHttpFile).not.toHaveBeenCalled();
+  });
+
+  it("Undo of Discard changes on a request, and on a selection, as one step", async () => {
+    const [books, book] = await openAll(structuredClone(disk[PATH]));
+    await app.loadDoc(ZOO);
+    app.requestFor(books)!.url = "https://x/books?edited";
+    app.requestFor(book)!.url = "https://x/book?edited";
+    app.docs[ZOO].file.requests[1].url = "https://x/animal?edited";
+
+    await app.discardChanges({ kind: "request", path: PATH, key: books.key });
+    expect(app.toasts).toEqual([]);
+    await app.undo();
+    expect(app.requestFor(books)!.url).toBe("https://x/books?edited");
+
+    const discarding = app.discardChanges({ kind: "selection", rows: [{ path: PATH, key: books.key }, { path: ZOO }] });
+    await answer("discard");
+    await discarding;
+    expect(app.dirtyDocs()).toEqual([PATH]);
+    await app.undo();
+    expect(app.requestFor(books)!.url).toBe("https://x/books?edited");
+    expect(app.requestFor(book)!.url).toBe("https://x/book?edited");
+    expect(app.docs[ZOO].file.requests[1].url).toBe("https://x/animal?edited");
+  });
+
+  it("never overwrites: a file edited since the discard is named as not restored", async () => {
+    await app.loadDoc(PATH);
+    app.docs[PATH].file.requests[0].url = "https://x/books?edited";
+    await app.discardChanges({ kind: "file", path: PATH });
+    app.docs[PATH].file.requests[1].url = "https://x/book?newer";
+
+    await app.undo();
+
+    expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books");
+    expect(app.docs[PATH].file.requests[1].url).toBe("https://x/book?newer");
+    expect(app.toasts.at(-1)?.message).toBe("Not restored: books.http has been changed since.");
+  });
+
+  it("the undo step is dropped when another workspace opens", async () => {
+    await app.loadDoc(PATH);
+    await deleting([{ path: PATH, key: keyOf(PATH, "Books") }]);
+    expect(app.undoLabel).toBe("Undo Delete");
+    openWorkspace.mockResolvedValue({ root: "/other", tree: { name: "other", path: "/other", kind: "dir", children: [] }, gitignoreUpdated: false });
+    getSettings.mockResolvedValue({ environments: {} });
+    loadEnvironments.mockResolvedValue({ shared: [], environments: [], privateFileIgnored: true });
+    api.loadLayout.mockResolvedValue(null);
+    api.saveLayout.mockResolvedValue(undefined);
+
+    await app.openWorkspace("/other");
+
+    expect(app.undoLabel).toBeNull();
   });
 });

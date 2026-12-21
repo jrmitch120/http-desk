@@ -154,6 +154,11 @@ The sidebar tree of a workspace's folders and files, where Request files expand 
 Other files are listed only while the **Show all files** switch (one app setting, off by default) is on; listing a file never makes it part of the collection.
 _Avoid_: file tree, sidebar, navigator
 
+**Explorer selection**:
+The rows the user has picked in the Explorer: folders, files and requests, mixed.
+Delete and Discard changes act on every row in it; Run selection and the Multi-request edits act on its requests, a folder or file standing for every request in it, each counted once.
+_Avoid_: multi-select, checked items, tree selection
+
 ### Editing
 
 **Layout**:
@@ -179,7 +184,7 @@ _Avoid_: section, settings page, settings tab
 **File view**:
 A tab showing a whole `.http` file as one editable text: file variables, comments between requests and every request together.
 It and the file's request tabs edit the same document, so each shows the other's edits; text that doesn't parse leaves the document as it last read.
-While its text doesn't parse, the file's request tabs are read-only and say why; while a request's Source view holds text that doesn't parse, the file view and the rest of that request's tab are. Either way nothing else may change what the text stands for: actions such as Rename request or Rename variable are refused, saying why, until it parses, is saved as written or is reverted.
+While its text doesn't parse, the file's request tabs are read-only and say why; while a request's Source view holds text that doesn't parse, the file view and the rest of that request's tab are. Either way nothing else may change what the text stands for: actions such as Rename request or Rename variable are refused, saying why, until it parses, is saved as written, is reverted to the last valid text or has its changes discarded.
 _Avoid_: file tab, raw view, file source
 
 **Multi-request edit**:
@@ -191,6 +196,11 @@ _Avoid_: bulk edit (that is a grid's edit-as-text mode), batch edit, mass update
 The authorization that the other requests of a Request file agree on: every one that has an authorization has the same one, turned on.
 A new request in that file starts with it, and with each **Shared header**, a header every other request of the file has with the same value. It is read from the file each time, never stored.
 _Avoid_: default authorization, inherited auth, folder default
+
+**Discard changes**:
+Throwing away the unsaved edits of a request, of a Request file, or of every Request file in a folder or the Explorer selection, so each reads again as it is on disk.
+Saved edits aren't touched: HttpDesk knows nothing of version control, so this never means reverting to a commit.
+_Avoid_: revert (that is Revert to last valid, for text that doesn't parse), reset, git discard
 
 **Orphaned tab**:
 An open tab whose request no longer exists in the file on disk (the file was deleted, or the request was changed beyond recognition by another editor).

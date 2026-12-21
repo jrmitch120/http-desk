@@ -1,7 +1,8 @@
 <script lang="ts">
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { app } from "../lib/store.svelte";
+  import { app, type DiscardScope, type ExplorerRow, type MultiEditScope } from "../lib/store.svelte";
   import { menu, type MenuItem } from "../lib/menu.svelte";
+  import { discardChangesItem } from "../lib/discardMenu";
   import { currentOS, plainEnter } from "../lib/platform";
   import { basename, dirname, displayName, joinPath, workspaceRelativePath } from "../lib/http";
   import { writeClipboard } from "../lib/clipboard";
@@ -26,7 +27,8 @@
   let dropping = $state(false);
 
   function toggle() {
-    app.expanded[node.path] = !open;
+    if (open) app.collapse(node.path);
+    else app.expanded[node.path] = true;
   }
 
   // Load requests whenever a Request file is expanded (by click, import, new request, …).
@@ -56,38 +58,67 @@
   /** Open in Terminal: a new Terminal in this folder, or in this file's folder. */
   const openInTerminal = (): MenuItem => ({ label: "Open in Terminal", icon: "terminal", action: () => app.newTerminal(isDir ? node.path : dirname(node.path)) });
 
-  /** How every folder and file menu ends: Rename, Reveal, then `extra`, the Copy items and Move to Trash. */
-  const pathItems = (...extra: MenuItem[]): MenuItem[] => [
+  /** How every folder and file menu ends: Rename, Reveal, then `extra`, the Copy items and
+   *  the danger group: `discard` (Discard changes, if offered) and Move to Trash, which
+   *  deletes the Explorer selection when the row is in it. Danger items go together in
+   *  the menu's last group (docs/controls.md). */
+  const pathItems = (discard: MenuItem[], ...extra: MenuItem[]): MenuItem[] => [
     { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
     { label: wording().reveal, icon: "reveal", action: reveal },
     ...extra,
     { separator: true },
     ...copyItems(),
     { separator: true },
-    { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deletePath(node.path) },
+    ...discard,
+    { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deleteRows(app.actingRows({ path: node.path })) },
   ];
+
+  /** Discard changes, offered only while there are unsaved edits to throw away (GLOSSARY).
+   *  On a row of a selection of several rows, it acts on the whole selection, as the menu
+   *  opened. */
+  function discardItem(scope: Exclude<DiscardScope, { kind: "selection" }>): MenuItem[] {
+    const key = scope.kind === "request" ? scope.key : undefined;
+    const rows = app.isTreeSelected(scope.path, key) ? [...app.selectedRows] : [];
+    return discardChangesItem(rows.length > 1 ? { kind: "selection", rows } : scope);
+  }
+
+  /** The Explorer selection as the menu opens, when this row (with `key`, a request) is
+   *  in it along with other rows: then Run selection and the Multi-request edits act on
+   *  it. Else they act on the row alone. */
+  const selectionWith = (key?: string): ExplorerRow[] | null =>
+    app.isTreeSelected(node.path, key) && app.selectedRows.length > 1 ? [...app.selectedRows] : null;
+  const runSelectionItem = (): MenuItem => ({ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() });
+  /** Set authorization… and Set header… on the requests `rows` stands for (a selection),
+   *  or on `own`, the row's scope. */
+  const multiEditItems = (own: MultiEditScope, rows: ExplorerRow[] | null): MenuItem[] => {
+    const scope = async (): Promise<MultiEditScope> => (rows ? { kind: "selection", requests: await app.selectionRequests(rows) } : own);
+    return [
+      { label: "Set authorization…", icon: "lock", action: async () => void app.setAuthorization(await scope()) },
+      { label: "Set header…", icon: "rows", action: async () => void app.setHeader(await scope()) },
+    ];
+  };
 
   const dirMenu = (): MenuItem[] => [
     { label: "New .http file", icon: "plus", action: () => app.createFile(node.path) },
     { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
     { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
+    ...(selectionWith() ? [runSelectionItem()] : []),
     { separator: true },
-    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "folder", path: node.path }) },
-    { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "folder", path: node.path }) },
+    ...multiEditItems({ kind: "folder", path: node.path }, selectionWith()),
     ...(node.openapiImport ? [{ separator: true }, { label: "Update import…", icon: "import", action: () => app.updateImport(node.path) }] : []),
     { separator: true },
-    ...pathItems(openInTerminal()),
+    ...pathItems(discardItem({ kind: "folder", path: node.path }), openInTerminal()),
   ];
   const requestFileMenu = (): MenuItem[] => [
     { label: "New request", icon: "plus", action: () => app.addRequest(node.path) },
     { label: "Run file", icon: "send", disabled: app.running, action: () => app.runFile(node.path) },
+    ...(selectionWith() ? [runSelectionItem()] : []),
     { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
     { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
     { separator: true },
-    { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "file", path: node.path }) },
-    { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "file", path: node.path }) },
+    ...multiEditItems({ kind: "file", path: node.path }, selectionWith()),
     { separator: true },
-    ...pathItems(openInTerminal()),
+    ...pathItems(discardItem({ kind: "file", path: node.path }), openInTerminal()),
   ];
   /** Open in default app: the shell opens the file in the app the OS opens it with. Offered
    *  only on an other file the tree says the OS wouldn't run (`runsAsProgram: false`). */
@@ -97,7 +128,7 @@
       : [];
   /** The menu of a file shown only under Show all files (an environment file or other
    *  file): the file actions, and no Open in Terminal. */
-  const shownFileMenu = (): MenuItem[] => [...openInDefaultApp(), ...pathItems()];
+  const shownFileMenu = (): MenuItem[] => [...openInDefaultApp(), ...pathItems([])];
 
   /**
    * What each kind of row looks like and does: the one place a kind's icon, context menu
@@ -115,12 +146,18 @@
     other: { icon: () => "file", expandable: false, muted: true, menu: shownFileMenu, activate: () => {} },
   };
   const behaviour = $derived(behaviourByKind[folderOrFileKind]);
-  const selected = $derived(app.selectedPath === node.path);
+  const selected = $derived(app.isTreeSelected(node.path));
 
-  /** A click expands or collapses an expandable row, and selects any other. */
-  function click() {
-    if (behaviour.expandable) toggle();
-    else app.selectPath(node.path);
+  /** ⌘-click (Ctrl-click off macOS) toggles the row in the Explorer selection and
+   *  Shift-click selects a range, neither expanding it. A plain click drops the selection
+   *  and expands or collapses an expandable row, or selects any other. */
+  function click(e: MouseEvent) {
+    if (toggling(e)) app.selectRow({ path: node.path }, "toggle");
+    else if (e.shiftKey) app.selectRow({ path: node.path }, "range");
+    else if (behaviour.expandable) {
+      app.selectRow({ path: node.path }, "only");
+      toggle();
+    } else app.selectPath(node.path);
   }
 
   function contextMenu(e: MouseEvent) {
@@ -133,12 +170,12 @@
    * it there instead.
    */
   function openRequest(key: string, preview = true) {
-    app.selectRequest(node.path, key, "only");
+    app.selectRow({ path: node.path, key }, "only");
     if (app.activeTab?.kind === "file" && app.activeTab.path === node.path) app.openFileView(node.path, { key }, { preview });
     else app.openRequest(node.path, { key }, { preview });
   }
 
-  /** ⌘ held (Ctrl off macOS): the click toggles the request in the selection. */
+  /** ⌘ held (Ctrl off macOS): the click toggles the row in the selection. */
   const toggling = (e: MouseEvent) => (currentOS() === "mac" ? e.metaKey : e.ctrlKey);
 
   /** A double-click opens a kept tab: the Preview tab its first click opened, kept. */
@@ -150,24 +187,17 @@
   /** ⌘-click (Ctrl-click off macOS) toggles the request in the selection and Shift-click
    *  selects a range, neither opening it; a plain click opens it. */
   function clickRequest(e: MouseEvent, key: string) {
-    if (toggling(e)) app.selectRequest(node.path, key, "toggle");
-    else if (e.shiftKey) app.selectRequest(node.path, key, "range");
+    if (toggling(e)) app.selectRow({ path: node.path, key }, "toggle");
+    else if (e.shiftKey) app.selectRow({ path: node.path, key }, "range");
     else openRequest(key);
   }
 
   function requestMenu(e: MouseEvent, key: string) {
     // A request that's part of the selection can run it (GLOSSARY "Run").
-    const runSelection: MenuItem[] = app.isTreeSelected(node.path, key)
-      ? [{ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() }]
-      : [];
+    const runSelection: MenuItem[] = app.isTreeSelected(node.path, key) ? [runSelectionItem()] : [];
     // A Multi-request edit takes the selection as the menu opened, when the request is in
     // it; else the request alone (a selection of one).
-    const picked = app.isTreeSelected(node.path, key) ? [...app.selectedRequests] : [{ path: node.path, key }];
-    const selectionEdits: MenuItem[] = [
-      { label: "Set authorization…", icon: "lock", action: () => app.setAuthorization({ kind: "selection", requests: picked }) },
-      { label: "Set header…", icon: "rows", action: () => app.setHeader({ kind: "selection", requests: picked }) },
-      { separator: true },
-    ];
+    const selectionEdits: MenuItem[] = [...multiEditItems({ kind: "selection", requests: [{ path: node.path, key }] }, selectionWith(key)), { separator: true }];
     menu.show(e, [
       { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) },
       ...runSelection,
@@ -178,7 +208,10 @@
       ...selectionEdits,
       ...copyItems(),
       { separator: true },
-      { label: "Delete", icon: "trash", danger: true, action: () => app.deleteRequest(node.path, key) },
+      // The danger group, last (docs/controls.md): Discard changes, then Delete, which
+      // takes the Explorer selection when the request is in it, else the request alone.
+      ...discardItem({ kind: "request", path: node.path, key }),
+      { label: "Delete", icon: "trash", danger: true, action: () => app.deleteRows(app.actingRows({ path: node.path, key })) },
     ]);
   }
 
@@ -212,7 +245,7 @@
   tabindex="-1"
   use:tooltip={{ text: node.path, slow: true }}
   onclick={click}
-  ondblclick={() => !behaviour.expandable && behaviour.activate()}
+  ondblclick={(e) => !behaviour.expandable && !e.shiftKey && !toggling(e) && behaviour.activate()}
   onkeydown={(e) => plainEnter(e) && behaviour.activate()}
   oncontextmenu={contextMenu}
   ondragstart={(e) => e.dataTransfer?.setData("text/x-httpdesk-path", node.path)}
