@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
-import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf, workspaceLabel } from "./http";
+import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf, workspaceLabel, workspaceRelativePath } from "./http";
 import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
@@ -28,7 +28,8 @@ import { SessionStore, type EndedSend, type SessionHost, type TestMark } from ".
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
 import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
-import { fileKindOf, findNode, isRequestFile, requestFiles } from "./tree";
+import { fileKindOf, findNode, isRequestFile, requestFiles, treePaths } from "./tree";
+import { writeClipboard } from "./clipboard";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
@@ -2136,6 +2137,31 @@ class AppStore {
   /** The rows an action from row `row` (its menu, its keys) acts on: the Explorer selection when the row is in it, else the row alone. */
   actingRows(row: ExplorerRow): ExplorerRow[] {
     return this.isTreeSelected(row.path, row.key) ? [...this.selectedRows] : [row];
+  }
+
+  /** The paths of Explorer rows `rows`, absolute or (`relative`) relative to the workspace
+   *  folder: in Explorer order, a request standing for its file, each path once. */
+  rowPaths(rows: ExplorerRow[], relative: boolean): string[] {
+    const order = new Map((this.tree ? treePaths(this.tree) : []).map((path, i) => [path, i]));
+    const rank = (path: string) => order.get(path) ?? order.size;
+    const paths = [...new Set(rows.map((r) => r.path))].sort((a, b) => rank(a) - rank(b));
+    const root = this.root;
+    return relative && root ? paths.map((path) => workspaceRelativePath(root, path)) : paths;
+  }
+
+  /**
+   * Copy path / Copy relative path on Explorer rows `rows`: their paths (`rowPaths`), one
+   * per line. Through the clipboard plugin: a native menu click doesn't reach the page as
+   * a click, so the webview's clipboard may refuse it.
+   */
+  async copyRowPaths(rows: ExplorerRow[], relative: boolean) {
+    const paths = this.rowPaths(rows, relative);
+    try {
+      await writeClipboard(paths.join("\n"));
+      this.toast("success", paths.length === 1 ? `Copied ${paths[0]}` : `Copied ${counted(paths.length, "path")}`);
+    } catch (e) {
+      this.toast("error", `Couldn't copy the path: ${errorMessage(e)}`);
+    }
   }
 
   /**
