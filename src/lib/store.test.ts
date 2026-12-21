@@ -5646,14 +5646,14 @@ describe("Save on the Explorer selection (#424)", () => {
   });
 
   it("saves every unsaved Request file under a selected folder, a selected file and a selected request's file, each once", async () => {
-    const [list] = await openAll(BOOKS());
+    const [list, create] = await openAll(BOOKS());
     app.requestFor(list)!.url = "https://x/books?edited";
     await load(OTHER);
     await load(DEEP);
     await load(CLEAN, false);
     await load(NOTES);
     await load(LEFT);
-    const rows = [{ path: "/ws/api/v2" }, { path: OTHER }, { path: NOTES }, { path: PATH, key: list.key }, { path: PATH, key: app.tabs[1].key }];
+    const rows = [{ path: "/ws/api/v2" }, { path: OTHER }, { path: NOTES }, { path: PATH, key: list.key }, { path: PATH, key: create.key }];
     expect(app.canSaveRows(rows)).toBe(true);
 
     expect(await app.saveRows(rows)).toBe(true);
