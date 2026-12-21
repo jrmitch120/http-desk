@@ -6182,6 +6182,12 @@ describe("Copy path on the Explorer selection (#422)", () => {
     expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([["success", "Copied 4 paths"]]);
   });
 
+  it("in a selection of several rows that comes to one path, says how many it copied", async () => {
+    await app.copyRowPaths([{ path: ZOO, key: keyOf(ZOO, "Animal") }, { path: ZOO, key: keyOf(ZOO, "Animals") }], false);
+    expect(clip.writeClipboard.mock.calls).toEqual([[ZOO]]);
+    expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([["success", "Copied 1 path"]]);
+  });
+
   it("copies one row's path as it always has", async () => {
     await app.copyRowPaths([{ path: ZOO, key: keyOf(ZOO, "Animal") }], false);
     expect(clip.writeClipboard.mock.calls).toEqual([[ZOO]]);

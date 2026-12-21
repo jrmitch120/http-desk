@@ -2216,14 +2216,15 @@ class AppStore {
 
   /**
    * Copy path / Copy relative path on Explorer rows `rows`: their paths (`rowPaths`), one
-   * per line. Through the clipboard plugin: a native menu click doesn't reach the page as
-   * a click, so the webview's clipboard may refuse it.
+   * per line. The toast names one row's path, and counts the paths of several rows (even
+   * when they come to one). Through the clipboard plugin: a native menu click doesn't
+   * reach the page as a click, so the webview's clipboard may refuse it.
    */
   async copyRowPaths(rows: ExplorerRow[], relative: boolean) {
     const paths = this.rowPaths(rows, relative);
     try {
       await writeClipboard(paths.join("\n"));
-      this.toast("success", paths.length === 1 ? `Copied ${paths[0]}` : `Copied ${counted(paths.length, "path")}`);
+      this.toast("success", rows.length === 1 ? `Copied ${paths[0]}` : `Copied ${counted(paths.length, "path")}`);
     } catch (e) {
       this.toast("error", `Couldn't copy the path: ${errorMessage(e)}`);
     }
