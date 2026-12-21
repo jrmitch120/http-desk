@@ -322,9 +322,13 @@ pub fn to_trash(trash: &dyn TrashBin, path: &Path) -> Result<DeleteOutcome, Stri
     })
 }
 
-/// Moves trash item `item` back to `to`, its path before. Never over anything at `to`
-/// (the trash's own `restore` guarantees it).
+/// Moves trash item `item` back to `to`, its path before. Never over anything at `to`,
+/// a dangling symlink included: checked here first, and again by the trash's own
+/// `restore` as it moves the item, for anything that appears in between.
 pub fn restore(trash: &dyn TrashBin, item: &str, to: &Path) -> Result<RestoreOutcome, String> {
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Ok(RestoreOutcome::PathTaken);
+    }
     trash.restore(item, to).map_err(|e| format!("Could not restore {}: {e}", to.display()))
 }
 
@@ -355,6 +359,29 @@ mod tests {
         fn is_trash(&self, dir: &Path) -> bool {
             dir == self.0
         }
+    }
+
+    /// A trash whose restore must never be reached.
+    struct Untouched;
+
+    impl TrashBin for Untouched {
+        fn trash(&self, _: &Path) -> Result<Option<String>, String> {
+            unreachable!()
+        }
+        fn restore(&self, _: &str, _: &Path) -> Result<RestoreOutcome, String> {
+            unreachable!("restore over a taken path")
+        }
+    }
+
+    /// The path counts as taken by anything there, a symlink to nothing included, before
+    /// the trash is asked at all.
+    #[cfg(unix)]
+    #[test]
+    fn restore_refuses_a_path_a_dangling_symlink_holds() {
+        let ws = tempfile::tempdir().unwrap();
+        let to = ws.path().join("a.http");
+        std::os::unix::fs::symlink(ws.path().join("gone"), &to).unwrap();
+        assert_eq!(super::restore(&Untouched, "item", &to), Ok(RestoreOutcome::PathTaken));
     }
 
     /// Something turning up at the path between the check and the move is still never

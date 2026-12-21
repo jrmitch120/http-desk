@@ -1672,19 +1672,26 @@ class AppStore {
   async discardChanges(scope: DiscardScope) {
     let files: string[] = [];
     let requests: RequestRef[] = [];
-    if (scope.kind === "request") {
-      requests = [{ path: scope.path, key: scope.key }];
-    } else if (scope.kind === "file") files = [scope.path];
-    if (scope.kind === "selection") {
-      const dirty = this.dirtyDocs();
-      const rows = scope.rows;
-      files = [...new Set(rows.flatMap((r) => (r.key === undefined ? dirty.filter((p) => isUnder(r.path, p)) : [])))];
-      requests = rows.filter((r): r is RequestRef => r.key !== undefined && !files.includes(r.path) && this.isRequestDirty(r.path, r.key));
-      const affected = new Set([...files, ...requests.map((r) => r.path)]);
-      if (affected.size > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(affected.size, "file")}?`))) return;
-    } else if (scope.kind === "folder") {
-      files = this.dirtyDocs().filter((p) => isUnder(scope.path, p));
-      if (files.length > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(files.length, "file")} in ${basename(scope.path)}?`))) return;
+    switch (scope.kind) {
+      case "request":
+        requests = [{ path: scope.path, key: scope.key }];
+        break;
+      case "file":
+        files = [scope.path];
+        break;
+      case "folder":
+        files = this.dirtyDocs().filter((p) => isUnder(scope.path, p));
+        if (files.length > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(files.length, "file")} in ${basename(scope.path)}?`))) return;
+        break;
+      case "selection": {
+        const dirty = this.dirtyDocs();
+        files = [...new Set(scope.rows.flatMap((r) => (r.key === undefined ? dirty.filter((p) => isUnder(r.path, p)) : [])))];
+        // As offered alone (`hasUnsavedEdits`): not a request whose file's text doesn't parse.
+        requests = scope.rows.filter((r): r is RequestRef => r.key !== undefined && !files.includes(r.path) && this.hasUnsavedEdits(r.path, r.key));
+        const affected = new Set([...files, ...requests.map((r) => r.path)]);
+        if (affected.size > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(affected.size, "file")}?`))) return;
+        break;
+      }
     }
     const docs: DiscardedDoc[] = [];
     for (const p of files) {
@@ -1697,7 +1704,7 @@ class AppStore {
       if (done) reverted.push(done);
     }
     if (!docs.length && !reverted.length) return;
-    // No toast says it happened: Undo is on Cmd+Z / Ctrl+Z in the Explorer and Edit → Undo.
+    // No toast says it happened: Undo is ⌘Z (Ctrl+Z off macOS) in the Explorer, and Edit → Undo.
     this.undoStep = { action: "discard", docs, requests: reverted };
   }
 
@@ -2110,9 +2117,10 @@ class AppStore {
     const { trashed, permanent } = await this.trashPaths(paths);
     this.clearTreeSelection();
     this.explorerRowWanted = neighbour;
-    // No toast says it happened: Undo is on Cmd+Z / Ctrl+Z in the Explorer and Edit → Undo.
-    // A permanent delete leaves nothing to undo.
-    if (removed.length || trashed.length || permanent.length) this.undoStep = removed.length || trashed.length ? { action: "delete", requests: removed, trashed } : null;
+    // No toast says it happened: Undo is ⌘Z (Ctrl+Z off macOS) in the Explorer, and Edit → Undo.
+    // A permanent delete, confirmed as such, leaves nothing to undo.
+    if (removed.length || trashed.length) this.undoStep = { action: "delete", requests: removed, trashed };
+    else if (permanent.length) this.undoStep = null;
   }
 
   /** Whether a view holds text that doesn't parse in a file `requests` would be deleted

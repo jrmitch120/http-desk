@@ -5490,6 +5490,11 @@ describe("Discard changes (#411)", () => {
       expect(app.hasUnsavedEditsIn([{ path: PATH, key: list.key }])).toBe(false);
       expect(app.hasUnsavedEdits(PATH)).toBe(true);
       expect(app.hasUnsavedEditsIn([{ path: PATH }, { path: PATH, key: list.key }])).toBe(true);
+
+      // Discard changes on a selection leaves such a request alone, with no error.
+      await app.discardChanges({ kind: "selection", rows: [{ path: PATH, key: list.key }] });
+      expect(app.isRequestDirty(PATH, list.key)).toBe(true);
+      expect(app.toasts.filter((t) => t.kind === "error")).toEqual([]);
     });
 
     it("a request whose Source view text doesn't parse is put back as last saved", async () => {

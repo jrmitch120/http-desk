@@ -2,6 +2,7 @@
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import { app, type DiscardScope, type ExplorerRow, type MultiEditScope } from "../lib/store.svelte";
   import { menu, type MenuItem } from "../lib/menu.svelte";
+  import { discardChangesItem } from "../lib/discardMenu";
   import { currentOS, plainEnter } from "../lib/platform";
   import { basename, dirname, displayName, joinPath, workspaceRelativePath } from "../lib/http";
   import { writeClipboard } from "../lib/clipboard";
@@ -78,9 +79,7 @@
   function discardItem(scope: Exclude<DiscardScope, { kind: "selection" }>): MenuItem[] {
     const key = scope.kind === "request" ? scope.key : undefined;
     const rows = app.isTreeSelected(scope.path, key) ? [...app.selectedRows] : [];
-    const target: DiscardScope = rows.length > 1 ? { kind: "selection", rows } : scope;
-    const has = target.kind === "selection" ? app.hasUnsavedEditsIn(target.rows) : app.hasUnsavedEdits(scope.path, key);
-    return has ? [{ label: "Discard changes", icon: "undo", danger: true, action: () => app.discardChanges(target) }] : [];
+    return discardChangesItem(rows.length > 1 ? { kind: "selection", rows } : scope);
   }
 
   /** The Explorer selection as the menu opens, when this row (with `key`, a request) is

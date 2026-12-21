@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { app, type DiscardScope, type Tab } from "../lib/store.svelte";
+  import { app, type Tab } from "../lib/store.svelte";
+  import { discardChangesItem } from "../lib/discardMenu";
   import { menu, type MenuItem } from "../lib/menu.svelte";
   import { basename, displayName } from "../lib/http";
   import Badge from "./Badge.svelte";
@@ -31,13 +32,11 @@
     ]);
   }
 
-  /** Discard changes, in the menu's last group as a danger item (docs/controls.md),
-   *  offered only while the tab has unsaved edits: a File view's on its file, a request
-   *  tab's on its request. */
+  /** Discard changes, alone in the menu's last group (docs/controls.md), while the tab has
+   *  unsaved edits: a File view's on its file, a request tab's on its request. */
   function discardItems(tab: Tab): MenuItem[] {
-    const scope: DiscardScope = tab.kind === "file" ? { kind: "file", path: tab.path } : { kind: "request", path: tab.path, key: tab.key };
-    const has = scope.kind === "request" ? app.hasUnsavedEdits(scope.path, scope.key) : app.hasUnsavedEdits(scope.path);
-    return has ? [{ separator: true }, { label: "Discard changes", icon: "undo", danger: true, action: () => app.discardChanges(scope) }] : [];
+    const item = discardChangesItem(tab.kind === "file" ? { kind: "file", path: tab.path } : { kind: "request", path: tab.path, key: tab.key });
+    return item.length ? [{ separator: true }, ...item] : [];
   }
 
   function newRequest() {

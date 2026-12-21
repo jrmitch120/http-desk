@@ -82,7 +82,7 @@ src-tauri/              thin Tauri shell: commands, app state
   json_docs.rs          the last few bodies parsed as JSON (each with its shape summary), by response id, for the filter bar
   copying.rs            Copy body: puts a kept body on the clipboard (text, or base64 for a binary kind)
   quit.rs               macOS ⌘Q / Dock Quit always go through the window-close flow
-  menu.rs               native menu bar: builds the layout the page sends, reports clicks, greys out, ticks and relabels items (Linux's Edit → Undo: "Undo Delete") (ADR-0005)
+  menu.rs               native menu bar: builds the layout the page sends, reports clicks, greys out, ticks and relabels items (Linux's Edit → Undo: "Undo Delete", "Undo Discard") (ADR-0005)
   menu_theme.rs         Windows: puts the menu dropdowns (and Alt+Space) in the Theme setting through uxtheme's preferred app mode; nothing elsewhere (ADR-0011)
   theme.rs              creates the main window in the saved theme and zoom (no dark flash or 100% jump at start-up); set_window_theme
   theme-boot.js         the window's initialization script: sets data-theme before first paint
@@ -812,7 +812,16 @@ workspace, through symlinked folders), whatever way the Output folder is typed.
   NSFileManager's `trashItemAtURL:resultingItemURL:`, which says where the item went,
   and Undo renames it back from directly inside the volume's Trash folder with an
   atomic no-replace rename (`renamex_np` with `RENAME_EXCL`; `renameat2` with
-  `RENAME_NOREPLACE` where the same code runs on Linux in tests).
+  `RENAME_NOREPLACE` where the same code runs on Linux in tests). `restore` also checks
+  the path itself first (`symlink_metadata`, so a dangling symlink counts as taken).
+* Undo of the latest Explorer Delete or Discard changes (one step, kept in memory, dropped
+  when a workspace opens) is the registry's `undo` command: ⌘Z (Ctrl+Z off macOS) acts on
+  it only while the Explorer has focus (`keysWhen`), and elsewhere stays the editors' own.
+  On Linux, where Edit → Undo is the app's item, it reads "Undo Delete" or "Undo Discard"
+  then. Neither a Delete nor a Discard changes shows a toast saying it happened; only
+  Undo's "Not restored: …" toast names what it couldn't put back. Discard changes is
+  offered in the Explorer's row menus and in a tab's menu (a request tab's request, a
+  File view's file), always in the menu's last group with the other danger items.
 
 ---
 
