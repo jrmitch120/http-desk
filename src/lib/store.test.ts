@@ -5750,6 +5750,101 @@ describe("Discard changes (#411)", () => {
   });
 });
 
+describe("Save on the Explorer selection (#424)", () => {
+  const BOOKS = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]);
+  const OTHER = "/ws/api/v2/orders.http";
+  const DEEP = "/ws/api/v2/deep/more.http";
+  const NOTES = "/ws/docs/notes.http";
+  const LEFT = "/ws/left.http";
+  const CLEAN = "/ws/api/v2/clean.http";
+  async function load(p: string, edited = true) {
+    readHttpFile.mockResolvedValueOnce(BOOKS());
+    const doc = (await app.loadDoc(p))!;
+    if (edited) doc.file.requests[0].url = "https://x/books?edited";
+  }
+  const savedPaths = () => saveHttpFile.mock.calls.map((c) => c[0] as string);
+  beforeEach(() => {
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+  });
+
+  it("saves every unsaved Request file under a selected folder, a selected file and a selected request's file, each once", async () => {
+    const [list, create] = await openAll(BOOKS());
+    app.requestFor(list)!.url = "https://x/books?edited";
+    await load(OTHER);
+    await load(DEEP);
+    await load(CLEAN, false);
+    await load(NOTES);
+    await load(LEFT);
+    const rows = [{ path: "/ws/api/v2" }, { path: OTHER }, { path: NOTES }, { path: PATH, key: list.key }, { path: PATH, key: create.key }];
+    expect(app.canSaveRows(rows)).toBe(true);
+
+    expect(await app.saveRows(rows)).toBe(true);
+
+    expect(app.dialog).toBeNull();
+    expect(savedPaths().sort()).toEqual([OTHER, DEEP, NOTES, PATH].sort());
+    expect(app.dirtyDocs()).toEqual([LEFT]);
+    expect(app.canSaveRows(rows)).toBe(false);
+  });
+
+  it("has nothing to save when nothing the rows cover has unsaved edits", async () => {
+    const [list] = await openAll(BOOKS());
+    await load(CLEAN, false);
+    await load(NOTES);
+    const rows = [{ path: PATH, key: list.key }, { path: "/ws/api/v2" }, { path: "/ws/api/.env.json" }];
+    expect(app.canSaveRows(rows)).toBe(false);
+
+    await app.saveRows(rows);
+
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.dialog).toBeNull();
+  });
+
+  describe("while text doesn't parse", () => {
+    const TEXT = "@host = https://example.com\n\n### List\nGET {{host}}/books\n\n### Create\nPOST {{host}}/books\n";
+    const parsed = () => invokeCore<HttpFile>("parse_file", { text: TEXT });
+    beforeEach(() => {
+      api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+      api.requestSource.mockImplementation(async (request: unknown) => invokeCore("request_source", { request }));
+      saveHttpFile.mockImplementation(async (_path: string, file: HttpFile) => invokeCore("parse_file", { text: invokeCore<string>("file_text", { file }) }));
+    });
+
+    /** Two texts that don't parse: the Source views of both requests at PATH; and an edit in NOTES. */
+    async function twoBroken() {
+      const [list, create] = await openAll(parsed());
+      await app.texts.edit(PATH, sourceView(list.key), "### List\nGET {{host}}/books and more\n\n");
+      await app.texts.edit(PATH, sourceView(create.key), "### Create\nPOST {{host}}/books and more\n");
+      await load(NOTES);
+      return [list, create];
+    }
+
+    it("asks Save as written / Revert to last valid once for each, then saves every file", async () => {
+      const [list] = await twoBroken();
+      const saving = app.saveRows([{ path: PATH, key: list.key }, { path: NOTES }]);
+      expect(await answer("written")).toBe('Save "List" as written?');
+      expect(await answer("revert")).toBe('Save "Create" as written?');
+      expect(await saving).toBe(true);
+
+      expect(app.dialog).toBeNull();
+      expect(savedPaths().sort()).toEqual([NOTES, PATH].sort());
+      expect(app.dirtyDocs()).toEqual([]);
+      expect(app.requestFor(list)!.url).toBe("{{host}}/books and more");
+    });
+
+    it.each([["the first"], ["the second"]])("Cancel on %s dialog saves nothing", async (which) => {
+      const [list, create] = await twoBroken();
+      const saving = app.saveRows([{ path: PATH, key: list.key }, { path: NOTES }]);
+      if (which === "the second") await answer("written");
+      await answer("cancel");
+      expect(await saving).toBe(false);
+
+      expect(saveHttpFile).not.toHaveBeenCalled();
+      expect(app.dirtyDocs().sort()).toEqual([NOTES, PATH].sort());
+      expect(app.texts.isInvalid(PATH, sourceView(list.key))).toBe(true);
+      expect(app.texts.isInvalid(PATH, sourceView(create.key))).toBe(true);
+    });
+  });
+});
+
 describe("Undo Delete and Undo Discard (#415)", () => {
   const ZOO = "/ws/zoo.http";
   let disk: Record<string, HttpFile>;
