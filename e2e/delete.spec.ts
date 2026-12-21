@@ -40,8 +40,8 @@ test("trashing an expanded file reports no error: its node doesn't read the gone
   await expect(treeItem(page, "pets.http")).toHaveCount(0);
   // Give a late read of the gone file time to land its toast.
   await page.waitForTimeout(300);
-  // Only the toast saying what happened (#415), no error.
-  await expect(page.locator(".toast")).toHaveText([/^\s*Moved "pets.http" to the Trash.\s*Undo\s*$/]);
+  // No toast: no error, and none saying what happened, as the Delete was confirmed.
+  await expect(page.locator(".toast")).toHaveCount(0);
 });
 
 // #413: Delete acts on the whole Explorer selection, after one confirmation.

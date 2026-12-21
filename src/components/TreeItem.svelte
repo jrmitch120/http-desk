@@ -58,14 +58,17 @@
   const openInTerminal = (): MenuItem => ({ label: "Open in Terminal", icon: "terminal", action: () => app.newTerminal(isDir ? node.path : dirname(node.path)) });
 
   /** How every folder and file menu ends: Rename, Reveal, then `extra`, the Copy items and
-   *  Move to Trash, which deletes the Explorer selection when the row is in it. */
-  const pathItems = (...extra: MenuItem[]): MenuItem[] => [
+   *  the danger group: `discard` (Discard changes, if offered) and Move to Trash, which
+   *  deletes the Explorer selection when the row is in it. Danger items go together in
+   *  the menu's last group (docs/controls.md). */
+  const pathItems = (discard: MenuItem[], ...extra: MenuItem[]): MenuItem[] => [
     { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
     { label: wording().reveal, icon: "reveal", action: reveal },
     ...extra,
     { separator: true },
     ...copyItems(),
     { separator: true },
+    ...discard,
     { label: wording().moveToTrash, icon: "trash", danger: true, action: () => app.deleteRows(app.actingRows({ path: node.path })) },
   ];
 
@@ -101,12 +104,11 @@
     { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
     { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
     ...(selectionWith() ? [runSelectionItem()] : []),
-    ...discardItem({ kind: "folder", path: node.path }),
     { separator: true },
     ...multiEditItems({ kind: "folder", path: node.path }, selectionWith()),
     ...(node.openapiImport ? [{ separator: true }, { label: "Update import…", icon: "import", action: () => app.updateImport(node.path) }] : []),
     { separator: true },
-    ...pathItems(openInTerminal()),
+    ...pathItems(discardItem({ kind: "folder", path: node.path }), openInTerminal()),
   ];
   const requestFileMenu = (): MenuItem[] => [
     { label: "New request", icon: "plus", action: () => app.addRequest(node.path) },
@@ -114,11 +116,10 @@
     ...(selectionWith() ? [runSelectionItem()] : []),
     { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
     { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
-    ...discardItem({ kind: "file", path: node.path }),
     { separator: true },
     ...multiEditItems({ kind: "file", path: node.path }, selectionWith()),
     { separator: true },
-    ...pathItems(openInTerminal()),
+    ...pathItems(discardItem({ kind: "file", path: node.path }), openInTerminal()),
   ];
   /** Open in default app: the shell opens the file in the app the OS opens it with. Offered
    *  only on an other file the tree says the OS wouldn't run (`runsAsProgram: false`). */
@@ -128,7 +129,7 @@
       : [];
   /** The menu of a file shown only under Show all files (an environment file or other
    *  file): the file actions, and no Open in Terminal. */
-  const shownFileMenu = (): MenuItem[] => [...openInDefaultApp(), ...pathItems()];
+  const shownFileMenu = (): MenuItem[] => [...openInDefaultApp(), ...pathItems([])];
 
   /**
    * What each kind of row looks like and does: the one place a kind's icon, context menu
@@ -203,13 +204,14 @@
       ...runSelection,
       { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) },
       { label: "Duplicate", icon: "copy", action: () => app.duplicateRequest(node.path, key) },
-      ...discardItem({ kind: "request", path: node.path, key }),
       { label: "Ask agent about this request…", icon: "bot", action: () => app.askAgentAboutRequest(node.path, key) },
       { separator: true },
       ...selectionEdits,
       ...copyItems(),
       { separator: true },
-      // The Explorer selection when the request is in it, else the request alone.
+      // The danger group, last (docs/controls.md): Discard changes, then Delete, which
+      // takes the Explorer selection when the request is in it, else the request alone.
+      ...discardItem({ kind: "request", path: node.path, key }),
       { label: "Delete", icon: "trash", danger: true, action: () => app.deleteRows(app.actingRows({ path: node.path, key })) },
     ]);
   }

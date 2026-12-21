@@ -1,24 +1,26 @@
 // #415: the latest Explorer Delete or Discard changes can be undone, one step back:
-// from the toast that follows it, or with ⌘Z (Ctrl+Z off macOS) while the Explorer
-// has focus. In an editor ⌘Z stays the editor's own.
+// with ⌘Z (Ctrl+Z off macOS) while the Explorer has focus, or from the toast after a
+// Discard changes that wasn't confirmed. A confirmed Delete or Discard shows no toast.
+// In an editor ⌘Z stays the editor's own.
 import { expect, test } from "@playwright/test";
 import { dialog, fileText, menuClick, menuItem, openApp, openRequest, treeItem, treeMenu, urlBar } from "./helpers";
 
-test("the toast after a Delete says what happened, and its Undo button puts the request back in its file", async ({ page }) => {
-  await openApp(page);
+test("a confirmed Delete shows no toast, and Ctrl+Z in the Explorer puts the request back in its file", async ({ page }) => {
+  await openApp(page, "?platform=linux");
   await treeItem(page, "api").click();
   await treeItem(page, "pets.http").click();
 
   await treeMenu(page, "Create pet", "Delete");
   await dialog(page, "Delete request").getByRole("button", { name: "Delete" }).click();
   await expect(treeItem(page, "Create pet")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(page.locator(".toast")).toHaveCount(0);
 
-  const toast = page.locator(".toast", { hasText: 'Deleted "Create pet" from pets.http.' });
-  await toast.getByRole("button", { name: "Undo" }).click();
+  await treeItem(page, "pets.http").focus();
+  await page.keyboard.press("Control+z");
 
   await expect(treeItem(page, "Create pet")).toBeVisible();
   await expect.poll(() => fileText(page, "/demo/api/pets.http")).toContain("Create pet");
-  await expect(toast).toHaveCount(0);
 });
 
 // Ctrl+Z (off macOS): the editors' own undo key in this browser, whatever the app's platform.
@@ -84,7 +86,8 @@ test("Undo brings a trashed file back from the Trash with its unsaved edits and 
   await expect(treeItem(page, "pets.http")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: /List pets/ })).toHaveCount(0);
 
-  await page.locator(".toast", { hasText: 'Moved "pets.http" to the Trash.' }).getByRole("button", { name: "Undo" }).click();
+  await treeItem(page, "api").focus();
+  await page.keyboard.press("Control+z");
 
   await expect(treeItem(page, "pets.http")).toBeVisible();
   await expect.poll(() => fileText(page, "/demo/api/pets.http")).toContain("List pets");
@@ -120,7 +123,8 @@ test("Undo names a trashed item that is no longer in the Trash", async ({ page }
   await dialog(page, "Move to Trash").getByRole("button", { name: "Move to Trash" }).click();
   await expect(treeItem(page, "api")).toHaveCount(0);
 
-  await page.locator(".toast", { hasText: 'Moved "api" to the Trash.' }).getByRole("button", { name: "Undo" }).click();
+  await treeItem(page, "samples").focus();
+  await page.keyboard.press("Control+z");
 
   await expect(page.locator(".toast", { hasText: 'Not restored: "api" is no longer in the Trash.' })).toBeVisible();
   await expect(treeItem(page, "api")).toHaveCount(0);

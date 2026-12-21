@@ -5,6 +5,7 @@ import {
   dialog,
   openApp,
   openRequest,
+  tab,
   treeItem,
   treeMenu,
   urlBar,
@@ -117,4 +118,39 @@ test("a selected row with no edits of its own offers Discard changes for the res
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(treeItem(page, "List pets").locator(".dot")).toHaveCount(0);
   await expect(urlBar(page)).toHaveText(url);
+});
+
+test("Discard changes sits with Delete in each menu's last group, the danger items together", async ({ page }) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  await editUrl(page);
+  await expect(treeItem(page, "List pets").locator(".dot")).toBeVisible();
+  for (const label of ["List pets", "pets.http", "api"]) {
+    const items = await menuItems(page, label);
+    // The last two items, after the menu's last separator.
+    expect(items.slice(-2)[0], label).toBe("Discard changes");
+    expect(["Delete", "Move to Trash"], label).toContain(items.at(-1));
+  }
+});
+
+test("a request tab's menu ends with Discard changes while the request has unsaved edits", async ({ page }) => {
+  await openApp(page);
+  await openRequest(page, ["api", "pets.http"], "List pets");
+  const url = await urlBar(page).innerText();
+  const tabItems = async () => {
+    await tab(page, "List pets").click({ button: "right" });
+    const items = (await page.getByRole("menu").getByRole("menuitem").allInnerTexts()).map((s) => s.trim());
+    return items;
+  };
+  expect(await tabItems()).not.toContain("Discard changes");
+  await page.keyboard.press("Escape");
+
+  await editUrl(page);
+  await expect(treeItem(page, "List pets").locator(".dot")).toBeVisible();
+  expect((await tabItems()).at(-1)).toBe("Discard changes");
+  await page.getByRole("menuitem", { name: "Discard changes", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(urlBar(page)).toHaveText(url);
+  await expect(treeItem(page, "List pets").locator(".dot")).toHaveCount(0);
+  await expect(tab(page, "List pets")).toBeVisible();
 });

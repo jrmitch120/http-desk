@@ -5668,14 +5668,14 @@ describe("Undo Delete and Undo Discard (#415)", () => {
     await done;
   }
 
-  it("a Delete shows a toast saying what happened, whose Undo puts the request back with its leading text and saves it back", async () => {
+  it("a Delete, being confirmed, shows no toast; Undo puts the request back with its leading text and saves it back", async () => {
     await app.loadDoc(PATH);
     await deleting([{ path: PATH, key: keyOf(PATH, "Book") }]);
     expect(disk[PATH].requests.map((r) => r.name)).toEqual(["Books", "Unbook"]);
 
-    expect(undoToast()?.message).toBe('Deleted "Book" from books.http.');
+    expect(app.toasts).toEqual([]);
     expect(app.undoLabel).toBe("Undo Delete");
-    undoToast()!.action!.run();
+    void app.undo();
     await vi.waitFor(() => expect(names(PATH)).toEqual(["Books", "Book", "Unbook"]));
 
     await vi.waitFor(() => expect(disk[PATH].requests.map((r) => [r.name, r.leading])).toEqual([["Books", ""], ["Book", "# Writing\n\n"], ["Unbook", ""]]));
@@ -5702,7 +5702,7 @@ describe("Undo Delete and Undo Discard (#415)", () => {
     deletePath.mockResolvedValue({ kind: "trashed", item: null });
     await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
     await deleting([{ path: PATH, key: keyOf(PATH, "Book") }, { path: PATH, key: keyOf(PATH, "Unbook") }, { path: "/ws/api/v2" }, { path: ZOO, key: keyOf(ZOO, "Animals") }]);
-    expect(undoToast()?.message).toBe("Deleted 3 requests and 1 folder.");
+    expect(app.toasts).toEqual([]);
     expect(names(PATH)).toEqual(["Books"]);
     app.toasts = [];
 
@@ -5784,7 +5784,8 @@ describe("Undo Delete and Undo Discard (#415)", () => {
 
   it("only the latest action is undoable, once", async () => {
     await app.loadDoc(PATH);
-    await deleting([{ path: PATH, key: keyOf(PATH, "Books") }]);
+    app.docs[PATH].file.requests[0].url += "?edited";
+    await app.discardChanges({ kind: "file", path: PATH });
     const first = undoToast()!;
     await deleting([{ path: PATH, key: keyOf(PATH, "Unbook") }]);
 
@@ -5792,7 +5793,23 @@ describe("Undo Delete and Undo Discard (#415)", () => {
     await app.undo();
     await app.undo();
 
-    expect(names(PATH)).toEqual(["Book", "Unbook"]);
+    expect(names(PATH)).toEqual(["Books", "Book", "Unbook"]);
+    expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books");
+  });
+
+  it("a confirmed Discard changes shows no toast, and stays undoable", async () => {
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.docs[PATH].file.requests[0].url += "?edited";
+    app.docs[ZOO].file.requests[0].url += "?edited";
+    const done = app.discardChanges({ kind: "folder", path: "/ws" });
+    await answer("discard");
+    await done;
+
+    expect(app.isDocDirty(PATH) || app.isDocDirty(ZOO)).toBe(false);
+    expect(app.toasts).toEqual([]);
+    expect(app.undoLabel).toBe("Undo Discard");
+    await app.undo();
+    expect(app.docs[ZOO].file.requests[0].url).toBe("https://x/zoo?edited");
   });
 
   it("a permanent delete leaves nothing to undo", async () => {
@@ -5806,7 +5823,7 @@ describe("Undo Delete and Undo Discard (#415)", () => {
 
     expect(deletePermanently).toHaveBeenCalledWith(ZOO);
     expect(app.undoLabel).toBeNull();
-    expect(app.toasts.filter((t) => t.action).map((t) => t.message)).toEqual(['Deleted "Books" from books.http.']);
+    expect(app.toasts).toEqual([]);
   });
 
   it("Undo of Discard changes on a file brings back exactly the unsaved edits discarded", async () => {

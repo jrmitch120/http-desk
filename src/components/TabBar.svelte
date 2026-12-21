@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { app, type Tab } from "../lib/store.svelte";
-  import { menu } from "../lib/menu.svelte";
+  import { app, type DiscardScope, type Tab } from "../lib/store.svelte";
+  import { menu, type MenuItem } from "../lib/menu.svelte";
   import { basename, displayName } from "../lib/http";
   import Badge from "./Badge.svelte";
   import Icon from "./Icon.svelte";
@@ -27,7 +27,17 @@
             { label: "View file as text", icon: "code" as const, action: () => app.openFileView(tab.path, tab.kind === "request" ? { key: tab.key } : {}, { preview: true }) },
             { label: "Ask agent about this request…", icon: "bot" as const, action: () => app.askAgentAboutRequest(tab.path, tab.key) },
           ]),
+      ...discardItems(tab),
     ]);
+  }
+
+  /** Discard changes, in the menu's last group as a danger item (docs/controls.md),
+   *  offered only while the tab has unsaved edits: a File view's on its file, a request
+   *  tab's on its request. */
+  function discardItems(tab: Tab): MenuItem[] {
+    const scope: DiscardScope = tab.kind === "file" ? { kind: "file", path: tab.path } : { kind: "request", path: tab.path, key: tab.key };
+    const has = scope.kind === "request" ? app.hasUnsavedEdits(scope.path, scope.key) : app.hasUnsavedEdits(scope.path);
+    return has ? [{ separator: true }, { label: "Discard changes", icon: "undo", danger: true, action: () => app.discardChanges(scope) }] : [];
   }
 
   function newRequest() {
