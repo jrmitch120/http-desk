@@ -88,6 +88,9 @@
   const selectionWith = (key?: string): ExplorerRow[] | null =>
     app.isTreeSelected(node.path, key) && app.selectedRows.length > 1 ? [...app.selectedRows] : null;
   const runSelectionItem = (): MenuItem => ({ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() });
+  /** Save on a selection of several rows: every unsaved Request file it covers, greyed
+   *  out while there's none. */
+  const saveSelectionItem = (rows: ExplorerRow[]): MenuItem => ({ label: "Save", icon: "save", disabled: !app.canSaveRows(rows), action: () => app.saveRows(rows) });
   /** Set authorization… and Set header… on the requests `rows` stands for (a selection),
    *  or on `own`, the row's scope. */
   const multiEditItems = (own: MultiEditScope, rows: ExplorerRow[] | null): MenuItem[] => {
@@ -102,7 +105,7 @@
     { label: "New .http file", icon: "plus", action: () => app.createFile(node.path) },
     { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
     { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
-    ...(selectionWith() ? [runSelectionItem()] : []),
+    ...(selectionWith() ? [runSelectionItem(), saveSelectionItem(selectionWith()!)] : []),
     { separator: true },
     ...multiEditItems({ kind: "folder", path: node.path }, selectionWith()),
     ...(node.openapiImport ? [{ separator: true }, { label: "Update import…", icon: "import", action: () => app.updateImport(node.path) }] : []),
@@ -114,7 +117,7 @@
     { label: "Run file", icon: "send", disabled: app.running, action: () => app.runFile(node.path) },
     ...(selectionWith() ? [runSelectionItem()] : []),
     { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
-    { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
+    selectionWith() ? saveSelectionItem(selectionWith()!) : { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
     { separator: true },
     ...multiEditItems({ kind: "file", path: node.path }, selectionWith()),
     { separator: true },
@@ -201,6 +204,7 @@
     menu.show(e, [
       { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) },
       ...runSelection,
+      ...(selectionWith(key) ? [saveSelectionItem(selectionWith(key)!)] : []),
       { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) },
       { label: "Duplicate", icon: "copy", action: () => app.duplicateRequest(node.path, key) },
       { label: "Ask agent about this request…", icon: "bot", action: () => app.askAgentAboutRequest(node.path, key) },
