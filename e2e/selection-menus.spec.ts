@@ -104,6 +104,7 @@ const single = {
 const several = {
   folder: [
     "Run selection",
+    "Save",
     "---",
     ...SET,
     "---",
@@ -123,6 +124,7 @@ const several = {
   ],
   request: [
     "Run selection",
+    "Save",
     "Duplicate",
     "---",
     ...SET,

@@ -4,11 +4,11 @@
   import { menu, type MenuItem } from "../lib/menu.svelte";
   import { discardChangesItem } from "../lib/discardMenu";
   import { currentOS, plainEnter } from "../lib/platform";
-  import { basename, dirname, displayName, joinPath, workspaceRelativePath } from "../lib/http";
-  import { writeClipboard } from "../lib/clipboard";
+  import { basename, dirname, displayName, joinPath } from "../lib/http";
   import { api, errorMessage } from "../lib/api";
   import type { FileKind, TreeNode } from "../lib/types";
   import { fileKindOf } from "../lib/tree";
+  import { DRAGGED_ROWS, draggedRows } from "../lib/treeDrag";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
   import Icon from "./Icon.svelte";
@@ -38,22 +38,16 @@
 
   const reveal = () => revealItemInDir(node.path).catch((e) => app.toast("error", String(e)));
 
-  /** Copy path / Copy relative path: the row's path (a request's is its file's), absolute
-   *  or relative to the workspace folder. Through the clipboard plugin: a native menu
-   *  click doesn't reach the page as a click, so the webview's clipboard may refuse it. */
-  async function copyPath(relative: boolean) {
-    const path = relative && app.root ? workspaceRelativePath(app.root, node.path) : node.path;
-    try {
-      await writeClipboard(path);
-      app.toast("success", `Copied ${path}`);
-    } catch (e) {
-      app.toast("error", `Couldn't copy the path: ${errorMessage(e)}`);
-    }
-  }
-  const copyItems = (): MenuItem[] => [
-    { label: "Copy path", icon: "copy", action: () => void copyPath(false) },
-    { label: "Copy relative path", icon: "copy", action: () => void copyPath(true) },
-  ];
+  /** Copy path / Copy relative path: the paths of the selection when the row (with `key`,
+   *  a request) is in a selection of several rows, else the row's own path (a request's
+   *  is its file's), absolute or relative to the workspace folder, as the menu opened. */
+  const copyItems = (key?: string): MenuItem[] => {
+    const rows = selectionWith(key) ?? [{ path: node.path }];
+    return [
+      { label: "Copy path", icon: "copy", action: () => void app.copyRowPaths(rows, false) },
+      { label: "Copy relative path", icon: "copy", action: () => void app.copyRowPaths(rows, true) },
+    ];
+  };
 
   /** Open in Terminal: a new Terminal in this folder, or in this file's folder. */
   const openInTerminal = (): MenuItem => ({ label: "Open in Terminal", icon: "terminal", action: () => app.newTerminal(isDir ? node.path : dirname(node.path)) });
@@ -95,6 +89,9 @@
   const tidy = (items: MenuItem[]): MenuItem[] =>
     items.filter((item, i) => !item.separator || (i > 0 && !items[i - 1].separator && items.slice(i + 1).some((next) => !next.separator)));
   const runSelectionItem = (): MenuItem => ({ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() });
+  /** Save on a selection of several rows: every unsaved Request file it covers, greyed
+   *  out while there's none. */
+  const saveSelectionItem = (rows: ExplorerRow[]): MenuItem => ({ label: "Save", icon: "save", disabled: !app.canSaveRows(rows), action: () => app.saveRows(rows) });
   /** Set authorization… and Set header… on the requests `rows` stands for (a selection),
    *  or on `own`, the row's scope. */
   const multiEditItems = (own: MultiEditScope, rows: ExplorerRow[] | null): MenuItem[] => {
@@ -114,7 +111,7 @@
         { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
         { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
       ),
-      ...(rows ? [runSelectionItem()] : []),
+      ...(rows ? [runSelectionItem(), saveSelectionItem(rows)] : []),
       { separator: true },
       ...multiEditItems({ kind: "folder", path: node.path }, rows),
       ...(node.openapiImport ? [{ separator: true }, ...aloneOnly(rows, { label: "Update import…", icon: "import", action: () => app.updateImport(node.path) })] : []),
@@ -132,7 +129,7 @@
       ),
       ...(rows ? [runSelectionItem()] : []),
       ...aloneOnly(rows, { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) }),
-      { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
+      rows ? saveSelectionItem(rows) : { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
       { separator: true },
       ...multiEditItems({ kind: "file", path: node.path }, rows),
       { separator: true },
@@ -221,12 +218,14 @@
     menu.show(e, tidy([
       ...aloneOnly(rows, { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) }),
       ...runSelection,
+      ...(rows ? [saveSelectionItem(rows)] : []),
       ...aloneOnly(rows, { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) }),
-      { label: "Duplicate", icon: "copy", action: () => app.duplicateRequest(node.path, key) },
+      // Duplicate takes the Explorer selection when the request is in it, else the request alone.
+      { label: "Duplicate", icon: "copy", action: () => app.duplicateRows(app.actingRows({ path: node.path, key })) },
       ...aloneOnly(rows, { label: "Ask agent about this request…", icon: "bot", action: () => app.askAgentAboutRequest(node.path, key) }),
       { separator: true },
       ...selectionEdits,
-      ...copyItems(),
+      ...copyItems(key),
       { separator: true },
       // The danger group, last (docs/controls.md): Discard changes, then Delete, which
       // takes the Explorer selection when the request is in it, else the request alone.
@@ -237,11 +236,11 @@
 
   function onDrop(e: DragEvent) {
     dropping = false;
-    const src = e.dataTransfer?.getData("text/x-httpdesk-path");
-    if (!src || !isDir) return;
+    const rows = draggedRows(e);
+    if (!rows || !isDir) return;
     e.preventDefault();
     e.stopPropagation();
-    app.movePath(src, joinPath(node.path, basename(src)));
+    app.moveRows(rows, node.path);
   }
 
   const pad = $derived(10 + depth * 14);
@@ -268,7 +267,7 @@
   ondblclick={(e) => !behaviour.expandable && !e.shiftKey && !toggling(e) && behaviour.activate()}
   onkeydown={(e) => plainEnter(e) && behaviour.activate()}
   oncontextmenu={contextMenu}
-  ondragstart={(e) => e.dataTransfer?.setData("text/x-httpdesk-path", node.path)}
+  ondragstart={(e) => e.dataTransfer?.setData(DRAGGED_ROWS, JSON.stringify(app.draggedRows({ path: node.path })))}
   ondragover={(e) => {
     if (isDir) {
       e.preventDefault();

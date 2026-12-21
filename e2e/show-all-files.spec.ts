@@ -380,6 +380,25 @@ test("Copy path and Copy relative path on a Request file", async ({ page }) => {
   await expect(page.locator(".toast", { hasText: "Copied api/pets.http" })).toBeVisible();
 });
 
+// #422: on a row of a selection of several rows, the copy items copy the selection's
+// paths, one per line, in Explorer order, a request standing for its file, each once.
+test("Copy path and Copy relative path on a mixed selection copy every selected row's path", async ({ page }) => {
+  await openApp(page);
+  await treeItem(page, "api").click();
+  await treeItem(page, "pets.http").click();
+  await treeItem(page, "samples").click({ modifiers: ["Meta"] });
+  await treeItem(page, "Create pet").click({ modifiers: ["Meta"] });
+  await treeItem(page, "List pets").click({ modifiers: ["Meta"] });
+  await treeItem(page, "api").click({ modifiers: ["Meta"] });
+
+  await treeMenu(page, "List pets", "Copy path");
+  await expect.poll(() => clipboard(page)).toBe("/demo/api\n/demo/api/pets.http\n/demo/samples");
+  await expect(page.locator(".toast", { hasText: "Copied 3 paths" })).toBeVisible();
+
+  await treeMenu(page, "samples", "Copy relative path");
+  await expect.poll(() => clipboard(page)).toBe("api\napi/pets.http\nsamples");
+});
+
 test("a request row's copy items copy its file's path", async ({ page }) => {
   await openApp(page);
   await treeItem(page, "api").click();
