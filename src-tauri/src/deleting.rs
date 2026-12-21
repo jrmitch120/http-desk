@@ -362,8 +362,10 @@ mod tests {
     }
 
     /// A trash whose restore must never be reached.
+    #[cfg(unix)]
     struct Untouched;
 
+    #[cfg(unix)]
     impl TrashBin for Untouched {
         fn trash(&self, _: &Path) -> Result<Option<String>, String> {
             unreachable!()

@@ -3,7 +3,7 @@
 //! explicit, confirmed fallback. The trash here is the Harness's fake (a temp
 //! folder), never the user's real Trash.
 
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 
 use serde_json::json;
 
@@ -116,14 +116,17 @@ fn restore_takes_back_only_items_in_the_trash() {
     let nested = f.h.trash_bin.path().join("x");
     std::fs::create_dir(&nested).unwrap();
     std::fs::write(nested.join("c.http"), "GET https://c\n").unwrap();
-    // The trash folder, then up to the root and down to b.http.
-    let bin = f.h.trash_bin.path();
+    // The trash folder, then up to the root and down to b.http. Canonical, as the root
+    // is: `..` follows the real folders (macOS's /var is /private/var), and on Windows
+    // the walk ends at the drive's root, which keeps its prefix.
+    let bin = f.h.trash_bin.path().canonicalize().unwrap();
+    let below_root: PathBuf = f.root.join("b.http").components().filter(|c| matches!(c, Component::Normal(_))).collect();
     let up = bin
         .components()
-        .skip(1)
-        .fold(bin.to_path_buf(), |p, _| p.join(".."))
-        .join(f.root.join("b.http").strip_prefix("/").unwrap());
-    assert!(up.exists());
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .fold(bin.clone(), |p, _| p.join(".."))
+        .join(below_root);
+    assert!(up.exists(), "{}", up.display());
 
     // Paths that aren't items in the trash folder: a workspace file, a path the
     // trash folder's name only leads to, and something inside an item.
