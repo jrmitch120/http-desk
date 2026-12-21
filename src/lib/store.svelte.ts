@@ -1675,19 +1675,16 @@ class AppStore {
     if (scope.kind === "request") {
       requests = [{ path: scope.path, key: scope.key }];
     } else if (scope.kind === "file") files = [scope.path];
-    let confirmed = false;
     if (scope.kind === "selection") {
       const dirty = this.dirtyDocs();
       const rows = scope.rows;
       files = [...new Set(rows.flatMap((r) => (r.key === undefined ? dirty.filter((p) => isUnder(r.path, p)) : [])))];
       requests = rows.filter((r): r is RequestRef => r.key !== undefined && !files.includes(r.path) && this.isRequestDirty(r.path, r.key));
       const affected = new Set([...files, ...requests.map((r) => r.path)]);
-      confirmed = affected.size > 1;
-      if (confirmed && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(affected.size, "file")}?`))) return;
+      if (affected.size > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(affected.size, "file")}?`))) return;
     } else if (scope.kind === "folder") {
       files = this.dirtyDocs().filter((p) => isUnder(scope.path, p));
-      confirmed = files.length > 1;
-      if (confirmed && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(files.length, "file")} in ${basename(scope.path)}?`))) return;
+      if (files.length > 1 && !(await this.confirmDiscard(`Discard the unsaved changes in ${counted(files.length, "file")} in ${basename(scope.path)}?`))) return;
     }
     const docs: DiscardedDoc[] = [];
     for (const p of files) {
@@ -1700,17 +1697,8 @@ class AppStore {
       if (done) reverted.push(done);
     }
     if (!docs.length && !reverted.length) return;
-    const step: UndoStep = { action: "discard", docs, requests: reverted };
-    // A confirmed Discard needs no toast saying it happened: the user just chose it.
-    if (confirmed) return this.recordUndo(step, null);
-    const paths = new Set([...docs.map((d) => d.before.path), ...reverted.map((r) => r.path)]);
-    const message =
-      !docs.length && reverted.length === 1
-        ? `Discarded the unsaved changes to "${displayName(reverted[0].request)}".`
-        : paths.size === 1
-          ? `Discarded the unsaved changes in ${basename([...paths][0])}.`
-          : `Discarded the unsaved changes in ${counted(paths.size, "file")}.`;
-    this.recordUndo(step, message);
+    // No toast says it happened: Undo is on Cmd+Z / Ctrl+Z in the Explorer and Edit → Undo.
+    this.undoStep = { action: "discard", docs, requests: reverted };
   }
 
   private async confirmDiscard(message: string): Promise<boolean> {
@@ -1794,23 +1782,13 @@ class AppStore {
     return undoLabel(this.undoStep);
   }
 
-  /** Keeps `step` as the one Undo takes back, replacing any before it, and, given a
-   *  `message`, says what happened in a toast with an Undo button. A confirmed Delete or
-   *  Discard changes passes none: the user has just chosen it in a dialog. */
-  private recordUndo(step: UndoStep | null, message: string | null) {
-    this.undoStep = step;
-    if (message === null) return;
-    if (!step) return this.toast("info", message);
-    this.toast("info", message, { label: "Undo", run: () => void this.undo(step) });
-  }
-
   /**
-   * Undo: takes back the latest Explorer Delete or Discard changes (`step`, from its
-   * toast, only while it still is the latest), once. Puts back all it can without
-   * overwriting anything or opening tabs, and names the rest in one toast.
+   * Undo: takes back the latest Explorer Delete or Discard changes, once. Puts back all
+   * it can without overwriting anything or opening tabs, and names the rest in one toast.
    */
-  async undo(step: UndoStep | null = this.undoStep) {
-    if (!step || step !== this.undoStep) return;
+  async undo() {
+    const step = this.undoStep;
+    if (!step) return;
     this.undoStep = null;
     const host = this.undoHost();
     const failed = step.action === "delete" ? await undoDelete(host, step) : undoDiscard(host, step);
@@ -2132,9 +2110,9 @@ class AppStore {
     const { trashed, permanent } = await this.trashPaths(paths);
     this.clearTreeSelection();
     this.explorerRowWanted = neighbour;
-    // A Delete is always confirmed, so no toast says it happened; Undo stays on ⌘Z / Ctrl-Z
-    // and the Edit menu. A permanent delete leaves nothing to undo.
-    if (removed.length || trashed.length || permanent.length) this.recordUndo(removed.length || trashed.length ? { action: "delete", requests: removed, trashed } : null, null);
+    // No toast says it happened: Undo is on Cmd+Z / Ctrl+Z in the Explorer and Edit → Undo.
+    // A permanent delete leaves nothing to undo.
+    if (removed.length || trashed.length || permanent.length) this.undoStep = removed.length || trashed.length ? { action: "delete", requests: removed, trashed } : null;
   }
 
   /** Whether a view holds text that doesn't parse in a file `requests` would be deleted

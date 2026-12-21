@@ -1,6 +1,6 @@
 // #415: the latest Explorer Delete or Discard changes can be undone, one step back:
-// with ⌘Z (Ctrl+Z off macOS) while the Explorer has focus, or from the toast after a
-// Discard changes that wasn't confirmed. A confirmed Delete or Discard shows no toast.
+// with ⌘Z (Ctrl+Z off macOS) while the Explorer has focus. Neither shows a toast saying
+// it happened.
 // In an editor ⌘Z stays the editor's own.
 import { expect, test } from "@playwright/test";
 import { dialog, fileText, menuClick, menuItem, openApp, openRequest, treeItem, treeMenu, urlBar } from "./helpers";
@@ -34,7 +34,7 @@ test("Ctrl+Z in an editor undoes typing; in the Explorer it undoes Discard chang
 
   await treeMenu(page, "List pets", "Discard changes");
   await expect(treeItem(page, "List pets").locator(".dot")).toHaveCount(0);
-  await expect(page.locator(".toast", { hasText: 'Discarded the unsaved changes to "List pets".' })).toBeVisible();
+  await expect(page.locator(".toast")).toHaveCount(0);
 
   // In the URL bar, ⌘Z is the editor's: it takes back typing, not the Discard.
   await urlBar(page).click();

@@ -5661,7 +5661,6 @@ describe("Undo Delete and Undo Discard (#415)", () => {
 
   const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
   const names = (path: string) => app.docs[path].file.requests.map((r) => r.name);
-  const undoToast = () => app.toasts.find((t) => t.action?.label === "Undo");
   async function deleting(rows: ExplorerRow[]) {
     const done = app.deleteRows(rows);
     await answer("delete");
@@ -5786,10 +5785,8 @@ describe("Undo Delete and Undo Discard (#415)", () => {
     await app.loadDoc(PATH);
     app.docs[PATH].file.requests[0].url += "?edited";
     await app.discardChanges({ kind: "file", path: PATH });
-    const first = undoToast()!;
     await deleting([{ path: PATH, key: keyOf(PATH, "Unbook") }]);
 
-    first.action!.run();
     await app.undo();
     await app.undo();
 
@@ -5836,7 +5833,7 @@ describe("Undo Delete and Undo Discard (#415)", () => {
 
     await app.discardChanges({ kind: "file", path: PATH });
     expect(app.isDocDirty(PATH)).toBe(false);
-    expect(undoToast()?.message).toBe("Discarded the unsaved changes in books.http.");
+    expect(app.toasts).toEqual([]);
     expect(app.undoLabel).toBe("Undo Discard");
 
     await app.undo();
@@ -5859,7 +5856,7 @@ describe("Undo Delete and Undo Discard (#415)", () => {
     app.docs[ZOO].file.requests[1].url = "https://x/animal?edited";
 
     await app.discardChanges({ kind: "request", path: PATH, key: books.key });
-    expect(undoToast()?.message).toBe('Discarded the unsaved changes to "Books".');
+    expect(app.toasts).toEqual([]);
     await app.undo();
     expect(app.requestFor(books)!.url).toBe("https://x/books?edited");
 
