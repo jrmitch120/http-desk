@@ -2053,15 +2053,27 @@ class AppStore {
   }
 
   async movePath(from: string, to: string) {
-    if (from === to || to.startsWith(from + "/") || to.startsWith(from + "\\")) return;
+    const refused = await this.movedPath(from, to);
+    if (refused === undefined) return;
+    if (refused !== null) return this.toast("error", refused);
+    await this.refreshTree();
+    await this.reloadFolderEnvironments(from);
+  }
+
+  /**
+   * Moves `from` to `to` without looking at the tree again: null once moved, the reason
+   * when refused (never overwriting), undefined when there's nothing to do (the same
+   * place, or into itself). Open documents, tabs and the Explorer selection follow it.
+   */
+  private async movedPath(from: string, to: string): Promise<string | null | undefined> {
+    if (from === to || isUnder(from, to)) return undefined;
     try {
       await api.renamePath(from, to);
     } catch (e) {
-      this.toast("error", errorMessage(e));
-      return;
+      return errorMessage(e);
     }
     // Re-point open documents and tabs (file or anything below a folder).
-    const remap = (p: string) => (p === from ? to : p.startsWith(from + "/") || p.startsWith(from + "\\") ? to + p.slice(from.length) : p);
+    const remap = (p: string) => (p === from ? to : isUnder(from, p) ? to + p.slice(from.length) : p);
     const docs: Record<string, Doc> = {};
     for (const [p, d] of Object.entries(this.docs)) {
       d.path = remap(p);
@@ -2069,12 +2081,40 @@ class AppStore {
     }
     this.docs = docs;
     for (const t of [...this.tabs, ...this.closed]) t.path = remap(t.path);
+    if (this.treeSelection.some((r) => remap(r.path) !== r.path)) this.treeSelection = this.treeSelection.map((r) => ({ ...r, path: remap(r.path) }));
     if (this.expanded[from]) this.expanded[to] = true;
     // No watcher event follows the app's own change: the Problems panel is told here.
     this.problems.moved(from, to);
     this.problems.changed(this.fileLineTargets(from, to));
+    return null;
+  }
+
+  /** What a drag that starts on row `row` carries: the Explorer selection's folders and
+   *  files when the row is in a selection of several rows, else the row alone. */
+  draggedRows(row: ExplorerRow): ExplorerRow[] {
+    return this.isTreeSelected(row.path, row.key) && this.selectedRows.length > 1 ? [...this.selectedRows] : [row];
+  }
+
+  /**
+   * Moves Explorer rows `rows` (GLOSSARY "Explorer selection") into folder `folder`: only
+   * folders and files move, requests stay in their files, and a row inside another one
+   * goes with it. Each move is a single move: one that would overwrite is refused while
+   * the others go ahead, and one toast names each refusal and why.
+   */
+  async moveRows(rows: ExplorerRow[], folder: string) {
+    const { paths } = outermostRows(rows.filter((r) => r.key === undefined));
+    if (paths.length === 1) return this.movePath(paths[0], joinPath(folder, basename(paths[0])));
+    const refusals: string[] = [];
+    let moved = false;
+    for (const from of paths) {
+      const refused = await this.movedPath(from, joinPath(folder, basename(from)));
+      if (refused) refusals.push(`${basename(from)} (${refused})`);
+      else if (refused === null) moved = true;
+    }
+    if (refusals.length) this.toast("error", `Not moved: ${joinAnd(refusals)}.`);
+    if (!moved) return;
     await this.refreshTree();
-    await this.reloadFolderEnvironments(from);
+    if (!paths.every(isRequestFile)) await this.loadEnvironments();
   }
 
   /** Of the paths the app moved or deleted, those a File line may read: anything but a
