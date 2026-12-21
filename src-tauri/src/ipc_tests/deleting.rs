@@ -120,7 +120,8 @@ fn restore_takes_back_only_items_in_the_trash() {
     // is: `..` follows the real folders (macOS's /var is /private/var), and on Windows
     // the walk ends at the drive's root, which keeps its prefix.
     let bin = f.h.trash_bin.path().canonicalize().unwrap();
-    let below_root: PathBuf = f.root.join("b.http").components().filter(|c| matches!(c, Component::Normal(_))).collect();
+    let below_root: PathBuf =
+        f.root.join("b.http").components().filter(|c| matches!(c, Component::Normal(_))).collect();
     let up = bin
         .components()
         .filter(|c| matches!(c, Component::Normal(_)))
