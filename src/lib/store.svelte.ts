@@ -1086,6 +1086,31 @@ class AppStore {
     for (const p of this.dirtyDocs()) await this.save(p);
   }
 
+  /** The unsaved Request files Explorer rows `rows` cover, each once: a file covers itself,
+   *  a request its file, a folder every Request file under it at any depth. */
+  private unsavedFilesOf(rows: ExplorerRow[]): string[] {
+    const dirty = this.dirtyDocs();
+    return dirty.filter((p) => rows.some((r) => (r.key === undefined ? isUnder(r.path, p) : r.path === p)));
+  }
+
+  /** Whether Save on Explorer rows `rows` (`saveRows`) has anything to save. */
+  canSaveRows(rows: ExplorerRow[]): boolean {
+    return this.unsavedFilesOf(rows).length > 0;
+  }
+
+  /**
+   * Save on Explorer rows `rows` (GLOSSARY "Explorer selection"): saves every unsaved
+   * Request file they cover, each once, after asking about all their text that doesn't
+   * parse (Cancel saves none of them). False on Cancel or a failed save.
+   */
+  async saveRows(rows: ExplorerRow[]): Promise<boolean> {
+    const paths = this.unsavedFilesOf(rows);
+    if (!(await this.settleUnparsed(paths))) return false;
+    let ok = true;
+    for (const p of paths) if (this.isDocDirty(p)) ok = (await this.save(p)) && ok;
+    return ok;
+  }
+
   /**
    * Before `paths` are saved: asks, in turn, what to keep of each text that doesn't
    * parse in their views (`askWhatToKeep`), then applies every answer. False on
