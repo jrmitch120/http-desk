@@ -4,8 +4,7 @@
   import { menu, type MenuItem } from "../lib/menu.svelte";
   import { discardChangesItem } from "../lib/discardMenu";
   import { currentOS, plainEnter } from "../lib/platform";
-  import { basename, dirname, displayName, joinPath, workspaceRelativePath } from "../lib/http";
-  import { writeClipboard } from "../lib/clipboard";
+  import { basename, dirname, displayName, joinPath } from "../lib/http";
   import { api, errorMessage } from "../lib/api";
   import type { FileKind, TreeNode } from "../lib/types";
   import { fileKindOf } from "../lib/tree";
@@ -38,22 +37,16 @@
 
   const reveal = () => revealItemInDir(node.path).catch((e) => app.toast("error", String(e)));
 
-  /** Copy path / Copy relative path: the row's path (a request's is its file's), absolute
-   *  or relative to the workspace folder. Through the clipboard plugin: a native menu
-   *  click doesn't reach the page as a click, so the webview's clipboard may refuse it. */
-  async function copyPath(relative: boolean) {
-    const path = relative && app.root ? workspaceRelativePath(app.root, node.path) : node.path;
-    try {
-      await writeClipboard(path);
-      app.toast("success", `Copied ${path}`);
-    } catch (e) {
-      app.toast("error", `Couldn't copy the path: ${errorMessage(e)}`);
-    }
-  }
-  const copyItems = (): MenuItem[] => [
-    { label: "Copy path", icon: "copy", action: () => void copyPath(false) },
-    { label: "Copy relative path", icon: "copy", action: () => void copyPath(true) },
-  ];
+  /** Copy path / Copy relative path: the paths of the selection when the row (with `key`,
+   *  a request) is in a selection of several rows, else the row's own path (a request's
+   *  is its file's), absolute or relative to the workspace folder, as the menu opened. */
+  const copyItems = (key?: string): MenuItem[] => {
+    const rows = selectionWith(key) ?? [{ path: node.path }];
+    return [
+      { label: "Copy path", icon: "copy", action: () => void app.copyRowPaths(rows, false) },
+      { label: "Copy relative path", icon: "copy", action: () => void app.copyRowPaths(rows, true) },
+    ];
+  };
 
   /** Open in Terminal: a new Terminal in this folder, or in this file's folder. */
   const openInTerminal = (): MenuItem => ({ label: "Open in Terminal", icon: "terminal", action: () => app.newTerminal(isDir ? node.path : dirname(node.path)) });
@@ -206,7 +199,7 @@
       { label: "Ask agent about this request…", icon: "bot", action: () => app.askAgentAboutRequest(node.path, key) },
       { separator: true },
       ...selectionEdits,
-      ...copyItems(),
+      ...copyItems(key),
       { separator: true },
       // The danger group, last (docs/controls.md): Discard changes, then Delete, which
       // takes the Explorer selection when the request is in it, else the request alone.

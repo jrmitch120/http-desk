@@ -88,6 +88,8 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 const webview = vi.hoisted(() => ({ setZoom: vi.fn(async (_zoom: number) => {}) }));
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ setZoom: webview.setZoom }) }));
+const clip = vi.hoisted(() => ({ writeClipboard: vi.fn(async (_text: string) => {}) }));
+vi.mock("./clipboard", () => ({ writeClipboard: clip.writeClipboard, readClipboard: vi.fn(async () => "") }));
 
 import { app } from "./store.svelte";
 import { fileView, MOVE_MEASURE, sourceView } from "./textViews.svelte";
@@ -5901,5 +5903,79 @@ describe("Undo Delete and Undo Discard (#415)", () => {
     await app.openWorkspace("/other");
 
     expect(app.undoLabel).toBeNull();
+  });
+});
+
+describe("Copy path on the Explorer selection (#422)", () => {
+  // The tree shows api/v2/orders.http before api/books.http, and zoo.http after api/.
+  const ORDERS = "/ws/api/v2/orders.http";
+  const ZOO = "/ws/zoo.http";
+  const files: Record<string, HttpFile> = {};
+  beforeEach(async () => {
+    app.root = "/ws";
+    app.expanded = {};
+    app.clearTreeSelection();
+    clip.writeClipboard.mockReset();
+    clip.writeClipboard.mockImplementation(async () => {});
+    app.tree = {
+      name: "ws",
+      path: "/ws",
+      kind: "dir",
+      children: [
+        {
+          name: "api",
+          path: "/ws/api",
+          kind: "dir",
+          children: [
+            { name: "v2", path: "/ws/api/v2", kind: "dir", children: [{ name: "orders.http", path: ORDERS, kind: "file" }] },
+            { name: "books.http", path: PATH, kind: "file" },
+          ],
+        },
+        { name: "zoo.http", path: ZOO, kind: "file" },
+      ],
+    };
+    files[ORDERS] = fileOf(["GET", "Orders", "https://x/orders"]);
+    files[PATH] = fileOf(["GET", "Books", "https://x/books"], ["POST", "Book", "https://x/book"]);
+    files[ZOO] = fileOf(["GET", "Animals", "https://x/zoo"], ["POST", "Animal", "https://x/animal"]);
+    readHttpFile.mockImplementation(async (path: string) => structuredClone(files[path]));
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
+  });
+
+  const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
+  /** A mixed selection, picked out of Explorer order: two requests in zoo.http, a folder,
+   *  a file and one of that file's requests, and a request in a file under the folder. */
+  const mixed = (): ExplorerRow[] => [
+    { path: ZOO, key: keyOf(ZOO, "Animal") },
+    { path: "/ws/api/v2" },
+    { path: PATH, key: keyOf(PATH, "Book") },
+    { path: ZOO, key: keyOf(ZOO, "Animals") },
+    { path: PATH },
+    { path: ORDERS, key: keyOf(ORDERS, "Orders") },
+  ];
+
+  it("lists absolute paths in Explorer order, a request standing for its file, each path once", () => {
+    expect(app.rowPaths(mixed(), false)).toEqual(["/ws/api/v2", ORDERS, PATH, ZOO]);
+  });
+
+  it("lists paths relative to the workspace folder", () => {
+    expect(app.rowPaths(mixed(), true)).toEqual(["api/v2", "api/v2/orders.http", "api/books.http", "zoo.http"]);
+  });
+
+  it("copies the paths one per line and says how many it copied", async () => {
+    await app.copyRowPaths(mixed(), true);
+    expect(clip.writeClipboard.mock.calls).toEqual([["api/v2\napi/v2/orders.http\napi/books.http\nzoo.http"]]);
+    expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([["success", "Copied 4 paths"]]);
+  });
+
+  it("copies one row's path as it always has", async () => {
+    await app.copyRowPaths([{ path: ZOO, key: keyOf(ZOO, "Animal") }], false);
+    expect(clip.writeClipboard.mock.calls).toEqual([[ZOO]]);
+    expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([["success", `Copied ${ZOO}`]]);
+  });
+
+  it("a failed clipboard write shows the error toast", async () => {
+    clip.writeClipboard.mockRejectedValue("denied");
+    await app.copyRowPaths(mixed(), false);
+    expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Couldn't copy the path: denied"]]);
   });
 });
