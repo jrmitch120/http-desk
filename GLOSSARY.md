@@ -156,7 +156,9 @@ _Avoid_: file tree, sidebar, navigator
 
 **Explorer selection**:
 The rows the user has picked in the Explorer: folders, files and requests, mixed.
-Delete and Discard changes act on every row in it; Run selection and the Multi-request edits act on its requests, a folder or file standing for every request in it, each counted once.
+Delete, Discard changes and Save act on every row in it, a folder standing for every Request file under it for Discard changes and Save. Copy path copies each row's path once (a request's is its file's). Dragging it moves its folders and files and leaves its requests where they are; Duplicate copies only the requests picked themselves.
+Run selection and the Multi-request edits act on its requests, a folder or file standing for every request in it, each counted once.
+A menu opened on one of its rows, while it holds more than one, offers only actions that act on the whole selection.
 _Avoid_: multi-select, checked items, tree selection
 
 ### Editing
