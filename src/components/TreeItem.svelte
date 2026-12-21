@@ -202,7 +202,8 @@
       { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) },
       ...runSelection,
       { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) },
-      { label: "Duplicate", icon: "copy", action: () => app.duplicateRequest(node.path, key) },
+      // Duplicate takes the Explorer selection when the request is in it, else the request alone.
+      { label: "Duplicate", icon: "copy", action: () => app.duplicateRows(app.actingRows({ path: node.path, key })) },
       { label: "Ask agent about this request…", icon: "bot", action: () => app.askAgentAboutRequest(node.path, key) },
       { separator: true },
       ...selectionEdits,

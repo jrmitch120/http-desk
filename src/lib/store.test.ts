@@ -2207,6 +2207,126 @@ describe("Delete on the Explorer selection (#413)", () => {
   });
 });
 
+describe("Duplicate on the Explorer selection (#425)", () => {
+  // The tree shows api/v2/orders.http before api/books.http, and zoo.http after api/.
+  const ORDERS = "/ws/api/v2/orders.http";
+  const ZOO = "/ws/zoo.http";
+  const files: Record<string, HttpFile> = {};
+  beforeEach(() => {
+    app.root = "/ws";
+    app.expanded = {};
+    app.clearTreeSelection();
+    app.tree = {
+      name: "ws",
+      path: "/ws",
+      kind: "dir",
+      children: [
+        {
+          name: "api",
+          path: "/ws/api",
+          kind: "dir",
+          children: [
+            { name: "v2", path: "/ws/api/v2", kind: "dir", children: [{ name: "orders.http", path: ORDERS, kind: "file" }] },
+            { name: "books.http", path: PATH, kind: "file" },
+          ],
+        },
+        { name: "zoo.http", path: ZOO, kind: "file" },
+      ],
+    };
+    files[ORDERS] = fileOf(["GET", "Orders", "https://x/orders"], ["POST", "Order", "https://x/order"]);
+    files[PATH] = fileOf(["GET", "Books", "https://x/books"], ["POST", "Book", "https://x/book"]);
+    files[ZOO] = fileOf(["GET", "Animals", "https://x/zoo"], ["POST", "Animal", "https://x/animal"]);
+    readHttpFile.mockImplementation(async (path: string) => structuredClone(files[path]));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+  });
+
+  const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
+  const names = (path: string) => app.docs[path].file.requests.map((r) => r.name);
+
+  it("copies each selected request right after its original; a selected folder's requests aren't copied", async () => {
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Books") }, "toggle");
+    app.selectRow({ path: ZOO, key: keyOf(ZOO, "Animals") }, "toggle");
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+
+    await app.duplicateRows(app.actingRows({ path: ZOO, key: keyOf(ZOO, "Animals") }));
+
+    expect(names(PATH)).toEqual(["Books", "Books copy", "Book"]);
+    expect(names(ZOO)).toEqual(["Animals", "Animals copy", "Animal"]);
+    expect(names(ORDERS)).toEqual(["Orders", "Order"]);
+  });
+
+  it("saves a clean file straight after its copy is added; a file with unsaved edits keeps the copy as an unsaved edit", async () => {
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.docs[PATH].file.requests[0].url += "?edited";
+
+    await app.duplicateRows([
+      { path: PATH, key: keyOf(PATH, "Book") },
+      { path: ZOO, key: keyOf(ZOO, "Animal") },
+    ]);
+
+    expect(saveHttpFile.mock.calls.map((c) => c[0])).toEqual([ZOO]);
+    expect(app.isDocDirty(ZOO)).toBe(false);
+    expect(names(PATH)).toEqual(["Books", "Book", "Book copy"]);
+    expect(app.isDocDirty(PATH)).toBe(true);
+  });
+
+  it("opens no tab, and leaves the Explorer selection exactly the copies", async () => {
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Books") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+
+    await app.duplicateRows(app.selectedRows);
+
+    expect(app.tabs).toEqual([]);
+    expect(names(PATH)).toEqual(["Books", "Books copy", "Book", "Book copy"]);
+    expect(names(ZOO)).toEqual(["Animals", "Animal"]);
+    expect(app.selectedRows).toEqual([
+      { path: PATH, key: keyOf(PATH, "Books copy") },
+      { path: PATH, key: keyOf(PATH, "Book copy") },
+    ]);
+  });
+
+  it("skips a file whose text doesn't parse, copies the rest, and one toast names the skipped file and why", async () => {
+    api.parseFileText.mockImplementation(async (text: string) => invokeCore("parse_file_text", { text }));
+    api.fileText.mockImplementation(async (f: HttpFile) => invokeCore("file_text", { file: f }));
+    await Promise.all([app.loadDoc(ORDERS), app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    await app.openFileView(PATH);
+    await app.texts.edit(PATH, fileView, "### Books\nGET {{host}}/books and more\n");
+    app.clearTreeSelection();
+
+    await app.duplicateRows([
+      { path: ORDERS, key: keyOf(ORDERS, "Order") },
+      { path: PATH, key: keyOf(PATH, "Book") },
+      { path: ZOO, key: keyOf(ZOO, "Animals") },
+    ]);
+
+    expect(errors()).toEqual([
+      "Not duplicated: in books.http, the text in books.http's file view doesn't parse, so books.http can't be changed until it does. Fix the text, or save the file and choose what to keep.",
+    ]);
+    expect(names(PATH)).toEqual(["Books", "Book"]);
+    expect(names(ORDERS)).toEqual(["Orders", "Order", "Order copy"]);
+    expect(names(ZOO)).toEqual(["Animals", "Animals copy", "Animal"]);
+    expect(app.selectedRows).toEqual([
+      { path: ORDERS, key: keyOf(ORDERS, "Order copy") },
+      { path: ZOO, key: keyOf(ZOO, "Animals copy") },
+    ]);
+  });
+
+  it("outside a selection of several rows, makes one copy and opens it, as single Duplicate does", async () => {
+    await Promise.all([app.loadDoc(PATH), app.loadDoc(ZOO)]);
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Books") }, "toggle");
+    app.selectRow({ path: PATH, key: keyOf(PATH, "Book") }, "toggle");
+
+    await app.duplicateRows(app.actingRows({ path: ZOO, key: keyOf(ZOO, "Animal") }));
+
+    expect(names(ZOO)).toEqual(["Animals", "Animal", "Animal copy"]);
+    expect(names(PATH)).toEqual(["Books", "Book"]);
+    expect(app.requestFor(app.activeTab)?.name).toBe("Animal copy");
+  });
+});
+
 describe("production guard", () => {
   beforeEach(() => {
     app.root = "/ws";

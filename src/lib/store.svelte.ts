@@ -1983,11 +1983,56 @@ class AppStore {
     const doc = await this.loadDoc(path);
     const src = doc?.file.requests.find((r) => r._key === key);
     if (!doc || !src || this.refused(path)) return;
-    const copy: Request = { ...JSON.parse(snapshot(src)), name: `${displayName(src)} copy`, raw: null, leading: "", _key: uid() };
+    const [copyKey] = await this.addCopies(path, doc, [src]);
+    await this.openRequest(path, { key: copyKey });
+  }
+
+  /** Puts a copy of each of `srcs` (requests of the file at `path`) right after its
+   *  original, named "… copy", saving the file straight away if it was clean. The copies' keys. */
+  private async addCopies(path: string, doc: Doc, srcs: Request[]): Promise<string[]> {
     const wasClean = !this.isDocDirty(path);
-    doc.file.requests.splice(doc.file.requests.indexOf(src) + 1, 0, copy);
+    const keys = srcs.map((src) => {
+      const copy: Request = { ...JSON.parse(snapshot(src)), name: `${displayName(src)} copy`, raw: null, leading: "", _key: uid() };
+      doc.file.requests.splice(doc.file.requests.indexOf(src) + 1, 0, copy);
+      return copy._key!;
+    });
     if (wasClean) await this.save(path);
-    await this.openRequest(path, { key: copy._key });
+    return keys;
+  }
+
+  /**
+   * Duplicate on Explorer rows `rows` (GLOSSARY "Explorer selection"). One request row
+   * is single Duplicate (`duplicateRequest`). Of several rows, each request row is copied
+   * (folders and files are ignored) with single Duplicate's rules, no tab opens, and the
+   * copies become the Explorer selection. A file a view holds text that doesn't parse in
+   * is skipped, the others copied, with one toast naming each skipped file and why.
+   */
+  async duplicateRows(rows: ExplorerRow[]) {
+    if (rows.length === 1) {
+      if (rows[0].key !== undefined) await this.duplicateRequest(rows[0].path, rows[0].key);
+      return;
+    }
+    const picked = new Map<string, Set<string>>();
+    for (const row of rows) if (row.key !== undefined) picked.set(row.path, (picked.get(row.path) ?? new Set()).add(row.key));
+    const copies: ExplorerRow[] = [];
+    const skipped: string[] = [];
+    for (const [path, keys] of picked) {
+      const doc = await this.loadDoc(path);
+      const srcs = doc?.file.requests.filter((r) => keys.has(r._key!)) ?? [];
+      if (!doc || !srcs.length) continue;
+      const why = this.texts.blocked(path);
+      if (why) {
+        skipped.push(`in ${basename(path)}, ${why[0].toLowerCase()}${why.slice(1)}`);
+        continue;
+      }
+      for (const key of await this.addCopies(path, doc, srcs)) copies.push({ path, key });
+      this.expanded[path] = true;
+    }
+    if (skipped.length) this.toast("error", `Not duplicated: ${skipped.join("; ")}. Fix the text, or save the file and choose what to keep.`);
+    if (copies.length) {
+      this.treeSelection = copies;
+      this.selectionAnchor = copies[0];
+    }
   }
 
   /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
