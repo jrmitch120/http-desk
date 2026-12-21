@@ -6099,3 +6099,100 @@ describe("Copy path on the Explorer selection (#422)", () => {
     expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Couldn't copy the path: denied"]]);
   });
 });
+
+describe("Move on the Explorer selection (#423)", () => {
+  const ORDERS = "/ws/api/v2/orders.http";
+  const ZOO = "/ws/zoo.http";
+  const DEST = "/ws/dest";
+  const files: Record<string, HttpFile> = {};
+  beforeEach(() => {
+    app.root = "/ws";
+    app.expanded = {};
+    app.clearTreeSelection();
+    app.tree = {
+      name: "ws",
+      path: "/ws",
+      kind: "dir",
+      children: [
+        {
+          name: "api",
+          path: "/ws/api",
+          kind: "dir",
+          children: [
+            { name: "v2", path: "/ws/api/v2", kind: "dir", children: [{ name: "orders.http", path: ORDERS, kind: "file" }] },
+            { name: "books.http", path: PATH, kind: "file" },
+          ],
+        },
+        { name: "dest", path: DEST, kind: "dir", children: [] },
+        { name: "zoo.http", path: ZOO, kind: "file" },
+      ],
+    };
+    getTree.mockImplementation(async () => structuredClone(app.tree));
+    files[ORDERS] = fileOf(["GET", "Orders", "https://x/orders"]);
+    files[PATH] = fileOf(["GET", "Books", "https://x/books"], ["POST", "Book", "https://x/book"]);
+    files[ZOO] = fileOf(["GET", "Animals", "https://x/zoo"]);
+    readHttpFile.mockImplementation(async (path: string) => structuredClone(files[path]));
+    loadEnvironments.mockResolvedValue({ shared: [], environments: [], privateFileIgnored: true });
+  });
+
+  const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
+
+  it("moves the selected folders and files into the folder and leaves selected requests in their files", async () => {
+    await app.loadDoc(PATH);
+    const book = keyOf(PATH, "Book");
+    const rows: ExplorerRow[] = [{ path: "/ws/api/v2" }, { path: PATH, key: book }, { path: ZOO }];
+
+    await app.moveRows(rows, DEST);
+
+    expect(renamePath.mock.calls).toEqual([
+      ["/ws/api/v2", "/ws/dest/v2"],
+      [ZOO, "/ws/dest/zoo.http"],
+    ]);
+    expect(app.docs[PATH].file.requests.map((r) => r.name)).toEqual(["Books", "Book"]);
+    expect(app.toasts).toEqual([]);
+  });
+
+  it("a selected row inside another selected row moves with it, once", async () => {
+    await app.loadDoc(ORDERS);
+    const rows: ExplorerRow[] = [{ path: ORDERS }, { path: "/ws/api" }, { path: ORDERS, key: keyOf(ORDERS, "Orders") }];
+
+    await app.moveRows(rows, DEST);
+
+    expect(renamePath.mock.calls).toEqual([["/ws/api", "/ws/dest/api"]]);
+    expect(app.docs["/ws/dest/api/v2/orders.http"]).toBeDefined();
+    expect(app.docs[ORDERS]).toBeUndefined();
+  });
+
+  it("a move that would overwrite is refused, the others still go ahead, and one toast names each refusal and why", async () => {
+    renamePath.mockImplementation(async (_from: string, to: string) => {
+      if (to !== "/ws/dest/books.http") throw `${to} already exists`;
+    });
+    const rows: ExplorerRow[] = [{ path: "/ws/api/v2" }, { path: PATH }, { path: ZOO }];
+
+    await app.moveRows(rows, DEST);
+
+    expect(renamePath.mock.calls.map((c) => c[0])).toEqual(["/ws/api/v2", PATH, ZOO]);
+    expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([
+      ["error", "Not moved: v2 (/ws/dest/v2 already exists) and zoo.http (/ws/dest/zoo.http already exists)."],
+    ]);
+  });
+
+  it("the drag carries the selection from a selected row of several, else the row alone", async () => {
+    app.selectRow({ path: "/ws/api/v2" }, "toggle");
+    app.selectRow({ path: ZOO }, "toggle");
+    expect(app.draggedRows({ path: ZOO })).toEqual([{ path: "/ws/api/v2" }, { path: ZOO }]);
+    expect(app.draggedRows({ path: PATH })).toEqual([{ path: PATH }]);
+
+    app.clearTreeSelection();
+    app.selectRow({ path: ZOO }, "toggle");
+    expect(app.draggedRows({ path: ZOO })).toEqual([{ path: ZOO }]);
+  });
+
+  it("one row refused alone shows the error as a single move does today", async () => {
+    renamePath.mockRejectedValue("/ws/dest/zoo.http already exists");
+
+    await app.moveRows([{ path: ZOO }], DEST);
+
+    expect(app.toasts.map((t) => t.message)).toEqual(["/ws/dest/zoo.http already exists"]);
+  });
+});

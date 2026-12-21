@@ -8,6 +8,7 @@
   import { api, errorMessage } from "../lib/api";
   import type { FileKind, TreeNode } from "../lib/types";
   import { fileKindOf } from "../lib/tree";
+  import { DRAGGED_ROWS, draggedRows } from "../lib/treeDrag";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
   import Icon from "./Icon.svelte";
@@ -211,11 +212,11 @@
 
   function onDrop(e: DragEvent) {
     dropping = false;
-    const src = e.dataTransfer?.getData("text/x-httpdesk-path");
-    if (!src || !isDir) return;
+    const rows = draggedRows(e);
+    if (!rows || !isDir) return;
     e.preventDefault();
     e.stopPropagation();
-    app.movePath(src, joinPath(node.path, basename(src)));
+    app.moveRows(rows, node.path);
   }
 
   const pad = $derived(10 + depth * 14);
@@ -242,7 +243,7 @@
   ondblclick={(e) => !behaviour.expandable && !e.shiftKey && !toggling(e) && behaviour.activate()}
   onkeydown={(e) => plainEnter(e) && behaviour.activate()}
   oncontextmenu={contextMenu}
-  ondragstart={(e) => e.dataTransfer?.setData("text/x-httpdesk-path", node.path)}
+  ondragstart={(e) => e.dataTransfer?.setData(DRAGGED_ROWS, JSON.stringify(app.draggedRows({ path: node.path })))}
   ondragover={(e) => {
     if (isDir) {
       e.preventDefault();
