@@ -52,14 +52,13 @@
   /** Open in Terminal: a new Terminal in this folder, or in this file's folder. */
   const openInTerminal = (): MenuItem => ({ label: "Open in Terminal", icon: "terminal", action: () => app.newTerminal(isDir ? node.path : dirname(node.path)) });
 
-  /** How every folder and file menu ends: Rename, Reveal, then `extra`, the Copy items and
-   *  the danger group: `discard` (Discard changes, if offered) and Move to Trash, which
-   *  deletes the Explorer selection when the row is in it. Danger items go together in
-   *  the menu's last group (docs/controls.md). */
+  /** How every folder and file menu ends: Rename, Reveal, then `extra` (all three left
+   *  out in a selection of several rows), the Copy items and the danger group: `discard`
+   *  (Discard changes, if offered) and Move to Trash, which deletes the Explorer selection
+   *  when the row is in it. Danger items go together in the menu's last group
+   *  (docs/controls.md). */
   const pathItems = (discard: MenuItem[], ...extra: MenuItem[]): MenuItem[] => [
-    { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) },
-    { label: wording().reveal, icon: "reveal", action: reveal },
-    ...extra,
+    ...aloneOnly(selectionWith(), { label: "Rename…", icon: "edit", action: () => app.renamePath(node.path) }, { label: wording().reveal, icon: "reveal", action: reveal }, ...extra),
     { separator: true },
     ...copyItems(),
     { separator: true },
@@ -81,6 +80,14 @@
    *  it. Else they act on the row alone. */
   const selectionWith = (key?: string): ExplorerRow[] | null =>
     app.isTreeSelected(node.path, key) && app.selectedRows.length > 1 ? [...app.selectedRows] : null;
+  /** `items` when the menu acts on the row alone; none when it opened on a row of a
+   *  selection of several rows (`rows`, from `selectionWith`), where only actions on the
+   *  whole selection are offered. */
+  const aloneOnly = (rows: ExplorerRow[] | null, ...items: MenuItem[]): MenuItem[] => (rows ? [] : items);
+  /** `items` without the separators that leaving items out strands: at either end, or
+   *  next to another separator. */
+  const tidy = (items: MenuItem[]): MenuItem[] =>
+    items.filter((item, i) => !item.separator || (i > 0 && !items[i - 1].separator && items.slice(i + 1).some((next) => !next.separator)));
   const runSelectionItem = (): MenuItem => ({ label: "Run selection", icon: "send", disabled: app.running, action: () => app.runSelection() });
   /** Save on a selection of several rows: every unsaved Request file it covers, greyed
    *  out while there's none. */
@@ -95,28 +102,40 @@
     ];
   };
 
-  const dirMenu = (): MenuItem[] => [
-    { label: "New .http file", icon: "plus", action: () => app.createFile(node.path) },
-    { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
-    { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
-    ...(selectionWith() ? [runSelectionItem(), saveSelectionItem(selectionWith()!)] : []),
-    { separator: true },
-    ...multiEditItems({ kind: "folder", path: node.path }, selectionWith()),
-    ...(node.openapiImport ? [{ separator: true }, { label: "Update import…", icon: "import", action: () => app.updateImport(node.path) }] : []),
-    { separator: true },
-    ...pathItems(discardItem({ kind: "folder", path: node.path }), openInTerminal()),
-  ];
-  const requestFileMenu = (): MenuItem[] => [
-    { label: "New request", icon: "plus", action: () => app.addRequest(node.path) },
-    { label: "Run file", icon: "send", disabled: app.running, action: () => app.runFile(node.path) },
-    ...(selectionWith() ? [runSelectionItem()] : []),
-    { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) },
-    selectionWith() ? saveSelectionItem(selectionWith()!) : { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
-    { separator: true },
-    ...multiEditItems({ kind: "file", path: node.path }, selectionWith()),
-    { separator: true },
-    ...pathItems(discardItem({ kind: "file", path: node.path }), openInTerminal()),
-  ];
+  const dirMenu = (): MenuItem[] => {
+    const rows = selectionWith();
+    return tidy([
+      ...aloneOnly(
+        rows,
+        { label: "New .http file", icon: "plus", action: () => app.createFile(node.path) },
+        { label: "New folder", icon: "folder", action: () => app.createFolder(node.path) },
+        { label: "Run folder", icon: "send", disabled: app.running, action: () => app.runFolder(node.path) },
+      ),
+      ...(rows ? [runSelectionItem(), saveSelectionItem(rows)] : []),
+      { separator: true },
+      ...multiEditItems({ kind: "folder", path: node.path }, rows),
+      ...(node.openapiImport ? [{ separator: true }, ...aloneOnly(rows, { label: "Update import…", icon: "import", action: () => app.updateImport(node.path) })] : []),
+      { separator: true },
+      ...pathItems(discardItem({ kind: "folder", path: node.path }), openInTerminal()),
+    ]);
+  };
+  const requestFileMenu = (): MenuItem[] => {
+    const rows = selectionWith();
+    return tidy([
+      ...aloneOnly(
+        rows,
+        { label: "New request", icon: "plus", action: () => app.addRequest(node.path) },
+        { label: "Run file", icon: "send", disabled: app.running, action: () => app.runFile(node.path) },
+      ),
+      ...(rows ? [runSelectionItem()] : []),
+      ...aloneOnly(rows, { label: "View file as text", icon: "code", action: () => app.openFileView(node.path, {}, { preview: true }) }),
+      rows ? saveSelectionItem(rows) : { label: "Save", icon: "save", disabled: !dirty, action: () => app.save(node.path) },
+      { separator: true },
+      ...multiEditItems({ kind: "file", path: node.path }, rows),
+      { separator: true },
+      ...pathItems(discardItem({ kind: "file", path: node.path }), openInTerminal()),
+    ]);
+  };
   /** Open in default app: the shell opens the file in the app the OS opens it with. Offered
    *  only on an other file the tree says the OS wouldn't run (`runsAsProgram: false`). */
   const openInDefaultApp = (): MenuItem[] =>
@@ -125,7 +144,7 @@
       : [];
   /** The menu of a file shown only under Show all files (an environment file or other
    *  file): the file actions, and no Open in Terminal. */
-  const shownFileMenu = (): MenuItem[] => [...openInDefaultApp(), ...pathItems([])];
+  const shownFileMenu = (): MenuItem[] => tidy([...aloneOnly(selectionWith(), ...openInDefaultApp()), ...pathItems([])]);
 
   /**
    * What each kind of row looks like and does: the one place a kind's icon, context menu
@@ -194,15 +213,16 @@
     const runSelection: MenuItem[] = app.isTreeSelected(node.path, key) ? [runSelectionItem()] : [];
     // A Multi-request edit takes the selection as the menu opened, when the request is in
     // it; else the request alone (a selection of one).
-    const selectionEdits: MenuItem[] = [...multiEditItems({ kind: "selection", requests: [{ path: node.path, key }] }, selectionWith(key)), { separator: true }];
-    menu.show(e, [
-      { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) },
+    const rows = selectionWith(key);
+    const selectionEdits: MenuItem[] = [...multiEditItems({ kind: "selection", requests: [{ path: node.path, key }] }, rows), { separator: true }];
+    menu.show(e, tidy([
+      ...aloneOnly(rows, { label: "Open", icon: "send", action: () => app.openRequest(node.path, { key }, { preview: true }) }),
       ...runSelection,
-      ...(selectionWith(key) ? [saveSelectionItem(selectionWith(key)!)] : []),
-      { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) },
+      ...(rows ? [saveSelectionItem(rows)] : []),
+      ...aloneOnly(rows, { label: "Rename…", icon: "edit", action: () => app.renameRequest(node.path, key) }),
       // Duplicate takes the Explorer selection when the request is in it, else the request alone.
       { label: "Duplicate", icon: "copy", action: () => app.duplicateRows(app.actingRows({ path: node.path, key })) },
-      { label: "Ask agent about this request…", icon: "bot", action: () => app.askAgentAboutRequest(node.path, key) },
+      ...aloneOnly(rows, { label: "Ask agent about this request…", icon: "bot", action: () => app.askAgentAboutRequest(node.path, key) }),
       { separator: true },
       ...selectionEdits,
       ...copyItems(key),
@@ -211,7 +231,7 @@
       // takes the Explorer selection when the request is in it, else the request alone.
       ...discardItem({ kind: "request", path: node.path, key }),
       { label: "Delete", icon: "trash", danger: true, action: () => app.deleteRows(app.actingRows({ path: node.path, key })) },
-    ]);
+    ]));
   }
 
   function onDrop(e: DragEvent) {
