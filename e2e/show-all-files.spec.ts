@@ -360,11 +360,9 @@ test("Copy path and Copy relative path on a folder", async ({ page }) => {
 
   await treeMenu(page, "api", "Copy path");
   await expect.poll(() => clipboard(page)).toBe("/demo/api");
-  await expect(page.locator(".toast", { hasText: "Copied /demo/api" })).toBeVisible();
 
   await treeMenu(page, "api", "Copy relative path");
   await expect.poll(() => clipboard(page)).toBe("api");
-  await expect(page.locator(".toast", { hasText: "Copied api" })).toBeVisible();
 });
 
 test("Copy path and Copy relative path on a Request file", async ({ page }) => {
@@ -373,11 +371,9 @@ test("Copy path and Copy relative path on a Request file", async ({ page }) => {
 
   await treeMenu(page, "pets.http", "Copy path");
   await expect.poll(() => clipboard(page)).toBe("/demo/api/pets.http");
-  await expect(page.locator(".toast", { hasText: "Copied /demo/api/pets.http" })).toBeVisible();
 
   await treeMenu(page, "pets.http", "Copy relative path");
   await expect.poll(() => clipboard(page)).toBe("api/pets.http");
-  await expect(page.locator(".toast", { hasText: "Copied api/pets.http" })).toBeVisible();
 });
 
 // #422: on a row of a selection of several rows, the copy items copy the selection's
@@ -393,10 +389,23 @@ test("Copy path and Copy relative path on a mixed selection copy every selected 
 
   await treeMenu(page, "List pets", "Copy path");
   await expect.poll(() => clipboard(page)).toBe("/demo/api\n/demo/api/pets.http\n/demo/samples");
-  await expect(page.locator(".toast", { hasText: "Copied 3 paths" })).toBeVisible();
 
   await treeMenu(page, "samples", "Copy relative path");
   await expect.poll(() => clipboard(page)).toBe("api\napi/pets.http\nsamples");
+});
+
+// A plain click selects an other file; ⌘-click on another adds it to that selection.
+test("Copy path on two other files picked by a click and a ⌘-click copies both paths", async ({ page }) => {
+  await openApp(page);
+  await showAllFiles(page);
+  await treeItem(page, "api").click();
+  await treeItem(page, "check-status.js").click();
+  await treeItem(page, "deploy.sh").click({ modifiers: ["Meta"] });
+  await expect(treeItem(page, "check-status.js")).toHaveAttribute("aria-selected", "true");
+
+  await treeMenu(page, "deploy.sh", "Copy path");
+  await expect.poll(() => clipboard(page)).toBe("/demo/api/check-status.js\n/demo/api/deploy.sh");
+  await expect(page.locator(".toast")).toHaveCount(0);
 });
 
 test("a request row's copy items copy its file's path", async ({ page }) => {
@@ -409,5 +418,4 @@ test("a request row's copy items copy its file's path", async ({ page }) => {
 
   await treeMenu(page, "List pets", "Copy relative path");
   await expect.poll(() => clipboard(page)).toBe("api/pets.http");
-  await expect(page.locator(".toast", { hasText: "Copied api/pets.http" })).toBeVisible();
 });

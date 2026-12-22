@@ -6176,22 +6176,22 @@ describe("Copy path on the Explorer selection (#422)", () => {
     expect(app.rowPaths(mixed(), true)).toEqual(["api/v2", "api/v2/orders.http", "api/books.http", "zoo.http"]);
   });
 
-  it("copies the paths one per line and says how many it copied", async () => {
+  it("copies the paths one per line, with no toast", async () => {
     await app.copyRowPaths(mixed(), true);
     expect(clip.writeClipboard.mock.calls).toEqual([["api/v2\napi/v2/orders.http\napi/books.http\nzoo.http"]]);
-    expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([["success", "Copied 4 paths"]]);
+    expect(app.toasts).toEqual([]);
   });
 
-  it("in a selection of several rows that comes to one path, says how many it copied", async () => {
-    await app.copyRowPaths([{ path: ZOO, key: keyOf(ZOO, "Animal") }, { path: ZOO, key: keyOf(ZOO, "Animals") }], false);
-    expect(clip.writeClipboard.mock.calls).toEqual([[ZOO]]);
-    expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([["success", "Copied 1 path"]]);
-  });
-
-  it("copies one row's path as it always has", async () => {
+  it("copies one row's path, with no toast", async () => {
     await app.copyRowPaths([{ path: ZOO, key: keyOf(ZOO, "Animal") }], false);
     expect(clip.writeClipboard.mock.calls).toEqual([[ZOO]]);
-    expect(app.toasts.map((t) => [t.kind, t.message])).toEqual([["success", `Copied ${ZOO}`]]);
+    expect(app.toasts).toEqual([]);
+  });
+
+  it("copies every file of a selection begun with a plain click on an other file", () => {
+    app.selectPath(PATH);
+    app.selectRow({ path: ZOO }, "toggle");
+    expect(app.rowPaths(app.actingRows({ path: ZOO }), false)).toEqual([PATH, ZOO]);
   });
 
   it("a failed clipboard write shows the error toast", async () => {

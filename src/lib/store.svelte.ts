@@ -2232,15 +2232,14 @@ class AppStore {
 
   /**
    * Copy path / Copy relative path on Explorer rows `rows`: their paths (`rowPaths`), one
-   * per line. The toast names one row's path, and counts the paths of several rows (even
-   * when they come to one). Through the clipboard plugin: a native menu click doesn't
-   * reach the page as a click, so the webview's clipboard may refuse it.
+   * per line, with no toast (only a failure says so). Through the clipboard plugin: a
+   * native menu click doesn't reach the page as a click, so the webview's clipboard may
+   * refuse it.
    */
   async copyRowPaths(rows: ExplorerRow[], relative: boolean) {
     const paths = this.rowPaths(rows, relative);
     try {
       await writeClipboard(paths.join("\n"));
-      this.toast("success", rows.length === 1 ? `Copied ${paths[0]}` : `Copied ${counted(paths.length, "path")}`);
     } catch (e) {
       this.toast("error", `Couldn't copy the path: ${errorMessage(e)}`);
     }
@@ -3097,6 +3096,7 @@ class AppStore {
    */
   selectRow(row: ExplorerRow, how: "only" | "toggle" | "range", start?: ExplorerRow) {
     row = row.key === undefined ? { path: row.path } : { path: row.path, key: row.key };
+    const shown = this.selectedRows;
     this.pathSelection = null;
     if (how === "only") {
       this.treeSelection = [];
@@ -3109,9 +3109,9 @@ class AppStore {
       this.selectionAnchor = from < 0 ? row : anchor;
       return;
     } else {
-      // A folder or file is toggled into the picked rows only; a request also into the
-      // active request when nothing is picked.
-      const picked = row.key === undefined ? this.treeSelection : this.selectedRows;
+      // Toggled into the selection as shown: the picked rows, else the selected path (an
+      // other file a plain click selected), else, for a request only, the active request.
+      const picked = this.treeSelection.length || shown.every((r) => r.key === undefined) || row.key !== undefined ? shown : [];
       this.treeSelection = picked.some((r) => sameRow(r, row)) ? picked.filter((r) => !sameRow(r, row)) : [...picked, row];
     }
     this.selectionAnchor = row;
