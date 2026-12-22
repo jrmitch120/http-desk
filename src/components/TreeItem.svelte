@@ -8,7 +8,8 @@
   import { api, errorMessage } from "../lib/api";
   import type { FileKind, TreeNode } from "../lib/types";
   import { fileKindOf } from "../lib/tree";
-  import { DRAGGED_ROWS, droppedRows } from "../lib/treeDrag";
+  import { carries, DRAGGED_REQUEST, DRAGGED_ROWS, droppedRows } from "../lib/treeDrag";
+  import type { RequestPlace } from "../lib/requestOrder";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
   import Icon from "./Icon.svelte";
@@ -242,6 +243,44 @@
     app.moveRows(rows, node.path);
   }
 
+  /** Drag to reorder this file's requests: the one a drag started on, and where it would
+   *  drop (the drop line), none where that would move nothing. */
+  let draggedRequest = $state<string | null>(null);
+  let dropAt = $state<RequestPlace | null>(null);
+  /** The request of this file that `e` drags, or null for any other drag. */
+  const requestDragged = (e: DragEvent) => (draggedRequest !== null && carries(e, DRAGGED_REQUEST) ? { path: node.path, key: draggedRequest } : null);
+
+  function requestDragStart(e: DragEvent, key: string) {
+    if (!e.dataTransfer) return;
+    e.dataTransfer.setData(DRAGGED_REQUEST, key);
+    e.dataTransfer.effectAllowed = "move";
+    draggedRequest = key;
+  }
+  function requestDragOver(e: DragEvent, key: string) {
+    const dragged = requestDragged(e);
+    if (!dragged) return;
+    e.preventDefault();
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const at: RequestPlace = { key, where: e.clientY < box.top + box.height / 2 ? "before" : "after" };
+    dropAt = app.wouldMoveRequests(dragged, at) ? at : null;
+  }
+  function requestDragLeave(e: DragEvent, key: string) {
+    // Moving onto a part of the same row (its name, a badge) isn't leaving it.
+    if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return;
+    if (dropAt?.key === key) dropAt = null;
+  }
+  function requestDrop(e: DragEvent) {
+    const dragged = requestDragged(e);
+    if (!dragged) return;
+    e.preventDefault();
+    if (dropAt) void app.moveRequests(dragged, dropAt);
+    endRequestDrag();
+  }
+  function endRequestDrag() {
+    draggedRequest = null;
+    dropAt = null;
+  }
+
   const pad = $derived(10 + depth * 14);
 </script>
 
@@ -268,7 +307,7 @@
   oncontextmenu={contextMenu}
   ondragstart={(e) => e.dataTransfer?.setData(DRAGGED_ROWS, JSON.stringify(app.actingRows({ path: node.path })))}
   ondragover={(e) => {
-    if (isDir) {
+    if (isDir && carries(e, DRAGGED_ROWS)) {
       e.preventDefault();
       dropping = true;
     }
@@ -307,8 +346,11 @@
         data-testid="req-{displayName(req)}"
         data-file={node.path}
         data-key={req._key}
+        draggable="true"
         class:active
         class:selected
+        class:drop-before={dropAt?.key === req._key && dropAt?.where === "before"}
+        class:drop-after={dropAt?.key === req._key && dropAt?.where === "after"}
         style:padding-left="{pad + 26}px"
         role="treeitem"
         aria-selected={selected}
@@ -318,6 +360,12 @@
         ondblclick={(e) => doubleClickRequest(e, req._key!)}
         onkeydown={(e) => plainEnter(e) && openRequest(req._key!)}
         oncontextmenu={(e) => requestMenu(e, req._key!)}
+        ondragstart={(e) => requestDragStart(e, req._key!)}
+        ondragenter={(e) => requestDragOver(e, req._key!)}
+        ondragover={(e) => requestDragOver(e, req._key!)}
+        ondragleave={(e) => requestDragLeave(e, req._key!)}
+        ondrop={requestDrop}
+        ondragend={endRequestDrag}
       >
         <Badge method={req.method} />
         <span class="label ellipsis">{displayName(req)}</span>
@@ -373,6 +421,29 @@
   .row-item.dropping {
     background: var(--accent-soft);
     outline: 1px dashed var(--accent);
+  }
+  /* Drag to reorder: a line where the dragged request will drop, as in the Environments
+     sidebar (EnvironmentEditor). */
+  .row-item.drop-before,
+  .row-item.drop-after {
+    position: relative;
+  }
+  .row-item.drop-before::before,
+  .row-item.drop-after::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  .row-item.drop-before::before {
+    top: -1px;
+  }
+  .row-item.drop-after::after {
+    bottom: -1px;
   }
   .row-item.empty {
     cursor: default;

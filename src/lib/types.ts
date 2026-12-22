@@ -107,6 +107,8 @@ export interface Request {
   responseHandler: string | null;
   leading: string;
   raw: string | null;
+  /** Written with at least one blank line before it (its `leading` included): a reorder put it next to other text. Not part of its text, so not an edit to it. */
+  blankBefore?: boolean;
   /** Frontend-only stable identity (ignored by the backend). */
   _key?: string;
 }
@@ -155,6 +157,8 @@ export interface HttpFile {
   mixedEndings?: boolean;
   /** The file started with a UTF-8 BOM; written back on save. */
   bom: boolean;
+  /** As a request's `blankBefore`, for `trailing`. */
+  blankBeforeTrailing?: boolean;
 }
 
 /** Something the core couldn't read cleanly in a request's text (`httpdesk_text::Problem`). Reading recovers anyway. */

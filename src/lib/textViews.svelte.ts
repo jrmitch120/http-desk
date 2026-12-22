@@ -750,10 +750,13 @@ async function readRequest(text: string): Promise<TextReading> {
   return { found: { problems: parsed.problems, files: parsed.files, parses: sourceParses(parsed), recovered: parsed.request, following: parsed.following }, parsed: parsed.request };
 }
 
+/** `req` as it goes in its file in place of `was`: with the blank line a reorder asked for before it. */
+export const inPlaceOf = (was: Request, req: Request): Request => ({ ...req, blankBefore: was.blankBefore });
+
 /** `req` replaces the request of `doc` (or its orphan) with the same key. */
 function putRequest(doc: Doc, req: Request) {
   const at = doc.file.requests.findIndex((r) => r._key === req._key);
-  if (at >= 0) doc.file.requests[at] = req;
+  if (at >= 0) doc.file.requests[at] = inPlaceOf(doc.file.requests[at], req);
   else doc.orphans = doc.orphans.map((r) => (r._key === req._key ? req : r));
 }
 
@@ -766,7 +769,7 @@ function putRequest(doc: Doc, req: Request) {
 function putAsWritten(target: Doc | HttpFile, req: Request, following: Following | null) {
   const file = "file" in target ? target.file : target;
   const at = file.requests.findIndex((r) => r._key === req._key);
-  if (at >= 0) file.requests[at] = req;
+  if (at >= 0) file.requests[at] = inPlaceOf(file.requests[at], req);
   else if ("file" in target) putRequest(target, req);
   if (!following) return;
   const after = at >= 0 ? at + 1 : file.requests.length;

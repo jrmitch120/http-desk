@@ -2329,6 +2329,288 @@ describe("Duplicate on the Explorer selection (#425)", () => {
   });
 });
 
+describe("Reordering requests within their Request file (#420)", () => {
+  const ZOO = "/ws/zoo.http";
+  /** The text of each file "on disk", which the real core reads and writes. */
+  let disk: Record<string, string> = {};
+  const LIST = "### List\nGET https://x/books\n\n";
+  const CREATE = "### Create\nPOST https://x/books\n\n";
+  const REMOVE = "### Remove\nDELETE https://x/books/1\n\n";
+  const PING = "### Ping\nGET https://x/ping\n\n";
+  const DIVIDER = "### ---- admin ----\n\n";
+
+  beforeEach(() => {
+    app.root = "/ws";
+    app.expanded = {};
+    app.clearTreeSelection();
+    app.tree = {
+      name: "ws",
+      path: "/ws",
+      kind: "dir",
+      children: [
+        { name: "api", path: "/ws/api", kind: "dir", children: [{ name: "books.http", path: PATH, kind: "file" }] },
+        { name: "zoo.http", path: ZOO, kind: "file" },
+      ],
+    };
+    disk = { [ZOO]: "### Animals\nGET https://x/zoo\n\n### Animal\nPOST https://x/animal\n" };
+    const read = (text: string) => invokeCore<HttpFile>("parse_file", { text });
+    readHttpFile.mockImplementation(async (path: string) => read(disk[path]));
+    saveHttpFile.mockImplementation(async (path: string, f: HttpFile) => read((disk[path] = invokeCore<string>("file_text", { file: f }))));
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    api.requestSource.mockImplementation(async (request: unknown) => invokeCore("request_source", { request }));
+    api.parseFileText.mockImplementation(async (text: string) => invokeCore("parse_file_text", { text }));
+    api.fileText.mockImplementation(async (f: HttpFile) => invokeCore("file_text", { file: f }));
+  });
+
+  const open = async (...parts: string[]) => {
+    disk[PATH] = parts.join("");
+    await app.loadDoc(PATH);
+  };
+  const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
+  const row = (name: string) => ({ path: PATH, key: keyOf(PATH, name) });
+  const names = (path = PATH) => app.docs[path].file.requests.map((r) => r.name);
+  /** Drops the request `name` (with those that move with it) before or after `target`. */
+  const drop = (name: string, where: "before" | "after", target: string) => app.moveRequests(row(name), { key: keyOf(PATH, target), where });
+
+  it("moves a request before or after another of its file, and saves the clean file", async () => {
+    await open(LIST, CREATE, REMOVE);
+
+    await drop("Remove", "before", "List");
+    expect(disk[PATH]).toBe(REMOVE + LIST + CREATE);
+    await drop("Remove", "after", "List");
+    expect(disk[PATH]).toBe(LIST + REMOVE + CREATE);
+    expect(names()).toEqual(["List", "Remove", "Create"]);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it("leaves a file with unsaved edits unsaved, its new order joining them", async () => {
+    await open(LIST, CREATE, REMOVE);
+    app.docs[PATH].file.requests[0].url += "?edited";
+
+    await drop("Create", "after", "Remove");
+
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(names()).toEqual(["List", "Remove", "Create"]);
+    expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books?edited");
+    // Only what was edited reads as edited, not the requests around the moved one.
+    expect(["List", "Remove", "Create"].map((n) => app.isRequestDirty(PATH, keyOf(PATH, n)))).toEqual([true, false, false]);
+  });
+
+  it("does nothing where dropping would change nothing: no save, no unsaved edits, no moved text", async () => {
+    await open(LIST, DIVIDER, CREATE, REMOVE);
+
+    expect(app.wouldMoveRequests(row("Create"), { key: keyOf(PATH, "List"), where: "after" })).toBe(false);
+    expect(app.wouldMoveRequests(row("Create"), { key: keyOf(PATH, "Remove"), where: "after" })).toBe(true);
+    await drop("Create", "after", "List");
+    await drop("Create", "before", "Remove");
+    await drop("Create", "before", "Create");
+
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.isDocDirty(PATH)).toBe(false);
+    expect(app.docs[PATH].file.requests[1].leading).toBe(DIVIDER);
+  });
+
+  it("moves the selected requests of the file together, in file order, and nothing else selected", async () => {
+    await open(LIST, CREATE, REMOVE, PING);
+    await app.loadDoc(ZOO);
+    for (const r of [row("Ping"), row("List"), { path: ZOO, key: keyOf(ZOO, "Animal") }, { path: "/ws/api" }]) app.selectRow(r, "toggle");
+    const selected = structuredClone(app.selectedRows);
+
+    await drop("Ping", "after", "Create");
+
+    expect(disk[PATH]).toBe(CREATE + LIST + PING + REMOVE);
+    expect(names(ZOO)).toEqual(["Animals", "Animal"]);
+    expect(renamePath).not.toHaveBeenCalled();
+    expect(app.selectedRows).toEqual(selected);
+  });
+
+  it("moves a request outside the selection alone", async () => {
+    await open(LIST, CREATE, REMOVE, PING);
+    app.selectRow(row("List"), "toggle");
+    app.selectRow(row("Create"), "toggle");
+
+    await drop("Ping", "before", "List");
+
+    expect(names()).toEqual(["Ping", "List", "Create", "Remove"]);
+  });
+
+  it("steps one place up or down past the nearest other request, and not past either end", async () => {
+    await open(LIST, CREATE, REMOVE, PING);
+
+    await app.stepRequests(row("Create"), -1);
+    expect(names()).toEqual(["Create", "List", "Remove", "Ping"]);
+    await app.stepRequests(row("Create"), -1);
+    expect(saveHttpFile).toHaveBeenCalledTimes(1);
+    await app.stepRequests(row("Create"), 1);
+    expect(names()).toEqual(["List", "Create", "Remove", "Ping"]);
+
+    // Several selected: gathered past the request after the last, or before the first, of them.
+    app.selectRow(row("List"), "toggle");
+    app.selectRow(row("Remove"), "toggle");
+    await app.stepRequests(row("Remove"), 1);
+    expect(names()).toEqual(["Create", "Ping", "List", "Remove"]);
+    await app.stepRequests(row("List"), 1);
+    expect(saveHttpFile).toHaveBeenCalledTimes(3);
+    await app.stepRequests(row("List"), -1);
+    expect(names()).toEqual(["Create", "List", "Remove", "Ping"]);
+  });
+
+  it("steps taken while the last one is being saved are each made and saved", async () => {
+    await open(LIST, CREATE, REMOVE, PING);
+
+    await Promise.all([app.stepRequests(row("List"), 1), app.stepRequests(row("List"), 1), app.stepRequests(row("List"), 1)]);
+
+    expect(disk[PATH]).toBe(CREATE + REMOVE + PING + LIST);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it("keeps open tabs on their own requests, with their edits, and opens none", async () => {
+    await open(LIST, CREATE, REMOVE);
+    await app.openRequest(PATH, { key: keyOf(PATH, "List") });
+    await app.openRequest(PATH, { key: keyOf(PATH, "Remove") });
+    app.requestFor(app.activeTab)!.url += "/edited";
+    const tabs = app.tabs.map((t) => t.id);
+
+    await drop("Remove", "before", "List");
+    await app.save(PATH);
+
+    expect(app.tabs.map((t) => t.id)).toEqual(tabs);
+    expect(app.tabs.map((t) => app.requestFor(t)!.url)).toEqual(["https://x/books", "https://x/books/1/edited"]);
+  });
+
+  describe("text between requests", () => {
+    it("stays where it is when the request after it moves", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      await drop("Create", "before", "List");
+      expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE);
+    });
+
+    it("goes to the end of the file when that request was the last", async () => {
+      await open(LIST, CREATE, DIVIDER, REMOVE);
+      await drop("Remove", "before", "List");
+      expect(disk[PATH]).toBe(REMOVE + LIST + CREATE + DIVIDER);
+    });
+
+    it("a request dropped between a request and a divider lands above the divider", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      await drop("Remove", "after", "List");
+      expect(disk[PATH]).toBe(LIST + REMOVE + DIVIDER + CREATE);
+    });
+
+    it("keeps its order when several requests with text before them move", async () => {
+      const notes = "### a note\n";
+      await open(LIST, DIVIDER, CREATE, notes, REMOVE, PING);
+      app.selectRow(row("Create"), "toggle");
+      app.selectRow(row("Remove"), "toggle");
+      await drop("Create", "before", "List");
+      expect(disk[PATH]).toBe(CREATE + REMOVE + LIST + DIVIDER + notes + "\n" + PING);
+    });
+
+    it("Don't save on a moved request keeps the text that changed hands where it went", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      app.docs[PATH].file.requests[0].url += "?edited";
+      await drop("Create", "before", "List");
+      await app.discardChanges({ kind: "request", path: PATH, key: keyOf(PATH, "Create") });
+      await app.discardChanges({ kind: "request", path: PATH, key: keyOf(PATH, "Remove") });
+      await app.discardChanges({ kind: "request", path: PATH, key: keyOf(PATH, "List") });
+      await app.save(PATH);
+      expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE);
+    });
+  });
+
+  describe("blank lines", () => {
+    it("puts one wherever two blocks become neighbours without one", async () => {
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n### Remove\nDELETE https://x/books/1");
+      await drop("Remove", "before", "Create");
+      expect(disk[PATH]).toBe("### List\nGET https://x/books\n\n### Remove\nDELETE https://x/books/1\n\n### Create\nPOST https://x/books\n");
+    });
+
+    it("leaves the blocks the move didn't make neighbours as they were", async () => {
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n", REMOVE, PING);
+      await drop("Ping", "before", "Remove");
+      expect(disk[PATH]).toBe("### List\nGET https://x/books\n### Create\nPOST https://x/books\n\n" + PING + REMOVE);
+    });
+
+    it.each([
+      ["CRLF", (s: string) => s.replaceAll("\n", "\r\n")],
+      ["mixed", (s: string) => s.replaceAll("\n", "\r\n").replace("\r\n", "\n")],
+    ])("takes the file's ending, and %s endings are kept", async (_, ends) => {
+      await open(ends(LIST) + ends(CREATE).replaceAll(/(?<!\r)\n/g, "\r\n") + "### Remove\r\nDELETE https://x/books/1");
+      await drop("Remove", "before", "List");
+      expect(disk[PATH]).toBe("### Remove\r\nDELETE https://x/books/1\r\n\r\n" + ends(LIST) + ends(CREATE).replaceAll(/(?<!\r)\n/g, "\r\n"));
+    });
+
+    it("is there in text that parses typed in a neighbour's Source view, and saved with it", async () => {
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n### Remove\nDELETE https://x/books/1\n");
+      app.docs[PATH].file.requests[0].url += "?edited";
+      await drop("Remove", "before", "Create");
+      await app.texts.edit(PATH, sourceView(keyOf(PATH, "Create")), "### Create\nPUT https://x/books\n");
+      await app.save(PATH);
+      expect(disk[PATH]).toMatch(/DELETE https:\/\/x\/books\/1\n\n### Create\nPUT/);
+    });
+  });
+
+  it("a first request without ### moves down and reads back as the same request", async () => {
+    await open("# @name first\n@page = 2\nGET https://x/first?page={{page}}\n", CREATE);
+    const [first, second] = app.docs[PATH].file.requests.map((r) => r._key!);
+
+    await app.moveRequests({ path: PATH, key: first }, { key: second, where: "after" });
+
+    expect(disk[PATH]).toBe(CREATE + "###\n# @name first\n@page = 2\nGET https://x/first?page={{page}}\n");
+    expect(app.docs[PATH].file.requests[1]).toMatchObject({ _key: first, variables: [{ name: "page", value: "2" }] });
+  });
+
+  describe("text that doesn't parse", () => {
+    const BROKEN = (name: string) => `### ${name}\nGET https://x and more\n`;
+    const untouched = async (move: Promise<void>, ...order: string[]) => {
+      const before = $snapshot();
+      await move;
+      expect(names()).toEqual(order);
+      expect($snapshot()).toBe(before);
+      expect(saveHttpFile).not.toHaveBeenCalled();
+    };
+    const $snapshot = () => JSON.stringify(app.docs[PATH].file);
+
+    it("in the file view refuses the move", async () => {
+      await open(LIST, CREATE);
+      await app.openFileView(PATH);
+      await app.texts.edit(PATH, fileView, BROKEN("List"));
+      await untouched(drop("Create", "before", "List"), "List", "Create");
+      expect(errors()).toEqual(["The text in books.http's file view doesn't parse, so books.http can't be changed until it does. Fix the text, or save the file and choose what to keep."]);
+    });
+
+    it("in a moved request's Source view refuses the whole move", async () => {
+      await open(LIST, CREATE, REMOVE);
+      await app.texts.edit(PATH, sourceView(keyOf(PATH, "Create")), BROKEN("Create"));
+      app.selectRow(row("Create"), "toggle");
+      app.selectRow(row("Remove"), "toggle");
+      await untouched(drop("Remove", "before", "List"), "List", "Create", "Remove");
+      expect(errors()).toEqual(['The source of "Create" doesn\'t parse, so it can\'t be changed until it does. Fix the text, or save the file and choose what to keep.']);
+    });
+
+    it("in the Source view of a request that would take over text refuses the move", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      await app.texts.edit(PATH, sourceView(keyOf(PATH, "Remove")), BROKEN("Remove"));
+      await untouched(drop("Create", "before", "List"), "List", "Create", "Remove");
+      expect(errors()).toHaveLength(1);
+    });
+
+    it("in another request's Source view doesn't block the move, and is kept", async () => {
+      // Its neighbours have no blank line between them, so the move puts one before it.
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n### Remove\nDELETE https://x/books/1\n");
+      const create = keyOf(PATH, "Create");
+      await app.texts.edit(PATH, sourceView(create), BROKEN("Create"));
+
+      await drop("Remove", "before", "Create");
+
+      expect(errors()).toEqual([]);
+      expect(names()).toEqual(["List", "Remove", "Create"]);
+      expect(app.texts.typed(PATH, sourceView(create))?.text).toBe(BROKEN("Create"));
+    });
+  });
+});
+
 describe("production guard", () => {
   beforeEach(() => {
     app.root = "/ws";

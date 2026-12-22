@@ -4,9 +4,9 @@
 // typed for (textViews.svelte.ts) share them.
 import type { HttpFile, Request } from "./types";
 
-/** `req` as JSON, its key left out (only a request has one). No replacer function: one makes stringifying a file's requests several times slower. */
+/** `req` as JSON, its key left out (only a request has one), and `blankBefore`, which is about its place in the file. No replacer function: one makes stringifying a file's requests several times slower. */
 export function snapshot(req: Request): string {
-  const { _key, ...rest } = req;
+  const { _key, blankBefore: _, ...rest } = req;
   return JSON.stringify(rest);
 }
 

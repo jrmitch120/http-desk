@@ -12,7 +12,7 @@
   import { currentOS, matchesShortcut, plainEnter } from "../lib/platform";
   import { errorMessage } from "../lib/api";
   import { basename } from "../lib/http";
-  import { droppedRows } from "../lib/treeDrag";
+  import { carries, DRAGGED_ROWS, droppedRows } from "../lib/treeDrag";
   import type { SearchHit } from "../lib/types";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
@@ -172,7 +172,8 @@
     return () => observer.disconnect();
   });
 
-  // After a Delete: the row the store names (a neighbour of those deleted) takes focus.
+  // After a Delete or an Alt+Up/Down: the row the store names (a neighbour of those
+  // deleted, the request moved) takes focus.
   $effect(() => {
     const wanted = app.explorerRowWanted;
     if (!wanted || !treeEl) return;
@@ -257,6 +258,7 @@
    * parent. On a row of any kind, Space toggles it in the selection and Shift+Up/Down
    * extend the selection; Escape goes back to just the open request; Delete (⌘⌫ on
    * macOS) deletes the selection, else the row. Typing a name moves to it (type-ahead).
+   * On a request row, Alt+Up/Down move the request itself (`stepRequests`).
    * ⌘Z (Ctrl+Z off macOS) is the command registry's Undo (commands.ts).
    */
   function onTreeKey(e: KeyboardEvent) {
@@ -267,6 +269,7 @@
     const expanded = row.getAttribute("aria-expanded");
     const path = row.dataset.path;
     const current = rowOf(row);
+    const request = requestOf(row);
     let to: HTMLElement | undefined;
     if (e.key === " " && current && !typeAheadKey(e)) {
       app.selectRow(current, "toggle");
@@ -274,6 +277,8 @@
       app.clearTreeSelection();
     } else if (current && deleteKey(e)) {
       void app.deleteRows(app.treeSelection.length ? app.selectedRows : app.actingRows(current));
+    } else if (request && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      void app.stepRequests(request, e.key === "ArrowDown" ? 1 : -1);
     } else if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       to = all[i + (e.key === "ArrowDown" ? 1 : -1)];
       const next = to && rowOf(to);
@@ -409,7 +414,7 @@
         }}
         class:drop={rootDrop}
         ondragover={(e) => {
-          if (e.target === e.currentTarget) {
+          if (e.target === e.currentTarget && carries(e, DRAGGED_ROWS)) {
             e.preventDefault();
             rootDrop = true;
           }

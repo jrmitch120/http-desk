@@ -32,6 +32,8 @@ export interface UnsavedDoc {
   saved: Record<string, string>;
   sources: Record<string, SourceEdit>;
   fileText: FileEdit | null;
+  /** As the document's. */
+  textHandedOn?: boolean;
 }
 
 /** A folder or file a Delete moved to the trash. */
@@ -197,6 +199,7 @@ export function undoDiscard(host: UndoHost, step: Extract<UndoStep, { action: "d
           saved: { ...orphanSaved, ...doc.saved },
           sources: { ...before.sources },
           fileText: before.fileText,
+          textHandedOn: before.textHandedOn,
         }),
     );
   }

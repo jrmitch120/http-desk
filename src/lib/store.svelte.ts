@@ -31,10 +31,11 @@ import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
 import { fileKindOf, findNode, isRequestFile, requestFiles, treePaths } from "./tree";
 import { writeClipboard } from "./clipboard";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
+import { handTextOn, reorder, reordered, stepFrom, textTakers, type RequestPlace } from "./requestOrder";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
 import { forgetEditors } from "./editorMemory";
-import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
+import { fileEdit, fileView, inPlaceOf, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
 import { chosenAgent, DEFAULT_AGENT_COMMAND, type AskContext, type AskWindow, type ResponseContext, type SendFailedContext } from "./askAgent";
@@ -87,6 +88,8 @@ export interface Doc {
   savedHeader: string;
   /** The rest of the file as last loaded/saved (`fileShot`'s `rest`): the text after its last request, its line ending and byte order mark. */
   savedRest: string;
+  /** A reorder since loaded or saved handed text from one request to another: neither has the text its `saved` JSON has before it. */
+  textHandedOn?: boolean;
   externalChange: boolean;
   missing: boolean;
   /** Requests of Orphaned tabs: gone from the file on disk but still open, with
@@ -1675,7 +1678,9 @@ class AppStore {
     const saved = doc.saved[key] ? savedRequest(doc, key) : null;
     const idx = doc.file.requests.findIndex((r) => r._key === key);
     if (idx >= 0) {
-      if (saved) doc.file.requests[idx] = saved;
+      const now = doc.file.requests[idx];
+      // Text a reorder handed on is another request's now: putting it back would write it twice.
+      if (saved) doc.file.requests[idx] = inPlaceOf(now, doc.textHandedOn ? { ...saved, leading: now.leading } : saved);
       else doc.file.requests.splice(idx, 1); // never saved
       return;
     }
@@ -1814,6 +1819,7 @@ class AppStore {
       saved: { ...doc.saved },
       sources: { ...doc.sources },
       fileText: doc.fileText,
+      textHandedOn: doc.textHandedOn,
     };
   }
 
@@ -1871,7 +1877,7 @@ class AppStore {
     const req: Request = { ...restored, leading: "", _key: at >= 0 ? doc.file.requests[at]._key! : uid() };
     if (at >= 0) {
       // Text that preceded the request in its file stays as it is.
-      doc.file.requests[at] = { ...req, leading: doc.file.requests[at].leading };
+      doc.file.requests[at] = inPlaceOf(doc.file.requests[at], { ...req, leading: doc.file.requests[at].leading });
     } else {
       doc.file.requests.push(req);
     }
@@ -2071,6 +2077,65 @@ class AppStore {
       this.treeSelection = copies;
       this.selectionAnchor = copies[0];
     }
+  }
+
+  /** The keys of the requests a drag or Alt+↑ / Alt+↓ on request row `row` moves: those of
+   *  its file among the rows it acts on (`actingRows`). Nothing else selected moves. */
+  private movingRequests(row: RequestRef): Set<string> {
+    return new Set(this.actingRows(row).flatMap((r) => (r.path === row.path && r.key !== undefined ? [r.key] : [])));
+  }
+
+  /** Whether dropping request row `row` at `to` in its file would move anything (`moveRequests`). */
+  wouldMoveRequests(row: RequestRef, to: RequestPlace): boolean {
+    const requests = this.docs[row.path]?.file.requests;
+    return !!requests && reordered(requests, this.movingRequests(row), to) !== null;
+  }
+
+  /**
+   * Moves request row `row`, with the selected requests of its file when it's in the
+   * Explorer selection, to `to` in that file. Saved straight away if the file was clean;
+   * where nothing would move, nothing changes. Refused as a whole while a view holds text
+   * that doesn't parse that the move would stop standing for (`refused`).
+   */
+  moveRequests(row: RequestRef, to: RequestPlace): Promise<void> {
+    const keys = this.movingRequests(row);
+    return this.inTurn(() => this.reorderFile(row.path, keys, () => to));
+  }
+
+  /** Alt+↑ (-1) / Alt+↓ (1) on request row `row`: what a drag from it would move goes past
+   *  the nearest other request that way, if there is one. The Explorer's focus stays on it. */
+  stepRequests(row: RequestRef, step: -1 | 1): Promise<void> {
+    const keys = this.movingRequests(row);
+    return this.inTurn(() => this.reorderFile(row.path, keys, (requests) => stepFrom(requests, keys, step), row));
+  }
+
+  /** The reorders under way, one after another: one made while the last one's save is being
+   *  written would be lost when the saved file replaces the document. */
+  private reorders: Promise<void> = Promise.resolve();
+
+  private inTurn(task: () => Promise<void>): Promise<void> {
+    const done = this.reorders.then(task);
+    this.reorders = done.catch(() => {});
+    return done;
+  }
+
+  /** Moves requests `keys` of the file at `path` where `place` says, then focuses Explorer row `focus`. */
+  private async reorderFile(path: string, keys: Set<string>, place: (requests: Request[]) => RequestPlace | null, focus?: ExplorerRow) {
+    // Text typed a moment before stands for the file as it was: it's read in first.
+    await this.texts.readNow(path);
+    const doc = this.docs[path];
+    const to = doc && place(doc.file.requests);
+    const order = to && reordered(doc.file.requests, keys, to);
+    if (!order) return;
+    const handsTextOn = doc.file.requests.some((r) => keys.has(r._key!) && r.leading !== "");
+    if (this.refused(path, [...keys, ...textTakers(doc.file.requests, keys)])) return;
+    const wasClean = !this.isDocDirty(path);
+    this.fromElsewhere(() => {
+      reorder(doc.file, keys, order);
+      if (handsTextOn) doc.textHandedOn = true;
+    });
+    if (focus) this.explorerRowWanted = focus;
+    if (wasClean) await this.save(path);
   }
 
   /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
@@ -2280,10 +2345,8 @@ class AppStore {
   private deleteRefused(requests: LoadedRequest[], alone: boolean): boolean {
     for (const path of new Set(requests.map((r) => r.path))) {
       const all = this.docs[path]?.file.requests ?? [];
-      const keys = requests.filter((r) => r.path === path).flatMap(({ key, req }) => {
-        const next = all[all.indexOf(req) + 1];
-        return [key, ...(req.leading && next ? [next._key!] : [])];
-      });
+      const deleted = new Set(requests.filter((r) => r.path === path).map((r) => r.key));
+      const keys = [...deleted, ...textTakers(all, deleted)];
       if (alone) return this.refused(path, keys);
       const why = this.texts.blocked(path, keys);
       if (!why) continue;
@@ -2345,11 +2408,7 @@ class AppStore {
       // Keep verbatim text that preceded the request (section dividers, notes).
       const req = doc.file.requests[idx];
       removed.push({ path, request: $state.snapshot(req) as Request, after: idx > 0 ? doc.file.requests[idx - 1]._key! : null, saved: wasClean });
-      if (req.leading) {
-        const next = doc.file.requests[idx + 1];
-        if (next) next.leading = req.leading + next.leading;
-        else doc.file.trailing = req.leading + doc.file.trailing;
-      }
+      handTextOn(doc.file, req.leading, doc.file.requests[idx + 1]);
       doc.file.requests.splice(idx, 1);
       this.closeRequestTabs(path, key);
     }

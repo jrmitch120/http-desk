@@ -349,6 +349,7 @@ HttpFile {
     line_ending: Lf | Crlf,     // most breaks' ending: what text written anew gets
     mixed_endings: bool,        // both CRLF and LF: read as written, each `\r` kept
     bom: bool,                  // the file started with a UTF-8 BOM
+    blank_before_trailing: bool, // as a request's `blank_before`, for `trailing`
 }
 
 Request {
@@ -368,6 +369,7 @@ Request {
     response_handler: Option<String>, // verbatim "> {% … %}" / ">> file"; response_handler_parts() is the form that runs
     leading: String,            // verbatim non-request blocks preceding this request
     raw: Option<String>,        // original text, enables lossless round-trip
+    blank_before: bool,         // a reorder put it next to other text: write a blank line before it
 }
 
 KeyValue {
@@ -2181,7 +2183,8 @@ Decisions made during implementation, beyond the plan above:
   request leaves that text standing. And every action from outside the views that would
   change it is refused, changing nothing, with a toast saying why (`app.texts.blocked`,
   the store's `refused`): explorer New request, Duplicate (while the file view's text
-  doesn't parse), Rename and Delete request, Restore request from History, Rename
+  doesn't parse), Rename and Delete request, reordering requests (also while the source of
+  a request that would take over text doesn't parse), Restore request from History, Rename
   variable (checked for every file it would rewrite before anything is written), the
   check strip's Add File variable fix and Extract to variable. Deleting, moving or
   reloading the file itself, and closing a view with Don't save, are the user discarding
@@ -2403,6 +2406,21 @@ Decisions made during implementation, beyond the plan above:
   on `ExplorerRow`s. A row's menu or drag acts on the selection when the row is in a
   selection of several rows (`app.selectionOfSeveral`, `app.actingRows`), and then
   leaves out the actions on the row alone (TreeItem's `rowMenu`).
+* **Reordering requests** (#420): dragging a request row, or Alt+↑ / Alt+↓ on it, moves
+  that request within its file, or all the selected requests of that file together, in file
+  order, when it's in a selection of several rows; Run file then sends in the new order.
+  The rules are in `src/lib/requestOrder.ts`, run by the store's `moveRequests` and
+  `stepRequests`. Text between requests stays in place: a moved request's `leading` goes to
+  the request that followed it, or to the file's `trailing` (`handTextOn`, which Delete
+  uses too). Requests that become neighbours of other text get `blankBefore` (for
+  `trailing`, `blankBeforeTrailing`), which has the serializer put a blank line there if
+  there's none; the parser never sets it, so any other file still saves byte for byte. It
+  isn't part of the request's JSON (`snapshot`), so it doesn't make a neighbour read as
+  edited or drop text typed in its Source view. Moves run one after another, since the
+  document is replaced when a save ends. As with Duplicate, a clean file is saved at once;
+  a move that changes nothing saves nothing. There is no Undo. A drag from a request row
+  has a type of its own (`text/x-httpdesk-request`, `src/lib/treeDrag.ts`), so folders and
+  the tree's empty space take only folder and file drags.
   Global variables and cookies carry from file to file, being the Session's; Request
   variables don't, because exchanges are keyed by (file, `# @name`).
 * **Run export:** when a run ends (finished or stopped), `run_requests` resolves with
