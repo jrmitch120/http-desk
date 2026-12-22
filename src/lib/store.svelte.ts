@@ -1097,20 +1097,26 @@ class AppStore {
    * document went meanwhile.
    */
   private async changeFile<T>(path: string, change: (file: HttpFile) => T): Promise<T | null> {
+    return (await this.changeAndSave(path, change))?.result ?? null;
+  }
+
+  /** `changeFile`, saying too whether the file was `saved`, left with the unsaved edits it had (`dirty`), or `failed` to save. */
+  private async changeAndSave<T>(path: string, change: (file: HttpFile) => T): Promise<{ result: T; as: "saved" | "dirty" | "failed" } | null> {
     // Text typed a moment before is an unsaved edit once it's read.
     await this.texts.readNow(path);
     const doc = this.docs[path];
     if (!doc) return null;
-    if (!this.isDocDirty(path)) {
+    const wasClean = !this.isDocDirty(path);
+    if (wasClean) {
       // Cloned too: outside a browser, Svelte's snapshot is the document's own file.
       const file = structuredClone($state.snapshot(doc.file) as HttpFile);
       const result = change(file);
-      if (await this.write(path, doc, file)) return result;
+      if (await this.write(path, doc, file)) return { result, as: "saved" };
       if (this.docs[path] !== doc) return null;
     }
     let result!: T;
     this.fromElsewhere(() => (result = change(doc.file)));
-    return result;
+    return { result, as: wasClean ? "failed" : "dirty" };
   }
 
   /** Saves a tab's file; an Orphaned tab's request is written back into it. */
@@ -4007,9 +4013,9 @@ class AppStore {
    */
   private async multiEditApply(chosen: Target[], edit: (req: Request) => void, done: string): Promise<boolean> {
     if (!chosen.length) return false;
-    const byFile = new Map<string, Target[]>();
-    for (const t of chosen) byFile.set(t.path, [...(byFile.get(t.path) ?? []), t]);
-    const result = await this.editFiles([...byFile].map(([path, targets]) => [path, () => targets.forEach((t) => edit(t.request))]));
+    const byFile = new Map<string, Set<string>>();
+    for (const t of chosen) byFile.set(t.path, (byFile.get(t.path) ?? new Set()).add(t.request._key!));
+    const result = await this.editFiles([...byFile].map(([path, keys]) => [path, (file) => file.requests.filter((r) => keys.has(r._key!)).forEach(edit)]));
     const where = byFile.size === 1 ? basename([...byFile.keys()][0]) : counted(byFile.size, "file");
     this.closingToast(`${done} ${counted(chosen.length, "request")} in ${where}.`, result, chosen.flatMap((t) => (t.request._key ? [{ path: t.path, key: t.request._key }] : [])));
     return true;
@@ -4018,7 +4024,7 @@ class AppStore {
   /**
    * An edit across files, by Rename variable's contract: file by file (loaded if need
    * be; a missing one is skipped), `edit` is made as a change from elsewhere (a Preview
-   * tab stays one); a file without unsaved edits is saved at once, one with unsaved
+   * tab stays one, `changeFile`); a file without unsaved edits is saved at once, one with unsaved
    * edits is changed and left unsaved, and one whose save fails is left unsaved too (the
    * failure is reported).
    */
@@ -4027,12 +4033,11 @@ class AppStore {
     for (const [path, edit] of edits) {
       const doc = await this.loadDoc(path);
       if (!doc || doc.missing) continue;
-      const wasClean = !this.isDocDirty(path);
-      this.fromElsewhere(() => edit(doc.file));
+      const changed = await this.changeAndSave(path, edit);
+      if (!changed) continue;
       result.edited++;
       result.paths.push(path);
-      if (!wasClean) result.dirty.push(basename(path));
-      else if (!(await this.save(path))) result.failed.push(basename(path));
+      if (changed.as !== "saved") result[changed.as].push(basename(path));
     }
     return result;
   }

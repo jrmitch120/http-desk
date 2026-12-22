@@ -2424,6 +2424,65 @@ describe("Changing the requests of a clean file from the Explorer", () => {
   });
 });
 
+describe("Edits across files", () => {
+  const OTHER = "/ws/other.http";
+  const header = (path: string, i: number) => app.docs[path].file.requests[i].headers.items.map((h) => `${h.name}: ${h.value}`);
+  const file = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]);
+
+  /** Set header… `X-Trace: on` on every request of both files. */
+  async function setHeader() {
+    const requests = [PATH, OTHER].flatMap((path) => app.docs[path].file.requests.map((r) => ({ path, key: r._key! })));
+    const setting = app.setHeader({ kind: "selection", requests });
+    await vi.waitFor(() => expect(app.settingHeader).not.toBeNull());
+    app.closeSettingHeader({ change: { op: "set", name: "X-Trace", value: "on" }, replace: true });
+    return setting;
+  }
+
+  beforeEach(async () => {
+    app.root = "/ws";
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+    await openAll(file());
+    readHttpFile.mockResolvedValueOnce(file());
+    await app.loadDoc(OTHER);
+  });
+
+  it("clean files never read as unsaved while they're written", async () => {
+    const dirty: [string, boolean][] = [];
+    saveHttpFile.mockImplementation(async (path: string, f: HttpFile) => {
+      dirty.push([path, app.isDocDirty(path)]);
+      return structuredClone(f);
+    });
+    expect(await setHeader()).toBe(true);
+    expect(dirty).toEqual([[PATH, false], [OTHER, false]]);
+    for (const path of [PATH, OTHER]) for (const i of [0, 1]) expect(header(path, i)).toEqual(["X-Trace: on"]);
+    expect(app.dirtyDocs()).toEqual([]);
+    expect(app.toasts.at(-1)!.message).toBe("Set X-Trace on 4 requests in 2 files.");
+  });
+
+  it("a file whose save fails keeps the edit unsaved and is named; the other is saved", async () => {
+    saveHttpFile.mockRejectedValueOnce("disk full");
+    await setHeader();
+    for (const path of [PATH, OTHER]) for (const i of [0, 1]) expect(header(path, i)).toEqual(["X-Trace: on"]);
+    expect(app.dirtyDocs()).toEqual([PATH]);
+    expect(app.toasts.at(-1)!.message).toBe("Set X-Trace on 4 requests in 2 files. books.http couldn't be saved, so it was left unsaved.");
+  });
+
+  it("text typed a moment before is kept as an unsaved edit, and its file named", async () => {
+    const create = app.docs[PATH].file.requests[1]._key!;
+    const requests = [{ path: PATH, key: app.docs[PATH].file.requests[0]._key! }];
+    const setting = app.setHeader({ kind: "selection", requests });
+    await vi.waitFor(() => expect(app.settingHeader).not.toBeNull());
+    void app.texts.edit(PATH, sourceView(create), "### Create\nPUT https://x/typed\n");
+    app.closeSettingHeader({ change: { op: "set", name: "X-Trace", value: "on" }, replace: true });
+    await setting;
+    expect(header(PATH, 0)).toEqual(["X-Trace: on"]);
+    expect(app.docs[PATH].file.requests[1]).toMatchObject({ method: "PUT", url: "https://x/typed" });
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.toasts.at(-1)!.message).toContain("books.http had unsaved edits");
+  });
+});
+
 describe("Reordering requests within their Request file (#420)", () => {
   const ZOO = "/ws/zoo.http";
   /** The text of each file "on disk", which the real core reads and writes. */

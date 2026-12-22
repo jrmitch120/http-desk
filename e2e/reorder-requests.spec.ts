@@ -162,7 +162,7 @@ test("Alt+↓ on a selected request moves the selected ones of its file together
   await expect(treeItem(page, "Two")).toBeFocused();
 });
 
-test("moving, duplicating, renaming, deleting, undoing that and adding a request in a saved file never flash the unsaved dot", async ({ page }) => {
+test("moving, duplicating, renaming, deleting, undoing that, adding a request and setting a header in a saved file never flash the unsaved dot", async ({ page }) => {
   await openPets(page);
   await page.evaluate(() => {
     const w = window as unknown as { dots: number };
@@ -203,5 +203,15 @@ test("moving, duplicating, renaming, deleting, undoing that and adding a request
   await treeMenu(page, "pets.http", "New request");
   await expect(names(page)).toHaveText(["Four", "One", "One copy", "Third", "Two", "New request"]);
   await expect.poll(() => fileText(page, FILE)).toContain("### New request");
+  await noDots();
+
+  await treeMenu(page, "pets.http", "Set header…");
+  const form = dialog(page, "Set header");
+  await form.getByLabel("Header name", { exact: true }).fill("X-Trace");
+  await form.getByRole("textbox", { name: "Header value" }).click();
+  await page.keyboard.type("on");
+  await form.locator("footer .btn.primary").click();
+  await expect(page.locator(".toast")).toContainText("Set X-Trace on 6 requests in pets.http.");
+  expect((await fileText(page, FILE)).match(/X-Trace: on/g)).toHaveLength(6);
   await noDots();
 });
