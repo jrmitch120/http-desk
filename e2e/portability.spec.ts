@@ -3,7 +3,7 @@
 // the check strip notes how many lines differ in each editor. The classification
 // is the core's portability table (crates/httpdesk-text/src/portability.rs), which
 // the mock runs too (WASM).
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, menuClick, mockState, openApp, openRequest, showSettingsPage, treeItem, treeMenu } from "./helpers";
 
 /** Both editors turned on in Settings → Portability: their notes show. */
@@ -29,8 +29,10 @@ async function markerOf(page: Page, text: string, editor = source(page)) {
     }
     return null;
   };
-  await expect.poll(async () => !!(await marker())).toBe(true);
-  return (await marker())!;
+  // The one found is given back: looked for again, it may be gone while the editor redraws.
+  let found: Locator | null = null;
+  await expect.poll(async () => !!(found = await marker())).toBe(true);
+  return found!;
 }
 
 /** Hovers the gutter marker beside the line of `editor` that is exactly `text`, from off the editor. */
