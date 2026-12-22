@@ -2419,7 +2419,8 @@ Decisions made during implementation, beyond the plan above:
   there's none; the parser never sets it, so any other file still saves byte for byte. It
   isn't part of the request's JSON (`snapshot`), so it doesn't make a neighbour read as
   edited or drop text typed in its Source view. Moves run one after another, since the
-  document is replaced when a save ends. As with Duplicate, a clean file is saved at once;
+  document is replaced when a save ends. As with Duplicate, a clean file is saved at once,
+  and it's written before the new order shows, so it never reads as unsaved meanwhile;
   a move that changes nothing saves nothing. A reorder has no Undo; undoing an earlier
   Delete or Discard changes leaves the text a reorder moved where it is. A drag from a request row
   has a type of its own (`text/x-httpdesk-request`, `src/lib/treeDrag.ts`), so folders and

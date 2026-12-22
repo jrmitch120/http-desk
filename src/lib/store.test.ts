@@ -2383,6 +2383,29 @@ describe("Reordering requests within their Request file (#420)", () => {
     expect(app.isDocDirty(PATH)).toBe(false);
   });
 
+  it("a clean file never reads as unsaved while its new order is written", async () => {
+    await open(LIST, DIVIDER, CREATE, REMOVE);
+    const write = saveHttpFile.getMockImplementation()!;
+    const dirty: boolean[] = [];
+    saveHttpFile.mockImplementation(async (path: string, f: HttpFile) => {
+      dirty.push(app.isDocDirty(PATH));
+      return write(path, f);
+    });
+    await drop("Create", "before", "List");
+    await app.stepRequests(row("Create"), 1);
+    expect(dirty).toEqual([false, false]);
+    expect(names()).toEqual(["List", "Create", "Remove"]);
+  });
+
+  it("keeps the new order as an unsaved edit when the save fails, and says so", async () => {
+    await open(LIST, CREATE);
+    saveHttpFile.mockRejectedValueOnce("disk full");
+    await drop("Create", "before", "List");
+    expect(names()).toEqual(["Create", "List"]);
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(errors()).toEqual(["Save failed: disk full"]);
+  });
+
   it("leaves a file with unsaved edits unsaved, its new order joining them", async () => {
     await open(LIST, CREATE, REMOVE);
     app.docs[PATH].file.requests[0].url += "?edited";

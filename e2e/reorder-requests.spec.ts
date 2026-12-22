@@ -161,3 +161,19 @@ test("Alt+↓ on a selected request moves the selected ones of its file together
   await expect(names(page)).toHaveText(["Three", "One", "Two", "Four"]);
   await expect(treeItem(page, "Two")).toBeFocused();
 });
+
+test("moving a request in a saved file never flashes the unsaved dot", async ({ page }) => {
+  await openPets(page);
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { dots: number }).dots = 0);
+    new MutationObserver(() => ((window as unknown as { dots: number }).dots += document.querySelectorAll(".sidebar .dot").length)).observe(document.body, { childList: true, subtree: true });
+    return seen;
+  });
+  await treeItem(page, "Two").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(names(page)).toHaveText(["One", "Three", "Two", "Four"]);
+  await treeItem(page, "Four").dragTo(treeItem(page, "One"), { targetPosition: { x: 60, y: 3 } });
+  await expect(names(page)).toHaveText(["Four", "One", "Three", "Two"]);
+  await expect.poll(() => fileText(page, FILE)).toMatch(/^### Four\n/);
+  expect(await page.evaluate(() => (window as unknown as { dots: number }).dots)).toBe(0);
+});

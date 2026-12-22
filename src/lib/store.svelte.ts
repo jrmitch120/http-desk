@@ -1064,9 +1064,13 @@ class AppStore {
   async save(path: string, revive: string[] = []): Promise<boolean> {
     if (!(await this.settleUnparsed([path]))) return false;
     const doc = this.docs[path];
-    if (!doc) return false;
+    return !!doc && this.write(path, doc, $state.snapshot(doc.file) as HttpFile, revive);
+  }
+
+  /** Writes `file` (`doc`'s, or a changed copy of it) to `path`, then puts it in the
+   *  document's place, saved. False, saying why, when it can't be written. `revive` as for `save`. */
+  private async write(path: string, doc: Doc, file: HttpFile, revive: string[] = []): Promise<boolean> {
     try {
-      const file = $state.snapshot(doc.file) as HttpFile;
       const back = doc.orphans.filter((r) => revive.includes(r._key!) || doc.saved[r._key!] !== snapshot(r));
       // Text that preceded the request in the old file may still be there.
       file.requests.push(...back.map((r) => ({ ...($state.snapshot(r) as Request), leading: "" })));
@@ -2128,14 +2132,29 @@ class AppStore {
     const order = to && orderWith(doc.file.requests, keys, to);
     if (!order) return;
     if (this.refused(path, [...keys, ...textTakers(doc.file.requests, keys)])) return;
-    const wasClean = !this.isDocDirty(path);
+    // A clean file is written in its new order before it shows it, so it never reads as
+    // unsaved meanwhile. If that fails, the new order stays as an unsaved edit.
+    if (!this.isDocDirty(path)) {
+      const file = structuredClone($state.snapshot(doc.file) as HttpFile);
+      const changed = applyOrder(file, keys, orderWith(file.requests, keys, to)!);
+      if (await this.write(path, doc, file)) {
+        this.textChangedHands(path, changed);
+        if (focus) this.explorerRowWanted = focus;
+        return;
+      }
+      if (this.docs[path] !== doc) return; // reloaded, moved or closed meanwhile
+    }
     this.fromElsewhere(() => {
       const changed = applyOrder(doc.file, keys, order);
       doc.textHandedOn = [...(doc.textHandedOn ?? []), ...changed];
-      if (this.undoStep?.action === "discard") this.undoStep = textChangedHands(this.undoStep, path, changed);
+      this.textChangedHands(path, changed);
     });
     if (focus) this.explorerRowWanted = focus;
-    if (wasClean) await this.save(path);
+  }
+
+  /** A reorder of the file at `path` changed the text before requests `keys`: an Undo Discard still to come leaves it. */
+  private textChangedHands(path: string, keys: string[]) {
+    if (this.undoStep?.action === "discard") this.undoStep = textChangedHands(this.undoStep, path, keys);
   }
 
   /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
