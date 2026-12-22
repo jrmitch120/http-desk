@@ -9,6 +9,7 @@
   import type { FileKind, TreeNode } from "../lib/types";
   import { fileKindOf } from "../lib/tree";
   import { carries, DRAGGED_REQUEST, DRAGGED_ROWS, droppedRows } from "../lib/treeDrag";
+  import { dropSide, leavesRow } from "../lib/dropLine";
   import type { RequestPlace } from "../lib/requestOrder";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
@@ -260,14 +261,11 @@
     const dragged = requestDragged(e);
     if (!dragged) return;
     e.preventDefault();
-    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const at: RequestPlace = { key, where: e.clientY < box.top + box.height / 2 ? "before" : "after" };
+    const at: RequestPlace = { key, where: dropSide(e) };
     dropAt = app.wouldMoveRequests(dragged, at) ? at : null;
   }
   function requestDragLeave(e: DragEvent, key: string) {
-    // Moving onto a part of the same row (its name, a badge) isn't leaving it.
-    if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return;
-    if (dropAt?.key === key) dropAt = null;
+    if (leavesRow(e) && dropAt?.key === key) dropAt = null;
   }
   function requestDrop(e: DragEvent) {
     const dragged = requestDragged(e);
@@ -421,29 +419,6 @@
   .row-item.dropping {
     background: var(--accent-soft);
     outline: 1px dashed var(--accent);
-  }
-  /* Drag to reorder: a line where the dragged request will drop, as in the Environments
-     sidebar (EnvironmentEditor). */
-  .row-item.drop-before,
-  .row-item.drop-after {
-    position: relative;
-  }
-  .row-item.drop-before::before,
-  .row-item.drop-after::after {
-    content: "";
-    position: absolute;
-    left: 4px;
-    right: 4px;
-    height: 2px;
-    border-radius: 1px;
-    background: var(--accent);
-    pointer-events: none;
-  }
-  .row-item.drop-before::before {
-    top: -1px;
-  }
-  .row-item.drop-after::after {
-    bottom: -1px;
   }
   .row-item.empty {
     cursor: default;

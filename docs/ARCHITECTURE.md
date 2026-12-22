@@ -2406,6 +2406,8 @@ Decisions made during implementation, beyond the plan above:
   on `ExplorerRow`s. A row's menu or drag acts on the selection when the row is in a
   selection of several rows (`app.selectionOfSeveral`, `app.actingRows`), and then
   leaves out the actions on the row alone (TreeItem's `rowMenu`).
+  Global variables and cookies carry from file to file, being the Session's; Request
+  variables don't, because exchanges are keyed by (file, `# @name`).
 * **Reordering requests** (#420): dragging a request row, or Alt+↑ / Alt+↓ on it, moves
   that request within its file, or all the selected requests of that file together, in file
   order, when it's in a selection of several rows; Run file then sends in the new order.
@@ -2418,11 +2420,10 @@ Decisions made during implementation, beyond the plan above:
   isn't part of the request's JSON (`snapshot`), so it doesn't make a neighbour read as
   edited or drop text typed in its Source view. Moves run one after another, since the
   document is replaced when a save ends. As with Duplicate, a clean file is saved at once;
-  a move that changes nothing saves nothing. There is no Undo. A drag from a request row
+  a move that changes nothing saves nothing. A reorder has no Undo; undoing an earlier
+  Delete or Discard changes leaves the text a reorder moved where it is. A drag from a request row
   has a type of its own (`text/x-httpdesk-request`, `src/lib/treeDrag.ts`), so folders and
   the tree's empty space take only folder and file drags.
-  Global variables and cookies carry from file to file, being the Session's; Request
-  variables don't, because exchanges are keyed by (file, `# @name`).
 * **Run export:** when a run ends (finished or stopped), `run_requests` resolves with
   `{cancelled, requests}`: `run::run`'s report of every request, those it never reached
   included (`run::RequestReport`: file from the root, name, method, URL as sent, status,

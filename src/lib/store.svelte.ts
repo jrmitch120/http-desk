@@ -31,18 +31,18 @@ import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
 import { fileKindOf, findNode, isRequestFile, requestFiles, treePaths } from "./tree";
 import { writeClipboard } from "./clipboard";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
-import { handTextOn, reorder, reordered, stepFrom, textTakers, type RequestPlace } from "./requestOrder";
+import { applyOrder, handTextOn, inPlaceOf, orderWith, stepFrom, textTakers, type RequestPlace } from "./requestOrder";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
 import { forgetEditors } from "./editorMemory";
-import { fileEdit, fileView, inPlaceOf, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
+import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
 import { Terminals, type Terminal } from "./terminals.svelte";
 import { chosenAgent, DEFAULT_AGENT_COMMAND, type AskContext, type AskWindow, type ResponseContext, type SendFailedContext } from "./askAgent";
 import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
-import { undoDelete, undoDiscard, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoHost, type UndoStep, type UnsavedDoc } from "./explorerUndo";
+import { textChangedHands, undoDelete, undoDiscard, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoHost, type UndoStep, type UnsavedDoc } from "./explorerUndo";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
@@ -88,8 +88,8 @@ export interface Doc {
   savedHeader: string;
   /** The rest of the file as last loaded/saved (`fileShot`'s `rest`): the text after its last request, its line ending and byte order mark. */
   savedRest: string;
-  /** A reorder since loaded or saved handed text from one request to another: neither has the text its `saved` JSON has before it. */
-  textHandedOn?: boolean;
+  /** The keys of the requests a reorder since loaded or saved took the text before them from, or gave some: not the text their `saved` JSON has. */
+  textHandedOn?: string[];
   externalChange: boolean;
   missing: boolean;
   /** Requests of Orphaned tabs: gone from the file on disk but still open, with
@@ -1680,7 +1680,7 @@ class AppStore {
     if (idx >= 0) {
       const now = doc.file.requests[idx];
       // Text a reorder handed on is another request's now: putting it back would write it twice.
-      if (saved) doc.file.requests[idx] = inPlaceOf(now, doc.textHandedOn ? { ...saved, leading: now.leading } : saved);
+      if (saved) doc.file.requests[idx] = inPlaceOf(now, doc.textHandedOn?.includes(key) ? { ...saved, leading: now.leading } : saved);
       else doc.file.requests.splice(idx, 1); // never saved
       return;
     }
@@ -2088,7 +2088,7 @@ class AppStore {
   /** Whether dropping request row `row` at `to` in its file would move anything (`moveRequests`). */
   wouldMoveRequests(row: RequestRef, to: RequestPlace): boolean {
     const requests = this.docs[row.path]?.file.requests;
-    return !!requests && reordered(requests, this.movingRequests(row), to) !== null;
+    return !!requests && orderWith(requests, this.movingRequests(row), to) !== null;
   }
 
   /**
@@ -2125,14 +2125,14 @@ class AppStore {
     await this.texts.readNow(path);
     const doc = this.docs[path];
     const to = doc && place(doc.file.requests);
-    const order = to && reordered(doc.file.requests, keys, to);
+    const order = to && orderWith(doc.file.requests, keys, to);
     if (!order) return;
-    const handsTextOn = doc.file.requests.some((r) => keys.has(r._key!) && r.leading !== "");
     if (this.refused(path, [...keys, ...textTakers(doc.file.requests, keys)])) return;
     const wasClean = !this.isDocDirty(path);
     this.fromElsewhere(() => {
-      reorder(doc.file, keys, order);
-      if (handsTextOn) doc.textHandedOn = true;
+      const changed = applyOrder(doc.file, keys, order);
+      doc.textHandedOn = [...(doc.textHandedOn ?? []), ...changed];
+      if (this.undoStep?.action === "discard") this.undoStep = textChangedHands(this.undoStep, path, changed);
     });
     if (focus) this.explorerRowWanted = focus;
     if (wasClean) await this.save(path);

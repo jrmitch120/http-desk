@@ -672,9 +672,9 @@ Around the tree, three rows, each with one job:
   ADR-0005), with the file's other selected requests when it's selected with other rows:
   past the request before the first of them, or after the last. Focus stays on the row, and
   nothing moves past either end. On other rows they move focus, as without Alt.
-- Request rows drag to reorder within their file, showing the Environments sidebar's drop
-  line (above or below the row's midpoint) and none where nothing would move. No other row
-  accepts them. Folder and file rows drag onto a folder or the tree's empty space.
+- Request rows drag to reorder within their file, showing the drop line (`.drop-before` /
+  `.drop-after` in `src/app.css`, placed by `src/lib/dropLine.ts`; the Environments sidebar
+  uses it too) and none where nothing would move. No other row accepts them. Folder and file rows drag onto a folder or the tree's empty space.
 - Shift+F10 and the Menu key open the focused row's menu. Other keys with ⌘, Ctrl or Alt
   held are left to the app's shortcuts.
 

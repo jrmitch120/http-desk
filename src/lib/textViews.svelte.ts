@@ -16,6 +16,7 @@ import { api, errorMessage } from "./api";
 import { basename, displayName, uid } from "./http";
 import { FileReader } from "./fileReader";
 import { carryKeys } from "./reattach";
+import { inPlaceOf } from "./requestOrder";
 import type { LineBreak } from "./codemirror/lineEndings";
 import { docSnapshot, fileShot, FileStamp, snapshot } from "./snapshots.svelte";
 import { sharedEnds } from "./splice";
@@ -722,6 +723,9 @@ export class TextViews {
     for (const i of added) readAs.set(old[i], freshShot(fresh.requests[i]));
     if (JSON.stringify(fresh.header) !== JSON.stringify(doc.file.header)) doc.file.header = structuredClone(fresh.header);
     doc.file.trailing = fresh.trailing;
+    // The text has the blank lines a reorder asked for, or the user took them out.
+    for (const r of old) if (r.blankBefore) r.blankBefore = false;
+    if (doc.file.blankBeforeTrailing) doc.file.blankBeforeTrailing = false;
     if (doc.file.mixedEndings) {
       doc.file.lineEnding = fresh.lineEnding;
       doc.file.mixedEndings = fresh.mixedEndings ?? false;
@@ -749,9 +753,6 @@ async function readRequest(text: string): Promise<TextReading> {
   const parsed = await api.parseRequest(text);
   return { found: { problems: parsed.problems, files: parsed.files, parses: sourceParses(parsed), recovered: parsed.request, following: parsed.following }, parsed: parsed.request };
 }
-
-/** `req` as it goes in its file in place of `was`: with the blank line a reorder asked for before it. */
-export const inPlaceOf = (was: Request, req: Request): Request => ({ ...req, blankBefore: was.blankBefore });
 
 /** `req` replaces the request of `doc` (or its orphan) with the same key. */
 function putRequest(doc: Doc, req: Request) {

@@ -1,6 +1,7 @@
 // The undo step of an Explorer Delete or Discard changes (spec #409): what the store
 // keeps, in memory only, to take back the latest one, and how Undo puts it back
 // through the store (`UndoHost`, as RunnerStore works through RunnerHost).
+import { inPlaceOf } from "./requestOrder";
 import { api, errorMessage } from "./api";
 import { basename, displayName } from "./http";
 import { wording } from "./platform";
@@ -33,7 +34,7 @@ export interface UnsavedDoc {
   sources: Record<string, SourceEdit>;
   fileText: FileEdit | null;
   /** As the document's. */
-  textHandedOn?: boolean;
+  textHandedOn?: string[];
 }
 
 /** A folder or file a Delete moved to the trash. */
@@ -57,6 +58,8 @@ export interface DiscardedRequest extends RequestBefore {
   /** Held by an Orphaned tab, not in the file. */
   orphan: boolean;
   source: SourceEdit | null;
+  /** A reorder since took the text before the request, or gave it some: that's the file's, and Undo leaves it. */
+  textChangedHands?: boolean;
 }
 
 /** The latest Explorer Delete or Discard changes, as Undo takes it back. */
@@ -70,19 +73,32 @@ export function undoLabel(step: UndoStep | null): string | null {
   return step.action === "delete" ? "Undo Delete" : "Undo Discard";
 }
 
+/** `step` once a reorder of the file at `path` changed the text before requests `keys`. */
+export const textChangedHands = (step: Extract<UndoStep, { action: "discard" }>, path: string, keys: string[]): UndoStep => ({
+  ...step,
+  requests: step.requests.map((r) => (r.path === path && keys.includes(r.request._key!) ? { ...r, textChangedHands: true } : r)),
+});
+
 /**
  * Puts `request` back in `file`: after request `after` if that's still there, else at the
  * end of the file (at its start, when nothing preceded it). With `fromNext`, its leading
  * text went on to what followed it when it was removed, and comes back off it if it's
- * still there; otherwise the request keeps it.
+ * still there; otherwise the request keeps it. Where a reorder put other requests before
+ * that text, the request goes back right after the text.
  */
 export function putBack(file: HttpFile, request: Request, after: string | null, fromNext: boolean) {
-  const at = after === null ? 0 : file.requests.findIndex((r) => r._key === after) + 1 || file.requests.length;
+  let at = after === null ? 0 : file.requests.findIndex((r) => r._key === after) + 1 || file.requests.length;
   const lead = request.leading;
   if (fromNext && lead) {
-    const next = file.requests[at];
-    if (next?.leading.startsWith(lead)) next.leading = next.leading.slice(lead.length);
-    else if (!next && file.trailing.startsWith(lead)) file.trailing = file.trailing.slice(lead.length);
+    const holds = (r: Request | undefined) => !!r?.leading.startsWith(lead);
+    const holder = holds(file.requests[at]) ? at : file.requests.findIndex(holds);
+    if (holder >= 0) {
+      at = holder;
+      file.requests[at].leading = file.requests[at].leading.slice(lead.length);
+    } else if (file.trailing.startsWith(lead)) {
+      at = file.requests.length;
+      file.trailing = file.trailing.slice(lead.length);
+    }
   }
   file.requests.splice(at, 0, request);
 }
@@ -206,7 +222,9 @@ export function undoDiscard(host: UndoHost, step: Extract<UndoStep, { action: "d
   for (const r of step.requests) {
     const doc = host.docs[r.path];
     const now = host.findRequest(r.path, r.request._key!);
-    if (!doc || (now && host.isRequestDirty(r.path, r.request._key!))) {
+    // Source text that doesn't parse has the text before the request in it, which is another's now.
+    const sourceGone = !!now && r.textChangedHands && r.source?.parses === false;
+    if (!doc || sourceGone || (now && host.isRequestDirty(r.path, r.request._key!))) {
       failed.push(`"${displayName(r.request)}" has been changed since`);
       continue;
     }
@@ -214,7 +232,7 @@ export function undoDiscard(host: UndoHost, step: Extract<UndoStep, { action: "d
     host.fromElsewhere(() => {
       const list = r.orphan ? doc.orphans : doc.file.requests;
       const at = list.findIndex((q) => q._key === request._key);
-      if (at >= 0) list[at] = request;
+      if (at >= 0) list[at] = inPlaceOf(list[at], r.textChangedHands ? { ...request, leading: list[at].leading } : request);
       else if (r.orphan) list.push(request);
       else putBack(doc.file, request, r.after, false);
       if (r.source) doc.sources[request._key!] = r.source;

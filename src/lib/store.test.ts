@@ -2519,6 +2519,57 @@ describe("Reordering requests within their Request file (#420)", () => {
     });
   });
 
+  describe("and Undo", () => {
+    it("Undo Discard after the request moved gives back its edits, not the text that changed hands", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      app.docs[PATH].file.requests[1].url += "/edited";
+      app.docs[PATH].file.requests[2].url += "/edited";
+      await app.discardChanges({ kind: "selection", rows: [row("Create"), row("Remove")] });
+      await app.stepRequests(row("Create"), -1);
+      expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE);
+
+      await app.undo();
+      await app.save(PATH);
+
+      expect(disk[PATH].match(/admin/g)).toHaveLength(1);
+      expect(disk[PATH]).toMatch(/^### Create\nPOST https:\/\/x\/books\/edited\n\n### List\n[^]*---- admin ----\n\n### Remove\nDELETE https:\/\/x\/books\/1\/edited\n/);
+    });
+
+    it("Undo Delete after another request moved in puts the request back after its divider", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE, PING);
+      const deleting = app.deleteRows([row("Create")]);
+      await answer("delete");
+      await deleting;
+      await drop("Ping", "after", "List");
+      expect(disk[PATH]).toBe(LIST + PING + DIVIDER + REMOVE);
+
+      await app.undo();
+
+      expect(disk[PATH]).toBe(LIST + PING + DIVIDER + CREATE + REMOVE);
+    });
+
+    it("Undo Delete finds the divider at the end of the file too", async () => {
+      await open(LIST, CREATE, DIVIDER, REMOVE);
+      const deleting = app.deleteRows([row("Remove")]);
+      await answer("delete");
+      await deleting;
+      await drop("Create", "before", "List");
+
+      await app.undo();
+
+      expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE);
+    });
+  });
+
+  it("Discard changes on a request the move didn't take text from or give any still discards an edit to its text", async () => {
+    await open(LIST, DIVIDER, CREATE, REMOVE, "### a note\n\n", PING);
+    await app.texts.edit(PATH, sourceView(keyOf(PATH, "Ping")), "### another note\n\n" + PING);
+    await drop("Create", "before", "List");
+    await app.discardChanges({ kind: "request", path: PATH, key: keyOf(PATH, "Ping") });
+    await app.save(PATH);
+    expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE + "### a note\n\n" + PING);
+  });
+
   describe("blank lines", () => {
     it("puts one wherever two blocks become neighbours without one", async () => {
       await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n### Remove\nDELETE https://x/books/1");
@@ -2539,6 +2590,18 @@ describe("Reordering requests within their Request file (#420)", () => {
       await open(ends(LIST) + ends(CREATE).replaceAll(/(?<!\r)\n/g, "\r\n") + "### Remove\r\nDELETE https://x/books/1");
       await drop("Remove", "before", "List");
       expect(disk[PATH]).toBe("### Remove\r\nDELETE https://x/books/1\r\n\r\n" + ends(LIST) + ends(CREATE).replaceAll(/(?<!\r)\n/g, "\r\n"));
+    });
+
+    it("stays out once it's taken out in the file view", async () => {
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n### Remove\nDELETE https://x/books/1\n");
+      app.docs[PATH].file.requests[0].url += "/edited";
+      await drop("Remove", "before", "Create");
+      const text = (await app.texts.textFor(PATH, fileView))!;
+      expect(text).toContain("/1\n\n### Create");
+      const typed = text.replace("/1\n\n### Create", "/1\n### Create");
+      await app.texts.edit(PATH, fileView, typed);
+      await app.save(PATH);
+      expect(disk[PATH]).toBe(typed);
     });
 
     it("is there in text that parses typed in a neighbour's Source view, and saved with it", async () => {

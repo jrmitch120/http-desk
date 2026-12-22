@@ -3,6 +3,7 @@
   // folder's own pair at a time (ADR-0004), picked with the Folder selector. In the List
   // view an environment shows its variables or its Auth configurations
   // (AuthConfigurations.svelte): both are part of the set this modal edits and saves.
+  import { dropSide, leavesRow } from "../lib/dropLine";
   import { api, errorMessage } from "../lib/api";
   import { app, CANCEL, type WantedDefinition } from "../lib/store.svelte";
   import type { AuthConfigurationEntry, EnvironmentSet, EnvironmentSettings, EnvVar } from "../lib/types";
@@ -366,14 +367,11 @@
   function envDragOver(e: DragEvent, name: string) {
     if (dragging === null || !e.dataTransfer?.types.includes(ENV_DRAG)) return;
     e.preventDefault();
-    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const at = { name, where: e.clientY < box.top + box.height / 2 ? ("before" as const) : ("after" as const) };
+    const at = { name, where: dropSide(e) };
     dropAt = dropIndex(at) < 0 ? null : at;
   }
   function envDragLeave(e: DragEvent, name: string) {
-    // Moving onto a part of the same row (its name, a badge) isn't leaving it.
-    if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return;
-    if (dropAt?.name === name) dropAt = null;
+    if (leavesRow(e) && dropAt?.name === name) dropAt = null;
   }
   function envDrop(e: DragEvent) {
     if (dragging === null || !e.dataTransfer?.types.includes(ENV_DRAG)) return;
@@ -922,28 +920,6 @@
     color: var(--text-2);
     text-align: left;
     cursor: pointer;
-  }
-  /* Drag to reorder: a line where the dragged row will drop, as in the Explorer. */
-  .env.drop-before,
-  .env.drop-after {
-    position: relative;
-  }
-  .env.drop-before::before,
-  .env.drop-after::after {
-    content: "";
-    position: absolute;
-    left: 4px;
-    right: 4px;
-    height: 2px;
-    border-radius: 1px;
-    background: var(--accent);
-    pointer-events: none;
-  }
-  .env.drop-before::before {
-    top: -1px;
-  }
-  .env.drop-after::after {
-    bottom: -1px;
   }
   .env:hover {
     background: var(--hover);

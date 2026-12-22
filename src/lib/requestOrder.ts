@@ -14,7 +14,7 @@ export interface RequestPlace {
  * at one of them, they go before the next request that stays. Null when that's the order
  * they're already in, or `to` isn't there.
  */
-export function reordered(requests: readonly Request[], keys: ReadonlySet<string>, to: RequestPlace): Request[] | null {
+export function orderWith(requests: readonly Request[], keys: ReadonlySet<string>, to: RequestPlace): Request[] | null {
   const at = requests.findIndex((r) => r._key === to.key);
   if (at < 0) return null;
   const gap = to.where === "after" ? at + 1 : at;
@@ -49,6 +49,9 @@ export function textTakers(requests: readonly Request[], keys: ReadonlySet<strin
   return takers;
 }
 
+/** `req` as it goes in its file in place of `was`: with the blank line a reorder asked for before it. */
+export const inPlaceOf = (was: Request, req: Request): Request => ({ ...req, blankBefore: was.blankBefore });
+
 /** Puts `text`, which was before a request, before what follows that request: `next`, or the file's `trailing` text. */
 export function handTextOn(file: HttpFile, text: string, next: Request | undefined) {
   if (!text) return;
@@ -63,11 +66,12 @@ interface Follows {
 }
 
 /**
- * Puts `file`'s requests in `order` (`reordered` with `keys`, those that move). The text
+ * Puts `file`'s requests in `order` (`orderWith` `keys`, those that move). The text
  * before each that moves goes to the request that followed it. Wherever two blocks become
- * neighbours, a blank line is asked for between them (`blankBefore`).
+ * neighbours, a blank line is asked for between them (`blankBefore`). Returns the keys of
+ * the requests whose text before them changed hands: those it left, and those it went to.
  */
-export function reorder(file: HttpFile, keys: ReadonlySet<string>, order: Request[]) {
+export function applyOrder(file: HttpFile, keys: ReadonlySet<string>, order: Request[]): string[] {
   const eol = file.mixedEndings && file.lineEnding === "crlf" ? "\r\n" : "\n";
   const withBlankLine = (text: string) => (/\n\r?\n$/.test(text) ? text : text + eol);
 
@@ -76,6 +80,7 @@ export function reorder(file: HttpFile, keys: ReadonlySet<string>, order: Reques
   const followed = new Map<Request, Follows>();
   let handed = null as (Follows & { text: string }) | null;
   let last = null as Request | null;
+  const changed: string[] = [];
   for (const r of file.requests) {
     const follows: Follows = { after: last, blank: !!r.blankBefore };
     last = r;
@@ -83,9 +88,13 @@ export function reorder(file: HttpFile, keys: ReadonlySet<string>, order: Reques
       if (r.leading) {
         handed = handed ? { ...handed, text: withBlankLine(handed.text) + r.leading } : { ...follows, text: r.leading };
         r.leading = "";
+        changed.push(r._key!);
       } else followed.set(r, follows);
     } else {
-      if (handed) handTextOn(file, withBlankLine(handed.text), r);
+      if (handed) {
+        handTextOn(file, withBlankLine(handed.text), r);
+        changed.push(r._key!);
+      }
       followed.set(r, handed ?? follows);
       handed = null;
     }
@@ -97,4 +106,5 @@ export function reorder(file: HttpFile, keys: ReadonlySet<string>, order: Reques
   const blank = (was: Follows | undefined, after: Request | null) => (was?.after === after ? was.blank : true);
   order.forEach((r, i) => (r.blankBefore = blank(followed.get(r), order[i - 1] ?? null)));
   file.blankBeforeTrailing = blank(trailingFollowed, order[order.length - 1] ?? null);
+  return changed;
 }
