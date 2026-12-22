@@ -2329,6 +2329,60 @@ describe("Duplicate on the Explorer selection (#425)", () => {
   });
 });
 
+describe("Duplicate, Delete and Rename on a request of a clean file", () => {
+  const keys = () => app.docs[PATH].file.requests.map((r) => r._key!);
+  const names = () => app.docs[PATH].file.requests.map((r) => r.name);
+  const actions: [string, string[], () => Promise<unknown>][] = [
+    ["Duplicate", ["List", "List copy", "Create"], () => app.duplicateRequest(PATH, keys()[0])],
+    ["Delete", ["Create"], async () => {
+      const deleting = app.deleteRows([{ path: PATH, key: keys()[0] }]);
+      await answer("delete");
+      await deleting;
+    }],
+    ["Rename", ["Renamed", "Create"], () => answerPrompt(app.renameRequest(PATH, keys()[0]), "Renamed")],
+  ];
+
+  it.each(actions)("%s never reads as unsaved while it's written", async (_, after, act) => {
+    await openAll(fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]));
+    const dirty: boolean[] = [];
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => {
+      dirty.push(app.isDocDirty(PATH));
+      return structuredClone(f);
+    });
+
+    await act();
+
+    expect(dirty).toEqual([false]);
+    expect(names()).toEqual(after);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it.each(actions)("%s keeps text typed a moment before in another request's Source view", async (_, after, act) => {
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+    await openAll(fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]));
+    const create = keys()[1];
+    void app.texts.edit(PATH, sourceView(create), "### Create\nPUT https://x/typed\n");
+
+    await act();
+    await app.save(PATH);
+
+    expect(names()).toEqual(after);
+    expect(app.docs[PATH].file.requests.find((r) => r._key === create)).toMatchObject({ method: "PUT", url: "https://x/typed" });
+  });
+
+  it.each(actions)("%s stays as an unsaved edit when the save fails", async (_, after, act) => {
+    await openAll(fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]));
+    saveHttpFile.mockRejectedValue("disk full");
+
+    await act();
+
+    expect(names()).toEqual(after);
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(errors()).toEqual(["Save failed: disk full"]);
+  });
+});
+
 describe("Reordering requests within their Request file (#420)", () => {
   const ZOO = "/ws/zoo.http";
   /** The text of each file "on disk", which the real core reads and writes. */

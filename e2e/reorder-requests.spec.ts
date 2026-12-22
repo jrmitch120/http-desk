@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { fileText, mockState, openApp, treeItem, writeFileText } from "./helpers";
+import { dialog, fileText, mockState, openApp, treeItem, treeMenu, writeFileText } from "./helpers";
 
 // #420: requests are reordered within their Request file by dragging their rows in the
 // Explorer, a line showing where they will drop, or with Alt+↑ / Alt+↓.
@@ -162,18 +162,35 @@ test("Alt+↓ on a selected request moves the selected ones of its file together
   await expect(treeItem(page, "Two")).toBeFocused();
 });
 
-test("moving a request in a saved file never flashes the unsaved dot", async ({ page }) => {
+test("moving, duplicating, renaming and deleting a request in a saved file never flash the unsaved dot", async ({ page }) => {
   await openPets(page);
   await page.evaluate(() => {
-    const seen = ((window as unknown as { dots: number }).dots = 0);
-    new MutationObserver(() => ((window as unknown as { dots: number }).dots += document.querySelectorAll(".sidebar .dot").length)).observe(document.body, { childList: true, subtree: true });
-    return seen;
+    const w = window as unknown as { dots: number };
+    w.dots = 0;
+    new MutationObserver(() => (w.dots += document.querySelectorAll(".sidebar .dot").length)).observe(document.body, { childList: true, subtree: true });
   });
+  const noDots = async () => expect(await page.evaluate(() => (window as unknown as { dots: number }).dots)).toBe(0);
+
   await treeItem(page, "Two").focus();
   await page.keyboard.press("Alt+ArrowDown");
   await expect(names(page)).toHaveText(["One", "Three", "Two", "Four"]);
   await treeItem(page, "Four").dragTo(treeItem(page, "One"), { targetPosition: { x: 60, y: 3 } });
   await expect(names(page)).toHaveText(["Four", "One", "Three", "Two"]);
-  await expect.poll(() => fileText(page, FILE)).toMatch(/^### Four\n/);
-  expect(await page.evaluate(() => (window as unknown as { dots: number }).dots)).toBe(0);
+  await noDots();
+
+  await treeMenu(page, "One", "Duplicate");
+  await expect(names(page)).toHaveText(["Four", "One", "One copy", "Three", "Two"]);
+  await noDots();
+
+  await treeMenu(page, "Three", "Rename…");
+  await dialog(page, "Rename request").getByRole("textbox").fill("Third");
+  await page.keyboard.press("Enter");
+  await expect(names(page)).toHaveText(["Four", "One", "One copy", "Third", "Two"]);
+  await noDots();
+
+  await treeMenu(page, "One copy", "Delete");
+  await dialog(page, "Delete request").getByRole("button", { name: "Delete" }).click();
+  await expect(names(page)).toHaveText(["Four", "One", "Third", "Two"]);
+  await expect.poll(() => fileText(page, FILE)).not.toContain("One copy");
+  await noDots();
 });
