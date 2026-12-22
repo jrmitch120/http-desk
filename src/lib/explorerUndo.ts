@@ -115,7 +115,8 @@ export interface UndoHost {
   findRequest(path: string, key: string): Request | undefined;
   /** Makes a change to requests from outside their tabs (`AppStore.fromElsewhere`). */
   fromElsewhere(change: () => void): void;
-  save(path: string): Promise<unknown>;
+  /** Makes such a change to the file at `path`, saving it straight away if it was clean (`AppStore.changeFile`). Null when the document went meanwhile. */
+  changeFile<T>(path: string, change: (file: HttpFile) => T): Promise<T | null>;
   refreshTree(): Promise<void>;
   loadEnvironments(): Promise<void>;
   /** The app put back `path` (no watcher event follows): the Problems panel looks at it again. */
@@ -140,14 +141,16 @@ export async function undoDelete(host: UndoHost, step: Extract<UndoStep, { actio
       failed.push(`${basename(path)} has text that doesn't parse`);
       continue;
     }
-    const wasClean = !host.isDocDirty(path);
-    host.fromElsewhere(() => {
+    const putAllBack = (file: HttpFile) => {
       // Last removed first: each went back from where the ones after it left the file.
       for (const r of [...removed].reverse()) {
-        if (!doc.file.requests.some((q) => q._key === r.request._key)) putBack(doc.file, structuredClone(r.request), r.after, true);
+        if (!file.requests.some((q) => q._key === r.request._key)) putBack(file, structuredClone(r.request), r.after, true);
       }
-    });
-    if (wasClean && removed.some((r) => r.saved)) await host.save(path);
+      return true;
+    };
+    // Removed as unsaved edits, they come back as unsaved edits.
+    if (!removed.some((r) => r.saved)) host.fromElsewhere(() => putAllBack(doc.file));
+    else if (!(await host.changeFile(path, putAllBack))) failed.push(`${basename(path)} is gone`);
   }
   const restored: TrashedPath[] = [];
   for (const t of step.trashed) {

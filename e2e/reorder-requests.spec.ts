@@ -162,7 +162,7 @@ test("Alt+↓ on a selected request moves the selected ones of its file together
   await expect(treeItem(page, "Two")).toBeFocused();
 });
 
-test("moving, duplicating, renaming and deleting a request in a saved file never flash the unsaved dot", async ({ page }) => {
+test("moving, duplicating, renaming, deleting, undoing that and adding a request in a saved file never flash the unsaved dot", async ({ page }) => {
   await openPets(page);
   await page.evaluate(() => {
     const w = window as unknown as { dots: number };
@@ -192,5 +192,16 @@ test("moving, duplicating, renaming and deleting a request in a saved file never
   await dialog(page, "Delete request").getByRole("button", { name: "Delete" }).click();
   await expect(names(page)).toHaveText(["Four", "One", "Third", "Two"]);
   await expect.poll(() => fileText(page, FILE)).not.toContain("One copy");
+  await noDots();
+
+  await expect(treeItem(page, "Third")).toBeFocused();
+  await page.keyboard.press("Meta+z");
+  await expect(names(page)).toHaveText(["Four", "One", "One copy", "Third", "Two"]);
+  await expect.poll(() => fileText(page, FILE)).toContain("One copy");
+  await noDots();
+
+  await treeMenu(page, "pets.http", "New request");
+  await expect(names(page)).toHaveText(["Four", "One", "One copy", "Third", "Two", "New request"]);
+  await expect.poll(() => fileText(page, FILE)).toContain("### New request");
   await noDots();
 });

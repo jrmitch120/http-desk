@@ -2041,10 +2041,8 @@ class AppStore {
         sections.push("headers");
       }
     }
-    const wasClean = !this.isDocDirty(path);
     ensureKey(req);
-    doc.file.requests.push(req);
-    if (wasClean) await this.save(path);
+    if ((await this.changeFile(path, (file) => file.requests.push(req))) === null) return;
     await this.openRequest(path, { key: req._key });
     this.expanded[path] = true;
     const tab = this.activeTab;
@@ -3435,7 +3433,7 @@ class AppStore {
       isRequestDirty: (path, key) => store.isRequestDirty(path, key),
       findRequest: (path, key) => store.findRequest(path, key),
       fromElsewhere: (change) => store.fromElsewhere(change),
-      save: (path) => store.save(path),
+      changeFile: (path, change) => store.changeFile(path, change),
       refreshTree: () => store.refreshTree(),
       loadEnvironments: () => store.loadEnvironments(),
       problemsChanged: (path) => store.problems.changed(store.fileLineTargets(path)),

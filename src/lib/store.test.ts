@@ -2329,7 +2329,7 @@ describe("Duplicate on the Explorer selection (#425)", () => {
   });
 });
 
-describe("Duplicate, Delete and Rename on a request of a clean file", () => {
+describe("Changing the requests of a clean file from the Explorer", () => {
   const keys = () => app.docs[PATH].file.requests.map((r) => r._key!);
   const names = () => app.docs[PATH].file.requests.map((r) => r.name);
   const actions: [string, string[], () => Promise<unknown>][] = [
@@ -2340,6 +2340,7 @@ describe("Duplicate, Delete and Rename on a request of a clean file", () => {
       await deleting;
     }],
     ["Rename", ["Renamed", "Create"], () => answerPrompt(app.renameRequest(PATH, keys()[0]), "Renamed")],
+    ["New request", ["List", "Create", "New request"], () => app.addRequest(PATH)],
   ];
 
   it.each(actions)("%s never reads as unsaved while it's written", async (_, after, act) => {
@@ -2369,6 +2370,46 @@ describe("Duplicate, Delete and Rename on a request of a clean file", () => {
 
     expect(names()).toEqual(after);
     expect(app.docs[PATH].file.requests.find((r) => r._key === create)).toMatchObject({ method: "PUT", url: "https://x/typed" });
+  });
+
+  describe("Undo Delete", () => {
+    const deleted = async () => {
+      api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+      saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+      await openAll(fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]));
+      await actions.find(([name]) => name === "Delete")![2]();
+      expect(names()).toEqual(["Create"]);
+    };
+
+    it("never reads as unsaved while it's written", async () => {
+      await deleted();
+      const dirty: boolean[] = [];
+      saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => {
+        dirty.push(app.isDocDirty(PATH));
+        return structuredClone(f);
+      });
+      await app.undo();
+      expect(dirty).toEqual([false]);
+      expect(names()).toEqual(["List", "Create"]);
+      expect(app.isDocDirty(PATH)).toBe(false);
+    });
+
+    it("stays as an unsaved edit when the save fails", async () => {
+      await deleted();
+      saveHttpFile.mockRejectedValue("disk full");
+      await app.undo();
+      expect(names()).toEqual(["List", "Create"]);
+      expect(app.isDocDirty(PATH)).toBe(true);
+      expect(errors()).toEqual(["Save failed: disk full"]);
+    });
+
+    it("keeps text typed a moment before in another request's Source view", async () => {
+      await deleted();
+      void app.texts.edit(PATH, sourceView(keys()[0]), "### Create\nPUT https://x/typed\n");
+      await app.undo();
+      await app.save(PATH);
+      expect(app.docs[PATH].file.requests.map((r) => r.url)).toEqual(["https://x/books", "https://x/typed"]);
+    });
   });
 
   it.each(actions)("%s stays as an unsaved edit when the save fails", async (_, after, act) => {
