@@ -674,7 +674,8 @@ Around the tree, three rows, each with one job:
   nothing moves past either end. On other rows they move focus, as without Alt.
 - Request rows drag to reorder within their file, showing the drop line (`.drop-before` /
   `.drop-after` in `src/app.css`, placed by `src/lib/dropLine.ts`; the Environments sidebar
-  uses it too) and none where nothing would move. No other row accepts them. Folder and file rows drag onto a folder or the tree's empty space.
+  uses it too) and none where nothing would move. No other row accepts them. Folder and
+  file rows drag onto a folder or the tree's empty space.
 - Shift+F10 and the Menu key open the focused row's menu. Other keys with ⌘, Ctrl or Alt
   held are left to the app's shortcuts.
 

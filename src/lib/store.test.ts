@@ -2424,6 +2424,131 @@ describe("Changing the requests of a clean file from the Explorer", () => {
   });
 });
 
+describe("Changes to a file while it's being saved", () => {
+  let disk: HttpFile;
+  /** Ends the save under way, once there is one. */
+  let endSave: () => Promise<void>;
+  const names = () => app.docs[PATH].file.requests.map((r) => r.name);
+  const onDisk = () => disk.requests.map((r) => r.name);
+  const request = (name: string) => app.docs[PATH].file.requests.find((r) => r.name === name)!;
+  const row = (name: string) => ({ path: PATH, key: request(name)._key! });
+  const finish = async (...actions: Promise<unknown>[]) => {
+    let done = false;
+    const all = Promise.all(actions).then(() => (done = true));
+    while (!done) {
+      await endSave();
+      await new Promise((r) => setTimeout(r));
+    }
+    await all;
+  };
+  const remove = async (name: string) => {
+    const deleting = app.deleteRows([row(name)]);
+    await answer("delete");
+    return { deleting };
+  };
+
+  beforeEach(async () => {
+    const saves: (() => void)[] = [];
+    endSave = async () => saves.shift()?.();
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => {
+      const written = structuredClone(f);
+      await new Promise<void>((end) => saves.push(end));
+      disk = structuredClone(written);
+      return written;
+    });
+    await openAll(fileOf(["GET", "A", "https://x/a"], ["GET", "B", "https://x/b"], ["GET", "C", "https://x/c"]));
+  });
+  const saving = (times = 1) => vi.waitFor(() => expect(saveHttpFile).toHaveBeenCalledTimes(times));
+
+  it.each<[string, () => Promise<unknown>[], string[]]>([
+    ["two Duplicates", () => [app.duplicateRequest(PATH, row("A").key), app.duplicateRequest(PATH, row("B").key)], ["A", "A copy", "B", "B copy", "C"]],
+    ["two New requests", () => [app.addRequest(PATH), app.addRequest(PATH)], ["A", "B", "C", "New request", "New request"]],
+    ["a move, then Duplicate", () => [app.stepRequests(row("A"), 1), app.duplicateRequest(PATH, row("C").key)], ["B", "A", "C", "C copy"]],
+    ["a move, then Save", () => [app.stepRequests(row("A"), 1), app.save(PATH)], ["B", "A", "C"]],
+  ])("%s: both are kept", async (_, act, after) => {
+    await finish(...act());
+    expect(names()).toEqual(after);
+    expect(onDisk()).toEqual(after);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it("Delete, then a move: both are kept", async () => {
+    const c = row("C");
+    const { deleting } = await remove("A");
+    await saving();
+    await finish(deleting, app.stepRequests(c, -1));
+    expect(names()).toEqual(["C", "B"]);
+    expect(onDisk()).toEqual(["C", "B"]);
+  });
+
+  it("a request reopened while its Delete is saved leaves no tab", async () => {
+    const a = row("A");
+    const { deleting } = await remove("A");
+    await saving();
+    await app.openRequest(PATH, { key: a.key });
+    await finish(deleting);
+    expect(app.tabs.some((t) => t.kind === "request" && t.key === a.key)).toBe(false);
+  });
+
+  it.each<[string, () => Promise<unknown>, string[]]>([
+    ["Save", () => { request("A").url = "https://x/edited"; return app.save(PATH); }, ["A", "B", "C"]],
+    ["a move", () => app.stepRequests(row("A"), 1), ["B", "A", "C"]],
+    ["Duplicate", () => app.duplicateRequest(PATH, row("A").key), ["A", "A copy", "B", "C"]],
+  ])("an edit made while %s is written is kept, unsaved", async (_, act, after) => {
+    const done = act();
+    await saving();
+    request("B").url = "https://x/typed";
+    await finish(done);
+    expect(names()).toEqual(after);
+    expect(onDisk()).toEqual(after);
+    expect(request("B").url).toBe("https://x/typed");
+    expect(app.docs[PATH].file.requests.filter((r) => app.isRequestDirty(PATH, r._key!)).map((r) => r.name)).toEqual(["B"]);
+    // Taken back, nothing is left unsaved.
+    request("B").url = "https://x/b";
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it("Source view text typed while the file is saved is kept, read or not, parsing or not", async () => {
+    for (const [text, url] of [["### B\nGET https://x/typed\n", "https://x/typed"], ["### B\nGET https://x/b and more\n", null]] as const) {
+      saveHttpFile.mockClear();
+      const done = app.save(PATH);
+      await saving();
+      void app.texts.edit(PATH, sourceView(row("B").key), text);
+      await finish(done);
+      if (url) expect(request("B").url).toBe(url);
+      else expect(app.texts.isInvalid(PATH, sourceView(row("B").key))).toBe(true);
+      expect(app.isRequestDirty(PATH, row("B").key)).toBe(true);
+    }
+  });
+
+  it("an action is refused over text typed a moment before that doesn't parse", async () => {
+    const key = row("B").key;
+    void app.texts.edit(PATH, sourceView(key), "### B\nGET https://x/b and more\n");
+    const renaming = answerPrompt(app.renameRequest(PATH, key), "Renamed");
+    await finish(renaming);
+    expect(names()).toEqual(["A", "B", "C"]);
+    expect(app.texts.isInvalid(PATH, sourceView(key))).toBe(true);
+    expect(errors()).toHaveLength(1);
+  });
+});
+
+it("Undo Delete after a reorder takes back its own divider, not another with the same text", async () => {
+  saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+  const line = "### -----\n\n";
+  const file = fileOf(["GET", "A", "https://x/a"], ["GET", "B", "https://x/b"], ["GET", "C", "https://x/c"], ["GET", "D", "https://x/d"]);
+  file.requests[0].leading = file.requests[2].leading = line;
+  await openAll(file);
+  const key = (name: string) => app.docs[PATH].file.requests.find((r) => r.name === name)!._key!;
+  const b = key("B");
+  const deleting = app.deleteRows([{ path: PATH, key: key("C") }]);
+  await answer("delete");
+  await deleting;
+  await app.moveRequests({ path: PATH, key: b }, { key: key("D"), where: "after" });
+  await app.undo();
+  expect(app.docs[PATH].file.requests.map((r) => [r.name, r.leading])).toEqual([["A", line], ["C", line], ["D", ""], ["B", ""]]);
+});
+
 describe("Edits across files", () => {
   const OTHER = "/ws/other.http";
   const header = (path: string, i: number) => app.docs[path].file.requests[i].headers.items.map((h) => `${h.name}: ${h.value}`);

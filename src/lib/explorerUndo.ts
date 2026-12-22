@@ -20,6 +20,8 @@ interface RequestBefore {
 
 /** A request a Delete removed from its file, `request` with the text that preceded it (`leading`), which went on to what followed it. */
 export interface DeletedRequest extends RequestBefore {
+  /** The request that followed it then, which that text went to (null: it was the last, and the file's `trailing` has it). */
+  next: string | null;
   /** Whether the Delete saved its file (it was clean): Undo saves it back. */
   saved: boolean;
 }
@@ -81,21 +83,24 @@ export const textChangedHands = (step: Extract<UndoStep, { action: "discard" }>,
 
 /**
  * Puts `request` back in `file`: after request `after` if that's still there, else at the
- * end of the file (at its start, when nothing preceded it). With `fromNext`, its leading
- * text went on to what followed it when it was removed, and comes back off it if it's
- * still there; otherwise the request keeps it. Where a reorder put other requests before
- * that text, the request goes back right after the text.
+ * end of the file (at its start, when nothing preceded it). With `next`, its leading text
+ * went on to request `next` when it was removed (null: the file's `trailing`), and comes
+ * back off it if it's still there, else off the text a reorder left it in; otherwise the
+ * request keeps it. The request goes back right after the text.
  */
-export function putBack(file: HttpFile, request: Request, after: string | null, fromNext: boolean) {
+export function putBack(file: HttpFile, request: Request, after: string | null, next?: string | null) {
   let at = after === null ? 0 : file.requests.findIndex((r) => r._key === after) + 1 || file.requests.length;
   const lead = request.leading;
-  if (fromNext && lead) {
+  if (next !== undefined && lead) {
     const holds = (r: Request | undefined) => !!r?.leading.startsWith(lead);
-    const holder = holds(file.requests[at]) ? at : file.requests.findIndex(holds);
+    const inTrailing = file.trailing.startsWith(lead);
+    // Another divider may have the same text: the one it went to comes first.
+    const taker = file.requests.findIndex((r) => r._key === next && holds(r));
+    const holder = taker >= 0 ? taker : next === null && inTrailing ? -1 : holds(file.requests[at]) ? at : file.requests.findIndex(holds);
     if (holder >= 0) {
       at = holder;
       file.requests[at].leading = file.requests[at].leading.slice(lead.length);
-    } else if (file.trailing.startsWith(lead)) {
+    } else if (inTrailing) {
       at = file.requests.length;
       file.trailing = file.trailing.slice(lead.length);
     }
@@ -108,8 +113,8 @@ export interface UndoHost {
   readonly docs: Record<string, Doc>;
   /** The document of the Request file at `path`, read from disk if it isn't open. */
   readDoc(path: string): Promise<Doc | null>;
-  /** Whether a view of the file at `path` holds text that doesn't parse, refusing changes from outside it. */
-  blocked(path: string): boolean;
+  /** Whether a view of the file at `path` holds text that doesn't parse, typed a moment before included, refusing changes from outside it. */
+  blocked(path: string): Promise<boolean>;
   isDocDirty(path: string): boolean;
   isRequestDirty(path: string, key: string): boolean;
   findRequest(path: string, key: string): Request | undefined;
@@ -137,14 +142,14 @@ export async function undoDelete(host: UndoHost, step: Extract<UndoStep, { actio
       failed.push(`${basename(path)} is gone`);
       continue;
     }
-    if (host.blocked(path)) {
+    if (await host.blocked(path)) {
       failed.push(`${basename(path)} has text that doesn't parse`);
       continue;
     }
     const putAllBack = (file: HttpFile) => {
       // Last removed first: each went back from where the ones after it left the file.
       for (const r of [...removed].reverse()) {
-        if (!file.requests.some((q) => q._key === r.request._key)) putBack(file, structuredClone(r.request), r.after, true);
+        if (!file.requests.some((q) => q._key === r.request._key)) putBack(file, structuredClone(r.request), r.after, r.next);
       }
       return true;
     };
@@ -237,7 +242,7 @@ export function undoDiscard(host: UndoHost, step: Extract<UndoStep, { action: "d
       const at = list.findIndex((q) => q._key === request._key);
       if (at >= 0) list[at] = inPlaceOf(list[at], r.textChangedHands ? { ...request, leading: list[at].leading } : request);
       else if (r.orphan) list.push(request);
-      else putBack(doc.file, request, r.after, false);
+      else putBack(doc.file, request, r.after);
       if (r.source) doc.sources[request._key!] = r.source;
     });
   }
