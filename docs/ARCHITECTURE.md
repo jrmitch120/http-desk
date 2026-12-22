@@ -2389,13 +2389,20 @@ Decisions made during implementation, beyond the plan above:
   folder (the tree's folder menu) runs every `.http` file under the folder, subfolders
   included, in the order the tree shows them (folders first, then by name), each file's
   requests in file order; files not open are loaded as Run file loads them. Run
-  selection (the context menu of a selected request) runs the requests selected in the
-  tree, in tree order whatever order they were picked in. The tree is multi-select
-  (`app.treeSelection`, `aria-multiselectable`): ⌘-click (Ctrl-click off macOS)
-  toggles a request and Shift-click selects the request rows shown between the last
-  one clicked and this one, neither opening it; from the keyboard Space toggles,
-  Shift+Up/Down extend and Escape clears. With nothing picked, the selection is the
-  active request. A plain click or Enter opens the request and makes it the selection.
+  selection (the context menu of a selected row) runs the requests the Explorer
+  selection stands for, a folder or file standing for every request in it, in tree
+  order whatever order they were picked in. The Explorer selection
+  (`app.treeSelection`, `aria-multiselectable`; GLOSSARY) holds folders, files and
+  requests, mixed: ⌘-click (Ctrl-click off macOS) toggles a row and Shift-click selects
+  the rows shown between the last one clicked and this one, neither opening it; from
+  the keyboard Space toggles, Shift+Up/Down extend and Escape clears. With nothing
+  picked, the selection is the selected path or the active request. A plain click or
+  Enter opens a request and makes it the selection. Run selection is one of several
+  actions on the selection: Delete, Discard changes, Save, Copy path, Duplicate, a drag
+  (`moveRows`) and the Multi-request edits act on it too, each through a store action
+  on `ExplorerRow`s. A row's menu or drag acts on the selection when the row is in a
+  selection of several rows (`app.selectionOfSeveral`, `app.actingRows`), and then
+  leaves out the actions on the row alone (TreeItem's `rowMenu`).
   Global variables and cookies carry from file to file, being the Session's; Request
   variables don't, because exchanges are keyed by (file, `# @name`).
 * **Run export:** when a run ends (finished or stopped), `run_requests` resolves with

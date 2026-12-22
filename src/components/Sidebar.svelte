@@ -11,7 +11,8 @@
   import { runCommand, shortcutHint } from "../lib/commands";
   import { currentOS, matchesShortcut, plainEnter } from "../lib/platform";
   import { errorMessage } from "../lib/api";
-  import { basename, joinPath } from "../lib/http";
+  import { basename } from "../lib/http";
+  import { droppedRows } from "../lib/treeDrag";
   import type { SearchHit } from "../lib/types";
   import TreeItem from "./TreeItem.svelte";
   import Badge from "./Badge.svelte";
@@ -416,8 +417,8 @@
         ondragleave={() => (rootDrop = false)}
         ondrop={(e) => {
           rootDrop = false;
-          const src = e.dataTransfer?.getData("text/x-httpdesk-path");
-          if (src && e.target === e.currentTarget) app.movePath(src, joinPath(app.root!, basename(src)));
+          const rows = droppedRows(e);
+          if (rows && e.target === e.currentTarget) app.moveRows(rows, app.root!);
         }}
       >
         {#each app.tree.children ?? [] as node (node.path)}

@@ -20,6 +20,12 @@ export function requestFiles(node: TreeNode): string[] {
   return (node.children ?? []).flatMap(requestFiles);
 }
 
+/** Every folder and file path under `node` (itself first), in the order the Explorer
+ *  shows them. */
+export function treePaths(node: TreeNode): string[] {
+  return [node.path, ...(node.children ?? []).flatMap(treePaths)];
+}
+
 /** The node at `path` under `node` (itself included), paths compared by `same` (as written by default). */
 export function findNode(node: TreeNode, path: string, same = (a: string, b: string) => a === b): TreeNode | undefined {
   if (same(node.path, path)) return node;

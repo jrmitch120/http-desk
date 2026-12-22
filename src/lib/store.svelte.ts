@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, type RequestArgs, type RunExportFormat } from "./api";
-import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf, workspaceLabel } from "./http";
+import { basename, counted, dirname, displayName, fileVariables, getDirective, hasScripts, joinAnd, joinPath, nameError, newRequest, promptMasked, requestNames, requestPrompts, uid, verbOf, workspaceLabel, workspaceRelativePath } from "./http";
 import { envColor, type EnvColor } from "./envColors";
 import { legacyPaneSizes } from "./panes";
 import { zoomOf } from "./zoom";
@@ -28,7 +28,8 @@ import { SessionStore, type EndedSend, type SessionHost, type TestMark } from ".
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
 import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
-import { fileKindOf, findNode, isRequestFile, requestFiles } from "./tree";
+import { fileKindOf, findNode, isRequestFile, requestFiles, treePaths } from "./tree";
+import { writeClipboard } from "./clipboard";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
 import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
@@ -383,6 +384,17 @@ export function outermostRows(rows: ExplorerRow[]): { paths: string[]; requests:
   for (const r of rows)
     if (r.key !== undefined && !paths.some((p) => isUnder(p, r.path)) && !requests.some((q) => sameRow(q, r))) requests.push({ path: r.path, key: r.key });
   return { paths, requests };
+}
+
+/** What a single move did: moved, refused (and why), or nothing to do. */
+type MoveOutcome = { kind: "moved" } | { kind: "refused"; reason: string } | { kind: "unchanged" };
+
+/** One thing an action on several Explorer rows didn't do, and why. */
+type Refusal = { name: string; reason: string };
+
+/** The one toast naming each refusal of an action on several rows: "Not moved: a (why) and b (why)." */
+function refusalMessage(verb: string, refusals: Refusal[]): string {
+  return `Not ${verb}: ${joinAnd(refusals.map((r) => `${r.name} (${r.reason})`))}.`;
 }
 
 /** The first few of `names`, quoted, for a confirmation: "a", "b", "c" and 2 more. */
@@ -1084,6 +1096,32 @@ class AppStore {
   async saveAll() {
     if (!(await this.settleUnparsed(Object.keys(this.docs)))) return;
     for (const p of this.dirtyDocs()) await this.save(p);
+  }
+
+  /** The unsaved Request files Explorer rows `rows` cover, each once: a file covers itself,
+   *  a request its file, a folder every Request file under it at any depth. */
+  private unsavedFilesOf(rows: ExplorerRow[]): string[] {
+    const dirty = this.dirtyDocs();
+    // A file row covers itself: isUnder counts a path as under itself.
+    return dirty.filter((p) => rows.some((r) => (r.key === undefined ? isUnder(r.path, p) : r.path === p)));
+  }
+
+  /** Whether Save on Explorer rows `rows` (`saveRows`) has anything to save. */
+  canSaveRows(rows: ExplorerRow[]): boolean {
+    return this.unsavedFilesOf(rows).length > 0;
+  }
+
+  /**
+   * Save on Explorer rows `rows` (GLOSSARY "Explorer selection"): saves every unsaved
+   * Request file they cover, each once, after asking about all their text that doesn't
+   * parse (Cancel saves none of them). False on Cancel or a failed save.
+   */
+  async saveRows(rows: ExplorerRow[]): Promise<boolean> {
+    const paths = this.unsavedFilesOf(rows);
+    if (!(await this.settleUnparsed(paths))) return false;
+    let ok = true;
+    for (const p of paths) if (this.isDocDirty(p)) ok = (await this.save(p)) && ok;
+    return ok;
   }
 
   /**
@@ -1983,11 +2021,56 @@ class AppStore {
     const doc = await this.loadDoc(path);
     const src = doc?.file.requests.find((r) => r._key === key);
     if (!doc || !src || this.refused(path)) return;
-    const copy: Request = { ...JSON.parse(snapshot(src)), name: `${displayName(src)} copy`, raw: null, leading: "", _key: uid() };
+    const [copyKey] = await this.addCopies(path, doc, [src]);
+    await this.openRequest(path, { key: copyKey });
+  }
+
+  /** Puts a copy of each of `srcs` (requests of the file at `path`) right after its
+   *  original, named "… copy", saving the file straight away if it was clean. The copies' keys. */
+  private async addCopies(path: string, doc: Doc, srcs: Request[]): Promise<string[]> {
     const wasClean = !this.isDocDirty(path);
-    doc.file.requests.splice(doc.file.requests.indexOf(src) + 1, 0, copy);
+    const keys = srcs.map((src) => {
+      const copy: Request = { ...JSON.parse(snapshot(src)), name: `${displayName(src)} copy`, raw: null, leading: "", _key: uid() };
+      doc.file.requests.splice(doc.file.requests.indexOf(src) + 1, 0, copy);
+      return copy._key!;
+    });
     if (wasClean) await this.save(path);
-    await this.openRequest(path, { key: copy._key });
+    return keys;
+  }
+
+  /**
+   * Duplicate on Explorer rows `rows` (GLOSSARY "Explorer selection"). One request row
+   * is single Duplicate (`duplicateRequest`). Of several rows, each request row is copied
+   * (folders and files are ignored) with single Duplicate's rules, no tab opens, and the
+   * copies become the Explorer selection. A file a view holds text that doesn't parse in
+   * is skipped, the others copied, with one toast naming each skipped file and why.
+   */
+  async duplicateRows(rows: ExplorerRow[]) {
+    if (rows.length === 1) {
+      if (rows[0].key !== undefined) await this.duplicateRequest(rows[0].path, rows[0].key);
+      return;
+    }
+    const picked = new Map<string, Set<string>>();
+    for (const row of rows) if (row.key !== undefined) picked.set(row.path, (picked.get(row.path) ?? new Set()).add(row.key));
+    const copies: ExplorerRow[] = [];
+    const refusals: Refusal[] = [];
+    for (const [path, keys] of picked) {
+      const doc = await this.loadDoc(path);
+      const srcs = doc?.file.requests.filter((r) => keys.has(r._key!)) ?? [];
+      if (!doc || !srcs.length) continue;
+      const why = this.texts.blocked(path);
+      if (why) {
+        refusals.push({ name: basename(path), reason: `${why[0].toLowerCase()}${why.slice(1)}` });
+        continue;
+      }
+      for (const key of await this.addCopies(path, doc, srcs)) copies.push({ path, key });
+      this.expanded[path] = true;
+    }
+    if (refusals.length) this.toast("error", `${refusalMessage("duplicated", refusals)} Fix the text, or save the file and choose what to keep.`);
+    if (copies.length) {
+      this.treeSelection = copies;
+      this.selectionAnchor = copies[0];
+    }
   }
 
   /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
@@ -2053,15 +2136,25 @@ class AppStore {
   }
 
   async movePath(from: string, to: string) {
-    if (from === to || to.startsWith(from + "/") || to.startsWith(from + "\\")) return;
+    const outcome = await this.moveOne(from, to);
+    if (outcome.kind === "refused") this.toast("error", outcome.reason);
+    if (outcome.kind === "moved") await this.afterMoves([from]);
+  }
+
+  /**
+   * Moves `from` to `to` without looking at the tree again: `moved`, `refused` with the
+   * reason (it never overwrites), or `unchanged` when there's nothing to do (the same
+   * place, or into itself). Open documents, tabs and the Explorer selection follow it.
+   */
+  private async moveOne(from: string, to: string): Promise<MoveOutcome> {
+    if (from === to || isUnder(from, to)) return { kind: "unchanged" };
     try {
       await api.renamePath(from, to);
     } catch (e) {
-      this.toast("error", errorMessage(e));
-      return;
+      return { kind: "refused", reason: errorMessage(e) };
     }
     // Re-point open documents and tabs (file or anything below a folder).
-    const remap = (p: string) => (p === from ? to : p.startsWith(from + "/") || p.startsWith(from + "\\") ? to + p.slice(from.length) : p);
+    const remap = (p: string) => (p === from ? to : isUnder(from, p) ? to + p.slice(from.length) : p);
     const docs: Record<string, Doc> = {};
     for (const [p, d] of Object.entries(this.docs)) {
       d.path = remap(p);
@@ -2069,12 +2162,39 @@ class AppStore {
     }
     this.docs = docs;
     for (const t of [...this.tabs, ...this.closed]) t.path = remap(t.path);
+    if (this.treeSelection.some((r) => remap(r.path) !== r.path)) this.treeSelection = this.treeSelection.map((r) => ({ ...r, path: remap(r.path) }));
     if (this.expanded[from]) this.expanded[to] = true;
     // No watcher event follows the app's own change: the Problems panel is told here.
     this.problems.moved(from, to);
     this.problems.changed(this.fileLineTargets(from, to));
+    return { kind: "moved" };
+  }
+
+  /** What follows the moves of `moved` (paths before they moved), single or several: the
+   *  tree is read again, and environments too if a moved folder may have held env files. */
+  private async afterMoves(moved: string[]) {
     await this.refreshTree();
-    await this.reloadFolderEnvironments(from);
+    await this.reloadFolderEnvironments(...moved);
+  }
+
+  /**
+   * Moves Explorer rows `rows` (GLOSSARY "Explorer selection") into folder `folder`: only
+   * folders and files move, requests stay in their files, and a row inside another one
+   * goes with it. Each move is a single move: one that would overwrite is refused while
+   * the others go ahead, and one toast names each refusal and why.
+   */
+  async moveRows(rows: ExplorerRow[], folder: string) {
+    const { paths } = outermostRows(rows.filter((r) => r.key === undefined));
+    if (paths.length === 1) return this.movePath(paths[0], joinPath(folder, basename(paths[0])));
+    const refusals: Refusal[] = [];
+    const moved: string[] = [];
+    for (const from of paths) {
+      const outcome = await this.moveOne(from, joinPath(folder, basename(from)));
+      if (outcome.kind === "refused") refusals.push({ name: basename(from), reason: outcome.reason });
+      if (outcome.kind === "moved") moved.push(from);
+    }
+    if (refusals.length) this.toast("error", refusalMessage("moved", refusals));
+    if (moved.length) await this.afterMoves(moved);
   }
 
   /** Of the paths the app moved or deleted, those a File line may read: anything but a
@@ -2083,14 +2203,46 @@ class AppStore {
     return paths.some(isRequestFile) ? [] : paths;
   }
 
-  /** After the app moved or deleted `path` (no watcher event follows): a folder may have held env files. */
-  private async reloadFolderEnvironments(path: string) {
-    if (!isRequestFile(path)) await this.loadEnvironments();
+  /** After the app moved or deleted `paths` (no watcher event follows): a folder may have held env files. */
+  private async reloadFolderEnvironments(...paths: string[]) {
+    if (!paths.every(isRequestFile)) await this.loadEnvironments();
   }
 
-  /** The rows an action from row `row` (its menu, its keys) acts on: the Explorer selection when the row is in it, else the row alone. */
+  /** The Explorer selection when row `row` is in it along with other rows (a selection of
+   *  several rows), else null. Actions from such a row act on the whole selection. */
+  selectionOfSeveral(row: ExplorerRow): ExplorerRow[] | null {
+    return this.isTreeSelected(row.path, row.key) && this.selectedRows.length > 1 ? [...this.selectedRows] : null;
+  }
+
+  /** The rows an action from row `row` (its menu, its keys, a drag starting on it) acts
+   *  on: the selection of several rows it's in (`selectionOfSeveral`), else the row alone. */
   actingRows(row: ExplorerRow): ExplorerRow[] {
-    return this.isTreeSelected(row.path, row.key) ? [...this.selectedRows] : [row];
+    return this.selectionOfSeveral(row) ?? [row];
+  }
+
+  /** The paths of Explorer rows `rows`, absolute or (`relative`) relative to the workspace
+   *  folder: in Explorer order, a request standing for its file, each path once. */
+  rowPaths(rows: ExplorerRow[], relative: boolean): string[] {
+    const order = new Map((this.tree ? treePaths(this.tree) : []).map((path, i) => [path, i]));
+    const rank = (path: string) => order.get(path) ?? order.size;
+    const paths = [...new Set(rows.map((r) => r.path))].sort((a, b) => rank(a) - rank(b));
+    const root = this.root;
+    return relative && root ? paths.map((path) => workspaceRelativePath(root, path)) : paths;
+  }
+
+  /**
+   * Copy path / Copy relative path on Explorer rows `rows`: their paths (`rowPaths`), one
+   * per line, with no toast (only a failure says so). Through the clipboard plugin: a
+   * native menu click doesn't reach the page as a click, so the webview's clipboard may
+   * refuse it.
+   */
+  async copyRowPaths(rows: ExplorerRow[], relative: boolean) {
+    const paths = this.rowPaths(rows, relative);
+    try {
+      await writeClipboard(paths.join("\n"));
+    } catch (e) {
+      this.toast("error", `Couldn't copy the path: ${errorMessage(e)}`);
+    }
   }
 
   /**
@@ -2944,6 +3096,7 @@ class AppStore {
    */
   selectRow(row: ExplorerRow, how: "only" | "toggle" | "range", start?: ExplorerRow) {
     row = row.key === undefined ? { path: row.path } : { path: row.path, key: row.key };
+    const shown = this.selectedRows;
     this.pathSelection = null;
     if (how === "only") {
       this.treeSelection = [];
@@ -2956,9 +3109,9 @@ class AppStore {
       this.selectionAnchor = from < 0 ? row : anchor;
       return;
     } else {
-      // A folder or file is toggled into the picked rows only; a request also into the
-      // active request when nothing is picked.
-      const picked = row.key === undefined ? this.treeSelection : this.selectedRows;
+      // Toggled into the selection as shown: the picked rows, else the selected path (an
+      // other file a plain click selected), else, for a request only, the active request.
+      const picked = this.treeSelection.length || shown.every((r) => r.key === undefined) || row.key !== undefined ? shown : [];
       this.treeSelection = picked.some((r) => sameRow(r, row)) ? picked.filter((r) => !sameRow(r, row)) : [...picked, row];
     }
     this.selectionAnchor = row;
