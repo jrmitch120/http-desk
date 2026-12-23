@@ -31,6 +31,9 @@ pub struct HttpFile {
     pub mixed_endings: bool,
     /// The file started with a UTF-8 byte order mark (stripped for parsing, written back on save).
     pub bom: bool,
+    /// As [`Request::blank_before`], for [`Self::trailing`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blank_before_trailing: bool,
 }
 
 impl HttpFile {
@@ -312,6 +315,11 @@ pub struct Request {
     pub leading: String,
     /// Original block text. Lets the serializer emit untouched requests byte-for-byte.
     pub raw: Option<String>,
+    /// Write at least one blank line before this request (its `leading` included): it was
+    /// moved next to other text than it was read after. Never set by the parser, so a file
+    /// that wasn't reordered saves back byte for byte.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blank_before: bool,
 }
 
 impl Default for Request {
@@ -333,6 +341,7 @@ impl Default for Request {
             response_handler: None,
             leading: String::new(),
             raw: None,
+            blank_before: false,
         }
     }
 }

@@ -31,8 +31,9 @@ import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
 import { fileKindOf, findNode, isRequestFile, requestFiles, treePaths } from "./tree";
 import { writeClipboard } from "./clipboard";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
+import { applyOrder, handTextOn, inPlaceOf, orderWith, stepFrom, textTakers, type RequestPlace } from "./requestOrder";
 import { LayoutStore, type LayoutHost } from "./layoutStore.svelte";
-import { docSnapshot, fileShot, kept, restShot, snapshot } from "./snapshots.svelte";
+import { docSnapshot, fileShot, FileStamp, kept, restShot, snapshot } from "./snapshots.svelte";
 import { forgetEditors } from "./editorMemory";
 import { fileEdit, fileView, showsView, sourceEdit, sourceView, TextViews, type FileEdit, type SourceEdit, type TextView, type TextViewsHost, type UnparsedText } from "./textViews.svelte";
 import { WorkspaceProblems, type ProblemsHost } from "./workspaceProblems.svelte";
@@ -41,7 +42,7 @@ import { chosenAgent, DEFAULT_AGENT_COMMAND, type AskContext, type AskWindow, ty
 import { AgentHint, missingAgentInstructions } from "./agentHint.svelte";
 import type { FileFact } from "./fileFacts";
 import { sharedAuthorization, sharedHeaders } from "./sharedLines";
-import { undoDelete, undoDiscard, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoHost, type UndoStep, type UnsavedDoc } from "./explorerUndo";
+import { textChangedHands, undoDelete, undoDiscard, undoLabel, type DeletedRequest, type DiscardedDoc, type DiscardedRequest, type TrashedPath, type UndoHost, type UndoStep, type UnsavedDoc } from "./explorerUndo";
 import { applied, planAuthorization, planHeader, setAuthorization, setHeader, type HeaderChange, type Target } from "./multiEdit";
 import { isRequestTab, newFileTab, newTab, type RequestSection, type RequestTab, type Tab } from "./tabView";
 import type {
@@ -87,6 +88,8 @@ export interface Doc {
   savedHeader: string;
   /** The rest of the file as last loaded/saved (`fileShot`'s `rest`): the text after its last request, its line ending and byte order mark. */
   savedRest: string;
+  /** The keys of the requests a reorder since loaded or saved took the text before them from, or gave some: not the text their `saved` JSON has. */
+  textHandedOn?: string[];
   externalChange: boolean;
   missing: boolean;
   /** Requests of Orphaned tabs: gone from the file on disk but still open, with
@@ -96,6 +99,12 @@ export interface Doc {
   sources: Record<string, SourceEdit>;
   /** The text the user typed in the file's file view, and the file it goes with (textViews.svelte.ts). */
   fileText: FileEdit | null;
+}
+
+/** What a change to a file came to (`changeAndSave`): what it returned, and whether the file was saved, left with the unsaved edits it had, or failed to save. */
+interface Changed<T> {
+  result: T;
+  as: "saved" | "dirty" | "failed";
 }
 
 /** An answer to `AppStore.askWhatToKeep`. */
@@ -1059,26 +1068,136 @@ class AppStore {
    *  appended to it; unedited ones stay orphaned so a request another editor
    *  removed isn't silently restored. */
   async save(path: string, revive: string[] = []): Promise<boolean> {
-    if (!(await this.settleUnparsed([path]))) return false;
-    const doc = this.docs[path];
-    if (!doc) return false;
+    return this.inTurn(path, async () => {
+      if (!(await this.settleUnparsed([path]))) return false;
+      const doc = this.docs[path];
+      return !!doc && this.write(path, doc, $state.snapshot(doc.file) as HttpFile, { revive });
+    });
+  }
+
+  /** Per file, the last of its saves and changes from outside its views under way. Each
+   *  starts from what the one before it left: overlapping, one would write the file
+   *  without the other's change. */
+  private turns = new Map<string, Promise<unknown>>();
+
+  /** Runs `task`, which saves or changes the file at `path`, once those under way there end. It mustn't wait for another turn there. */
+  private inTurn<T>(path: string, task: () => Promise<T>): Promise<T> {
+    const before = this.turns.get(path);
+    const done = before ? before.then(task) : task();
+    const settled = done.then(() => {}, () => {});
+    this.turns.set(path, settled);
+    void settled.then(() => {
+      if (this.turns.get(path) === settled) this.turns.delete(path);
+    });
+    return done;
+  }
+
+  /**
+   * Writes `file` (`doc`'s, or a copy of it that `change` was made to) to `path`, then puts
+   * it in the document's place, saved. What was edited there meanwhile stays, as unsaved
+   * edits (`savedAs`). False, saying why, when it can't be written. `revive` as for `save`.
+   */
+  private async write(path: string, doc: Doc, file: HttpFile, { revive = [], change }: { revive?: string[]; change?: (file: HttpFile) => void } = {}): Promise<boolean> {
     try {
-      const file = $state.snapshot(doc.file) as HttpFile;
-      const back = doc.orphans.filter((r) => revive.includes(r._key!) || doc.saved[r._key!] !== snapshot(r));
+      const was = FileStamp.of(doc.file);
+      const wasOrphans = doc.orphans.map(snapshot).join();
+      const wasSources = { ...doc.sources };
+      const wasText = doc.fileText;
+      const back = doc.orphans.filter((r) => revive.includes(r._key!) || doc.saved[r._key!] !== snapshot(r)).map((r) => r._key!);
       // Text that preceded the request in the old file may still be there.
-      file.requests.push(...back.map((r) => ({ ...($state.snapshot(r) as Request), leading: "" })));
+      const putBack = (to: HttpFile) => to.requests.push(...doc.orphans.filter((r) => back.includes(r._key!)).map((r) => ({ ...($state.snapshot(r) as Request), leading: "" })));
+      putBack(file);
+      const sent = { ...fileShot(file), requests: new Map(file.requests.map((r) => [r._key!, { shot: snapshot(r), leading: r.leading }])) };
       const keys = file.requests.map((r) => r._key!);
       const fresh = await api.saveHttpFile(path, file);
       // Same order and count as what we sent: carry keys over by index.
       fresh.requests.forEach((r, i) => (r._key = keys[i] ?? uid()));
-      const orphans = doc.orphans.filter((r) => !back.includes(r));
-      this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, fresh, orphans, doc.saved)));
+      // Text typed during the save, and not read yet, was typed over the file as it was.
+      if (this.texts.waiting(path)) await this.texts.readNow(path);
+      const edited =
+        this.docs[path] === doc &&
+        (!was.matches(doc.file) || doc.orphans.map(snapshot).join() !== wasOrphans || doc.fileText !== wasText || Object.entries(doc.sources).some(([key, edit]) => wasSources[key] !== edit));
+      this.fromElsewhere(() => {
+        const orphans = doc.orphans.filter((r) => !back.includes(r._key!));
+        const next = this.makeDoc(path, fresh, orphans, doc.saved);
+        if (!edited) {
+          this.docs[path] = next;
+          return;
+        }
+        change?.(doc.file);
+        putBack(doc.file);
+        this.savedAs(doc, next, sent);
+      });
       for (const t of this.tabs) if (t.path === path) delete this.prefills[t.id];
       return true;
     } catch (e) {
       this.toast("error", `Save failed: ${errorMessage(e)}`);
       return false;
     }
+  }
+
+  /**
+   * `doc`, edited while its file was written, is saved as `next`: only what differs from
+   * what was `sent` stays an unsaved edit. The rest becomes as it reads from the file.
+   */
+  private savedAs(doc: Doc, next: Doc, sent: { header: string; rest: string; requests: Map<string, { shot: string; leading: string }> }) {
+    const fresh = new Map(next.file.requests.map((r) => [r._key!, r]));
+    const now = { header: JSON.stringify(doc.file.header), rest: restShot(doc.file) };
+    // Text that doesn't parse goes with the file, or the request, just as it is.
+    if (fileEdit(doc)?.parses !== false) {
+      doc.file.requests = doc.file.requests.map((r) => {
+        const [was, saved] = [sent.requests.get(r._key!), fresh.get(r._key!)];
+        if (!was || !saved || sourceEdit(doc, r)?.parses === false) return r;
+        if (was.shot === snapshot(r)) return saved;
+        return was.leading === r.leading ? { ...r, leading: saved.leading, blankBefore: undefined } : r;
+      });
+      if (now.header === sent.header) doc.file.header = next.file.header;
+      if (now.rest === sent.rest) {
+        doc.file.trailing = next.file.trailing;
+        doc.file.blankBeforeTrailing = undefined;
+      }
+    }
+    const { saved, savedOrder, savedHeader, savedRest, orphans } = next;
+    Object.assign(doc, { saved, savedOrder, savedHeader, savedRest, orphans, textHandedOn: undefined, externalChange: false, missing: false });
+  }
+
+  /**
+   * Makes `change` to the file at `path` from outside its views (the Explorer's actions,
+   * edits across files), saving it straight away if it was clean. A clean file is written
+   * changed before the document shows it, so it never reads as unsaved meanwhile; if that
+   * fails, the change stays as an unsaved edit. `change` may run twice, on a copy then on
+   * the document's file, edited meanwhile perhaps, so it touches only the file it's given
+   * and takes requests by key, any of them gone. What it returns, or null when the
+   * document went meanwhile, or a view holds text that doesn't parse that the change to
+   * requests `touched` would stop standing for (`refused`).
+   */
+  private async changeFile<T>(path: string, change: (file: HttpFile) => T, touched: string[] = []): Promise<T | null> {
+    return (await this.changeAndSave(path, change, touched))?.result ?? null;
+  }
+
+  /** `changeFile`, saying too whether the file was `saved`, left with the unsaved edits it had (`dirty`), or `failed` to save. */
+  private changeAndSave<T>(path: string, change: (file: HttpFile) => T, touched: string[] = []): Promise<Changed<T> | null> {
+    return this.inTurn(path, () => this.changeInTurn(path, change, touched));
+  }
+
+  /** `changeAndSave`, for a caller whose turn it is (`inTurn`). */
+  private async changeInTurn<T>(path: string, change: (file: HttpFile) => T, touched: string[] = []): Promise<Changed<T> | null> {
+    // Text typed a moment before is an unsaved edit once it's read.
+    await this.texts.readNow(path);
+    const doc = this.docs[path];
+    if (!doc || this.refused(path, touched)) return null;
+    let result!: T;
+    const make = (file: HttpFile) => void (result = change(file));
+    const wasClean = !this.isDocDirty(path);
+    if (wasClean) {
+      // Cloned too: outside a browser, Svelte's snapshot is the document's own file.
+      const file = structuredClone($state.snapshot(doc.file) as HttpFile);
+      make(file);
+      if (await this.write(path, doc, file, { change: make })) return { result, as: "saved" };
+      if (this.docs[path] !== doc) return null;
+    }
+    this.fromElsewhere(() => make(doc.file));
+    return { result, as: wasClean ? "failed" : "dirty" };
   }
 
   /** Saves a tab's file; an Orphaned tab's request is written back into it. */
@@ -1675,7 +1794,9 @@ class AppStore {
     const saved = doc.saved[key] ? savedRequest(doc, key) : null;
     const idx = doc.file.requests.findIndex((r) => r._key === key);
     if (idx >= 0) {
-      if (saved) doc.file.requests[idx] = saved;
+      const now = doc.file.requests[idx];
+      // Text a reorder handed on is another request's now: putting it back would write it twice.
+      if (saved) doc.file.requests[idx] = inPlaceOf(now, doc.textHandedOn?.includes(key) ? { ...saved, leading: now.leading } : saved);
       else doc.file.requests.splice(idx, 1); // never saved
       return;
     }
@@ -1814,6 +1935,7 @@ class AppStore {
       saved: { ...doc.saved },
       sources: { ...doc.sources },
       fileText: doc.fileText,
+      textHandedOn: doc.textHandedOn,
     };
   }
 
@@ -1871,7 +1993,7 @@ class AppStore {
     const req: Request = { ...restored, leading: "", _key: at >= 0 ? doc.file.requests[at]._key! : uid() };
     if (at >= 0) {
       // Text that preceded the request in its file stays as it is.
-      doc.file.requests[at] = { ...req, leading: doc.file.requests[at].leading };
+      doc.file.requests[at] = inPlaceOf(doc.file.requests[at], { ...req, leading: doc.file.requests[at].leading });
     } else {
       doc.file.requests.push(req);
     }
@@ -2006,10 +2128,8 @@ class AppStore {
         sections.push("headers");
       }
     }
-    const wasClean = !this.isDocDirty(path);
     ensureKey(req);
-    doc.file.requests.push(req);
-    if (wasClean) await this.save(path);
+    if ((await this.changeFile(path, (file) => file.requests.push(req))) === null) return;
     await this.openRequest(path, { key: req._key });
     this.expanded[path] = true;
     const tab = this.activeTab;
@@ -2021,21 +2141,24 @@ class AppStore {
     const doc = await this.loadDoc(path);
     const src = doc?.file.requests.find((r) => r._key === key);
     if (!doc || !src || this.refused(path)) return;
-    const [copyKey] = await this.addCopies(path, doc, [src]);
-    await this.openRequest(path, { key: copyKey });
+    const [copyKey] = await this.addCopies(path, [key]);
+    if (copyKey) await this.openRequest(path, { key: copyKey });
   }
 
-  /** Puts a copy of each of `srcs` (requests of the file at `path`) right after its
+  /** Puts a copy of each of requests `keys` of the file at `path` right after its
    *  original, named "… copy", saving the file straight away if it was clean. The copies' keys. */
-  private async addCopies(path: string, doc: Doc, srcs: Request[]): Promise<string[]> {
-    const wasClean = !this.isDocDirty(path);
-    const keys = srcs.map((src) => {
-      const copy: Request = { ...JSON.parse(snapshot(src)), name: `${displayName(src)} copy`, raw: null, leading: "", _key: uid() };
-      doc.file.requests.splice(doc.file.requests.indexOf(src) + 1, 0, copy);
-      return copy._key!;
-    });
-    if (wasClean) await this.save(path);
-    return keys;
+  private async addCopies(path: string, keys: string[]): Promise<string[]> {
+    const copyKeys = keys.map(uid);
+    const copies = await this.changeFile(path, ({ requests }) =>
+      keys.flatMap((key, i) => {
+        const at = requests.findIndex((r) => r._key === key);
+        if (at < 0) return [];
+        const src = requests[at];
+        requests.splice(at + 1, 0, { ...JSON.parse(snapshot(src)), name: `${displayName(src)} copy`, raw: null, leading: "", _key: copyKeys[i] });
+        return [copyKeys[i]];
+      }),
+    );
+    return copies ?? [];
   }
 
   /**
@@ -2063,7 +2186,7 @@ class AppStore {
         refusals.push({ name: basename(path), reason: `${why[0].toLowerCase()}${why.slice(1)}` });
         continue;
       }
-      for (const key of await this.addCopies(path, doc, srcs)) copies.push({ path, key });
+      for (const key of await this.addCopies(path, srcs.map((r) => r._key!))) copies.push({ path, key });
       this.expanded[path] = true;
     }
     if (refusals.length) this.toast("error", `${refusalMessage("duplicated", refusals)} Fix the text, or save the file and choose what to keep.`);
@@ -2073,6 +2196,56 @@ class AppStore {
     }
   }
 
+  /** The keys of the requests a drag or Alt+↑ / Alt+↓ on request row `row` moves: those of
+   *  its file among the rows it acts on (`actingRows`). Nothing else selected moves. */
+  private movingRequests(row: RequestRef): Set<string> {
+    return new Set(this.actingRows(row).flatMap((r) => (r.path === row.path && r.key !== undefined ? [r.key] : [])));
+  }
+
+  /** Whether dropping request row `row` at `to` in its file would move anything (`moveRequests`). */
+  wouldMoveRequests(row: RequestRef, to: RequestPlace): boolean {
+    const requests = this.docs[row.path]?.file.requests;
+    return !!requests && orderWith(requests, this.movingRequests(row), to) !== null;
+  }
+
+  /**
+   * Moves request row `row`, with the selected requests of its file when it's in the
+   * Explorer selection, to `to` in that file. Saved straight away if the file was clean;
+   * where nothing would move, nothing changes. Refused as a whole while a view holds text
+   * that doesn't parse that the move would stop standing for (`refused`).
+   */
+  moveRequests(row: RequestRef, to: RequestPlace): Promise<void> {
+    const keys = this.movingRequests(row);
+    return this.inTurn(row.path, () => this.reorderFile(row.path, keys, () => to));
+  }
+
+  /** Alt+↑ (-1) / Alt+↓ (1) on request row `row`: what a drag from it would move goes past
+   *  the nearest other request that way, if there is one. The Explorer's focus stays on it. */
+  stepRequests(row: RequestRef, step: -1 | 1): Promise<void> {
+    const keys = this.movingRequests(row);
+    return this.inTurn(row.path, () => this.reorderFile(row.path, keys, (requests) => stepFrom(requests, keys, step), row));
+  }
+
+  /** Moves requests `keys` of the file at `path` where `place` says, then focuses Explorer row `focus`. Its turn there comes first (`inTurn`). */
+  private async reorderFile(path: string, keys: Set<string>, place: (requests: Request[]) => RequestPlace | null, focus?: ExplorerRow) {
+    // Text typed a moment before stands for the file as it was: it's read in first.
+    await this.texts.readNow(path);
+    const doc = this.docs[path];
+    const to = doc && place(doc.file.requests);
+    if (!to || !orderWith(doc.file.requests, keys, to)) return;
+    const move = (file: HttpFile) => {
+      const order = orderWith(file.requests, keys, to);
+      return order ? applyOrder(file, keys, order) : [];
+    };
+    const done = await this.changeInTurn(path, move, [...keys, ...textTakers(doc.file.requests, keys)]);
+    if (!done) return;
+    const changed = done.result;
+    // Once saved, the `saved` JSON has the text as it is now.
+    if (done.as !== "saved") doc.textHandedOn = [...(doc.textHandedOn ?? []), ...changed];
+    if (this.undoStep?.action === "discard") this.undoStep = textChangedHands(this.undoStep, path, changed);
+    if (focus) this.explorerRowWanted = focus;
+  }
+
   /** Renames a request, asking for the name. From tab `fromTab` (its Rename command), that tab is kept, as any change made in it. */
   async renameRequest(path: string, key: string, fromTab?: string) {
     const doc = await this.loadDoc(path);
@@ -2080,10 +2253,11 @@ class AppStore {
     if (!req || this.refused(path, [key])) return;
     const r = await this.prompt("Rename request", displayName(req));
     if (r === null || !r.trim()) return;
-    const wasClean = !this.isDocDirty(path);
     if (fromTab) this.keepTab(fromTab);
-    this.fromElsewhere(() => (req.name = r.trim()));
-    if (wasClean) await this.save(path);
+    await this.changeFile(path, (file) => {
+      const named = file.requests.find((q) => q._key === key);
+      if (named) named.name = r.trim();
+    }, [key]);
   }
 
   // ---------------------------------------------------------------- files
@@ -2280,10 +2454,8 @@ class AppStore {
   private deleteRefused(requests: LoadedRequest[], alone: boolean): boolean {
     for (const path of new Set(requests.map((r) => r.path))) {
       const all = this.docs[path]?.file.requests ?? [];
-      const keys = requests.filter((r) => r.path === path).flatMap(({ key, req }) => {
-        const next = all[all.indexOf(req) + 1];
-        return [key, ...(req.leading && next ? [next._key!] : [])];
-      });
+      const deleted = new Set(requests.filter((r) => r.path === path).map((r) => r.key));
+      const keys = [...deleted, ...textTakers(all, deleted)];
       if (alone) return this.refused(path, keys);
       const why = this.texts.blocked(path, keys);
       if (!why) continue;
@@ -2334,27 +2506,33 @@ class AppStore {
   }
 
   /** Removes requests `keys` from the file at `path`, closing their tabs; saves it at once if it was clean. Returns what Undo puts back. */
-  private async removeRequests(path: string, keys: string[]): Promise<DeletedRequest[]> {
-    const doc = this.docs[path];
-    if (!doc) return [];
-    const wasClean = !this.isDocDirty(path);
-    const removed: DeletedRequest[] = [];
-    for (const key of keys) {
-      const idx = doc.file.requests.findIndex((r) => r._key === key);
-      if (idx < 0) continue;
-      // Keep verbatim text that preceded the request (section dividers, notes).
-      const req = doc.file.requests[idx];
-      removed.push({ path, request: $state.snapshot(req) as Request, after: idx > 0 ? doc.file.requests[idx - 1]._key! : null, saved: wasClean });
-      if (req.leading) {
-        const next = doc.file.requests[idx + 1];
-        if (next) next.leading = req.leading + next.leading;
-        else doc.file.trailing = req.leading + doc.file.trailing;
-      }
-      doc.file.requests.splice(idx, 1);
-      this.closeRequestTabs(path, key);
-    }
-    if (wasClean) await this.save(path);
-    return removed;
+  private removeRequests(path: string, keys: string[]): Promise<DeletedRequest[]> {
+    return this.inTurn(path, async () => {
+      await this.texts.readNow(path);
+      const requests = this.docs[path]?.file.requests;
+      const touched = requests ? [...keys, ...textTakers(requests, new Set(keys))] : [];
+      if (!requests || this.refused(path, touched)) return [];
+      const closeTabs = () => keys.forEach((key) => this.closeRequestTabs(path, key));
+      closeTabs();
+      const done = await this.changeInTurn(path, (file) => {
+        const removed: Omit<DeletedRequest, "saved">[] = [];
+        for (const key of keys) {
+          const idx = file.requests.findIndex((r) => r._key === key);
+          if (idx < 0) continue;
+          const req = file.requests[idx];
+          const next = file.requests[idx + 1];
+          removed.push({ path, request: $state.snapshot(req) as Request, after: idx > 0 ? file.requests[idx - 1]._key! : null, next: next?._key ?? null });
+          // Keep verbatim text that preceded the request (section dividers, notes).
+          handTextOn(file, req.leading, next);
+          file.requests.splice(idx, 1);
+        }
+        return removed;
+      }, touched);
+      if (!done) return [];
+      // Its row was there until the file was saved: a tab may have opened from it.
+      closeTabs();
+      return done.result.map((r) => ({ ...r, saved: done.as !== "dirty" }));
+    });
   }
 
   /** Closes the tabs of request `key` of `path`, gone from its file. */
@@ -3341,12 +3519,12 @@ class AppStore {
         return store.docs;
       },
       readDoc: (path) => store.readDoc(path, {}),
-      blocked: (path) => !!store.texts.blocked(path, []),
+      blocked: async (path) => (await store.texts.readNow(path), !!store.texts.blocked(path, [])),
       isDocDirty: (path) => store.isDocDirty(path),
       isRequestDirty: (path, key) => store.isRequestDirty(path, key),
       findRequest: (path, key) => store.findRequest(path, key),
       fromElsewhere: (change) => store.fromElsewhere(change),
-      save: (path) => store.save(path),
+      changeFile: (path, change) => store.changeFile(path, change),
       refreshTree: () => store.refreshTree(),
       loadEnvironments: () => store.loadEnvironments(),
       problemsChanged: (path) => store.problems.changed(store.fileLineTargets(path)),
@@ -3742,6 +3920,7 @@ class AppStore {
     // Nothing changes if a file it would rewrite can't be (an open one's view holds text that doesn't parse).
     const changed: RequestRef[] = [];
     for (const [path, list] of byFile) {
+      await this.texts.readNow(path);
       const requests = this.docs[path]?.file.requests ?? [];
       const keys = list.flatMap((u) => (u.kind === "request" && requests[u.index] ? [requests[u.index]._key!] : []));
       if (this.refused(path, keys)) return false;
@@ -3819,7 +3998,8 @@ class AppStore {
   }
 
   /** Whether a Multi-request edit on `scope` is refused: a view of one of its files holds text that doesn't parse (`refused`); nothing changes then. */
-  private multiEditRefused(scope: MultiEditScope): boolean {
+  private async multiEditRefused(scope: MultiEditScope): Promise<boolean> {
+    for (const path of this.multiEditFiles(scope)) await this.texts.readNow(path);
     const keys = new Map<string, string[]>();
     for (const t of this.multiEditTargets(scope)) keys.set(t.path, [...(keys.get(t.path) ?? []), t.request._key!]);
     return [...keys].some(([path, k]) => this.refused(path, k));
@@ -3837,7 +4017,7 @@ class AppStore {
   async setAuthorization(scope: MultiEditScope): Promise<boolean> {
     if (!(await this.multiEditReady(scope))) return false;
     const choice = await this.setAuthorizationForm.ask({ scope });
-    if (!choice || this.multiEditRefused(scope)) return false;
+    if (!choice || (await this.multiEditRefused(scope))) return false;
     const chosen = applied(planAuthorization(this.multiEditTargets(scope), choice.auth), choice.replace, choice.warned);
     return this.multiEditApply(chosen, (req) => setAuthorization(req, choice.auth), choice.auth.kind === "none" ? "Removed authorization from" : "Set authorization on");
   }
@@ -3893,7 +4073,7 @@ class AppStore {
   async setHeader(scope: MultiEditScope): Promise<boolean> {
     if (!(await this.multiEditReady(scope))) return false;
     const choice = await this.setHeaderForm.ask({ scope });
-    if (!choice || this.multiEditRefused(scope)) return false;
+    if (!choice || (await this.multiEditRefused(scope))) return false;
     const { change } = choice;
     const chosen = applied(planHeader(this.multiEditTargets(scope), change), choice.replace);
     return this.multiEditApply(chosen, (req) => setHeader(req, change), change.op === "remove" ? `Removed ${change.name.trim()} from` : `Set ${change.name.trim()} on`);
@@ -3911,7 +4091,7 @@ class AppStore {
       if (scope.kind === "folder") this.toast("info", `There are no requests in ${basename(scope.path)}.`);
       return false;
     }
-    return !this.multiEditRefused(scope);
+    return !(await this.multiEditRefused(scope));
   }
 
   /**
@@ -3920,9 +4100,9 @@ class AppStore {
    */
   private async multiEditApply(chosen: Target[], edit: (req: Request) => void, done: string): Promise<boolean> {
     if (!chosen.length) return false;
-    const byFile = new Map<string, Target[]>();
-    for (const t of chosen) byFile.set(t.path, [...(byFile.get(t.path) ?? []), t]);
-    const result = await this.editFiles([...byFile].map(([path, targets]) => [path, () => targets.forEach((t) => edit(t.request))]));
+    const byFile = new Map<string, Set<string>>();
+    for (const t of chosen) byFile.set(t.path, (byFile.get(t.path) ?? new Set()).add(t.request._key!));
+    const result = await this.editFiles([...byFile].map(([path, keys]) => [path, (file) => file.requests.filter((r) => keys.has(r._key!)).forEach(edit)]));
     const where = byFile.size === 1 ? basename([...byFile.keys()][0]) : counted(byFile.size, "file");
     this.closingToast(`${done} ${counted(chosen.length, "request")} in ${where}.`, result, chosen.flatMap((t) => (t.request._key ? [{ path: t.path, key: t.request._key }] : [])));
     return true;
@@ -3931,7 +4111,7 @@ class AppStore {
   /**
    * An edit across files, by Rename variable's contract: file by file (loaded if need
    * be; a missing one is skipped), `edit` is made as a change from elsewhere (a Preview
-   * tab stays one); a file without unsaved edits is saved at once, one with unsaved
+   * tab stays one, `changeFile`); a file without unsaved edits is saved at once, one with unsaved
    * edits is changed and left unsaved, and one whose save fails is left unsaved too (the
    * failure is reported).
    */
@@ -3940,12 +4120,11 @@ class AppStore {
     for (const [path, edit] of edits) {
       const doc = await this.loadDoc(path);
       if (!doc || doc.missing) continue;
-      const wasClean = !this.isDocDirty(path);
-      this.fromElsewhere(() => edit(doc.file));
+      const changed = await this.changeAndSave(path, edit);
+      if (!changed) continue;
       result.edited++;
       result.paths.push(path);
-      if (!wasClean) result.dirty.push(basename(path));
-      else if (!(await this.save(path))) result.failed.push(basename(path));
+      if (changed.as !== "saved") result[changed.as].push(basename(path));
     }
     return result;
   }
@@ -4002,6 +4181,7 @@ class AppStore {
     const targets = choice.references ? await this.authRenameTargets(name, dir) : [];
     const changed: RequestRef[] = [];
     for (const { path, file } of targets) {
+      await this.texts.readNow(path);
       const requests = this.docs[path]?.file.requests ?? [];
       const keys = renameAuthInFile(structuredClone(file), name, next).requests.flatMap((i) => (requests[i] ? [requests[i]._key!] : []));
       if (this.refused(path, keys)) return null;

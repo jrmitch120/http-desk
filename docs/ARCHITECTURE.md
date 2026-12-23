@@ -349,6 +349,7 @@ HttpFile {
     line_ending: Lf | Crlf,     // most breaks' ending: what text written anew gets
     mixed_endings: bool,        // both CRLF and LF: read as written, each `\r` kept
     bom: bool,                  // the file started with a UTF-8 BOM
+    blank_before_trailing: bool, // as a request's `blank_before`, for `trailing`
 }
 
 Request {
@@ -368,6 +369,7 @@ Request {
     response_handler: Option<String>, // verbatim "> {% … %}" / ">> file"; response_handler_parts() is the form that runs
     leading: String,            // verbatim non-request blocks preceding this request
     raw: Option<String>,        // original text, enables lossless round-trip
+    blank_before: bool,         // a reorder put it next to other text: write a blank line before it
 }
 
 KeyValue {
@@ -1228,10 +1230,10 @@ Decisions made during implementation, beyond the plan above:
   files) and shows the plan live; while OAuth 2.0 is chosen with no configuration
   picked (`shownType`), it can't be applied. `app.setAuthorization(path)` follows Rename
   variable's contract: refused (`refused` with every request's key) before the form and
-  again on apply while a view of the file holds text that doesn't parse; the edit goes
-  through `fromElsewhere` (a Preview tab stays one; Orphaned tabs' requests are in no
-  file, so untouched); a clean file is saved at once, one with unsaved edits left
-  unsaved; a toast gives the count. The serializer's in-place path (#304) writes only
+  again on apply while a view of the file holds text that doesn't parse; the edit is
+  [a change from outside its views](#changing-a-file) (a Preview tab stays one; Orphaned
+  tabs' requests are in no file, so untouched): a clean file is saved at once, one with
+  unsaved edits left unsaved; a toast gives the count. The serializer's in-place path (#304) writes only
   the authorization lines.
   #307 widens the target to a `MultiEditScope`: a Request file, a folder (the Explorer's
   folder menu; `requestFiles` under it, folders with their own env file included) or the
@@ -1280,8 +1282,8 @@ Decisions made during implementation, beyond the plan above:
   in that header, which the form refuses too (the form offers Set authorization… instead). The
   form is `SetHeader.svelte` through `app.settingHeader`; `app.setHeader(scope)` shares
   Set authorization…'s preparation (`multiEditReady`: load, no requests, refusal) and
-  apply loop (`multiEditApply`: `fromElsewhere`, save clean files, leave dirty ones
-  unsaved, the closing message's counts). The header lines are written in place (#303).
+  apply loop (`multiEditApply`: `editFiles`, which goes through `changeAndSave` file by
+  file, and the closing message's counts). The header lines are written in place (#303).
 * <a id="rename-auth-configuration"></a>**Rename Auth configuration** (the Rename button
   of the Environments modal's Auth configurations, #305) follows Rename variable's
   contract (`app.renameAuthConfiguration(name, dir, environment)`, the form
@@ -2181,7 +2183,8 @@ Decisions made during implementation, beyond the plan above:
   request leaves that text standing. And every action from outside the views that would
   change it is refused, changing nothing, with a toast saying why (`app.texts.blocked`,
   the store's `refused`): explorer New request, Duplicate (while the file view's text
-  doesn't parse), Rename and Delete request, Restore request from History, Rename
+  doesn't parse), Rename and Delete request, reordering requests (also while the source of
+  a request that would take over text doesn't parse), Restore request from History, Rename
   variable (checked for every file it would rewrite before anything is written), the
   check strip's Add File variable fix and Extract to variable. Deleting, moving or
   reloading the file itself, and closing a view with Don't save, are the user discarding
@@ -2405,6 +2408,28 @@ Decisions made during implementation, beyond the plan above:
   leaves out the actions on the row alone (TreeItem's `rowMenu`).
   Global variables and cookies carry from file to file, being the Session's; Request
   variables don't, because exchanges are keyed by (file, `# @name`).
+* **Reordering requests** (#420): dragging a request row, or Alt+↑ / Alt+↓ on it, moves
+  that request within its file, or all the selected requests of that file together, in file
+  order, when it's in a selection of several rows; Run file then sends in the new order.
+  The rules are in `src/lib/requestOrder.ts`, run by the store's `moveRequests` and
+  `stepRequests`. Text between requests stays in place: a moved request's `leading` goes to
+  the request that followed it, or to the file's `trailing` (`handTextOn`, which Delete
+  uses too). Requests that become neighbours of other text get `blankBefore` (for
+  `trailing`, `blankBeforeTrailing`), which has the serializer put a blank line there if
+  there's none; the parser never sets it, so any other file still saves byte for byte. It
+  isn't part of the request's JSON (`snapshot`), so it doesn't make a neighbour read as
+  edited or drop text typed in its Source view. The move goes through `changeFile`; one
+  that changes nothing saves nothing. A reorder has no Undo; undoing an earlier Delete or
+  Discard changes leaves the text a reorder moved where it is. A drag from a request row
+  has a type of its own (`text/x-httpdesk-request`, `src/lib/treeDrag.ts`), so folders and
+  the tree's empty space take only folder and file drags.
+* <a id="changing-a-file"></a>**Changing a file from outside its views** (`changeFile`:
+  New request, Duplicate, Rename, Delete and its Undo, reorders, and edits across files): a
+  clean file is saved at once, and it's written before the change shows, so it never reads
+  as unsaved meanwhile; a dirty one gets the change and stays unsaved, and so does one
+  whose save fails. Saves and such changes to a file run one after another (`inTurn`),
+  each starting from what the last one left. What the user edits or types while the file
+  is being written is kept, as unsaved edits (`savedAs`).
 * **Run export:** when a run ends (finished or stopped), `run_requests` resolves with
   `{cancelled, requests}`: `run::run`'s report of every request, those it never reached
   included (`run::RequestReport`: file from the root, name, method, URL as sent, status,

@@ -71,7 +71,13 @@ fn check_file(file: &HttpFile) -> Result<(), InvalidField> {
 fn written_as_read(req: &Request) -> bool {
     let Some(raw) = req.raw.as_deref() else { return false };
     parser::parse_block(raw)
-        .is_some_and(|read| Request { raw: req.raw.clone(), leading: req.leading.clone(), ..read } == *req)
+        .map(|read| Request {
+            raw: req.raw.clone(),
+            leading: req.leading.clone(),
+            blank_before: req.blank_before,
+            ..read
+        })
+        .is_some_and(|read| read == *req)
 }
 
 fn check_variable(context: &str, v: &Variable) -> Result<(), InvalidField> {
@@ -275,6 +281,9 @@ pub fn serialize(file: &HttpFile) -> String {
         }
     }
     for req in &file.requests {
+        if req.blank_before {
+            separate(&mut out, true, eol);
+        }
         if !req.leading.is_empty() {
             separate(&mut out, prev_rendered, eol);
             out.push_str(&req.leading);
@@ -310,7 +319,7 @@ pub fn serialize(file: &HttpFile) -> String {
     }
 
     if !file.trailing.is_empty() {
-        separate(&mut out, prev_rendered, eol);
+        separate(&mut out, prev_rendered || file.blank_before_trailing, eol);
         out.push_str(&file.trailing);
     }
 

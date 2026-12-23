@@ -103,6 +103,7 @@ Requests you don't edit are saved byte-for-byte as they were.
 | Import OpenAPI | Top bar → *Import OpenAPI* |
 | See the `.http` text | `.http` button above the URL bar |
 | Move files | Drag and drop in the explorer |
+| Reorder requests | Drag a request within its file in the explorer, or `Alt ↑` / `Alt ↓` on it; several selected requests of the file move together |
 
 If a file changes on disk, HttpDesk reloads it. If you have unsaved edits to that
 file, it asks whether to reload or keep your version.

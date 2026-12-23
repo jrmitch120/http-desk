@@ -1227,3 +1227,61 @@ fn a_script_edit_alongside_another_edit_rewrites_the_request() {
     );
     assert_eq!(parse(&out).requests[0].response_handler.as_deref(), Some(ADDED_HANDLER));
 }
+
+/// Parses `text`, moves its last request to the top with a blank line asked for at each
+/// new seam, as reordering requests in the Explorer does, and returns the output.
+fn last_request_moved_up(text: &str) -> String {
+    let mut f = parse(text);
+    let moved = f.requests.pop().unwrap();
+    f.requests.insert(0, moved);
+    f.requests[0].blank_before = true;
+    f.requests[1].blank_before = true;
+    serialize(&f)
+}
+
+#[test]
+fn a_blank_line_asked_for_before_a_request_is_added_only_where_there_is_none() {
+    // The last request ends in one line break, or none.
+    for end in ["\n", ""] {
+        let out = last_request_moved_up(&format!("### A\nGET https://a\n\n### B\nGET https://b{end}"));
+        assert_eq!(out, "### B\nGET https://b\n\n### A\nGET https://a\n\n");
+    }
+    // One already there is enough.
+    let out = last_request_moved_up("### A\nGET https://a\n\n### B\nGET https://b\n\n");
+    assert_eq!(out, "### B\nGET https://b\n\n### A\nGET https://a\n\n");
+    // After the file's header too.
+    let out = last_request_moved_up("@h = 1\n### A\nGET https://a\n### B\nGET https://b\n");
+    assert_eq!(out, "@h = 1\n\n### B\nGET https://b\n\n### A\nGET https://a\n");
+}
+
+#[test]
+fn a_blank_line_asked_for_takes_the_files_line_ending() {
+    let out = last_request_moved_up("### A\r\nGET https://a\r\n\r\n### B\r\nGET https://b");
+    assert_eq!(out, "### B\r\nGET https://b\r\n\r\n### A\r\nGET https://a\r\n\r\n");
+    // Mixed: what's kept keeps its own endings, and the new line has the file's own.
+    let out = last_request_moved_up("### A\r\nGET https://a\n\r\n### B\r\nGET https://b\r\n");
+    assert_eq!(out, "### B\r\nGET https://b\r\n\r\n### A\r\nGET https://a\n\r\n");
+}
+
+#[test]
+fn a_blank_line_can_be_asked_for_before_the_text_after_the_last_request() {
+    let mut f = parse("### A\nGET https://a\n### B\nGET https://b\n\n### the end\n");
+    f.requests.pop();
+    f.blank_before_trailing = true;
+    assert_eq!(serialize(&f), "### A\nGET https://a\n\n### the end\n");
+}
+
+#[test]
+fn a_blank_line_asked_for_before_a_first_request_without_a_separator_goes_above_the_one_it_gets() {
+    let out = last_request_moved_up("# @name first\nGET https://a\n### B\nGET https://b\n");
+    assert_eq!(out, "### B\nGET https://b\n\n###\n# @name first\nGET https://a\n");
+    assert_eq!(parse(&out).requests[1].request_name(), Some("first"));
+}
+
+#[test]
+fn a_blank_line_asked_for_leaves_a_request_that_only_saves_as_written_savable() {
+    // The parser leaves a lone `\r` in the value, which no field may hold once edited.
+    let mut f = parse("### A\nGET https://a\nX: 1\r2\n");
+    f.requests[0].blank_before = true;
+    assert_eq!(try_serialize(&f).unwrap(), "### A\nGET https://a\nX: 1\r2\n");
+}

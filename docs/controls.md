@@ -668,8 +668,16 @@ Around the tree, three rows, each with one job:
   request takes the selection back. Escape clears the selection.
 - Type-ahead: typing a name moves to the next row whose name starts with what was
   typed (case-insensitive), wrapping around; a pause of 700 ms starts afresh.
-- Shift+F10 and the Menu key open the focused row's menu. Keys with ⌘, Ctrl or Alt held
-  are left to the app's shortcuts.
+- Alt+↑ / Alt+↓ on a request row move the request within its file (`preventDefault`,
+  ADR-0005), with the file's other selected requests when it's selected with other rows:
+  past the request before the first of them, or after the last. Focus stays on the row, and
+  nothing moves past either end. On other rows they move focus, as without Alt.
+- Request rows drag to reorder within their file, showing the drop line (`.drop-before` /
+  `.drop-after` in `src/app.css`, placed by `src/lib/dropLine.ts`; the Environments sidebar
+  uses it too) and none where nothing would move. No other row accepts them. Folder and
+  file rows drag onto a folder or the tree's empty space.
+- Shift+F10 and the Menu key open the focused row's menu. Other keys with ⌘, Ctrl or Alt
+  held are left to the app's shortcuts.
 
 ### Environments sidebar
 

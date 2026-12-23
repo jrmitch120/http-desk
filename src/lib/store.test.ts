@@ -2329,6 +2329,653 @@ describe("Duplicate on the Explorer selection (#425)", () => {
   });
 });
 
+describe("Changing the requests of a clean file from the Explorer", () => {
+  const keys = () => app.docs[PATH].file.requests.map((r) => r._key!);
+  const names = () => app.docs[PATH].file.requests.map((r) => r.name);
+  const actions: [string, string[], () => Promise<unknown>][] = [
+    ["Duplicate", ["List", "List copy", "Create"], () => app.duplicateRequest(PATH, keys()[0])],
+    ["Delete", ["Create"], async () => {
+      const deleting = app.deleteRows([{ path: PATH, key: keys()[0] }]);
+      await answer("delete");
+      await deleting;
+    }],
+    ["Rename", ["Renamed", "Create"], () => answerPrompt(app.renameRequest(PATH, keys()[0]), "Renamed")],
+    ["New request", ["List", "Create", "New request"], () => app.addRequest(PATH)],
+  ];
+
+  it.each(actions)("%s never reads as unsaved while it's written", async (_, after, act) => {
+    await openAll(fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]));
+    const dirty: boolean[] = [];
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => {
+      dirty.push(app.isDocDirty(PATH));
+      return structuredClone(f);
+    });
+
+    await act();
+
+    expect(dirty).toEqual([false]);
+    expect(names()).toEqual(after);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it.each(actions)("%s keeps text typed a moment before in another request's Source view", async (_, after, act) => {
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+    await openAll(fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]));
+    const create = keys()[1];
+    void app.texts.edit(PATH, sourceView(create), "### Create\nPUT https://x/typed\n");
+
+    await act();
+    await app.save(PATH);
+
+    expect(names()).toEqual(after);
+    expect(app.docs[PATH].file.requests.find((r) => r._key === create)).toMatchObject({ method: "PUT", url: "https://x/typed" });
+  });
+
+  describe("Undo Delete", () => {
+    const deleted = async () => {
+      api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+      saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+      await openAll(fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]));
+      await actions.find(([name]) => name === "Delete")![2]();
+      expect(names()).toEqual(["Create"]);
+    };
+
+    it("never reads as unsaved while it's written", async () => {
+      await deleted();
+      const dirty: boolean[] = [];
+      saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => {
+        dirty.push(app.isDocDirty(PATH));
+        return structuredClone(f);
+      });
+      await app.undo();
+      expect(dirty).toEqual([false]);
+      expect(names()).toEqual(["List", "Create"]);
+      expect(app.isDocDirty(PATH)).toBe(false);
+    });
+
+    it("stays as an unsaved edit when the save fails", async () => {
+      await deleted();
+      saveHttpFile.mockRejectedValue("disk full");
+      await app.undo();
+      expect(names()).toEqual(["List", "Create"]);
+      expect(app.isDocDirty(PATH)).toBe(true);
+      expect(errors()).toEqual(["Save failed: disk full"]);
+    });
+
+    it("keeps text typed a moment before in another request's Source view", async () => {
+      await deleted();
+      void app.texts.edit(PATH, sourceView(keys()[0]), "### Create\nPUT https://x/typed\n");
+      await app.undo();
+      await app.save(PATH);
+      expect(app.docs[PATH].file.requests.map((r) => r.url)).toEqual(["https://x/books", "https://x/typed"]);
+    });
+  });
+
+  it.each(actions)("%s stays as an unsaved edit when the save fails", async (_, after, act) => {
+    await openAll(fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]));
+    saveHttpFile.mockRejectedValue("disk full");
+
+    await act();
+
+    expect(names()).toEqual(after);
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(errors()).toEqual(["Save failed: disk full"]);
+  });
+});
+
+describe("Changes to a file while it's being saved", () => {
+  let disk: HttpFile;
+  /** Ends the save under way, once there is one. */
+  let endSave: () => Promise<void>;
+  const names = () => app.docs[PATH].file.requests.map((r) => r.name);
+  const onDisk = () => disk.requests.map((r) => r.name);
+  const request = (name: string) => app.docs[PATH].file.requests.find((r) => r.name === name)!;
+  const row = (name: string) => ({ path: PATH, key: request(name)._key! });
+  const finish = async (...actions: Promise<unknown>[]) => {
+    let done = false;
+    const all = Promise.all(actions).then(() => (done = true));
+    while (!done) {
+      await endSave();
+      await new Promise((r) => setTimeout(r));
+    }
+    await all;
+  };
+  const remove = async (name: string) => {
+    const deleting = app.deleteRows([row(name)]);
+    await answer("delete");
+    return { deleting };
+  };
+
+  beforeEach(async () => {
+    const saves: (() => void)[] = [];
+    endSave = async () => saves.shift()?.();
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => {
+      const written = structuredClone(f);
+      await new Promise<void>((end) => saves.push(end));
+      disk = structuredClone(written);
+      return written;
+    });
+    await openAll(fileOf(["GET", "A", "https://x/a"], ["GET", "B", "https://x/b"], ["GET", "C", "https://x/c"]));
+  });
+  const saving = (times = 1) => vi.waitFor(() => expect(saveHttpFile).toHaveBeenCalledTimes(times));
+
+  it.each<[string, () => Promise<unknown>[], string[]]>([
+    ["two Duplicates", () => [app.duplicateRequest(PATH, row("A").key), app.duplicateRequest(PATH, row("B").key)], ["A", "A copy", "B", "B copy", "C"]],
+    ["two New requests", () => [app.addRequest(PATH), app.addRequest(PATH)], ["A", "B", "C", "New request", "New request"]],
+    ["a move, then Duplicate", () => [app.stepRequests(row("A"), 1), app.duplicateRequest(PATH, row("C").key)], ["B", "A", "C", "C copy"]],
+    ["a move, then Save", () => [app.stepRequests(row("A"), 1), app.save(PATH)], ["B", "A", "C"]],
+  ])("%s: both are kept", async (_, act, after) => {
+    await finish(...act());
+    expect(names()).toEqual(after);
+    expect(onDisk()).toEqual(after);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it("Delete, then a move: both are kept", async () => {
+    const c = row("C");
+    const { deleting } = await remove("A");
+    await saving();
+    await finish(deleting, app.stepRequests(c, -1));
+    expect(names()).toEqual(["C", "B"]);
+    expect(onDisk()).toEqual(["C", "B"]);
+  });
+
+  it("a request reopened while its Delete is saved leaves no tab", async () => {
+    const a = row("A");
+    const { deleting } = await remove("A");
+    await saving();
+    await app.openRequest(PATH, { key: a.key });
+    await finish(deleting);
+    expect(app.tabs.some((t) => t.kind === "request" && t.key === a.key)).toBe(false);
+  });
+
+  it.each<[string, () => Promise<unknown>, string[]]>([
+    ["Save", () => { request("A").url = "https://x/edited"; return app.save(PATH); }, ["A", "B", "C"]],
+    ["a move", () => app.stepRequests(row("A"), 1), ["B", "A", "C"]],
+    ["Duplicate", () => app.duplicateRequest(PATH, row("A").key), ["A", "A copy", "B", "C"]],
+  ])("an edit made while %s is written is kept, unsaved", async (_, act, after) => {
+    const done = act();
+    await saving();
+    request("B").url = "https://x/typed";
+    await finish(done);
+    expect(names()).toEqual(after);
+    expect(onDisk()).toEqual(after);
+    expect(request("B").url).toBe("https://x/typed");
+    expect(app.docs[PATH].file.requests.filter((r) => app.isRequestDirty(PATH, r._key!)).map((r) => r.name)).toEqual(["B"]);
+    // Taken back, nothing is left unsaved.
+    request("B").url = "https://x/b";
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it("Source view text typed while the file is saved is kept, read or not, parsing or not", async () => {
+    for (const [text, url] of [["### B\nGET https://x/typed\n", "https://x/typed"], ["### B\nGET https://x/b and more\n", null]] as const) {
+      saveHttpFile.mockClear();
+      const done = app.save(PATH);
+      await saving();
+      void app.texts.edit(PATH, sourceView(row("B").key), text);
+      await finish(done);
+      if (url) expect(request("B").url).toBe(url);
+      else expect(app.texts.isInvalid(PATH, sourceView(row("B").key))).toBe(true);
+      expect(app.isRequestDirty(PATH, row("B").key)).toBe(true);
+    }
+  });
+
+  it("an action is refused over text typed a moment before that doesn't parse", async () => {
+    const key = row("B").key;
+    void app.texts.edit(PATH, sourceView(key), "### B\nGET https://x/b and more\n");
+    const renaming = answerPrompt(app.renameRequest(PATH, key), "Renamed");
+    await finish(renaming);
+    expect(names()).toEqual(["A", "B", "C"]);
+    expect(app.texts.isInvalid(PATH, sourceView(key))).toBe(true);
+    expect(errors()).toHaveLength(1);
+  });
+});
+
+it("Undo Delete after a reorder takes back its own divider, not another with the same text", async () => {
+  saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+  const line = "### -----\n\n";
+  const file = fileOf(["GET", "A", "https://x/a"], ["GET", "B", "https://x/b"], ["GET", "C", "https://x/c"], ["GET", "D", "https://x/d"]);
+  file.requests[0].leading = file.requests[2].leading = line;
+  await openAll(file);
+  const key = (name: string) => app.docs[PATH].file.requests.find((r) => r.name === name)!._key!;
+  const b = key("B");
+  const deleting = app.deleteRows([{ path: PATH, key: key("C") }]);
+  await answer("delete");
+  await deleting;
+  await app.moveRequests({ path: PATH, key: b }, { key: key("D"), where: "after" });
+  await app.undo();
+  expect(app.docs[PATH].file.requests.map((r) => [r.name, r.leading])).toEqual([["A", line], ["C", line], ["D", ""], ["B", ""]]);
+});
+
+describe("Edits across files", () => {
+  const OTHER = "/ws/other.http";
+  const header = (path: string, i: number) => app.docs[path].file.requests[i].headers.items.map((h) => `${h.name}: ${h.value}`);
+  const file = () => fileOf(["GET", "List", "https://x/books"], ["POST", "Create", "https://x/books"]);
+
+  /** Set header… `X-Trace: on` on every request of both files. */
+  async function setHeader() {
+    const requests = [PATH, OTHER].flatMap((path) => app.docs[path].file.requests.map((r) => ({ path, key: r._key! })));
+    const setting = app.setHeader({ kind: "selection", requests });
+    await vi.waitFor(() => expect(app.settingHeader).not.toBeNull());
+    app.closeSettingHeader({ change: { op: "set", name: "X-Trace", value: "on" }, replace: true });
+    return setting;
+  }
+
+  beforeEach(async () => {
+    app.root = "/ws";
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    saveHttpFile.mockImplementation(async (_path: string, f: HttpFile) => structuredClone(f));
+    await openAll(file());
+    readHttpFile.mockResolvedValueOnce(file());
+    await app.loadDoc(OTHER);
+  });
+
+  it("clean files never read as unsaved while they're written", async () => {
+    const dirty: [string, boolean][] = [];
+    saveHttpFile.mockImplementation(async (path: string, f: HttpFile) => {
+      dirty.push([path, app.isDocDirty(path)]);
+      return structuredClone(f);
+    });
+    expect(await setHeader()).toBe(true);
+    expect(dirty).toEqual([[PATH, false], [OTHER, false]]);
+    for (const path of [PATH, OTHER]) for (const i of [0, 1]) expect(header(path, i)).toEqual(["X-Trace: on"]);
+    expect(app.dirtyDocs()).toEqual([]);
+    expect(app.toasts.at(-1)!.message).toBe("Set X-Trace on 4 requests in 2 files.");
+  });
+
+  it("a file whose save fails keeps the edit unsaved and is named; the other is saved", async () => {
+    saveHttpFile.mockRejectedValueOnce("disk full");
+    await setHeader();
+    for (const path of [PATH, OTHER]) for (const i of [0, 1]) expect(header(path, i)).toEqual(["X-Trace: on"]);
+    expect(app.dirtyDocs()).toEqual([PATH]);
+    expect(app.toasts.at(-1)!.message).toBe("Set X-Trace on 4 requests in 2 files. books.http couldn't be saved, so it was left unsaved.");
+  });
+
+  it("text typed a moment before is kept as an unsaved edit, and its file named", async () => {
+    const create = app.docs[PATH].file.requests[1]._key!;
+    const requests = [{ path: PATH, key: app.docs[PATH].file.requests[0]._key! }];
+    const setting = app.setHeader({ kind: "selection", requests });
+    await vi.waitFor(() => expect(app.settingHeader).not.toBeNull());
+    void app.texts.edit(PATH, sourceView(create), "### Create\nPUT https://x/typed\n");
+    app.closeSettingHeader({ change: { op: "set", name: "X-Trace", value: "on" }, replace: true });
+    await setting;
+    expect(header(PATH, 0)).toEqual(["X-Trace: on"]);
+    expect(app.docs[PATH].file.requests[1]).toMatchObject({ method: "PUT", url: "https://x/typed" });
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.toasts.at(-1)!.message).toContain("books.http had unsaved edits");
+  });
+});
+
+describe("Reordering requests within their Request file (#420)", () => {
+  const ZOO = "/ws/zoo.http";
+  /** The text of each file "on disk", which the real core reads and writes. */
+  let disk: Record<string, string> = {};
+  const LIST = "### List\nGET https://x/books\n\n";
+  const CREATE = "### Create\nPOST https://x/books\n\n";
+  const REMOVE = "### Remove\nDELETE https://x/books/1\n\n";
+  const PING = "### Ping\nGET https://x/ping\n\n";
+  const DIVIDER = "### ---- admin ----\n\n";
+
+  beforeEach(() => {
+    app.root = "/ws";
+    app.expanded = {};
+    app.clearTreeSelection();
+    app.tree = {
+      name: "ws",
+      path: "/ws",
+      kind: "dir",
+      children: [
+        { name: "api", path: "/ws/api", kind: "dir", children: [{ name: "books.http", path: PATH, kind: "file" }] },
+        { name: "zoo.http", path: ZOO, kind: "file" },
+      ],
+    };
+    disk = { [ZOO]: "### Animals\nGET https://x/zoo\n\n### Animal\nPOST https://x/animal\n" };
+    const read = (text: string) => invokeCore<HttpFile>("parse_file", { text });
+    readHttpFile.mockImplementation(async (path: string) => read(disk[path]));
+    saveHttpFile.mockImplementation(async (path: string, f: HttpFile) => read((disk[path] = invokeCore<string>("file_text", { file: f }))));
+    api.parseRequest.mockImplementation(async (text: string) => invokeCore("parse_request", { text }));
+    api.requestSource.mockImplementation(async (request: unknown) => invokeCore("request_source", { request }));
+    api.parseFileText.mockImplementation(async (text: string) => invokeCore("parse_file_text", { text }));
+    api.fileText.mockImplementation(async (f: HttpFile) => invokeCore("file_text", { file: f }));
+  });
+
+  const open = async (...parts: string[]) => {
+    disk[PATH] = parts.join("");
+    await app.loadDoc(PATH);
+  };
+  const keyOf = (path: string, name: string) => app.docs[path].file.requests.find((r) => r.name === name)!._key!;
+  const row = (name: string) => ({ path: PATH, key: keyOf(PATH, name) });
+  const names = (path = PATH) => app.docs[path].file.requests.map((r) => r.name);
+  /** Drops the request `name` (with those that move with it) before or after `target`. */
+  const drop = (name: string, where: "before" | "after", target: string) => app.moveRequests(row(name), { key: keyOf(PATH, target), where });
+
+  it("moves a request before or after another of its file, and saves the clean file", async () => {
+    await open(LIST, CREATE, REMOVE);
+
+    await drop("Remove", "before", "List");
+    expect(disk[PATH]).toBe(REMOVE + LIST + CREATE);
+    await drop("Remove", "after", "List");
+    expect(disk[PATH]).toBe(LIST + REMOVE + CREATE);
+    expect(names()).toEqual(["List", "Remove", "Create"]);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it("a clean file never reads as unsaved while its new order is written", async () => {
+    await open(LIST, DIVIDER, CREATE, REMOVE);
+    const write = saveHttpFile.getMockImplementation()!;
+    const dirty: boolean[] = [];
+    saveHttpFile.mockImplementation(async (path: string, f: HttpFile) => {
+      dirty.push(app.isDocDirty(PATH));
+      return write(path, f);
+    });
+    await drop("Create", "before", "List");
+    await app.stepRequests(row("Create"), 1);
+    expect(dirty).toEqual([false, false]);
+    expect(names()).toEqual(["List", "Create", "Remove"]);
+  });
+
+  it("keeps the new order as an unsaved edit when the save fails, and says so", async () => {
+    await open(LIST, CREATE);
+    saveHttpFile.mockRejectedValueOnce("disk full");
+    await drop("Create", "before", "List");
+    expect(names()).toEqual(["Create", "List"]);
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(errors()).toEqual(["Save failed: disk full"]);
+  });
+
+  it("leaves a file with unsaved edits unsaved, its new order joining them", async () => {
+    await open(LIST, CREATE, REMOVE);
+    app.docs[PATH].file.requests[0].url += "?edited";
+
+    await drop("Create", "after", "Remove");
+
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.isDocDirty(PATH)).toBe(true);
+    expect(names()).toEqual(["List", "Remove", "Create"]);
+    expect(app.docs[PATH].file.requests[0].url).toBe("https://x/books?edited");
+    // Only what was edited reads as edited, not the requests around the moved one.
+    expect(["List", "Remove", "Create"].map((n) => app.isRequestDirty(PATH, keyOf(PATH, n)))).toEqual([true, false, false]);
+  });
+
+  it("does nothing where dropping would change nothing: no save, no unsaved edits, no moved text", async () => {
+    await open(LIST, DIVIDER, CREATE, REMOVE);
+
+    expect(app.wouldMoveRequests(row("Create"), { key: keyOf(PATH, "List"), where: "after" })).toBe(false);
+    expect(app.wouldMoveRequests(row("Create"), { key: keyOf(PATH, "Remove"), where: "after" })).toBe(true);
+    await drop("Create", "after", "List");
+    await drop("Create", "before", "Remove");
+    await drop("Create", "before", "Create");
+
+    expect(saveHttpFile).not.toHaveBeenCalled();
+    expect(app.isDocDirty(PATH)).toBe(false);
+    expect(app.docs[PATH].file.requests[1].leading).toBe(DIVIDER);
+  });
+
+  it("moves the selected requests of the file together, in file order, and nothing else selected", async () => {
+    await open(LIST, CREATE, REMOVE, PING);
+    await app.loadDoc(ZOO);
+    for (const r of [row("Ping"), row("List"), { path: ZOO, key: keyOf(ZOO, "Animal") }, { path: "/ws/api" }]) app.selectRow(r, "toggle");
+    const selected = structuredClone(app.selectedRows);
+
+    await drop("Ping", "after", "Create");
+
+    expect(disk[PATH]).toBe(CREATE + LIST + PING + REMOVE);
+    expect(names(ZOO)).toEqual(["Animals", "Animal"]);
+    expect(renamePath).not.toHaveBeenCalled();
+    expect(app.selectedRows).toEqual(selected);
+  });
+
+  it("moves a request outside the selection alone", async () => {
+    await open(LIST, CREATE, REMOVE, PING);
+    app.selectRow(row("List"), "toggle");
+    app.selectRow(row("Create"), "toggle");
+
+    await drop("Ping", "before", "List");
+
+    expect(names()).toEqual(["Ping", "List", "Create", "Remove"]);
+  });
+
+  it("steps one place up or down past the nearest other request, and not past either end", async () => {
+    await open(LIST, CREATE, REMOVE, PING);
+
+    await app.stepRequests(row("Create"), -1);
+    expect(names()).toEqual(["Create", "List", "Remove", "Ping"]);
+    await app.stepRequests(row("Create"), -1);
+    expect(saveHttpFile).toHaveBeenCalledTimes(1);
+    await app.stepRequests(row("Create"), 1);
+    expect(names()).toEqual(["List", "Create", "Remove", "Ping"]);
+
+    // Several selected: gathered past the request after the last, or before the first, of them.
+    app.selectRow(row("List"), "toggle");
+    app.selectRow(row("Remove"), "toggle");
+    await app.stepRequests(row("Remove"), 1);
+    expect(names()).toEqual(["Create", "Ping", "List", "Remove"]);
+    await app.stepRequests(row("List"), 1);
+    expect(saveHttpFile).toHaveBeenCalledTimes(3);
+    await app.stepRequests(row("List"), -1);
+    expect(names()).toEqual(["Create", "List", "Remove", "Ping"]);
+  });
+
+  it("steps taken while the last one is being saved are each made and saved", async () => {
+    await open(LIST, CREATE, REMOVE, PING);
+
+    await Promise.all([app.stepRequests(row("List"), 1), app.stepRequests(row("List"), 1), app.stepRequests(row("List"), 1)]);
+
+    expect(disk[PATH]).toBe(CREATE + REMOVE + PING + LIST);
+    expect(app.isDocDirty(PATH)).toBe(false);
+  });
+
+  it("keeps open tabs on their own requests, with their edits, and opens none", async () => {
+    await open(LIST, CREATE, REMOVE);
+    await app.openRequest(PATH, { key: keyOf(PATH, "List") });
+    await app.openRequest(PATH, { key: keyOf(PATH, "Remove") });
+    app.requestFor(app.activeTab)!.url += "/edited";
+    const tabs = app.tabs.map((t) => t.id);
+
+    await drop("Remove", "before", "List");
+    await app.save(PATH);
+
+    expect(app.tabs.map((t) => t.id)).toEqual(tabs);
+    expect(app.tabs.map((t) => app.requestFor(t)!.url)).toEqual(["https://x/books", "https://x/books/1/edited"]);
+  });
+
+  describe("text between requests", () => {
+    it("stays where it is when the request after it moves", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      await drop("Create", "before", "List");
+      expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE);
+    });
+
+    it("goes to the end of the file when that request was the last", async () => {
+      await open(LIST, CREATE, DIVIDER, REMOVE);
+      await drop("Remove", "before", "List");
+      expect(disk[PATH]).toBe(REMOVE + LIST + CREATE + DIVIDER);
+    });
+
+    it("a request dropped between a request and a divider lands above the divider", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      await drop("Remove", "after", "List");
+      expect(disk[PATH]).toBe(LIST + REMOVE + DIVIDER + CREATE);
+    });
+
+    it("keeps its order when several requests with text before them move", async () => {
+      const notes = "### a note\n";
+      await open(LIST, DIVIDER, CREATE, notes, REMOVE, PING);
+      app.selectRow(row("Create"), "toggle");
+      app.selectRow(row("Remove"), "toggle");
+      await drop("Create", "before", "List");
+      expect(disk[PATH]).toBe(CREATE + REMOVE + LIST + DIVIDER + notes + "\n" + PING);
+    });
+
+    it("Don't save on a moved request keeps the text that changed hands where it went", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      app.docs[PATH].file.requests[0].url += "?edited";
+      await drop("Create", "before", "List");
+      await app.discardChanges({ kind: "request", path: PATH, key: keyOf(PATH, "Create") });
+      await app.discardChanges({ kind: "request", path: PATH, key: keyOf(PATH, "Remove") });
+      await app.discardChanges({ kind: "request", path: PATH, key: keyOf(PATH, "List") });
+      await app.save(PATH);
+      expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE);
+    });
+  });
+
+  describe("and Undo", () => {
+    it("Undo Discard after the request moved gives back its edits, not the text that changed hands", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      app.docs[PATH].file.requests[1].url += "/edited";
+      app.docs[PATH].file.requests[2].url += "/edited";
+      await app.discardChanges({ kind: "selection", rows: [row("Create"), row("Remove")] });
+      await app.stepRequests(row("Create"), -1);
+      expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE);
+
+      await app.undo();
+      await app.save(PATH);
+
+      expect(disk[PATH].match(/admin/g)).toHaveLength(1);
+      expect(disk[PATH]).toMatch(/^### Create\nPOST https:\/\/x\/books\/edited\n\n### List\n[^]*---- admin ----\n\n### Remove\nDELETE https:\/\/x\/books\/1\/edited\n/);
+    });
+
+    it("Undo Delete after another request moved in puts the request back after its divider", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE, PING);
+      const deleting = app.deleteRows([row("Create")]);
+      await answer("delete");
+      await deleting;
+      await drop("Ping", "after", "List");
+      expect(disk[PATH]).toBe(LIST + PING + DIVIDER + REMOVE);
+
+      await app.undo();
+
+      expect(disk[PATH]).toBe(LIST + PING + DIVIDER + CREATE + REMOVE);
+    });
+
+    it("Undo Delete finds the divider at the end of the file too", async () => {
+      await open(LIST, CREATE, DIVIDER, REMOVE);
+      const deleting = app.deleteRows([row("Remove")]);
+      await answer("delete");
+      await deleting;
+      await drop("Create", "before", "List");
+
+      await app.undo();
+
+      expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE);
+    });
+  });
+
+  it("Discard changes on a request the move didn't take text from or give any still discards an edit to its text", async () => {
+    await open(LIST, DIVIDER, CREATE, REMOVE, "### a note\n\n", PING);
+    await app.texts.edit(PATH, sourceView(keyOf(PATH, "Ping")), "### another note\n\n" + PING);
+    await drop("Create", "before", "List");
+    await app.discardChanges({ kind: "request", path: PATH, key: keyOf(PATH, "Ping") });
+    await app.save(PATH);
+    expect(disk[PATH]).toBe(CREATE + LIST + DIVIDER + REMOVE + "### a note\n\n" + PING);
+  });
+
+  describe("blank lines", () => {
+    it("puts one wherever two blocks become neighbours without one", async () => {
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n### Remove\nDELETE https://x/books/1");
+      await drop("Remove", "before", "Create");
+      expect(disk[PATH]).toBe("### List\nGET https://x/books\n\n### Remove\nDELETE https://x/books/1\n\n### Create\nPOST https://x/books\n");
+    });
+
+    it("leaves the blocks the move didn't make neighbours as they were", async () => {
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n", REMOVE, PING);
+      await drop("Ping", "before", "Remove");
+      expect(disk[PATH]).toBe("### List\nGET https://x/books\n### Create\nPOST https://x/books\n\n" + PING + REMOVE);
+    });
+
+    it.each([
+      ["CRLF", (s: string) => s.replaceAll("\n", "\r\n")],
+      ["mixed", (s: string) => s.replaceAll("\n", "\r\n").replace("\r\n", "\n")],
+    ])("takes the file's ending, and %s endings are kept", async (_, ends) => {
+      await open(ends(LIST) + ends(CREATE).replaceAll(/(?<!\r)\n/g, "\r\n") + "### Remove\r\nDELETE https://x/books/1");
+      await drop("Remove", "before", "List");
+      expect(disk[PATH]).toBe("### Remove\r\nDELETE https://x/books/1\r\n\r\n" + ends(LIST) + ends(CREATE).replaceAll(/(?<!\r)\n/g, "\r\n"));
+    });
+
+    it("stays out once it's taken out in the file view", async () => {
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n### Remove\nDELETE https://x/books/1\n");
+      app.docs[PATH].file.requests[0].url += "/edited";
+      await drop("Remove", "before", "Create");
+      const text = (await app.texts.textFor(PATH, fileView))!;
+      expect(text).toContain("/1\n\n### Create");
+      const typed = text.replace("/1\n\n### Create", "/1\n### Create");
+      await app.texts.edit(PATH, fileView, typed);
+      await app.save(PATH);
+      expect(disk[PATH]).toBe(typed);
+    });
+
+    it("is there in text that parses typed in a neighbour's Source view, and saved with it", async () => {
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n### Remove\nDELETE https://x/books/1\n");
+      app.docs[PATH].file.requests[0].url += "?edited";
+      await drop("Remove", "before", "Create");
+      await app.texts.edit(PATH, sourceView(keyOf(PATH, "Create")), "### Create\nPUT https://x/books\n");
+      await app.save(PATH);
+      expect(disk[PATH]).toMatch(/DELETE https:\/\/x\/books\/1\n\n### Create\nPUT/);
+    });
+  });
+
+  it("a first request without ### moves down and reads back as the same request", async () => {
+    await open("# @name first\n@page = 2\nGET https://x/first?page={{page}}\n", CREATE);
+    const [first, second] = app.docs[PATH].file.requests.map((r) => r._key!);
+
+    await app.moveRequests({ path: PATH, key: first }, { key: second, where: "after" });
+
+    expect(disk[PATH]).toBe(CREATE + "###\n# @name first\n@page = 2\nGET https://x/first?page={{page}}\n");
+    expect(app.docs[PATH].file.requests[1]).toMatchObject({ _key: first, variables: [{ name: "page", value: "2" }] });
+  });
+
+  describe("text that doesn't parse", () => {
+    const BROKEN = (name: string) => `### ${name}\nGET https://x and more\n`;
+    const untouched = async (move: Promise<void>, ...order: string[]) => {
+      const before = $snapshot();
+      await move;
+      expect(names()).toEqual(order);
+      expect($snapshot()).toBe(before);
+      expect(saveHttpFile).not.toHaveBeenCalled();
+    };
+    const $snapshot = () => JSON.stringify(app.docs[PATH].file);
+
+    it("in the file view refuses the move", async () => {
+      await open(LIST, CREATE);
+      await app.openFileView(PATH);
+      await app.texts.edit(PATH, fileView, BROKEN("List"));
+      await untouched(drop("Create", "before", "List"), "List", "Create");
+      expect(errors()).toEqual(["The text in books.http's file view doesn't parse, so books.http can't be changed until it does. Fix the text, or save the file and choose what to keep."]);
+    });
+
+    it("in a moved request's Source view refuses the whole move", async () => {
+      await open(LIST, CREATE, REMOVE);
+      await app.texts.edit(PATH, sourceView(keyOf(PATH, "Create")), BROKEN("Create"));
+      app.selectRow(row("Create"), "toggle");
+      app.selectRow(row("Remove"), "toggle");
+      await untouched(drop("Remove", "before", "List"), "List", "Create", "Remove");
+      expect(errors()).toEqual(['The source of "Create" doesn\'t parse, so it can\'t be changed until it does. Fix the text, or save the file and choose what to keep.']);
+    });
+
+    it("in the Source view of a request that would take over text refuses the move", async () => {
+      await open(LIST, DIVIDER, CREATE, REMOVE);
+      await app.texts.edit(PATH, sourceView(keyOf(PATH, "Remove")), BROKEN("Remove"));
+      await untouched(drop("Create", "before", "List"), "List", "Create", "Remove");
+      expect(errors()).toHaveLength(1);
+    });
+
+    it("in another request's Source view doesn't block the move, and is kept", async () => {
+      // Its neighbours have no blank line between them, so the move puts one before it.
+      await open("### List\nGET https://x/books\n### Create\nPOST https://x/books\n### Remove\nDELETE https://x/books/1\n");
+      const create = keyOf(PATH, "Create");
+      await app.texts.edit(PATH, sourceView(create), BROKEN("Create"));
+
+      await drop("Remove", "before", "Create");
+
+      expect(errors()).toEqual([]);
+      expect(names()).toEqual(["List", "Remove", "Create"]);
+      expect(app.texts.typed(PATH, sourceView(create))?.text).toBe(BROKEN("Create"));
+    });
+  });
+});
+
 describe("production guard", () => {
   beforeEach(() => {
     app.root = "/ws";

@@ -16,6 +16,7 @@ import { api, errorMessage } from "./api";
 import { basename, displayName, uid } from "./http";
 import { FileReader } from "./fileReader";
 import { carryKeys } from "./reattach";
+import { inPlaceOf } from "./requestOrder";
 import type { LineBreak } from "./codemirror/lineEndings";
 import { docSnapshot, fileShot, FileStamp, snapshot } from "./snapshots.svelte";
 import { sharedEnds } from "./splice";
@@ -722,6 +723,9 @@ export class TextViews {
     for (const i of added) readAs.set(old[i], freshShot(fresh.requests[i]));
     if (JSON.stringify(fresh.header) !== JSON.stringify(doc.file.header)) doc.file.header = structuredClone(fresh.header);
     doc.file.trailing = fresh.trailing;
+    // The text has the blank lines a reorder asked for, or the user took them out.
+    for (const r of old) if (r.blankBefore) r.blankBefore = false;
+    if (doc.file.blankBeforeTrailing) doc.file.blankBeforeTrailing = false;
     if (doc.file.mixedEndings) {
       doc.file.lineEnding = fresh.lineEnding;
       doc.file.mixedEndings = fresh.mixedEndings ?? false;
@@ -753,7 +757,7 @@ async function readRequest(text: string): Promise<TextReading> {
 /** `req` replaces the request of `doc` (or its orphan) with the same key. */
 function putRequest(doc: Doc, req: Request) {
   const at = doc.file.requests.findIndex((r) => r._key === req._key);
-  if (at >= 0) doc.file.requests[at] = req;
+  if (at >= 0) doc.file.requests[at] = inPlaceOf(doc.file.requests[at], req);
   else doc.orphans = doc.orphans.map((r) => (r._key === req._key ? req : r));
 }
 
@@ -766,7 +770,7 @@ function putRequest(doc: Doc, req: Request) {
 function putAsWritten(target: Doc | HttpFile, req: Request, following: Following | null) {
   const file = "file" in target ? target.file : target;
   const at = file.requests.findIndex((r) => r._key === req._key);
-  if (at >= 0) file.requests[at] = req;
+  if (at >= 0) file.requests[at] = inPlaceOf(file.requests[at], req);
   else if ("file" in target) putRequest(target, req);
   if (!following) return;
   const after = at >= 0 ? at + 1 : file.requests.length;
