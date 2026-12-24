@@ -54,8 +54,7 @@
   <div class="contents">{@render children()}</div>
   <div class="foot">
     {@render actions?.()}
-    <span class="spacer"></span>
-    <button class="btn small ghost" onclick={openPanel}>Open panel</button>
+    <button class="btn small ghost open" onclick={openPanel}>Open panel</button>
   </div>
 </div>
 
@@ -100,8 +99,8 @@
     gap: 6px;
     margin-top: 10px;
   }
-  .spacer {
-    flex: 1;
+  .open {
+    margin-left: auto;
   }
   @keyframes rise {
     from {

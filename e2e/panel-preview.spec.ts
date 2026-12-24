@@ -156,6 +156,11 @@ test("with the keyboard: a focused slot shows its preview, Tab goes into it, the
     await expect(card(page, panel)).toBeVisible();
     await expect(cards(page)).toHaveCount(1);
     await page.keyboard.press("Tab");
+    // The Terminal's has two buttons of its own before Open panel.
+    for (const name of panel === "Terminal" ? ["New Terminal", "Start Agent"] : []) {
+      await expect(card(page, panel).getByRole("button", { name, exact: true })).toBeFocused();
+      await page.keyboard.press("Tab");
+    }
     await expect(openPanel(page, panel)).toBeFocused();
     expect(await hasRing(openPanel(page, panel))).toBe(true);
     await page.keyboard.press("Tab");

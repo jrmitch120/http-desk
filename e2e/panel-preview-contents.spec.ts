@@ -42,7 +42,7 @@ test.describe("Session", () => {
     await openRequest(page, ["api", "pets.http"], "List pets");
     await send(page);
     await preview(page, "Session");
-    await expect(variables(page)).toHaveText(["loginToken"]);
+    await expect(variables(page)).toHaveText(["loginToken Copy value"]);
     await expect(exchanges(page)).toHaveText(["createPet 201"]);
     const [variable, exchange] = [(await variables(page).boundingBox())!, (await exchanges(page).boundingBox())!];
     expect(variable.y).toBeLessThan(exchange.y);
@@ -56,7 +56,7 @@ test.describe("Session", () => {
     const session = await preview(page, "Session");
     await expect(session).toContainText("are kept here");
     await page.keyboard.press("Meta+Enter");
-    await expect(variables(page)).toHaveText(["loginToken"]);
+    await expect(variables(page)).toHaveText(["loginToken Copy value"]);
     await expect(session).not.toContainText("are kept here");
   });
 });

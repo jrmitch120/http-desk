@@ -1,29 +1,37 @@
 <!--
   A row of the Session, Terminal and Problems previews (PanelPreview.svelte), in a
-  `role="list"`: its text, with an optional number before it, a muted second line, and
-  what follows at the right end, a muted word (`state`) or a badge (`children`).
+  `role="list"`: a button with its text, an optional number before it, a muted second line,
+  and what follows at the right end, a muted word (`end`, after an optional icon) or a badge
+  (`children`). `label` is its accessible name: what it shows, then what a click does
+  ("createPet 201: Open Session panel").
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Icon from "./Icon.svelte";
 
   interface Props {
     text: string;
+    label: string;
+    onclick: () => void;
     /** In the monospace font: a name from a file. */
     mono?: boolean;
     number?: number;
     /** A second line, muted. */
     note?: string;
-    state?: string;
+    end?: string;
+    icon?: string;
     children?: Snippet;
   }
-  let { text, mono = false, number, note, state, children }: Props = $props();
+  let { text, label, onclick, mono = false, number, note, end, icon, children }: Props = $props();
 </script>
 
-<div class="line" class:tall={note} role="listitem">
-  {#if number !== undefined}<span class="number">{number}</span>{/if}
-  <span class="text" class:mono>{text}{#if note}<small>{note}</small>{/if}</span>
-  {#if state}<span class="state">{state}</span>{/if}
-  {@render children?.()}
+<div role="listitem">
+  <button class="line" class:tall={note} aria-label={label} {onclick}>
+    {#if number !== undefined}<span class="number">{number}</span>{/if}
+    <span class="text" class:mono>{text}{#if note}<small>{note}</small>{/if}</span>
+    {#if end}<span class="end">{#if icon}<Icon name={icon} size={12} />{/if}{end}</span>{/if}
+    {@render children?.()}
+  </button>
 </div>
 
 <style>
@@ -31,10 +39,23 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    width: 100%;
     min-height: 28px;
     padding: 0 8px;
+    border: none;
     border-radius: var(--radius-sm);
+    background: none;
     color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .line:hover {
+    background: var(--hover);
+  }
+  :global(:root[data-focus-marks]) .line:focus {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-inset);
   }
   .tall {
     padding-block: 5px;
@@ -46,13 +67,19 @@
     overflow-wrap: anywhere;
   }
   .number,
-  .state,
+  .end,
   small {
     color: var(--muted);
     font-size: 11px;
   }
-  .state {
+  .end {
     flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .line:hover .end {
+    color: var(--text);
   }
   small {
     display: block;
