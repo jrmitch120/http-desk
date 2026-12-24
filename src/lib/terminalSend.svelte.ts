@@ -244,8 +244,9 @@ export async function send(args: Record<string, unknown>, { from, stopped, waite
   if (app.isRequestDirty(path, key)) {
     throw new Refusal("unsaved-edits", `${name} has unsaved edits in HttpDesk, so nothing was sent. Ask the user to save or discard them, then send again.`);
   }
-  // Shown to the user: the tab it is open in, else the Preview tab.
-  await app.openRequest(path, { key }, { preview: true });
+  // Shown to the user: the tab it is open in, else the Preview tab, behind a Filled panel
+  // (the Terminal the user types in may be the one filled).
+  await app.openRequest(path, { key }, { preview: true, behindPanel: true });
   const tab = app.activeTab;
   if (!isRequestTab(tab) || tab.path !== path || tab.key !== key) throw new Refusal("blocked", `HttpDesk couldn't open ${name} in a tab.`);
 

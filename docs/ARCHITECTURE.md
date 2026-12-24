@@ -1384,7 +1384,7 @@ Decisions made during implementation, beyond the plan above:
   `app.setPreviewTabs`) turns it all off: `placeTab` ignores `preview`, turning it off
   keeps the open Preview tab, and a restored Layout's Preview tab comes back kept.
 * **The Session panel** shows what the workspace's Session holds. It lives in the
-  panel area below the tabs and requests (`PanelArea.svelte`, docked by App.svelte in a
+  panel area below the requests (`PanelArea.svelte`, docked by App.svelte in a
   stacked `SplitPane` whose sized pane is the second (`end`), its height kept in
   settings as `panelHeight`), shown and hidden by View → Show Session (⌘J / Ctrl+J). A
   panel's command (⌘J, ⇧⌘M, Show Runner) shows its panel and puts focus in its list
@@ -1393,7 +1393,15 @@ Decisions made during implementation, beyond the plan above:
   focuses the list, and from inside the panel it hides it (#195). Clicking Terminal in
   the panel switcher asks the same way, the Terminal panel already showing or not
   (`focusOnClick` on its line in `PANELS`), so the active Terminal takes the keyboard;
-  arrow keys in the switcher leave focus on it. Below the panel
+  arrow keys in the switcher leave focus on it. The button left of Hide panel, or a
+  double-click on the header's empty part, makes the panel shown a **Filled panel** and
+  restores it (#434): `app.panelFilled`, in memory only and cleared as `app.panel` becomes
+  null, which App.svelte passes to the `SplitPane` as `filled`. The store restores it when
+  the user turns to what it covers: `app.showTab` (a request tab chosen, and through
+  `showView` every `openRequest` and `openFileView`, the tab already active included),
+  `app.send`, and the active tab closed or deleted by the user. A Terminal send opens its
+  tab with `behindPanel` and sends with `sendTab`, so it leaves the panel filled; Runs and
+  panel switches never touch it. Tests: `e2e/filled-panel.spec.ts`. Below the panel
   area, App.svelte puts the **bottom bar** (`BottomBar.svelte`, a `<footer>`, role
   contentinfo, named "Bottom bar"; it pairs with the top bar). It is not the **response
   status bar**, the strip at the top of the response pane in ResponseViewer (status, time,

@@ -127,17 +127,18 @@
         {/snippet}
         {#snippet second()}
           <section class="work" bind:this={work}>
+            <TabBar />
             <SplitPane
               stacked
               end
               collapsed={!app.panel}
+              filled={app.panelFilled}
               size={app.settings?.panelHeight ?? PANEL.initial}
               limits={PANEL}
               label="Resize panel"
               onresize={(panelHeight) => app.updateSettings({ panelHeight })}
             >
               {#snippet first()}
-                <TabBar />
                 {#if app.activeTab}
                   {#key app.activeTab.id}
                     {#if app.activeTab.kind === "file"}<FileView tab={app.activeTab} />{:else}<RequestView tab={app.activeTab} />{/if}

@@ -937,12 +937,13 @@ column's `resize`). A focusable `separator` (`aria-orientation="vertical"`,
 
 ### SplitPane
 
-`SplitPane.svelte`. Two panes and a `separator` between them: the sidebar, and the
-request/response split.
+`SplitPane.svelte`. Two panes and a `separator` between them: the sidebar, the
+request/response split, and the panel area below them.
 
 - Props: `size`, `limits` (`PaneLimits` from `src/lib/panes.ts`: `min`, `max`, `initial`,
   `step`), `ratio?` (size is a 0–1 share instead of px), `stacked?` (one pane above the
-  other), `collapsed?` (hides the first pane and the separator), `label` (the
+  other), `end?` (the second pane has the size, as the panel area's does), `collapsed?`
+  (hides the sized pane and the separator), `filled?` (below), `label` (the
   separator's accessible name), `onresize(size)`, `oncollapse?()`, and `first` /
   `second` snippets.
 - `collapsed` is how the sidebar collapses to its rail (the header's Collapse sidebar
@@ -952,6 +953,12 @@ request/response split.
   so it comes back at the same width. Whoever hides it moves focus out first if it's
   inside (App.svelte hands focus in the sidebar or on its separator to the rail's marked
   button).
+- `filled` (with `stacked` and `end`) is how the panel area becomes a Filled panel: the
+  sized pane covers the other pane and the separator, sliding up from its place in 200 ms
+  (at once under reduced motion). What it covers is hidden and can't take focus, but stays
+  mounted at the size it had, so its scroll positions are kept. `size` is untouched, so
+  the pane goes back to the same box. App.svelte keeps the request tabs outside the
+  SplitPane, so they stay in view.
 - With `oncollapse`, a pointer drag that takes the sized pane below half its minimum
   calls it mid-drag (the sidebar snaps to the rail). It reports no size, so the pane
   comes back at the last saved one. The keyboard keeps the limits: Home stops at the
