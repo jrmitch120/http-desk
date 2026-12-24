@@ -1,12 +1,17 @@
 <!--
   The Runner panel's preview: the Run's requests with their states, up to six. When there
   are more, the failed ones and the one being sent come first, so they aren't cut off.
+  Its buttons run in place: the Runner panel stays closed, and the rows above follow the Run.
 -->
 <script lang="ts">
+  import { tick } from "svelte";
+  import { basename } from "../lib/http";
+  import { tooltip } from "../lib/popup/tooltip.svelte";
   import { app } from "../lib/store.svelte";
   import type { RunItem } from "../lib/runner.svelte";
   import { RUN_STATE_LABEL, runSummary } from "../lib/runSummary";
   import Badge from "./Badge.svelte";
+  import Icon from "./Icon.svelte";
   import PanelPreview from "./PanelPreview.svelte";
 
   const ROWS = 6;
@@ -21,9 +26,43 @@
     const all = run?.items ?? [];
     return all.length <= ROWS ? all : [...all.filter(wanted), ...all.filter((i) => !wanted(i))].slice(0, ROWS);
   });
+
+  /** With no Run yet, what there is to run: the active tab's file. */
+  const file = $derived(app.activeTab?.path);
+  const IN_PLACE = { inPlace: true };
+
+  // A Run starting or ending replaces the buttons: focus on one that goes moves to the last of the new ones.
+  let buttons = $state<HTMLElement>();
+  $effect.pre(() => {
+    void [app.running, app.canRerunFailed, run];
+    if (!buttons?.contains(document.activeElement)) return;
+    void tick().then(() => {
+      if (document.activeElement === document.body) buttons?.querySelector<HTMLElement>("button:last-of-type")?.focus();
+    });
+  });
+  let fileName = $state<HTMLElement>();
+  const cutName = () => (file && fileName && fileName.scrollWidth > fileName.clientWidth ? basename(file) : null);
 </script>
 
 <PanelPreview id="runner" label="Runner" {status}>
+  {#snippet actions()}
+    <span class="buttons" bind:this={buttons}>
+      {#if app.running}
+        <button class="btn small" onclick={() => app.stopRun()}><Icon name="stop" />Stop</button>
+      {:else}
+        {#if app.canRerunFailed}
+          <button class="btn small" onclick={() => app.rerunFailed(IN_PLACE)}><Icon name="refresh" />Re-run failed</button>
+        {/if}
+        {#if run}
+          <button class="btn small" onclick={() => app.runAgain(IN_PLACE)}><Icon name="play" size={12} />Run again</button>
+        {:else if file}
+          <button class="btn small file" use:tooltip={cutName} onclick={() => app.runFile(file, IN_PLACE)}>
+            <Icon name="play" size={12} /><span class="ellipsis" bind:this={fileName}>Run {basename(file)}</span>
+          </button>
+        {/if}
+      {/if}
+    </span>
+  {/snippet}
   {#if run}
     <div class="rows" role="list" aria-label="Requests">
       {#each rows as i (i)}
@@ -57,6 +96,14 @@
     flex: 1;
     min-width: 0;
     color: var(--text);
+  }
+  /* The buttons are the bottom row's own. */
+  .buttons {
+    display: contents;
+  }
+  /* A long file name gives way to Open panel. */
+  .file {
+    min-width: 0;
   }
   .passed {
     color: var(--success);

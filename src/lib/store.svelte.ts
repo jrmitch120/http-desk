@@ -27,7 +27,7 @@ import { CANCEL, type DialogAnswer, type DialogAsker, type DialogButton, type Di
 import { SessionStore, type EndedSend, type SessionHost, type TestMark } from "./session.svelte";
 import { HistoryStore, historyLink, historyLinkKey, type HistoryHost } from "./history.svelte";
 import { Trust, type TrustHost } from "./trust.svelte";
-import { RunnerStore, type Runner, type RunnerHost } from "./runner.svelte";
+import { RunnerStore, type Runner, type RunnerHost, type RunStart } from "./runner.svelte";
 import { fileKindOf, findNode, isRequestFile, requestFiles, treePaths } from "./tree";
 import { writeClipboard } from "./clipboard";
 import { carryKeys, reattach, signature, type KnownRequest } from "./reattach";
@@ -3684,8 +3684,8 @@ class AppStore {
   get running(): boolean {
     return this.runnerStore.running;
   }
-  runFile(path: string): Promise<void> {
-    return this.runnerStore.runFile(path);
+  runFile(path: string, start?: RunStart): Promise<void> {
+    return this.runnerStore.runFile(path, start);
   }
   runFolder(path: string): Promise<void> {
     return this.runnerStore.runFolder(path);
@@ -3710,8 +3710,11 @@ class AppStore {
   get canRerunFailed(): boolean {
     return this.runnerStore.canRerunFailed;
   }
-  rerunFailed(): Promise<void> {
-    return this.runnerStore.rerunFailed();
+  rerunFailed(start?: RunStart): Promise<void> {
+    return this.runnerStore.rerunFailed(start);
+  }
+  runAgain(start?: RunStart): Promise<void> {
+    return this.runnerStore.runAgain(start);
   }
   exportRun(format: RunExportFormat): Promise<void> {
     return this.runnerStore.export(format);

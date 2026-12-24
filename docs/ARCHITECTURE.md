@@ -1424,7 +1424,8 @@ Decisions made during implementation, beyond the plan above:
   while it shows: the Session is read again as it changes (`sessionView`), and the active
   Terminal's last lines (`Terminal.lastLines`) every 400 ms. When it shows and closes, and
   where Tab and focus go, is `panelPreview` (`src/lib/panelPreview.svelte.ts`). Tests:
-  `e2e/panel-preview.spec.ts`, `e2e/panel-preview-contents.spec.ts`. **Runner**: below.
+  `e2e/panel-preview.spec.ts`, `e2e/panel-preview-contents.spec.ts`, and
+  `e2e/runner-preview.spec.ts` for the Runner's buttons (#432). **Runner**: below.
   **Terminal** (#258): how many there are, in the text colour while one runs a program
   other than its shell; its name says which ("3 Terminals, claude and npm running",
   `terminalSummary`, `src/lib/terminalSummary.ts`); on Windows, where the program can't be
@@ -2360,12 +2361,15 @@ Decisions made during implementation, beyond the plan above:
   the Runner panel and remembered per workspace (`runnerOptions` in `settings.json`).
   Re-run failed starts a new run of the last run's failed requests, in order, each read
   again from its open tab or file as any run reads it (so a fix made since is sent), with
-  the Session as it is now; nothing is rolled back. `cancel_request(runId)`
+  the Session as it is now; nothing is rolled back. Run again (`RunnerStore.runAgain`,
+  #432) repeats all of the last run's requests the same way, whatever they were picked by;
+  after a Terminal run both start the user's own run, and its title doesn't name the
+  Terminal. `cancel_request(runId)`
   stops it, the request in flight included (`run::Cancel`); requests it never reached
   report nothing and the panel shows them as "Didn't run". A run never replaces what a
   tab shows, but it updates the Session (exchanges, cookies) and the requests' test
   markers. The Runner panel (`RunnerPanel.svelte`) is a panel of the panel area beside
-  the Session panel (`PanelArea.svelte`; a run shows it, View → Show Runner shows and focuses it, or hides it from inside),
+  the Session panel (`PanelArea.svelte`; a run shows it, unless it was started with `inPlace`, as the Runner's Panel preview starts its own; View → Show Runner shows and focuses it, or hides it from inside),
   lists each request's state, status, time and tests grouped by file, and opens a
   selected result in the response viewer beside the list (`ResponseViewer` given the
   result, no tab). The last run's bodies are released when the next run starts,
