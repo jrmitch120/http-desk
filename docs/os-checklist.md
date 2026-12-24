@@ -47,12 +47,19 @@ control or the popup layer.
       the Settings button. No sidebar button (the sidebar collapses from its own
       header). No theme button: View → Theme (System / Light /
       Dark, with a check on the current one) and Settings → Theme switch it. No
-      Problems button.
+      panel buttons.
 - [ ] Bottom bar: a thin strip along the bottom of the window, below the panel
-      area, in both themes and at 50% and 150% zoom. Problems at its right end shows
-      "0" muted, or the count in the warning colour (open a workspace with a broken
-      `.http` file); clicking it opens and closes the Problems panel. Typing in a
-      request doesn't make the count flicker; it follows a moment after you stop.
+      area, in both themes and at 50% and 150% zoom. At its left end Session, Runner,
+      Terminal and Problems, always there, also before any Run and with no Terminal; then
+      a divider and the active file's facts; Portability, History and Scripts at the
+      right. A click on a slot shows its panel, and its slot gets an accent edge and
+      background; another hides it, wherever focus is. Start a Run, a Terminal with a
+      program in it, and open a workspace with a broken `.http` file: "▶ 1/3" then "✓ 3"
+      over a progress line, the Terminals' count (in the text colour while the program
+      runs) and the Problems count in the warning colour show after the names, and no slot
+      moves. Hovering one shows its state in words and its shortcut. At the smallest window
+      all four fit. Typing in a request doesn't make the Problems count flicker; it follows
+      a moment after you stop.
 - [ ] Sidebar: tree with method badges lined up, search box with its results list, and
       the context menu on a request (right-click, and Shift+F10).
 - [ ] Edit menu: right-click a text input, the URL bar, a value field and the response

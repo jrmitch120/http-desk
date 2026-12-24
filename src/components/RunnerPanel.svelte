@@ -43,7 +43,7 @@
     return out;
   });
 
-  // As the bottom bar's Runner item says it (runSummary), so the two never disagree.
+  // As the bottom bar's Runner slot says it (runSummary), so the two never disagree.
   const summary = $derived(runner ? runSummary(runner.items, runner.running).text : "");
 
   const STATE_LABEL: Record<RunItem["state"], string> = {

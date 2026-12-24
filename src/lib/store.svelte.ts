@@ -2803,7 +2803,7 @@ class AppStore {
     this.showTerminal();
   }
 
-  /** Hides `panel` if it's the one showing, wherever focus is (the topbar's pressed Problems button). */
+  /** Hides `panel` if it's the one showing, wherever focus is (a click on its pressed slot in the bottom bar). */
   hidePanel(panel: PanelId) {
     if (this.panel === panel) this.panel = null;
   }
@@ -3665,7 +3665,7 @@ class AppStore {
   stopRun(): Promise<void> {
     return this.runnerStore.stop();
   }
-  /** Lets go of the ended Run: the Runner panel and the bottom bar's Runner item go back
+  /** Lets go of the ended Run: the Runner panel and the bottom bar's Runner slot go back
    *  to how they are before any Run. Nothing to clear while a Run is going. */
   clearRun(): void {
     if (!this.runnerStore.running) this.runnerStore.reset();
