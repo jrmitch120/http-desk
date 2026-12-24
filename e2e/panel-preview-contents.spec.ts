@@ -105,6 +105,22 @@ test.describe("Runner", () => {
     // While the fourth is sent, it and the failed second are before the rest, each group in the Run's order.
     await expect(rows(page)).toHaveText(["POST Request 2 ✕", "GET Request 4 …", "GET Request 1 ✓", "GET Request 3 ✓", "GET Request 5", "GET Request 6"], { timeout: 12_000 });
   });
+
+  test("once six have failed, the one being sent is still among the six", async ({ page }) => {
+    // Six sends of 2 s.
+    test.slow();
+    await openApp(page, "?download=slow&trusted=1");
+    // Each fails its test: the mock answers a POST with 201.
+    const failing = '> {%\n    client.test("Is 200", function () {\n        client.assert(response.status === 200, "Response status is not 200");\n    });\n%}\n';
+    await writeFileText(page, "/demo/api/pets.http", Array.from({ length: 9 }, (_, i) => `### Request ${i + 1}\nPOST https://api.test/${i + 1}\n\n${failing}`).join("\n"));
+    await page.reload();
+    await runFile(page, "api", "pets.http");
+    await expect(slot(page, "Runner")).toContainText("▶");
+    await hideRunner(page);
+    await preview(page, "Runner");
+    await expect(card(page, "Runner")).toContainText("▶ 6/9", { timeout: 25_000 });
+    await expect(rows(page)).toHaveText(["POST Request 1 ✕", "POST Request 2 ✕", "POST Request 3 ✕", "POST Request 4 ✕", "POST Request 5 ✕", "POST Request 7 …"]);
+  });
 });
 
 test.describe("Terminal", () => {

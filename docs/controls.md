@@ -1268,7 +1268,7 @@ place in 140 ms, and not at all under reduced motion.
 | Preview | Lists |
 | --- | --- |
 | Session | Global variables by name, never their values, then named exchanges with their status |
-| Runner | up to 6 requests with method, name and state; when there are more, failed and sending first. Its buttons run in place, with the Runner panel closed: Run again (with no Run yet, Run and the active tab's file, cut off when long, or none without a tab), Re-run failed when the panel has it, and only Stop while a Run goes |
+| Runner | up to 6 requests with method, name and state; when there are more, failed and sending first, the one being sent always among them. Its buttons run in place, with the Runner panel closed: Run again (with no Run yet, Run and the active tab's file, cut off when long, or none without a tab), Re-run failed when the panel has it, and only Stop while a Run goes |
 | Terminal | each Terminal's number, tab text and Running or Ready, then the active one's last 6 lines, read only while this shows; it never starts one |
 | Problems | the first 5, Portability notes left out, with file and line |
 
