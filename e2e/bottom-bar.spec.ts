@@ -1023,14 +1023,14 @@ test("before any Run, View → Show Runner opens the panel, and its slot follows
   await expect(runnerButton(page)).toHaveText("Runner");
 });
 
-test("the Runner slot has room for a long result, in tabular numerals", async ({ page }) => {
+test("the Runner slot has room for its longest compact text, in tabular numerals", async ({ page }) => {
   await openApp(page);
   await runFile(page, "api", "pets.http");
   await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
   expect(await runnerButton(page).evaluate((e) => getComputedStyle(e).fontVariantNumeric)).toBe("tabular-nums");
   const [longest, room] = await runnerButton(page).evaluate((e) => {
     const probe = document.createElement("span");
-    probe.textContent = "Runner ✓ 88 ✕ 8";
+    probe.textContent = "Runner ■ 99/99 ✕ 99";
     probe.style.cssText = "position: absolute; white-space: nowrap";
     e.append(probe);
     const width = probe.getBoundingClientRect().width;

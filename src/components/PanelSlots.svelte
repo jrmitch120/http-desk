@@ -51,7 +51,7 @@
   }
   const slots = $derived<Slot[]>([
     { id: "session", label: "Session", icon: "session", widest: "Session", says: "variables, cookies and tokens kept between sends" },
-    { id: "runner", label: "Runner", icon: "play", widest: "Runner ✓ 88 ✕ 8", says: summary?.text ?? "no run yet", tone: !!run && !runSeen && "live" },
+    { id: "runner", label: "Runner", icon: "play", widest: "Runner ■ 99/99 ✕ 99", says: summary?.text ?? "no run yet", tone: !!run && !runSeen && "live" },
     {
       id: "terminal",
       label: "Terminal",
