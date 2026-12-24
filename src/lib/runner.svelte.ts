@@ -406,8 +406,9 @@ export class RunnerStore {
     const runner = this.current;
     if (!runner) return;
     for (const item of runner.items) item.path = remap(item.path);
-    for (const part of runner.subject.parts) if (typeof part !== "string") part.path = remap(part.path);
-    runner.title = titleOf(runner.subject, runner.origin);
+    const { parts, ...rest } = runner.subject;
+    const subject = { ...rest, parts: parts.map((p) => (typeof p === "string" ? p : { path: remap(p.path) })) };
+    this.current = { ...runner, subject, title: titleOf(subject, runner.origin) };
   }
 
   /** Lets go of the last run and its responses, for another workspace. */
