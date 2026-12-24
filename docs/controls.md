@@ -1260,7 +1260,8 @@ place in 140 ms, and not at all under reduced motion.
   that goes somewhere calls `panelPreview.close()` first.
 - Rows are `PreviewRow` in a named `role="list"` (the Runner's, with a method badge, are its
   own): a button across the card, whose name says what it shows and what a click does
-  ("createPet 201: Open Session panel"). An empty panel's preview has one sentence instead, a `<p class="about">`.
+  ("createPet 201: Open Session panel"). An empty panel's preview has one sentence
+  instead, a `<p class="about">`.
 
 | Preview | Lists |
 | --- | --- |
@@ -1269,7 +1270,7 @@ place in 140 ms, and not at all under reduced motion.
 | Terminal | each Terminal's number, tab text and Running or Ready, then the active one's last 6 lines, read only while this shows; it never starts one |
 | Problems | the first 5, Portability notes left out, with file and line |
 
-What a click does; all but copying close the preview:
+What a click does in the previews other than the Runner's; all but copying close the preview:
 
 - **Session**: a Global variable's row copies its value, and says Copied (no toast) until
   another is copied or the preview closes. A named exchange's opens the Session panel.
