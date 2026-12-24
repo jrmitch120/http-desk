@@ -8,7 +8,8 @@
   panel switcher asks for focus too when its line says so (`focusOnClick`: the Terminal
   panel, so its active Terminal takes the keyboard), even if it already shows; arrow keys
   in the switcher leave focus there. The header's button, or a double-click on its empty
-  part, makes the panel a Filled panel and restores it (`app.panelFilled`); what else
+  part, makes the panel a Filled panel and restores it (`app.panelFilled`), and asks for
+  focus for such a panel too; what else
   restores it is in the store (`restorePanel`). It's marked `data-panel-area`, for code
   that asks whether focus is in it.
 -->
@@ -38,7 +39,11 @@
   const shown = $derived(PANELS.find((p) => p.value === app.panel) ?? PANELS[0]);
 
   let spacer: HTMLElement | undefined = $state();
-  const toggleFilled = () => (app.panelFilled = !app.panelFilled);
+  function toggleFilled() {
+    app.panelFilled = !app.panelFilled;
+    // The button took the focus: the Terminal gets the keyboard back.
+    if (shown.focusOnClick) app.panelFocusWanted = true;
+  }
 
   let body: HTMLElement | undefined = $state();
   // Once the panel asked for has rendered (it mounts with this area, or replaces the one shown).

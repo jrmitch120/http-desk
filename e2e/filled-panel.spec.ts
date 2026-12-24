@@ -185,6 +185,29 @@ test("a Terminal redraws at the size it has, filled and restored", async ({ page
   await expect.poll(size).toEqual([cols, rows]);
 });
 
+test("a Terminal has the keyboard again once filled or restored, by the button or the header", async ({ page }) => {
+  await openApp(page);
+  await startTerminals(page, 1);
+  // The header's empty part, between the Terminal tabs and the fill button.
+  const emptyPart = async () => {
+    const button = await box(area(page).getByRole("button", { name: /^(Fill the content area|Restore panel size)$/ }));
+    return [button.x - 40, button.y + button.height / 2] as const;
+  };
+
+  await fillButton(page).click();
+  await expectFilled(page);
+  await expect(terminalInput(page)).toBeFocused();
+  await restoreButton(page).click();
+  await expectRestored(page);
+  await expect(terminalInput(page)).toBeFocused();
+
+  // Its focus elsewhere first.
+  await treeItem(page, "api").focus();
+  await page.mouse.dblclick(...(await emptyPart()));
+  await expectFilled(page);
+  await expect(terminalInput(page)).toBeFocused();
+});
+
 test("a panel closed while filled opens at its normal size next time, and nothing about filling is saved", async ({ page }) => {
   await openApp(page);
   await openRequest(page, ["api", "pets.http"], "List pets");

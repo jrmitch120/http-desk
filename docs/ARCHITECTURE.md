@@ -1396,7 +1396,8 @@ Decisions made during implementation, beyond the plan above:
   arrow keys in the switcher leave focus on it. The button left of Hide panel, or a
   double-click on the header's empty part, makes the panel shown a **Filled panel** and
   restores it (#434): `app.panelFilled`, in memory only and cleared as `app.panel` becomes
-  null, which App.svelte passes to the `SplitPane` as `filled`. The store restores it when
+  null, which App.svelte passes to the `SplitPane` as `filled`. Either gives the
+  Terminal panel's active Terminal the keyboard again (`focusOnClick` too). The store restores it when
   the user turns to what it covers: `app.showTab` (a request tab chosen, and through
   `showView` every `openRequest` and `openFileView`, the tab already active included),
   `app.send`, `app.toggleSource` (Show .http Source), the Response Position commands, and
