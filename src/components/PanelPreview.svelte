@@ -1,15 +1,16 @@
 <!--
-  A panel's preview (GLOSSARY "Panel preview"): the card above its slot in the bottom bar.
-  This is what every preview shares: its place and look, the panel's name with a short
+  A Panel preview (GLOSSARY): the card above its slot in the bottom bar.
+  This is what every Panel preview shares: its place and look, the panel's name with a short
   state (`status`), and the bottom row with Open panel at its right end, then the button that
   opens it as a Filled panel (none while a panel already fills the content area). A panel's own
   component (SessionPreview and so on) gives the contents, and may give `actions`: its
   buttons, at the row's left end. When it shows and closes is `panelPreview`
-  (src/lib/panelPreview.svelte.ts); an action that goes somewhere calls `panelPreview.close()` first.
+  (src/lib/panelPreview.svelte.ts); an action that goes somewhere calls `panelPreview.close()` first,
+  and one that opens the panel `panelPreview.openPanel()`.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { runCommand } from "../lib/commands";
+  import { PANEL } from "../lib/panels";
   import { panelPreview } from "../lib/panelPreview.svelte";
   import { popup } from "../lib/popup/popup";
   import { tooltip } from "../lib/popup/tooltip.svelte";
@@ -18,14 +19,14 @@
 
   interface Props {
     id: PanelId;
-    /** The panel's name. */
-    label: string;
     /** Its state in a few characters, at the top right. */
     status?: string;
     children: Snippet;
     actions?: Snippet;
   }
-  let { id, label, status = "", children, actions }: Props = $props();
+  let { id, status = "", children, actions }: Props = $props();
+
+  const label = $derived(PANEL[id].label);
 
   // The slot it opened from: another slot's preview is another card.
   const slot = panelPreview.shown!.slot;
@@ -35,12 +36,8 @@
     return { destroy: () => panelPreview.card === card && (panelPreview.card = null) };
   }
 
-  function openPanel() {
-    panelPreview.close();
-    runCommand(`toggle-${id}`);
-  }
   function openFilled() {
-    openPanel();
+    panelPreview.openPanel(id);
     app.panelFilled = true;
   }
 </script>
@@ -61,7 +58,7 @@
   <div class="contents">{@render children()}</div>
   <div class="foot">
     {@render actions?.()}
-    <button class="btn small ghost open" onclick={openPanel}>Open panel</button>
+    <button class="btn small ghost open" onclick={() => panelPreview.openPanel(id)}>Open panel</button>
     {#if !app.panelFilled}
       <button class="icon-btn" aria-label="Open panel at full size" use:tooltip onclick={openFilled}><Icon name="fill" size={14} /></button>
     {/if}
@@ -73,8 +70,8 @@
     --popup-radius: 10px;
     --popup-shadow: 0 14px 40px rgb(0 0 0 / 0.35);
     width: 370px;
-    max-width: calc(100vw - 12px);
-    padding: 10px 14px 12px;
+    max-width: calc(100vw - var(--space-3));
+    padding: 10px 14px var(--space-3);
     animation: rise 0.14s ease-out;
   }
   /* The gap to the slot is part of the card, so the pointer never leaves on its way in. */
@@ -93,14 +90,14 @@
   /* Rows are 8 px wider than the text around them at each side, for their hover background. */
   .contents {
     max-height: calc(100vh - 140px);
-    margin: 0 -8px;
+    margin: 0 calc(-1 * var(--space-2));
     overflow-y: auto;
     font-size: 12px;
   }
   /* What the panel is for, while it is empty. */
   .contents :global(.about) {
     margin: 0;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     line-height: 1.5;
     color: var(--text-2);
   }

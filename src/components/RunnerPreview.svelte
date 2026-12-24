@@ -1,6 +1,7 @@
 <!--
-  The Runner panel's preview: the Run's requests with their states, up to six. When there
-  are more, the failed ones and the one being sent come first, so they aren't cut off.
+  The Runner's Panel preview: the Run's requests with their states, up to six. When there
+  are more, the failed ones and the one being sent come first; the one being sent is
+  always among the six.
   Its buttons run in place: the Runner panel stays closed, and the rows above follow the Run.
 -->
 <script lang="ts">
@@ -24,7 +25,11 @@
   const wanted = (i: RunItem) => i.state === "failed" || i.state === "sending";
   const rows = $derived.by(() => {
     const all = run?.items ?? [];
-    return all.length <= ROWS ? all : [...all.filter(wanted), ...all.filter((i) => !wanted(i))].slice(0, ROWS);
+    if (all.length <= ROWS) return all;
+    const first = [...all.filter(wanted), ...all.filter((i) => !wanted(i))];
+    const sending = first.findIndex((i) => i.state === "sending");
+    // Six failures fill the rows: the one being sent takes the last.
+    return sending < ROWS ? first.slice(0, ROWS) : [...first.slice(0, ROWS - 1), first[sending]];
   });
 
   /** With no Run yet, what there is to run: the active tab's file. */
@@ -44,7 +49,7 @@
   const cutName = () => (file && fileName && fileName.scrollWidth > fileName.clientWidth ? basename(file) : null);
 </script>
 
-<PanelPreview id="runner" label="Runner" {status}>
+<PanelPreview id="runner" {status}>
   {#snippet actions()}
     <span class="buttons" bind:this={buttons}>
       {#if app.running}
@@ -83,14 +88,14 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     color: var(--text-2);
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 24px;
+    gap: var(--space-2);
+    height: var(--space-6);
   }
   .name {
     flex: 1;

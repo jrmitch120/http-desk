@@ -1,9 +1,10 @@
 <!--
-  A row of the Session, Terminal and Problems previews (PanelPreview.svelte), in a
+  A row of the Session, Terminal and Problems Panel previews (PanelPreview.svelte), in a
   `role="list"`: a button with its text, an optional number before it, a muted second line,
   and what follows at the right end, a muted word (`end`, after an optional icon) or a badge
   (`children`). `label` is its accessible name: what it shows, then what a click does
-  ("createPet 201: Open Session panel").
+  ("createPet 201: Open Session panel"). It is a button in a card, not a row of a list
+  (docs/controls.md, Panel preview): it looks like one, and each is a Tab stop.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -38,10 +39,10 @@
   .line {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
     width: 100%;
     min-height: 28px;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
     background: none;
@@ -76,7 +77,7 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-1);
   }
   .line:hover .end {
     color: var(--text);

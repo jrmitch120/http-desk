@@ -1,5 +1,5 @@
 <!--
-  The Session panel's preview: its Global variables by name, then its named exchanges with
+  The Session's Panel preview: its Global variables by name, then its named exchanges with
   their status. A click copies a variable's value, or opens the Session panel from a named
   exchange. A Global variable's value is never shown: pointing at the bar mustn't reveal a
   token on a shared screen.
@@ -7,7 +7,6 @@
 <script lang="ts">
   import { api, errorMessage } from "../lib/api";
   import { writeClipboard } from "../lib/clipboard";
-  import { runCommand } from "../lib/commands";
   import { panelPreview } from "../lib/panelPreview.svelte";
   import { sessionView } from "../lib/sessionView.svelte";
   import { app } from "../lib/store.svelte";
@@ -31,14 +30,9 @@
       app.toast("error", `Couldn't copy the value: ${errorMessage(e)}`);
     }
   }
-
-  function openPanel() {
-    panelPreview.close();
-    runCommand("toggle-session");
-  }
 </script>
 
-<PanelPreview id="session" label="Session">
+<PanelPreview id="session">
   {#if globals.current?.length}
     <div role="list" aria-label="Global variables">
       {#each globals.current as g (g.name)}
@@ -50,7 +44,7 @@
   {#if exchanges.current?.length}
     <div role="list" aria-label="Named exchanges">
       {#each exchanges.current as e (`${e.file}\0${e.name}`)}
-        <PreviewRow text={e.name} mono label="{e.name} {e.status}: Open Session panel" onclick={openPanel}><Badge status={e.status}>{e.status}</Badge></PreviewRow>
+        <PreviewRow text={e.name} mono label="{e.name} {e.status}: Open Session panel" onclick={() => panelPreview.openPanel("session")}><Badge status={e.status}>{e.status}</Badge></PreviewRow>
       {/each}
     </div>
   {/if}

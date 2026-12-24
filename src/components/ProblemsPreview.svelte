@@ -1,4 +1,4 @@
-<!-- The Problems panel's preview: the first five problems (Portability notes left out), each with its file and line. A click goes there. -->
+<!-- The Problems' Panel preview: the first five problems (Portability notes left out), each with its file and line. A click goes there, in the Preview tab. -->
 <script lang="ts">
   import { basename } from "../lib/http";
   import { panelPreview } from "../lib/panelPreview.svelte";
@@ -17,7 +17,7 @@
   }
 </script>
 
-<PanelPreview id="problems" label="Problems" status={count ? shownProblemCount(count) : ""}>
+<PanelPreview id="problems" status={count ? shownProblemCount(count) : ""}>
   {#if problems.length}
     <div role="list" aria-label="Problems">
       {#each problems as p, i (i)}

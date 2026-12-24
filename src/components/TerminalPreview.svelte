@@ -1,5 +1,5 @@
 <!--
-  The Terminal panel's preview: each Terminal's number, tab text and whether a program runs
+  The Terminal's Panel preview: each Terminal's number, tab text and whether a program runs
   in it, then the active one's last lines, read while this shows and at no other time. A
   click on one shows it with focus in it. Showing this never starts a Terminal: with none it
   says what the panel is for. New Terminal and Start Agent start one, by their commands.
@@ -35,7 +35,7 @@
   }
 </script>
 
-<PanelPreview id="terminal" label="Terminal" {status}>
+<PanelPreview id="terminal" {status}>
   {#if terminals.length}
     <div role="list" aria-label="Terminals">
       {#each terminals as t (t)}
@@ -60,12 +60,12 @@
   }
   .screen {
     margin-top: 6px;
-    padding-top: 8px;
+    padding-top: var(--space-2);
     border-top: 1px solid var(--border);
   }
   pre {
     margin: 0;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     overflow: hidden;
     font: 11.5px/1.55 var(--mono);
     color: var(--term-fg);

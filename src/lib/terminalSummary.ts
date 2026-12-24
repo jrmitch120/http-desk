@@ -2,7 +2,7 @@ import { joinAnd } from "./http";
 
 /** The workspace's Terminals summed up; the bottom bar's Terminal slot says it in full. */
 export interface TerminalSummary {
-  /** Short, for the Terminal panel's preview: "2 Terminals", "2 · claude running", "3 · 2 running". */
+  /** Short, for the Terminal's Panel preview: "2 Terminals", "2 · claude running", "3 · 2 running". */
   label: string;
   /** The same in full, for the slot's accessible name: "3 Terminals, claude and npm running". */
   text: string;

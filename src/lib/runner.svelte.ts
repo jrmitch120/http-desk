@@ -53,13 +53,23 @@ export interface RunItem {
   maskedError?: SendError;
 }
 
+/**
+ * What a run runs, as its title says it: files and folders by path, so that it goes by
+ * their names after a rename, and anything else ("3 selected requests", a request) in words.
+ */
+export interface RunSubject {
+  parts: (string | { path: string })[];
+  /** Only the failed requests of an earlier run of it (Re-run failed). */
+  failed?: boolean;
+}
+
 /** A run (GLOSSARY "Run") and its results, shown in the Runner panel. */
 export interface Runner {
   runId: string;
-  /** What was run: the file's name. A Terminal run's names its Terminal too. */
+  /** What was run (`subjectText`): the file's name. A Terminal run's names its Terminal too. */
   title: string;
-  /** The same without the Terminal: the title of a Run of the user's own that repeats it. */
-  what: string;
+  /** What the title says was run, for a Run that repeats it. */
+  subject: RunSubject;
   items: RunItem[];
   running: boolean;
   /** Each request as an export shows it, from the shell once the run ends (finished or stopped). */
@@ -72,7 +82,7 @@ export interface Runner {
 
 /** How one user's Run starts. */
 export interface RunStart {
-  /** Leaves the Runner panel as it is, for a Run started where it can be followed already (the Runner's preview). Otherwise a Run shows the panel. */
+  /** Leaves the Runner panel as it is, for a Run started where it can be followed already (the Runner's Panel preview). Otherwise a Run shows the panel. */
   inPlace?: boolean;
 }
 
@@ -120,8 +130,17 @@ export type RunOutcome =
 /** A workspace's Runner options until they're changed: no delay, and failures don't stop a run. */
 const DEFAULT_RUNNER_OPTIONS: RunnerOptions = { delayMs: 0, stopOnFailure: false };
 
-/** Ends the title of a run of the last run's failed requests (Re-run failed). */
-const FAILED_SUFFIX = " (failed)";
+/** `subject` in words, each part once: "pets.http", "api, pets.http", "pets.http (failed)". */
+function subjectText({ parts, failed }: RunSubject): string {
+  const names = [...new Set(parts.map((p) => (typeof p === "string" ? p : basename(p.path))))];
+  return names.join(", ") + (failed ? " (failed)" : "");
+}
+
+/** The title of a run of `subject`, naming the Terminal that asked for a Terminal run. */
+function titleOf(subject: RunSubject, origin?: SendOrigin): string {
+  const what = subjectText(subject);
+  return origin ? runTitle(what, origin) : what;
+}
 
 /** What runs need from the rest of the store. */
 export interface RunnerHost {
@@ -208,7 +227,7 @@ export class RunnerStore {
   async runFile(path: string, start?: RunStart) {
     const doc = await this.host.loadDoc(path);
     if (!doc) return;
-    await this.run(basename(path), this.entries(path, doc), { start });
+    await this.run({ parts: [{ path }] }, this.entries(path, doc), { start });
   }
 
   /**
@@ -221,18 +240,18 @@ export class RunnerStore {
     const { tree } = this.host;
     const folder = tree && findNode(tree, path);
     if (!folder) return;
-    await this.run(basename(path), await this.entriesOf(requestFiles(folder)));
+    await this.run({ parts: [{ path }] }, await this.entriesOf(requestFiles(folder)));
   }
 
   /**
    * A Terminal run (ADR-0016): runs the requests of `parts` in their order, each
    * request once, at its first place, as a Run the user starts runs (the same
-   * questions, Runner options, panel and Stop), titled `what` and the Terminal that
+   * questions, Runner options, panel and Stop), titled `subject` and the Terminal that
    * asked. Each question names that Terminal. Unlike the user's Run, it neither sends
    * unsaved edits nor waits its turn: it says why it didn't start (`RunOutcome`), or
    * how it ended. `ask.stopped` aborting closes its question or stops it.
    */
-  async runForTerminal(what: string, parts: RunPart[], ask: TerminalRunAsk): Promise<RunOutcome> {
+  async runForTerminal(subject: RunSubject, parts: RunPart[], ask: TerminalRunAsk): Promise<RunOutcome> {
     if (this.busy) return { kind: "busy" };
     const entries: RunEntry[] = [];
     const { tree } = this.host;
@@ -246,7 +265,7 @@ export class RunnerStore {
     }
     const unsaved = entries.filter((e) => this.host.isRequestDirty(e.path, e.key));
     if (unsaved.length) return { kind: "unsaved", names: unsaved.map((e) => displayName(e.args.request)) };
-    return this.run(what, entries, { ask });
+    return this.run(subject, entries, { ask });
   }
 
   /**
@@ -258,7 +277,7 @@ export class RunnerStore {
     const picked = await this.host.selectionRequests();
     const paths = [...new Set(picked.map((r) => r.path))];
     const entries = await this.entriesOf(paths, (path, key) => picked.some((r) => r.path === path && r.key === key));
-    await this.run(`${entries.length} selected ${entries.length === 1 ? "request" : "requests"}`, entries);
+    await this.run({ parts: [`${entries.length} selected ${entries.length === 1 ? "request" : "requests"}`] }, entries);
   }
 
   /** Stops the run, its request in flight included. */
@@ -294,7 +313,7 @@ export class RunnerStore {
     const runner = this.current;
     if (!runner || !this.canRerunFailed) return;
     const failed = runner.items.filter((i) => i.state === "failed");
-    await this.run(runner.what.endsWith(FAILED_SUFFIX) ? runner.what : `${runner.what}${FAILED_SUFFIX}`, await this.entriesAgain(failed), { start });
+    await this.run({ ...$state.snapshot(runner.subject), failed: true }, await this.entriesAgain(failed), { start });
   }
 
   /**
@@ -305,7 +324,7 @@ export class RunnerStore {
   async runAgain(start?: RunStart) {
     const runner = this.current;
     if (!runner || runner.running) return;
-    await this.run(runner.what, await this.entriesAgain(runner.items), { start });
+    await this.run($state.snapshot(runner.subject), await this.entriesAgain(runner.items), { start });
   }
 
   /** The requests of `items` as they are now, in order; one that is gone is left out. */
@@ -382,6 +401,16 @@ export class RunnerStore {
     this.latestSendEnds.delete(index);
   }
 
+  /** After the app renamed or moved a file or folder: the run's requests, and what its title names, are where `remap` says. */
+  moved(remap: (path: string) => string) {
+    const runner = this.current;
+    if (!runner) return;
+    for (const item of runner.items) item.path = remap(item.path);
+    const { parts, ...rest } = runner.subject;
+    const subject = { ...rest, parts: parts.map((p) => (typeof p === "string" ? p : { path: remap(p.path) })) };
+    this.current = { ...runner, subject, title: titleOf(subject, runner.origin) };
+  }
+
   /** Lets go of the last run and its responses, for another workspace. */
   reset() {
     this.release();
@@ -420,18 +449,18 @@ export class RunnerStore {
    * Terminal run, `ask` says which Terminal asked (each question names it) and stops it.
    * A user's run started while another is going is ignored, as before; `start` says how it starts.
    */
-  private run(what: string, entries: RunEntry[], how: { ask?: TerminalRunAsk; start?: RunStart } = {}): Promise<RunOutcome> {
+  private run(subject: RunSubject, entries: RunEntry[], how: { ask?: TerminalRunAsk; start?: RunStart } = {}): Promise<RunOutcome> {
     if (this.busy) return Promise.resolve({ kind: "busy" });
-    const started = this.runNow(what, entries, how);
+    const started = this.runNow(subject, entries, how);
     this.inProgress = started;
     return started.finally(() => {
       if (this.inProgress === started) this.inProgress = null;
     });
   }
 
-  private async runNow(what: string, entries: RunEntry[], { ask, start }: { ask?: TerminalRunAsk; start?: RunStart }): Promise<RunOutcome> {
+  private async runNow(subject: RunSubject, entries: RunEntry[], { ask, start }: { ask?: TerminalRunAsk; start?: RunStart }): Promise<RunOutcome> {
     if (!entries.length) {
-      if (!ask) this.host.toast("info", `${what} has no requests to run`);
+      if (!ask) this.host.toast("info", `${subjectText(subject)} has no requests to run`);
       return { kind: "empty" };
     }
     // Each dialog says which it is (what `httpdesk runner` reports the Run waits on); a Terminal run's names its Terminal too.
@@ -460,8 +489,8 @@ export class RunnerStore {
     const runId = uid();
     this.current = {
       runId,
-      title: ask ? runTitle(what, ask.origin) : what,
-      what,
+      title: titleOf(subject, ask?.origin),
+      subject,
       running: true,
       ...(ask ? { origin: ask.origin } : {}),
       items: entries.map((e) => ({

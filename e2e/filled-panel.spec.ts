@@ -19,28 +19,12 @@ import {
   treeMenu,
   urlBar,
 } from "./helpers";
+import { area, expectFilled, fillButton, panelRegion, restoreButton } from "./panelPreviews";
 import { startTerminals, input as terminalInput } from "./terminalTabs";
 
-const area = (page: Page) => page.locator("[data-panel-area]");
-const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
-const fillButton = (page: Page) => area(page).getByRole("button", { name: "Fill the content area", exact: true });
-const restoreButton = (page: Page) => area(page).getByRole("button", { name: "Restore panel size", exact: true });
 const separator = (page: Page) => page.getByRole("separator", { name: "Resize panel" });
 const sendButton = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
 const box = async (el: Locator) => (await el.boundingBox())!;
-
-/** The panel fills the content area: from the request tabs to the bottom bar, once it has slid up. */
-async function expectFilled(page: Page) {
-  await expect(restoreButton(page)).toBeVisible();
-  const tabs = await box(page.locator(".tabbar"));
-  const bar = await box(page.getByRole("contentinfo"));
-  await expect
-    .poll(async () => {
-      const { x, y, width, height } = await box(area(page));
-      return [x, y, width, y + height].map(Math.round);
-    })
-    .toEqual([tabs.x, tabs.y + tabs.height, tabs.width, bar.y].map(Math.round));
-}
 
 /** The panel has its normal size, and the request shows above it. */
 async function expectRestored(page: Page) {
@@ -222,7 +206,7 @@ test("a panel closed while filled opens at its normal size next time, and nothin
 
   // Hidden by its command, from inside, the same.
   await fill(page);
-  await region(page, "Problems").focus();
+  await panelRegion(page, "Problems").focus();
   await menuClick(page, "toggle-problems");
   await expect(area(page)).toBeHidden();
   await menuClick(page, "toggle-session");
@@ -254,6 +238,11 @@ const RESTORES: [string, (page: Page) => Promise<void>][] = [
   ["the user's own Send from the menu", (page) => menuClick(page, "send")],
   ["a new request", (page) => page.locator(".tabbar").getByRole("button", { name: "New request" }).click()],
   ["View file as text", (page) => menuClick(page, "view-file-as-text")],
+  ["Show .http Source by shortcut", (page) => page.keyboard.press("Meta+Alt+KeyU")],
+  ["Show .http Source from the menu", (page) => menuClick(page, "show-source")],
+  ["Toggle Response Position by shortcut", (page) => page.keyboard.press("Meta+Alt+KeyR")],
+  ["Response Position, Below", (page) => menuClick(page, "response-below")],
+  ["Response Position, where it already is", (page) => menuClick(page, "response-right")],
   ["closing the active tab, which switches to another", (page) => menuClick(page, "close-tab")],
   [
     "a search result, the active request",
@@ -296,7 +285,7 @@ test("restores it: Reopen Closed Tab", async ({ page }) => {
 test("restores it: going to a problem, even in the file already open", async ({ page }) => {
   await openApp(page, "?problems=1");
   await menuClick(page, "toggle-problems");
-  const problem = region(page, "Problems").getByRole("listitem").filter({ hasText: "Line 5" });
+  const problem = panelRegion(page, "Problems").getByRole("listitem").filter({ hasText: "Line 5" });
   for (const _ of ["opens its file view", "in the file view already open"]) {
     await fill(page);
     await problem.click();
@@ -329,16 +318,16 @@ test("leaves it filled: switching panels by the switcher, a shortcut, the menu a
   await fill(page);
 
   await area(page).getByRole("radio", { name: "Runner" }).click();
-  await expect(region(page, "Runner")).toBeVisible();
+  await expect(panelRegion(page, "Runner")).toBeVisible();
   await expectFilled(page);
   await page.keyboard.press("Meta+j");
-  await expect(region(page, "Session")).toBeVisible();
+  await expect(panelRegion(page, "Session")).toBeVisible();
   await expectFilled(page);
   await menuClick(page, "toggle-runner");
-  await expect(region(page, "Runner")).toBeVisible();
+  await expect(panelRegion(page, "Runner")).toBeVisible();
   await expectFilled(page);
   await page.getByRole("contentinfo").getByRole("button", { name: /Problems/ }).click();
-  await expect(region(page, "Problems")).toBeVisible();
+  await expect(panelRegion(page, "Problems")).toBeVisible();
   await expectFilled(page);
   await page.keyboard.press("Control+`");
   await expect(terminalInput(page)).toBeFocused();
@@ -347,7 +336,7 @@ test("leaves it filled: switching panels by the switcher, a shortcut, the menu a
 
 test("leaves it filled: starting, watching and stopping a Run, and picking a result", async ({ page }) => {
   await filledOverRequests(page, "?download=slow");
-  const runner = region(page, "Runner");
+  const runner = panelRegion(page, "Runner");
 
   await treeMenu(page, "pets.http", "Run file");
   await expect(runner.getByRole("img", { name: "Sending…" })).toBeVisible();
@@ -399,6 +388,6 @@ test("leaves it filled: a Terminal send and a Terminal run, a tab it opens inclu
 
   // A Terminal run shows the Runner, as big.
   await terminalCommand(page, forwarded("run", { targets: [{ path: "/demo/api/pets.http" }] }));
-  await expect(region(page, "Runner")).toContainText("Run: 3 passed");
+  await expect(panelRegion(page, "Runner")).toContainText("Run: 3 passed");
   await expectFilled(page);
 });

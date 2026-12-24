@@ -5,8 +5,8 @@
   its name: the Runner's compact text, how many Terminals there are, the Problems count.
   The open panel's slot has an accent edge and background.
 
-  Pointing at a slot, or focusing it from the keyboard, shows its panel's preview above it
-  (GLOSSARY "Panel preview"; `panelPreview`, src/lib/panelPreview.svelte.ts), but for the
+  Pointing at a slot, or focusing it from the keyboard, shows its Panel preview above it
+  (GLOSSARY; `panelPreview`, src/lib/panelPreview.svelte.ts), but for the
   open panel's. It has no tooltip.
 
   Its accessible name says the panel, its state in words and its shortcut.
@@ -17,6 +17,7 @@
   import { onDestroy, untrack, type Component } from "svelte";
   import { app, type PanelId } from "../lib/store.svelte";
   import { runCommand, shortcutHint } from "../lib/commands";
+  import { PANEL } from "../lib/panels";
   import { panelPreview } from "../lib/panelPreview.svelte";
   import { shownProblemCount } from "../lib/problemCount";
   import { runSummary } from "../lib/runSummary";
@@ -47,7 +48,6 @@
 
   interface Slot {
     id: PanelId;
-    label: string;
     icon: string;
     /** Its widest text. */
     widest: string;
@@ -59,11 +59,10 @@
     tone?: "live" | "warning" | false;
   }
   const slots = $derived<Slot[]>([
-    { id: "session", label: "Session", icon: "session", widest: "Session", says: "variables, cookies and tokens kept between sends" },
-    { id: "runner", label: "Runner", icon: "play", widest: "Runner ■ 99/99 ✕ 99", says: summary?.text ?? "no run yet", tone: !!run && !runSeen && "live" },
+    { id: "session", icon: "session", widest: "Session", says: "variables, cookies and tokens kept between sends" },
+    { id: "runner", icon: "play", widest: "Runner ■ 99/99 ✕ 99", says: summary?.text ?? "no run yet", tone: !!run && !runSeen && "live" },
     {
       id: "terminal",
-      label: "Terminal",
       icon: "terminal",
       widest: "Terminal 99",
       state: app.terminals.list.length ? String(app.terminals.list.length) : undefined,
@@ -72,7 +71,6 @@
     },
     {
       id: "problems",
-      label: "Problems",
       icon: "alert",
       widest: "Problems 99+",
       state: problems ? shownProblemCount(problems) : undefined,
@@ -81,8 +79,9 @@
     },
   ]);
 
-  function name({ id, label, says }: Slot): string {
-    const keys = shortcutHint(`toggle-${id}`);
+  function name({ id, says }: Slot): string {
+    const { label, command } = PANEL[id];
+    const keys = shortcutHint(command);
     return `${label}: ${says}${keys ? ` (${keys})` : ""}`;
   }
 
@@ -90,7 +89,7 @@
   // hides it only with focus in it, else focuses it.)
   function toggle(id: PanelId) {
     if (app.panel === id) app.hidePanel(id);
-    else runCommand(`toggle-${id}`);
+    else runCommand(PANEL[id].command);
   }
 
   const PREVIEWS: Record<PanelId, Component> = { session: SessionPreview, runner: RunnerPreview, terminal: TerminalPreview, problems: ProblemsPreview };
@@ -140,7 +139,7 @@
       <Icon name={slot.icon} size={12} />
       <span class="text" data-widest={slot.widest}>
         <span class="shown">
-          {slot.label}
+          {PANEL[slot.id].label}
           {#if slot.id === "runner" && summary}
             <span class="result" class:seen={runSeen}>{summary.compact.label}</span>
             {#if summary.compact.failed}<span class="failed-count">{summary.compact.failed}</span>{/if}
@@ -172,7 +171,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     border: none;
     background: none;
     color: var(--text-2);
