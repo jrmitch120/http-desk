@@ -3,7 +3,9 @@
 // never the open panel's. This decides when it comes and goes and where focus goes with it;
 // the card is PanelPreview.svelte, and each panel's contents a component of its own
 // (SessionPreview, RunnerPreview, TerminalPreview, ProblemsPreview).
+import { tick } from "svelte";
 import { focusMarksOn } from "./focusMarks";
+import { handFocusOver, modalOpen } from "./modal.svelte";
 import { app, type PanelId } from "./store.svelte";
 
 /** How long the pointer or focus rests on a slot before the first preview shows, so crossing the bar shows none. */
@@ -16,6 +18,14 @@ const LEAVE_MS = 260;
 class PanelPreviewState {
   /** The preview showing, and the slot it belongs to. */
   shown = $state.raw<{ id: PanelId; slot: HTMLElement } | null>(null);
+  /**
+   * Whether a modal is on screen: the card is out of the page then, never over it. For
+   * a Run's up-front dialog, which a button in the Runner's preview may open, it comes
+   * back once that is answered; any other modal closes it (PanelSlots.svelte).
+   */
+  get behindModal(): boolean {
+    return modalOpen();
+  }
   /** The slots' group, while the bar is on screen. */
   slots: HTMLElement | null = null;
   /** The card, while it shows. */
@@ -51,7 +61,8 @@ class PanelPreviewState {
   leave(e: PointerEvent) {
     if (e.pointerType === "touch") return;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.close(), LEAVE_MS);
+    // A dialog shown over the slots takes the pointer from them: that isn't leaving.
+    this.timer = setTimeout(() => this.behindModal || this.close(), LEAVE_MS);
   }
 
   /**
@@ -61,9 +72,26 @@ class PanelPreviewState {
    */
   focusLeft(e: FocusEvent) {
     const to = e.relatedTarget;
+    if (this.behindModal) return this.comeBackTo(e.target as HTMLElement);
     if (!(to instanceof Node) || this.slots?.contains(to) || this.card?.contains(to)) return;
     if (this.slots?.matches(":hover") || this.card?.matches(":hover")) return;
     this.close();
+  }
+
+  /**
+   * A modal opened with focus on `control`, in the card. As it closes, focus goes to that
+   * button in the card that comes back (its first, if that one has gone), or to the slot.
+   */
+  private comeBackTo(control: HTMLElement) {
+    if (!this.shown || !this.card?.contains(control)) return;
+    const { slot } = this.shown;
+    handFocusOver(control, async () => {
+      await tick();
+      const buttons = [...(this.card?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
+      const button = buttons.find((b) => b.textContent === control.textContent) ?? buttons[0];
+      if (button) button.focus();
+      else this.focusSlot(slot);
+    });
   }
 
   /** Closes it. Focus in the card goes back to its slot. */

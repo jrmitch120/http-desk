@@ -14,7 +14,7 @@
   text), so nothing in the bar moves as a state changes; longer text is cut off.
 -->
 <script lang="ts">
-  import { onDestroy, type Component } from "svelte";
+  import { onDestroy, untrack, type Component } from "svelte";
   import { app, type PanelId } from "../lib/store.svelte";
   import { runCommand, shortcutHint } from "../lib/commands";
   import { panelPreview } from "../lib/panelPreview.svelte";
@@ -108,6 +108,10 @@
   $effect(() => {
     if (panelPreview.shown && panelPreview.shown.id === app.panel) panelPreview.close();
   });
+  // A modal opened over it: only a Run's up-front dialog gives it back.
+  $effect(() => {
+    if (panelPreview.shown && panelPreview.behindModal && !untrack(() => app.runWaitsOn())) panelPreview.close();
+  });
   onDestroy(() => panelPreview.close());
 </script>
 
@@ -153,7 +157,7 @@
     </button>
   {/each}
 </div>
-{#if Preview}<Preview />{/if}
+{#if Preview && !panelPreview.behindModal}<Preview />{/if}
 
 <style>
   .panel-slots {

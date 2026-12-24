@@ -58,8 +58,10 @@ control or the popup layer.
       over a progress line, the Terminals' count (in the text colour while the program
       runs) and the Problems count in the warning colour show after the names, and no slot
       moves. Pointing at one shows its panel's preview above it, which the pointer can move
-      into; crossing the bar shows none. In them, a click on a Global variable copies its value, one
-      on a Terminal puts focus in it, and one on a problem goes to its line. On a Windows touchscreen, the first tap on a slot
+      into; crossing the bar shows none. In the Runner's, Run again and Stop work with the
+      panel closed, and the rows follow the Run. In the others, a click on a Global variable
+      copies its value, one on a Terminal puts focus in it, and one on a problem goes to its
+      line. On a Windows touchscreen, the first tap on a slot
       shows its preview, and Open panel in it opens the panel. At the smallest window all
       four fit. Typing in a request doesn't make the Problems count flicker; it follows a
       moment after you stop.
