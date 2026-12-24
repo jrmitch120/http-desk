@@ -36,6 +36,8 @@
 
 <style>
   .tooltip {
+    /* Over the popup its control is in (a panel preview), which came into the layer after it. */
+    z-index: 1;
     /* By its content, as CodeMirror's tooltips are (setup.ts): never by the popup layer, which has no width. */
     width: max-content;
     max-width: min(360px, calc(100vw - 12px));

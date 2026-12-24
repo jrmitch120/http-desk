@@ -6,10 +6,12 @@
 // with 201); `?trusted=1` trusts the workspace, `?download=slow` makes each send take 2 s.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { dialog, forwarded, hasRing, markProtected, menuClick, openApp, openRequest, sentRequests, tabTo, terminalCommand, treeItem, treeMenu, urlBar } from "./helpers";
-import { away, card, cards, openPanel, panelRegion, preview, slot } from "./panelPreviews";
+import { away, card, cards, fullSize, openPanel, panelRegion, preview, slot } from "./panelPreviews";
 import { startTerminals } from "./terminalTabs";
 
 const button = (page: Page, name: string): Locator => card(page, "Runner").getByRole("button", { name, exact: true });
+/** The names of the buttons, in order. */
+const buttons = (page: Page): Promise<string[]> => card(page, "Runner").getByRole("button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") ?? b.textContent!.trim()));
 const rows = (page: Page): Locator => card(page, "Runner").getByRole("list", { name: "Requests" }).getByRole("listitem");
 const panel = (page: Page): Locator => panelRegion(page, "Runner");
 const urls = async (page: Page, from = 0): Promise<string[]> => (await sentRequests(page)).slice(from).map((r) => r.url);
@@ -183,7 +185,7 @@ test("a Run started any other way still shows the panel, after one started from 
 test("with no Run yet, the button names the active tab's file; with no file there is none", async ({ page }) => {
   await openApp(page);
   await preview(page, "Runner");
-  await expect(card(page, "Runner").getByRole("button")).toHaveText(["Open panel"]);
+  await expect.poll(() => buttons(page)).toEqual(["Open panel", "Open panel at full size"]);
   await away(page);
 
   await openRequest(page, ["api", "pets.http"], "Create pet");
@@ -207,9 +209,9 @@ test("a long file name is cut off, inside the preview", async ({ page }) => {
   await preview(page, "Runner");
   const run = button(page, `Run ${file}`);
   await expect(run).toBeVisible();
-  const [inner, open, outer] = [(await run.boundingBox())!, (await openPanel(page, "Runner").boundingBox())!, (await card(page, "Runner").boundingBox())!];
+  const [inner, open, last, outer] = await Promise.all([run, openPanel(page, "Runner"), fullSize(page, "Runner"), card(page, "Runner")].map(async (el) => (await el.boundingBox())!));
   expect(inner.x + inner.width).toBeLessThanOrEqual(open.x);
-  expect(open.x + open.width).toBeLessThanOrEqual(outer.x + outer.width - 14);
+  expect(last.x + last.width).toBeLessThanOrEqual(outer.x + outer.width - 15);
 });
 
 test("while a Run goes, Stop takes the run buttons' place, and the rows and the slot follow it", async ({ page }) => {
@@ -217,7 +219,7 @@ test("while a Run goes, Stop takes the run buttons' place, and the rows and the 
   await openRequest(page, ["api", "pets.http"], "List pets");
   await preview(page, "Runner");
   await button(page, "Run pets.http").click();
-  await expect(card(page, "Runner").getByRole("button")).toHaveText(["Stop", "Open panel"]);
+  await expect.poll(() => buttons(page)).toEqual(["Stop", "Open panel", "Open panel at full size"]);
   await expect(rows(page).first().getByRole("img", { name: "Sending…" })).toBeVisible();
   await expect(slot(page, "Runner")).toContainText("▶ 0/3");
   await expect(slot(page, "Runner")).toContainText("▶ 1/3");
@@ -226,7 +228,7 @@ test("while a Run goes, Stop takes the run buttons' place, and the rows and the 
   await button(page, "Stop").click();
   await expect(rows(page).nth(1).getByRole("img", { name: "Stopped" })).toBeVisible();
   await expect(slot(page, "Runner")).toContainText("■ 1/3");
-  await expect(card(page, "Runner").getByRole("button")).toHaveText(["Run again", "Open panel"]);
+  await expect.poll(() => buttons(page)).toEqual(["Run again", "Open panel", "Open panel at full size"]);
   await inPlace(page);
 });
 

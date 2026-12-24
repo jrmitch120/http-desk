@@ -1428,7 +1428,9 @@ Decisions made during implementation, beyond the plan above:
   `e2e/runner-preview.spec.ts` for the Runner's buttons (#432). The rows of the Session,
   Terminal and Problems previews are buttons (`PreviewRow`): they copy a Global variable's
   value (which itself never shows) or open the Session panel, show a Terminal, and open a
-  problem's file view (#433, `e2e/panel-preview-actions.spec.ts`). **Runner**: below.
+  problem's file view (#433, `e2e/panel-preview-actions.spec.ts`). Open panel at full size
+  opens the panel filled in one step; over a filled panel a preview has none, and its Open
+  panel shows that panel as big (#435, `e2e/panel-preview-full-size.spec.ts`). **Runner**: below.
   **Terminal** (#258): how many there are, in the text colour while one runs a program
   other than its shell; its name says which ("3 Terminals, claude and npm running",
   `terminalSummary`, `src/lib/terminalSummary.ts`); on Windows, where the program can't be

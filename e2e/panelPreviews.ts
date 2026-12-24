@@ -12,6 +12,7 @@ export const card = (page: Page, panel: PanelName): Locator => page.getByRole("g
 /** Every preview showing: one at most. */
 export const cards = (page: Page): Locator => page.getByRole("group", { name: /^(Session|Runner|Terminal|Problems) preview$/ });
 export const openPanel = (page: Page, panel: PanelName): Locator => card(page, panel).getByRole("button", { name: "Open panel", exact: true });
+export const fullSize = (page: Page, panel: PanelName): Locator => card(page, panel).getByRole("button", { name: "Open panel at full size", exact: true });
 /** The panel itself, open. */
 export const panelRegion = (page: Page, panel: PanelName): Locator => page.getByRole("region", { name: panel, exact: true });
 

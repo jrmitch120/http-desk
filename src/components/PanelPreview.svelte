@@ -1,7 +1,8 @@
 <!--
   A panel's preview (GLOSSARY "Panel preview"): the card above its slot in the bottom bar.
   This is what every preview shares: its place and look, the panel's name with a short
-  state (`status`), and the bottom row with Open panel at its right end. A panel's own
+  state (`status`), and the bottom row with Open panel at its right end, then the button that
+  opens it as a Filled panel (none while a panel already fills the content area). A panel's own
   component (SessionPreview and so on) gives the contents, and may give `actions`: its
   buttons, at the row's left end. When it shows and closes is `panelPreview`
   (src/lib/panelPreview.svelte.ts); an action that goes somewhere calls `panelPreview.close()` first.
@@ -11,7 +12,9 @@
   import { runCommand } from "../lib/commands";
   import { panelPreview } from "../lib/panelPreview.svelte";
   import { popup } from "../lib/popup/popup";
-  import type { PanelId } from "../lib/store.svelte";
+  import { tooltip } from "../lib/popup/tooltip.svelte";
+  import { app, type PanelId } from "../lib/store.svelte";
+  import Icon from "./Icon.svelte";
 
   interface Props {
     id: PanelId;
@@ -36,6 +39,10 @@
     panelPreview.close();
     runCommand(`toggle-${id}`);
   }
+  function openFilled() {
+    openPanel();
+    app.panelFilled = true;
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions: its buttons are the controls; this follows the pointer and Tab. -->
@@ -55,6 +62,9 @@
   <div class="foot">
     {@render actions?.()}
     <button class="btn small ghost open" onclick={openPanel}>Open panel</button>
+    {#if !app.panelFilled}
+      <button class="icon-btn" aria-label="Open panel at full size" use:tooltip onclick={openFilled}><Icon name="fill" size={14} /></button>
+    {/if}
   </div>
 </div>
 
