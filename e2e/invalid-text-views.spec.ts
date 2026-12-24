@@ -38,7 +38,7 @@ test("a broken line in the file view makes an open request tab of the file read-
   await page.locator(".subtab", { hasText: "Headers" }).click();
   await expect(page.locator(".kv-row .c-name").first()).not.toBeEditable();
   // Sending still sends the request as it last read.
-  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
 
   // The banner leads to the text, and fixing it unlocks the tab.
   await banner.getByRole("button", { name: /Show line \d+ in the file view/ }).click();

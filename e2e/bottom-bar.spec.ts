@@ -600,6 +600,10 @@ test.describe("Runner slot", () => {
     await openApp(page);
     await runFile(page, "api", "pets.http");
     await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
+    // The Run opened the panel, which has no preview while open.
+    await runnerButton(page).click();
+    await expect(runnerPanel(page)).toBeHidden();
+    await page.mouse.move(0, 300);
     await runnerButton(page).hover();
     await expect(runnerButton(page)).toHaveAccessibleName("Runner: Run: 3 passed");
     await expect(page.getByRole("group", { name: "Runner preview" })).toContainText("✓ 3");
