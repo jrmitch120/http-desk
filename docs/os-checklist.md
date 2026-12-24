@@ -48,16 +48,16 @@ control or the popup layer.
       header). No theme button: View → Theme (System / Light /
       Dark, with a check on the current one) and Settings → Theme switch it. No
       panel buttons.
-- [ ] Bottom bar: a thin strip along the bottom of the window, below the panel
-      area, in both themes and at 50% and 150% zoom. At its left end Session, Runner,
-      Terminal and Problems, always there, also before any Run and with no Terminal; then
-      a divider and the active file's facts; Portability, History and Scripts at the
-      right. A click on a slot shows its panel, and its slot gets an accent edge and
+- [ ] Bottom bar: a thin strip along the bottom of the content area, below the panel
+      area, in both themes and at 50% and 150% zoom; the sidebar runs down beside it. At its
+      left end Session, Terminal, Problems and Runner, evenly spaced and always there, also
+      before any Run and with no Terminal; the active file's facts, Portability, History and
+      Scripts at the right. A click on a slot shows its panel, and its slot gets an accent edge and
       background; another hides it, wherever focus is. Start a Run, a Terminal with a
       program in it, and open a workspace with a broken `.http` file: "▶ 1/3" then "✓ 3"
       over a progress line, the Terminals' count (in the text colour while the program
       runs) and the Problems count in the warning colour show after the names, and no slot
-      moves. Pointing at one shows its Panel preview above it, which the pointer can move
+      moves during the Run. Pointing at one shows its Panel preview above it, which the pointer can move
       into; crossing the bar shows none. In the Runner's, Run again and Stop work with the
       panel closed, and the rows follow the Run. In the others, a click on a Global variable
       copies its value, one on a Terminal puts focus in it, and one on a problem goes to its

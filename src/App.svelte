@@ -126,49 +126,52 @@
           <aside><Sidebar /></aside>
         {/snippet}
         {#snippet second()}
-          <section class="work" bind:this={work}>
-            <TabBar />
-            <SplitPane
-              stacked
-              end
-              collapsed={!app.panel}
-              filled={app.panelFilled}
-              size={app.settings?.panelHeight ?? PANEL.initial}
-              limits={PANEL}
-              label="Resize panel"
-              onresize={(panelHeight) => app.updateSettings({ panelHeight })}
-            >
-              {#snippet first()}
-                {#if app.activeTab}
-                  {#key app.activeTab.id}
-                    {#if app.activeTab.kind === "file"}<FileView tab={app.activeTab} />{:else}<RequestView tab={app.activeTab} />{/if}
-                  {/key}
-                {:else}
-                  <div class="empty-state">
-                    <Icon name="send" size={34} stroke={1.3} />
-                    <div>Open a request from the explorer, or create a new one.</div>
-                    <div class="row">
-                      <button class="btn" onclick={() => app.createFile(app.root!)}><Icon name="plus" />New .http file</button>
-                      <button class="btn" onclick={() => (app.modal = "openapi")}><Icon name="import" />Import OpenAPI</button>
+          <!-- The bottom bar is under what its panels open in; the sidebar runs down beside it. -->
+          <div class="content">
+            <section class="work" bind:this={work}>
+              <TabBar />
+              <SplitPane
+                stacked
+                end
+                collapsed={!app.panel}
+                filled={app.panelFilled}
+                size={app.settings?.panelHeight ?? PANEL.initial}
+                limits={PANEL}
+                label="Resize panel"
+                onresize={(panelHeight) => app.updateSettings({ panelHeight })}
+              >
+                {#snippet first()}
+                  {#if app.activeTab}
+                    {#key app.activeTab.id}
+                      {#if app.activeTab.kind === "file"}<FileView tab={app.activeTab} />{:else}<RequestView tab={app.activeTab} />{/if}
+                    {/key}
+                  {:else}
+                    <div class="empty-state">
+                      <Icon name="send" size={34} stroke={1.3} />
+                      <div>Open a request from the explorer, or create a new one.</div>
+                      <div class="row">
+                        <button class="btn" onclick={() => app.createFile(app.root!)}><Icon name="plus" />New .http file</button>
+                        <button class="btn" onclick={() => (app.modal = "openapi")}><Icon name="import" />Import OpenAPI</button>
+                      </div>
+                      <div class="hints muted">
+                        <span><kbd>{shortcutHint("send")}</kbd> send</span>
+                        <span><kbd>{shortcutHint("save")}</kbd> save</span>
+                        <span><kbd>{shortcutHint("search")}</kbd> search</span>
+                        <span><kbd>{shortcutHint("manage-environments")}</kbd> environments</span>
+                      </div>
                     </div>
-                    <div class="hints muted">
-                      <span><kbd>{shortcutHint("send")}</kbd> send</span>
-                      <span><kbd>{shortcutHint("save")}</kbd> save</span>
-                      <span><kbd>{shortcutHint("search")}</kbd> search</span>
-                      <span><kbd>{shortcutHint("manage-environments")}</kbd> environments</span>
-                    </div>
-                  </div>
-                {/if}
-              {/snippet}
-              {#snippet second()}
-                {#if app.panel}<PanelArea />{/if}
-              {/snippet}
-            </SplitPane>
-          </section>
+                  {/if}
+                {/snippet}
+                {#snippet second()}
+                  {#if app.panel}<PanelArea />{/if}
+                {/snippet}
+              </SplitPane>
+            </section>
+            <BottomBar />
+          </div>
         {/snippet}
       </SplitPane>
     </div>
-    <BottomBar />
   </div>
 {:else if !app.starting}
   <Welcome />
@@ -220,6 +223,12 @@
     flex: 1;
     min-height: 0;
     background: var(--panel);
+  }
+  .content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
   .work {
     flex: 1;

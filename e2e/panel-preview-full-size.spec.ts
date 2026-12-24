@@ -4,10 +4,9 @@
 // filled-panel.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
 import { hasRing, openApp, openRequest, tabTo, treeItem, treeMenu } from "./helpers";
-import { away, card, cards, expectFilled, fillButton, fullSize, openPanel, panelRegion, preview, restoreButton, slot, type PanelName } from "./panelPreviews";
+import { PANELS, away, card, cards, expectFilled, fillButton, fullSize, openPanel, panelRegion, preview, restoreButton, slot, type PanelName } from "./panelPreviews";
 import { input, startTerminals } from "./terminalTabs";
 
-const PANELS: PanelName[] = ["Session", "Runner", "Terminal", "Problems"];
 
 for (const panel of PANELS) {
   test(`${panel}: Open panel at full size, right of Open panel, opens the panel filled in one step, with focus in it`, async ({ page }) => {
@@ -48,7 +47,7 @@ test("over a filled panel the others have a preview without that button, and Ope
   await startTerminals(page, 1);
   await slot(page, "Problems").click();
   await fillButton(page).click();
-  for (const panel of ["Session", "Runner", "Terminal", "Problems"] as const) {
+  for (const panel of PANELS) {
     await preview(page, panel);
     await expect(fullSize(page, panel)).toHaveCount(0);
     await openPanel(page, panel).click();

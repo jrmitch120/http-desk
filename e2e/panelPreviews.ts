@@ -2,7 +2,9 @@
 // (GLOSSARY "Panel preview") and the Filled panel.
 import { expect, type Locator, type Page } from "@playwright/test";
 
-export type PanelName = "Session" | "Runner" | "Terminal" | "Problems";
+/** The panels, in the order of their slots, left to right. */
+export const PANELS = ["Session", "Terminal", "Problems", "Runner"] as const;
+export type PanelName = (typeof PANELS)[number];
 
 /** The panels' slots in the bottom bar. */
 export const slots = (page: Page): Locator => page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("group", { name: "Panels" });

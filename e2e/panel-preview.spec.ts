@@ -4,7 +4,7 @@
 // closes, where focus goes. What each panel's preview lists is in panel-preview-contents.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
 import { hasRing, openApp, openRequest, tabTo, urlBar } from "./helpers";
-import { away, card, cards, fullSize, openPanel, panelRegion, slot } from "./panelPreviews";
+import { PANELS, away, card, cards, fullSize, openPanel, panelRegion, slot } from "./panelPreviews";
 import { mock, startTerminals } from "./terminalTabs";
 
 const box = async (l: ReturnType<typeof slot>) => (await l.boundingBox())!;
@@ -38,7 +38,7 @@ test("the preview is kept inside the window", async ({ page }) => {
 
 test("crossing the bar shows no preview", async ({ page }) => {
   await openApp(page);
-  for (const panel of ["Session", "Runner", "Terminal", "Problems"] as const) await slot(page, panel).hover();
+  for (const panel of PANELS) await slot(page, panel).hover();
   await page.mouse.move(700, 300);
   await page.waitForTimeout(400);
   await expect(cards(page)).toHaveCount(0);
@@ -46,7 +46,7 @@ test("crossing the bar shows no preview", async ({ page }) => {
 
 test("once one shows, the next slot's replaces it", async ({ page }) => {
   await openApp(page);
-  for (const panel of ["Session", "Runner", "Terminal", "Problems"] as const) {
+  for (const panel of PANELS) {
     await slot(page, panel).hover();
     await expect(card(page, panel)).toBeVisible();
     await expect(cards(page)).toHaveCount(1);
@@ -96,7 +96,7 @@ test("a click elsewhere closes it, and so does Escape", async ({ page }) => {
   await expect(urlBar(page)).toBeFocused();
 });
 
-for (const panel of ["Session", "Runner", "Terminal", "Problems"] as const) {
+for (const panel of PANELS) {
   test(`${panel}: Open panel shows the panel with focus in it, and closes the preview`, async ({ page }) => {
     await openApp(page);
     await slot(page, panel).hover();
@@ -150,7 +150,7 @@ test("a panel opened by its shortcut while previewed closes the preview, which s
 test("with the keyboard: a focused slot shows its preview, Tab goes into it, then to the next slot, and past the last one on along the bar", async ({ page }) => {
   await openApp(page);
   await tabTo(page, slot(page, "Session"));
-  for (const panel of ["Session", "Runner", "Terminal", "Problems"] as const) {
+  for (const panel of PANELS) {
     await expect(slot(page, panel)).toBeFocused();
     expect(await hasRing(slot(page, panel))).toBe(true);
     await expect(card(page, panel)).toBeVisible();
@@ -181,8 +181,8 @@ test("Shift+Tab goes from the preview back to its slot, then to the slot before"
   await expect(slot(page, "Runner")).toBeFocused();
   await expect(card(page, "Runner")).toBeVisible();
   await page.keyboard.press("Shift+Tab");
-  await expect(slot(page, "Session")).toBeFocused();
-  await expect(card(page, "Session")).toBeVisible();
+  await expect(slot(page, "Problems")).toBeFocused();
+  await expect(card(page, "Problems")).toBeVisible();
 });
 
 test("Escape in the preview closes it with focus back on its slot; Enter there opens the panel", async ({ page }) => {

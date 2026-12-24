@@ -215,7 +215,7 @@ test("arrow keys in the panel switcher leave focus there, on Terminal too", asyn
   await openApp(page);
   await startTerminals(page, 1);
   await page.getByRole("radio", { name: "Problems" }).click();
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowLeft");
 
   await expect(panel(page)).toBeVisible();
   await expect(page.getByRole("radio", { name: "Terminal" })).toBeFocused();

@@ -31,9 +31,9 @@
   const problems = $derived(app.problems.count);
   const PANELS: { value: PanelId; label: string; component: Component; count?: number; focus?: () => void; focusOnClick?: boolean }[] = $derived([
     { value: "session", label: PANEL.session.label, component: SessionPanel },
-    { value: "runner", label: PANEL.runner.label, component: RunnerPanel },
-    { value: "problems", label: PANEL.problems.label, component: ProblemsPanel, count: problems || undefined },
     { value: "terminal", label: PANEL.terminal.label, component: TerminalPanel, focus: () => app.terminals.focus(), focusOnClick: true },
+    { value: "problems", label: PANEL.problems.label, component: ProblemsPanel, count: problems || undefined },
+    { value: "runner", label: PANEL.runner.label, component: RunnerPanel },
   ]);
 
   const shown = $derived(PANELS.find((p) => p.value === app.panel) ?? PANELS[0]);

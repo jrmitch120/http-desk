@@ -1,6 +1,6 @@
 <!--
   The panels' slots, at the left end of the bottom bar (BottomBar.svelte): Session,
-  Runner, Terminal and Problems, always there, before any Run and with no Terminal too.
+  Terminal, Problems and Runner, always there, before any Run and with no Terminal too.
   Each is a pressed toggle that shows or hides its panel, with the panel's state after
   its name: the Runner's compact text, how many Terminals there are, the Problems count.
   The open panel's slot has an accent edge and background.
@@ -10,8 +10,8 @@
   open panel's. It has no tooltip.
 
   Its accessible name says the panel, its state in words and its shortcut.
-  Its width is that of its widest text (`data-widest`, laid out invisibly under the shown
-  text), so nothing in the bar moves as a state changes; longer text is cut off.
+  It is as wide as its text, so the slots sit evenly. The Runner's is last because its
+  text changes throughout a Run: no other slot moves for one.
 -->
 <script lang="ts">
   import { onDestroy, untrack, type Component } from "svelte";
@@ -49,8 +49,6 @@
   interface Slot {
     id: PanelId;
     icon: string;
-    /** Its widest text. */
-    widest: string;
     /** What follows the name in the slot, when there's something to tell. (The Runner's is in the markup, in parts.) */
     state?: string;
     /** The state in words. */
@@ -59,12 +57,10 @@
     tone?: "live" | "warning" | false;
   }
   const slots = $derived<Slot[]>([
-    { id: "session", icon: "session", widest: "Session", says: "variables, cookies and tokens kept between sends" },
-    { id: "runner", icon: "play", widest: "Runner ■ 99/99 ✕ 99", says: summary?.text ?? "no run yet", tone: !!run && !runSeen && "live" },
+    { id: "session", icon: "session", says: "variables, cookies and tokens kept between sends" },
     {
       id: "terminal",
       icon: "terminal",
-      widest: "Terminal 99",
       state: app.terminals.list.length ? String(app.terminals.list.length) : undefined,
       says: terminals?.text ?? "opens a shell in the workspace folder",
       tone: !!terminals?.running && "live",
@@ -72,11 +68,11 @@
     {
       id: "problems",
       icon: "alert",
-      widest: "Problems 99+",
       state: problems ? shownProblemCount(problems) : undefined,
       says: problems ? `${problems} in the workspace` : "none",
       tone: problems > 0 && "warning",
     },
+    { id: "runner", icon: "play", says: summary?.text ?? "no run yet", tone: !!run && !runSeen && "live" },
   ]);
 
   function name({ id, says }: Slot): string {
@@ -137,14 +133,12 @@
       onclick={(e) => click(e, slot.id)}
     >
       <Icon name={slot.icon} size={12} />
-      <span class="text" data-widest={slot.widest}>
-        <span class="shown">
-          {PANEL[slot.id].label}
-          {#if slot.id === "runner" && summary}
-            <span class="result" class:seen={runSeen}>{summary.compact.label}</span>
-            {#if summary.compact.failed}<span class="failed-count">{summary.compact.failed}</span>{/if}
-          {:else if slot.state}{slot.state}{/if}
-        </span>
+      <span>
+        {PANEL[slot.id].label}
+        {#if slot.id === "runner" && summary}
+          <span class="result" class:seen={runSeen}>{summary.compact.label}</span>
+          {#if summary.compact.failed}<span class="failed-count">{summary.compact.failed}</span>{/if}
+        {:else if slot.state}{slot.state}{/if}
       </span>
       {#if slot.id === "runner" && summary}
         <span class="run-line" class:seen={runSeen} aria-hidden="true">
@@ -163,8 +157,6 @@
     display: flex;
     flex: none;
     height: 100%;
-    padding-right: var(--space-2);
-    border-right: 1px solid var(--border);
   }
   .panel-slot {
     position: relative;
@@ -204,21 +196,6 @@
   :global(:root[data-focus-marks]) .panel-slot:focus {
     outline: var(--focus-ring);
     outline-offset: var(--focus-ring-inset);
-  }
-  /* As wide as its widest text; the shown text lies over it. */
-  .text {
-    position: relative;
-    text-align: left;
-  }
-  .text::before {
-    content: attr(data-widest);
-    visibility: hidden;
-  }
-  .text > .shown {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .panel-slot:not(:hover, .previewed, .open) .result.seen {
     color: var(--muted);

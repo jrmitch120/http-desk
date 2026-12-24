@@ -1,22 +1,21 @@
-// The bottom bar along the bottom of the window, below the panel area (#217, #226). At its
-// left end a slot per panel (#430): Session, Runner, Terminal, Problems, always there, each
-// of a fixed width with the panel's state after its name, so nothing moves as that changes.
+// The bottom bar along the bottom of the window, below the panel area and as wide as it, with
+// the sidebar running down beside it (#217, #226). At its left end a slot per panel (#430):
+// Session, Terminal, Problems, Runner, always there, each as wide as its text, with the
+// panel's state after its name. The Runner's is last, so no other slot moves during a Run.
 // A click shows the panel, and another hides it, wherever focus is; the open panel's slot is
-// marked. The active file's facts follow, after a divider. The Problems count follows the
+// marked. The active file's facts are next to the right end. The Problems count follows the
 // problems once they've stopped changing for about 300 ms, so it doesn't flicker as you
 // type; the panel's list stays live. The Terminal slot has its own file, terminal-bottom-bar.spec.ts.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { activeTab, dialog, hasRing, menuClick, mockState, openApp, openRequest, seedHistory, sentRequests, settingsPage, showSettingsPage, tab, tabTo, treeItem, treeMenu, urlBar, writeFileText, openSettings } from "./helpers";
-import { panelRegion, slot, slots } from "./panelPreviews";
+import { PANELS, panelRegion, slot, slots } from "./panelPreviews";
 
 const bottomBar = (page: Page) => page.getByRole("contentinfo", { name: "Bottom bar" });
-/** The panels' slots, left to right. */
-const PANELS = ["Session", "Runner", "Terminal", "Problems"] as const;
 const problemsButton = (page: Page) => slot(page, "Problems");
 const problemsPanel = (page: Page) => page.getByRole("region", { name: "Problems" });
 const group = (page: Page, file: string) => problemsPanel(page).getByRole("group", { name: file });
 const fileView = (page: Page) => page.locator(".file-view .file-code");
-/** After the slots: the active tab's file's facts, each a focusable text with a tooltip. */
+/** Before the right group: the active tab's file's facts, each a focusable text with a tooltip. */
 const fileGroup = (page: Page) => bottomBar(page).getByRole("group", { name: "Active file" });
 const fileFacts = (page: Page) => fileGroup(page).locator(":scope > *");
 const runnerButton = (page: Page) => slot(page, "Runner");
@@ -108,23 +107,65 @@ async function fixBrokenLine(page: Page) {
   await page.keyboard.type("GET {{baseUrl}}/search");
 }
 
-test("spans the bottom of the window, below the panel area, with the slots at its left end and Scripts at its right", async ({ page }) => {
+const sidebar = (page: Page) => page.getByRole("complementary");
+const panelArea = (page: Page) => page.locator("[data-panel-area]");
+
+test("spans the bottom of the content area, under the panels it opens, with the slots at its left end and Scripts at its right", async ({ page }) => {
   await openApp(page);
   await problemsButton(page).click();
   await expect(problemsPanel(page)).toBeVisible();
 
   const viewport = page.viewportSize()!;
   const bar = await box(bottomBar(page));
-  expect(bar.x).toBe(0);
-  expect(bar.width).toBe(viewport.width);
-  expect(bar.y + bar.height).toBe(viewport.height);
-  expect((await box(problemsPanel(page))).y + (await box(problemsPanel(page))).height).toBeLessThanOrEqual(bar.y);
+  const area = await box(panelArea(page));
+  expect([bar.x, bar.width]).toEqual([area.x, area.width]);
+  expect(area.y + area.height).toBeLessThanOrEqual(bar.y);
+  expect([bar.x + bar.width, bar.y + bar.height]).toEqual([viewport.width, viewport.height]);
 
-  expect((await box(slot(page, "Session"))).x).toBeLessThan(16);
+  expect((await box(slot(page, "Session"))).x - bar.x).toBeLessThan(16);
   const scripts = await box(scriptsItem(page));
-  expect(bar.width - (scripts.x + scripts.width)).toBeLessThan(16);
+  expect(viewport.width - (scripts.x + scripts.width)).toBeLessThan(16);
   // The slots, then Portability, History and Scripts.
   await expect(bottomBar(page).getByRole("button")).toHaveCount(7);
+});
+
+test("the sidebar runs down beside the bar, which follows its width and its collapsing", async ({ page }) => {
+  await openApp(page);
+  const side = await box(sidebar(page));
+  expect(side.y + side.height).toBe(page.viewportSize()!.height);
+  const before = await box(bottomBar(page));
+
+  await page.getByRole("separator", { name: "Resize sidebar" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await box(bottomBar(page))).x).toBe(before.x + 16);
+
+  await menuClick(page, "toggle-sidebar");
+  const rail = page.getByRole("navigation", { name: "Sidebar" });
+  await expect(rail).toBeVisible();
+  const strip = await box(rail);
+  expect(strip.y + strip.height).toBe(page.viewportSize()!.height);
+  const bar = await box(bottomBar(page));
+  expect(bar.x).toBe(strip.x + strip.width);
+  expect(bar.x + bar.width).toBe(page.viewportSize()!.width);
+});
+
+test("the slots sit evenly: each is as wide as its text, whatever it says", async ({ page }) => {
+  await openApp(page);
+  /** From the end of each slot's text to the start of the next slot's icon. */
+  const gaps = () =>
+    slots(page).getByRole("button").evaluateAll((all) =>
+      all.slice(1).map((next, i) => {
+        const text = document.createRange();
+        text.selectNodeContents(all[i].querySelector("span")!);
+        return Math.round(next.querySelector("svg")!.getBoundingClientRect().left - text.getBoundingClientRect().right);
+      }),
+    );
+  const even = async () => expect(new Set(await gaps()).size, String(await gaps())).toBe(1);
+  await even();
+
+  await openApp(page, "?problems=1");
+  await expect(problemsButton(page)).toHaveText("Problems 2");
+  await even();
 });
 
 test("a fresh workspace has all four slots, in order, each naming its panel, its state and its shortcut", async ({ page }) => {
@@ -176,10 +217,10 @@ test("the slots are reached with Tab, in order, each with a focus ring and no to
     // Its panel's preview shows instead, which Tab goes through on its way (panel-preview.spec.ts).
     await expect(page.getByRole("group", { name: `${panel} preview` })).toBeVisible();
     await expect(page.getByRole("tooltip")).toBeHidden();
-    if (panel !== "Problems") await tabTo(page, slot(page, PANELS[PANELS.indexOf(panel) + 1]), 5);
+    if (panel !== "Runner") await tabTo(page, slot(page, PANELS[PANELS.indexOf(panel) + 1]), 5);
   }
   await page.keyboard.press("Enter");
-  await expect(problemsPanel(page)).toBeVisible();
+  await expect(runnerPanel(page)).toBeVisible();
 });
 
 for (const theme of ["dark", "light"] as const) {
@@ -219,13 +260,11 @@ test("with problems, their slot shows the count in the warning colour, its panel
 
 test("above 99 problems the slot shows 99+, and its name the count", async ({ page }) => {
   await openApp(page);
-  const before = await box(problemsButton(page));
   // Each request line is one the parser can't read.
   await writeFileText(page, PETS, Array.from({ length: 120 }, (_, i) => `### Broken ${i}\nnot a request line\n`).join("\n"));
   await page.reload();
   await expect(problemsButton(page)).toHaveText("Problems 99+");
   await expect(problemsButton(page)).toHaveAccessibleName(/^Problems: 1\d\d in the workspace/);
-  expect(await box(problemsButton(page))).toEqual(before);
 });
 
 test("a changing count moves nothing in the topbar or the bottom bar but its own digits", async ({ page }) => {
@@ -241,15 +280,6 @@ test("a changing count moves nothing in the topbar or the bottom bar but its own
   expect(await places()).toEqual(before.topbar);
   expect(await box(bottomBar(page))).toEqual(before.bar);
   expect(await slotBoxes(page)).toEqual(before.slots);
-});
-
-test("the slots are as wide with no problems as with some", async ({ page }) => {
-  await openApp(page);
-  await expect(problemsButton(page)).toHaveText("Problems");
-  const none = await slotBoxes(page);
-  await openApp(page, "?problems=1");
-  await expect(problemsButton(page)).toHaveText("Problems 2");
-  expect(await slotBoxes(page)).toEqual(none);
 });
 
 test("the count waits until the problems stop changing, while the panel's list follows at once", async ({ page }) => {
@@ -307,7 +337,7 @@ test.describe("the active file's facts", () => {
       await treeMenu(page, "pets.http", "View file as text");
       await expect(activeTab(page)).toContainText("pets.http");
       // A File view adds the caret (#232).
-      await expect(fileFacts(page)).toHaveText([...facts, "Ln 1, Col 1"]);
+      await expect(fileFacts(page)).toHaveText(["Ln 1, Col 1", ...facts]);
     });
   }
 
@@ -381,7 +411,7 @@ test.describe("the active file's facts", () => {
 // #232: in a File view, the file's facts also have the caret's "Ln l, Col c" (1-based,
 // columns counting characters), after the line endings and encoding.
 test.describe("the File view's caret", () => {
-  const caret = (page: Page) => fileFacts(page).nth(2);
+  const caret = (page: Page) => fileFacts(page).nth(0);
   /** The File view's editor line that reads `text`. */
   const line = (page: Page, text: string) => fileView(page).locator(".cm-line").filter({ hasText: text });
   /** Opens api/pets.http's File view from the explorer. */
@@ -396,7 +426,7 @@ test.describe("the File view's caret", () => {
     await writeFileText(page, PETS, pets("\n"));
     await page.reload();
     await viewPets(page);
-    await expect(fileFacts(page)).toHaveText(["LF", "UTF-8", "Ln 1, Col 1"]);
+    await expect(fileFacts(page)).toHaveText(["Ln 1, Col 1", "LF", "UTF-8"]);
 
     await line(page, "GET {{baseUrl}}/pets").first().click();
     await page.keyboard.press("End");
@@ -440,7 +470,7 @@ test.describe("the File view's caret", () => {
     await openRequest(page, ["api", "pets.http"], "List pets");
     await expect(fileFacts(page)).toHaveText(["LF", "UTF-8"]);
     await viewPets(page);
-    await expect(fileFacts(page)).toHaveText(["LF", "UTF-8", "Ln 1, Col 1"]);
+    await expect(fileFacts(page)).toHaveText(["Ln 1, Col 1", "LF", "UTF-8"]);
     await tab(page, "List pets").click();
     await expect(fileFacts(page)).toHaveText(["LF", "UTF-8"]);
   });
@@ -491,11 +521,11 @@ test.describe("Runner slot", () => {
   const width = async (l: Locator) => (await box(l)).width;
   const background = (l: Locator) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
 
-  test("shows only its name before any Run; a Run adds its result, and nothing in the bar moves", async ({ page }) => {
+  test("shows only its name before any Run; a Run adds its result, and nothing else in the bar moves", async ({ page }) => {
     await openApp(page);
     await expect(runnerButton(page)).toHaveText("Runner");
     await expect(progress(page)).toHaveCount(0);
-    const all = async () => [...(await slotBoxes(page)), ...(await Promise.all([portabilityButton(page), historyItem(page), scriptsItem(page)].map(box)))];
+    const all = async () => [...(await slotBoxes(page)).slice(0, -1), (await box(runnerButton(page))).x, ...(await Promise.all([portabilityButton(page), historyItem(page), scriptsItem(page)].map(box)))];
     const before = await all();
 
     await runFile(page, "api", "pets.http");
@@ -706,7 +736,7 @@ test.describe("Scripts skipped", () => {
   test("sits at the right end of the bar", async ({ page }) => {
     await openApp(page);
     const [item, bar] = [await box(scriptsItem(page)), await box(bottomBar(page))];
-    expect(bar.width - (item.x + item.width)).toBeLessThan(16);
+    expect(bar.x + bar.width - (item.x + item.width)).toBeLessThan(16);
   });
 
   test("a muted Scripts trusted in a trusted workspace", async ({ page }) => {
@@ -933,8 +963,8 @@ test.describe("History off", () => {
   });
 });
 
-// #225, #235, #430: left to right, the panels' slots, the file's facts after a divider,
-// then at the right end Portability, History and Scripts.
+// #225, #235, #430: left to right, the panels' slots, then at the right end the file's
+// facts, Portability, History and Scripts.
 test("the items sit in the agreed order", async ({ page }) => {
   await openApp(page);
   await flipHistory(page);
@@ -946,12 +976,12 @@ test("the items sit in the agreed order", async ({ page }) => {
   for (let i = 1; i < boxes.length; i++) expect(boxes[i - 1].x + boxes[i - 1].width).toBeLessThanOrEqual(boxes[i].x);
 });
 
-// #235, #430: every item has a permanent place of fixed width, and a condition changes only
-// what's inside it: the panels' slots, Portability, History and Scripts.
+// #235, #430: Portability, History and Scripts have a permanent place of fixed width, and
+// no slot but the Runner's own, the last, changes for a Run.
 test("no item moves or resizes as the Run, History, Scripts and Portability change", async ({ page }) => {
   await openApp(page, "?status=404&download=slow");
-  const items = [...PANELS.map((panel) => slot(page, panel)), portabilityButton(page), historyItem(page), scriptsItem(page)];
-  const boxes = () => Promise.all(items.map(box));
+  const items = [...PANELS.slice(0, -1).map((panel) => slot(page, panel)), portabilityButton(page), historyItem(page), scriptsItem(page)];
+  const boxes = async () => [...(await Promise.all(items.map(box))), (await box(runnerButton(page))).x];
   await expect(scriptsItem(page)).toHaveText("Scripts ask");
   const before = await boxes();
   const unmoved = async (when: string) => expect(await boxes(), when).toEqual(before);
@@ -993,31 +1023,40 @@ test("no item moves or resizes as the Run, History, Scripts and Portability chan
   await unmoved("stopped with failures");
 });
 
-test("at the smallest window the file's facts give way, and no slot does", async ({ page }) => {
+test("where the content area is narrow the file's facts give way first, then the right end, and no slot does", async ({ page }) => {
   await openApp(page, "?problems=1");
-  const wide = await slotBoxes(page);
   await page.setViewportSize({ width: 960, height: 600 });
   // The longest facts a file can have.
   await writeFileText(page, PETS, `\uFEFF${pets("\r\n").replace("pets\r\n", "pets\n")}`);
   await page.reload();
   await treeItem(page, "api").click();
   await treeMenu(page, "pets.http", "View file as text");
-  await expect(fileFacts(page)).toHaveText(["Mixed", "UTF-8 BOM", "Ln 1, Col 1"]);
+  await expect(fileFacts(page)).toHaveText(["Ln 1, Col 1", "Mixed", "UTF-8 BOM"]);
 
-  const boxes = async () => (await slotBoxes(page)).map(({ x, width }) => ({ x, width }));
-  const slotsKeep = wide.map(({ x, width }) => ({ x, width }));
-  expect(await boxes()).toEqual(slotsKeep);
+  const barAt = async () => (await box(bottomBar(page))).x;
+  const places = async () => {
+    const x = await barAt();
+    return (await slotBoxes(page)).map((b) => ({ x: b.x - x, width: b.width }));
+  };
+  const slotsEnd = async () => {
+    const { x, width } = await box(runnerButton(page));
+    return x + width;
+  };
+  const before = await places();
   const facts = await box(fileGroup(page));
+  expect(facts.x).toBeGreaterThanOrEqual(await slotsEnd());
   expect(facts.x + facts.width).toBeLessThanOrEqual((await box(portabilityButton(page))).x);
+
+  // The widest sidebar in the smallest window.
+  await page.getByRole("separator", { name: "Resize sidebar" }).focus();
+  await page.keyboard.press("End");
+  await expect.poll(barAt).toBeGreaterThan(500);
+  expect(await places()).toEqual(before);
+  // The right end is cut off from its left: Scripts stays, inside the window.
+  expect((await box(bottomBar(page).locator(".workspace"))).x).toBeGreaterThanOrEqual(await slotsEnd());
   const scripts = await box(scriptsItem(page));
   expect(scripts.x + scripts.width).toBeLessThanOrEqual(960);
-
-  // Narrower still, only the facts lose room.
-  await page.setViewportSize({ width: 760, height: 600 });
-  expect(await boxes()).toEqual(slotsKeep);
-  const narrow = await box(fileGroup(page));
-  expect(narrow.width).toBeLessThan(facts.width);
-  expect(narrow.x + narrow.width).toBeLessThanOrEqual((await box(portabilityButton(page))).x);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(960);
 });
 
 test("before any Run, View → Show Runner opens the panel, and its slot follows", async ({ page }) => {
@@ -1028,21 +1067,12 @@ test("before any Run, View → Show Runner opens the panel, and its slot follows
   await expect(runnerButton(page)).toHaveText("Runner");
 });
 
-test("the Runner slot has room for its longest compact text, in tabular numerals", async ({ page }) => {
+test("the Runner slot shows its whole text, in tabular numerals", async ({ page }) => {
   await openApp(page);
   await runFile(page, "api", "pets.http");
   await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
   expect(await runnerButton(page).evaluate((e) => getComputedStyle(e).fontVariantNumeric)).toBe("tabular-nums");
-  const [longest, room] = await runnerButton(page).evaluate((e) => {
-    const probe = document.createElement("span");
-    probe.textContent = "Runner ■ 99/99 ✕ 99";
-    probe.style.cssText = "position: absolute; white-space: nowrap";
-    e.append(probe);
-    const width = probe.getBoundingClientRect().width;
-    probe.remove();
-    return [width, e.querySelector(".shown")!.getBoundingClientRect().width];
-  });
-  expect(room).toBeGreaterThanOrEqual(longest - 0.5);
+  expect(await runnerButton(page).evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
 });
 
 // Each of the right group's labels sits centred in its button, so its hover box is even on both sides.

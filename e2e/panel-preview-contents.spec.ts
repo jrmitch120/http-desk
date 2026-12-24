@@ -2,7 +2,7 @@
 // while it shows. When a preview shows and closes is in panel-preview.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
 import { openApp, openRequest, treeItem, treeMenu, writeFileText } from "./helpers";
-import { away, card, panelRegion, preview, slot } from "./panelPreviews";
+import { PANELS, away, card, panelRegion, preview, slot } from "./panelPreviews";
 import { program, rename, running, startTerminals, tabs } from "./terminalTabs";
 
 const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true }).click();
@@ -26,7 +26,7 @@ test("an empty panel's preview says so in a sentence", async ({ page }) => {
   await expect(await preview(page, "Runner")).toContainText("Send a whole file or folder in order, and see what passed.");
   await expect(await preview(page, "Terminal")).toContainText("Open a shell in this workspace’s folder.");
   await expect(await preview(page, "Problems")).toContainText("No problems in this workspace.");
-  for (const panel of ["Session", "Runner", "Terminal", "Problems"] as const) {
+  for (const panel of PANELS) {
     await expect((await preview(page, panel)).getByRole("listitem")).toHaveCount(0);
   }
 });

@@ -1,25 +1,26 @@
 <!--
-  The bottom bar: a thin strip along the bottom of the window, below the panel area,
-  always shown. (Not the response pane's response status bar, in ResponseViewer.)
+  The bottom bar: a thin strip along the bottom of the window, below the panel area and
+  as wide as it (the sidebar runs down beside it), always shown. (Not the response pane's
+  response status bar, in ResponseViewer.)
 
   Its rule: an item only opens or shows something (a panel, a Settings section, a
-  prompt, a Panel preview). No item changes anything by itself. And
-  nothing moves (#235): every item but the file's facts has a permanent slot of fixed
-  width, and a condition changes only what's inside its slot, never whether it's there
-  or how wide.
+  prompt, a Panel preview). No item changes anything by itself.
 
   Left to right:
-  - The panels' slots (`PanelSlots`): Session, Runner, Terminal, Problems.
-  - After a divider, the active tab's file, for a request tab or a File view: its line
-    endings and encoding (`fileFacts`), and in a File view the caret's "Ln l, Col c" after
-    them (`caretFact`, published by the view's editor), display only. Empty with no tab
+  - The panels' slots (`PanelSlots`): Session, Terminal, Problems, Runner, under the panels
+    they open.
+  - Next to the right end, the active tab's file, for a request tab or a File view: in a
+    File view the caret's "Ln l, Col c" (`caretFact`, published by the view's editor),
+    then its line endings and encoding (`fileFacts`), display only. Empty with no tab
     open, or while something not backed by a file covers the tabs (a History entry, a
-    named exchange, the environment editor). It comes and goes, but nothing follows it,
-    and in a narrow window it alone gives way.
-  - At the right end, workspace-wide: Portability, History, Scripts.
+    named exchange, the environment editor).
+  - At the right end, workspace-wide: Portability, History, Scripts. Each has a permanent
+    slot of fixed width (#235): a condition changes only what's inside it. The width comes
+    from its widest text (`data-widest`, laid out invisibly under the shown text), so it
+    follows the font rather than a guessed pixel width.
 
-  A slot's fixed width comes from its widest text (`data-widest`, laid out invisibly
-  under the shown text), so it follows the font rather than a guessed pixel width.
+  In a narrow content area the file's facts are cut off first, then the right end from
+  its left, and the panels' slots never.
 -->
 <script lang="ts">
   import { app } from "../lib/store.svelte";
@@ -64,11 +65,11 @@
 <footer class="bottom-bar" aria-label="Bottom bar">
   <PanelSlots />
   <div class="group file" role="group" aria-label="Active file">
-    <!-- The active tab's file: line endings, encoding, and in a File view the caret. -->
+    <!-- The active tab's file: in a File view the caret, then line endings and encoding. -->
     {#if facts}
+      {#if caret}{@render shownFact(caret, "Ln 9999, Col 999")}{/if}
       {@render shownFact(facts.endings)}
       {@render shownFact(facts.encoding)}
-      {#if caret}{@render shownFact(caret, "Ln 9999, Col 999")}{/if}
     {/if}
   </div>
   {#snippet shownFact(fact: FileFact, atLeast?: string)}
@@ -132,11 +133,18 @@
   }
   /* The file's facts take what the slots and the right group leave, and are cut off first. */
   .group.file {
-    flex: 1;
+    flex: 1 1 0;
+    justify-content: flex-end;
     overflow: hidden;
   }
+  /* Cut off from its left end, only once there's no room for a fact. The padding leaves
+     its focus rings whole. */
   .group.workspace {
-    flex: none;
+    flex: 0 1 auto;
+    justify-content: flex-end;
+    padding: var(--space-1);
+    margin: calc(-1 * var(--space-1));
+    overflow: hidden;
   }
   /* A display-only fact: muted text, a focus ring for keyboard users reaching its tooltip. */
   .fact {

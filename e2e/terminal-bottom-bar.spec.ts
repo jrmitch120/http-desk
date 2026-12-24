@@ -22,8 +22,8 @@ const program = async (page: Page, id: number, name: string | null) =>
 
 const bottomBar = (page: Page) => page.getByRole("contentinfo", { name: "Bottom bar" });
 const terminalItem = (page: Page) => bottomBar(page).getByRole("button", { name: /^Terminal:/ });
-/** The rest of the bar, left to right. */
-const others = (page: Page) => [/^Session:/, /^Runner:/, /^Problems:/, /^Portability/, /^History/, /^Scripts/].map((name) => bottomBar(page).getByRole("button", { name }));
+/** What a count of Terminals doesn't move: all but the slots after it. */
+const others = (page: Page) => [/^Session:/, /^Portability/, /^History/, /^Scripts/].map((name) => bottomBar(page).getByRole("button", { name }));
 const box = async (l: Locator) => (await l.boundingBox())!;
 const boxes = (page: Page) => Promise.all(others(page).map(box));
 
@@ -43,12 +43,13 @@ async function startTerminals(page: Page, count: number) {
 
 const colour = (l: Locator) => l.evaluate((el) => getComputedStyle(el).color);
 
-test("the slot is there with no Terminal and counts them as they come and go; nothing moves", async ({ page }) => {
+test("the slot is there with no Terminal and counts them as they come and go, in place", async ({ page }) => {
   await openApp(page);
   await expect(terminalItem(page)).toHaveText("Terminal");
   await expect(terminalItem(page)).toHaveAccessibleName("Terminal: opens a shell in the workspace folder (⌃`)");
-  const before = [await box(terminalItem(page)), ...(await boxes(page))];
-  const unmoved = async (when: string) => expect([await box(terminalItem(page)), ...(await boxes(page))], when).toEqual(before);
+  const places = async () => [(await box(terminalItem(page))).x, ...(await boxes(page))];
+  const before = await places();
+  const unmoved = async (when: string) => expect(await places(), when).toEqual(before);
 
   await startTerminals(page, 1);
   await expect(terminalItem(page)).toHaveText("Terminal 1");

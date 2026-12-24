@@ -1408,15 +1408,17 @@ Decisions made during implementation, beyond the plan above:
   contentinfo, named "Bottom bar"; it pairs with the top bar). It is not the **response
   status bar**, the strip at the top of the response pane in ResponseViewer (status, time,
   size, Copy and Save); "status bar" alone names neither. The bottom bar is a thin strip
-  the full width of the window, always shown (no setting hides it), in the theme's panel
+  as wide as the content area, under the panels it opens, with the sidebar running down
+  beside it, always shown (no setting hides it), in the theme's panel
   colours. **Its rule: an item only opens or shows something** (a panel, a Settings
   category via `app.openSettings(category)`, a prompt, a Panel preview); no item changes a
-  setting or anything else by itself. **Nothing in it moves**
-  (#235): every item but the file's facts has a permanent slot of fixed width, sized for its widest
+  setting or anything else by itself. **Nothing at its right end moves**
+  (#235): Portability, History and Scripts each have a permanent slot of fixed width, sized for its widest
   text, and a condition changes only what's inside it (text and tone, muted in the
   normal state), never whether it's there or how wide. At its left end,
-  the **panels' slots** (`PanelSlots.svelte`, #430): Session, Runner, Terminal and
-  Problems, always there, each with its state after its name. A slot is a pressed toggle
+  the **panels' slots** (`PanelSlots.svelte`, #430): Session, Terminal, Problems and
+  Runner, always there, each with its state after its name and as wide as its text; the
+  Runner is last, so no other slot moves during a Run (the panel switcher has the same order). A slot is a pressed toggle
   (`aria-pressed`, an accent edge and background while its panel is open): a click runs the
   panel's command, or hides the open panel wherever focus is. Its accessible name
   gives the panel, its state in words and its shortcut. Pointing at a slot, or focusing it
@@ -1437,21 +1439,21 @@ Decisions made during implementation, beyond the plan above:
   other than its shell; its name says which ("3 Terminals, claude and npm running",
   `terminalSummary`, `src/lib/terminalSummary.ts`); on Windows, where the program can't be
   seen, only the count. A click with no Terminal starts one. **Problems**: the settled
-  count, warning-toned, "99+" above 99, nothing at zero (#217). After them and a divider,
-  the active tab's file (its line endings and encoding, and the caret in a File
-  view), for a request tab or a File view, from its document's `lineEnding`,
-  `mixedEndings` and `bom` (labels and tooltips from `fileFacts`, src/lib/fileFacts.ts:
+  count, warning-toned, "99+" above 99, nothing at zero (#217). Next to the right end,
+  the active tab's file (the caret in a File view, and its line endings and encoding), for
+  a request tab or a File view, from its document's `lineEnding`, `mixedEndings` and `bom` (labels and tooltips from `fileFacts`, src/lib/fileFacts.ts:
   "LF" / "CRLF" / "Mixed", "UTF-8" / "UTF-8 BOM"; the tooltips say HttpDesk keeps them as
   the file has them). They follow the active tab and the document as reloaded from disk;
   there are none with no tab open or while a History entry, a named exchange or the
   environment editor covers the tabs (#231). In a File view the caret's "Ln l, Col c"
-  follows them, last and at least as wide as "Ln 9999, Col 999" in tabular numerals, so
-  its changing width moves neither: 1-based, the column counting
+  comes before them, at least as wide as "Ln 9999, Col 999" in tabular numerals, so
+  neither moves: 1-based, the column counting
   characters (code points), not the editor's UTF-16 units (`caretFact`). The view's
   editor publishes its main selection head (`app.setFileCaret`, by tab id) from the
   start and on every selection or text change, so a jump from the Problems panel shows
-  too; a request tab shows none (#232). The file's facts come and go, but nothing
-  follows them, and in a narrow window they are cut off before a slot gives way. At the
+  too; a request tab shows none (#232). The file's facts come and go without moving
+  anything, and in a narrow content area they are cut off first, then the right end from its
+  left, and no panel's slot. At the
   right end, workspace-wide state, left to right: **Portability, History, Scripts**.
   **History** reads a muted "History on" while the History switch
   is on and "History off" in the text colour (a deliberate choice, not a warning) while

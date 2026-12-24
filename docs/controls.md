@@ -1183,8 +1183,9 @@ the user just did, in the window's bottom-right corner above the Bottom bar.
 
 ### Bottom bar
 
-`BottomBar.svelte`. The strip along the bottom of the window (a `<footer>`, role
-contentinfo, named "Bottom bar"), always shown. Not the **response status bar**, the
+`BottomBar.svelte`. The strip along the bottom of the content area, under the panels it
+opens, with the sidebar (or its rail) running down beside it (a `<footer>`, role
+contentinfo, named "Bottom bar"), always shown. It moves only with the sidebar's width. Not the **response status bar**, the
 strip at the top of the response pane (ResponseViewer's status, time, size, Copy and
 Save); "status bar" alone names neither.
 
@@ -1192,26 +1193,30 @@ Save); "status bar" alone names neither.
   `app.openSettings(category)`, a prompt, a [panel preview](#panel-preview)). No item
   toggles a setting or changes anything by itself, so clicking around the bar never
   surprises. Actions belong in a slot's Panel preview, on controls that say what they do.
-- **Nothing moves.** Every item but the file's facts has a permanent slot of fixed width;
-  a condition changes only what's inside its slot (its text, its tone), never whether the
-  slot is there or how wide it is. A slot's width comes from its widest text
+- **Nothing at the right end moves.** Portability, History and Scripts each have a permanent
+  slot of fixed width; a condition changes only what's inside its slot (its text, its tone),
+  never whether the slot is there or how wide it is. Its width comes from its widest text
   (`data-widest`, plus `data-also` where which of two is wider depends on the font; laid
   out invisibly under the shown text, so it follows the font), and text that could still
-  be longer is cut off with an ellipsis, the whole in the tooltip. Changing numbers use
-  tabular numerals.
-- Left to right: the panels' slots, a divider, the active tab's file (display only), and
-  at the right end Portability, History, Scripts. The file's facts come and go, but
-  nothing follows them, and the changing caret has a minimum width ("Ln 9999, Col 999").
-  In a narrow window the facts are cut off first; the slots never give way.
-- **The panels' slots** (`PanelSlots.svelte`, a group named "Panels"): Session, Runner,
-  Terminal, Problems, always there, each an icon, the panel's name and its state after it:
+  be longer is cut off with an ellipsis, the whole in the tooltip.
+- **The panels' slots are as wide as their text**, so they sit evenly, with no gap kept for
+  text that isn't there. The Runner's is last, as its text changes throughout a Run: no
+  other slot moves for one. A count that comes, goes or gains a digit moves only the slots
+  after it. Changing numbers use tabular numerals.
+- Left to right: the panels' slots, then at the right end the active tab's file (display
+  only), Portability, History, Scripts. The file's facts come and go without moving
+  anything: the caret, first of them, has a minimum width ("Ln 9999, Col 999"). In a
+  narrow content area the facts are cut off first, then the right end from its left; the
+  slots never give way.
+- **The panels' slots** (`PanelSlots.svelte`, a group named "Panels"): Session, Terminal,
+  Problems, Runner, always there, each an icon, the panel's name and its state after it:
 
   | Slot | State | Tone |
   | --- | --- | --- |
   | Session | none | |
-  | Runner | the Run's compact text ("▶ 3/10", "✓ 8 ✕ 2", "■ 2/5"), nothing without a Run; its progress as a 2 px line along the slot's bottom edge | the text colour until an ended Run has been seen in the panel, then its result muted and the line dimmed; "✕ 2" warning-toned |
   | Terminal | how many Terminals, nothing with none | the text colour while a program runs in one |
   | Problems | the settled count, "99+" above 99, nothing at zero | warning-toned with problems |
+  | Runner | the Run's compact text ("▶ 3/10", "✓ 8 ✕ 2", "■ 2/5"), nothing without a Run; its progress as a 2 px line along the slot's bottom edge | the text colour until an ended Run has been seen in the panel, then its result muted and the line dimmed; "✕ 2" warning-toned |
 
   Each is a pressed toggle that runs its panel's command (`toggle-session` and so on), or
   hides the panel if it's the one open, wherever focus is. The open panel's slot has a
