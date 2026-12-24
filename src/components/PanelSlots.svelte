@@ -5,18 +5,27 @@
   its name: the Runner's compact text, how many Terminals there are, the Problems count.
   The open panel's slot has an accent edge and background.
 
-  Its accessible name and tooltip say the panel, its state in words and its shortcut.
+  Pointing at a slot, or focusing it from the keyboard, shows its panel's preview above it
+  (GLOSSARY "Panel preview"; `panelPreview`, src/lib/panelPreview.svelte.ts), but for the
+  open panel's. It has no tooltip.
+
+  Its accessible name says the panel, its state in words and its shortcut.
   Its width is that of its widest text (`data-widest`, laid out invisibly under the shown
   text), so nothing in the bar moves as a state changes; longer text is cut off.
 -->
 <script lang="ts">
+  import { onDestroy, type Component } from "svelte";
   import { app, type PanelId } from "../lib/store.svelte";
   import { runCommand, shortcutHint } from "../lib/commands";
-  import { tooltip } from "../lib/popup/tooltip.svelte";
+  import { panelPreview } from "../lib/panelPreview.svelte";
   import { shownProblemCount } from "../lib/problemCount";
   import { runSummary } from "../lib/runSummary";
   import { terminalSummary } from "../lib/terminalSummary";
   import Icon from "./Icon.svelte";
+  import ProblemsPreview from "./ProblemsPreview.svelte";
+  import RunnerPreview from "./RunnerPreview.svelte";
+  import SessionPreview from "./SessionPreview.svelte";
+  import TerminalPreview from "./TerminalPreview.svelte";
 
   // The Runner's: the current Run, until the next, Clear in the Runner panel, or another workspace.
   const run = $derived(app.runner);
@@ -83,17 +92,46 @@
     if (app.panel === id) app.hidePanel(id);
     else runCommand(`toggle-${id}`);
   }
+
+  const PREVIEWS: Record<PanelId, Component> = { session: SessionPreview, runner: RunnerPreview, terminal: TerminalPreview, problems: ProblemsPreview };
+  const Preview = $derived(panelPreview.shown && PREVIEWS[panelPreview.shown.id]);
+
+  function click(e: MouseEvent & { currentTarget: HTMLElement }, id: PanelId) {
+    // A finger can't point: its first tap shows the preview, which has Open panel.
+    const tapped = e instanceof PointerEvent && e.pointerType === "touch";
+    if (tapped && app.panel !== id && panelPreview.shown?.id !== id) return panelPreview.show(id, e.currentTarget);
+    panelPreview.close();
+    toggle(id);
+  }
+
+  // Its panel opened another way (a shortcut, the menu).
+  $effect(() => {
+    if (panelPreview.shown && panelPreview.shown.id === app.panel) panelPreview.close();
+  });
+  onDestroy(() => panelPreview.close());
 </script>
 
-<div class="panel-slots" role="group" aria-label="Panels">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions: the slots are the controls; this follows the pointer and focus between them and the preview. -->
+<div
+  class="panel-slots"
+  role="group"
+  aria-label="Panels"
+  bind:this={panelPreview.slots}
+  onpointerenter={() => panelPreview.stay()}
+  onpointerleave={(e) => panelPreview.leave(e)}
+  onfocusout={(e) => panelPreview.focusLeft(e)}
+>
   {#each slots as slot (slot.id)}
     <button
       class="panel-slot {slot.tone || ''}"
       class:open={app.panel === slot.id}
+      class:previewed={panelPreview.shown?.id === slot.id}
       aria-label={name(slot)}
       aria-pressed={app.panel === slot.id}
-      use:tooltip
-      onclick={() => toggle(slot.id)}
+      onpointerenter={(e) => e.pointerType !== "touch" && panelPreview.point(slot.id, e.currentTarget)}
+      onfocus={(e) => panelPreview.focused(slot.id, e.currentTarget)}
+      onkeydown={(e) => panelPreview.tab(e)}
+      onclick={(e) => click(e, slot.id)}
     >
       <Icon name={slot.icon} size={12} />
       <span class="text" data-widest={slot.widest}>
@@ -115,6 +153,7 @@
     </button>
   {/each}
 </div>
+{#if Preview}<Preview />{/if}
 
 <style>
   .panel-slots {
@@ -140,6 +179,7 @@
     cursor: pointer;
   }
   .panel-slot:hover,
+  .panel-slot.previewed,
   .panel-slot.open {
     background: var(--hover);
     color: var(--text);
@@ -177,7 +217,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .panel-slot:not(:hover, .open) .result.seen {
+  .panel-slot:not(:hover, .previewed, .open) .result.seen {
     color: var(--muted);
   }
   .failed-count {
@@ -195,7 +235,7 @@
     height: 2px;
     display: flex;
   }
-  .panel-slot:not(:hover) .run-line.seen {
+  .panel-slot:not(:hover, .previewed) .run-line.seen {
     opacity: 0.45;
   }
   .run-line .passed {

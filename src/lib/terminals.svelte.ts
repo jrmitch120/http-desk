@@ -240,6 +240,24 @@ export class Terminal {
     return { cols, rows, text };
   }
 
+  /**
+   * The last `count` lines of its output, blank ones at the end left off, wherever it is
+   * scrolled to (a wrapped line counts once): what the Terminal panel's preview shows.
+   */
+  lastLines(count: number): string {
+    const buffer = this.xterm.buffer.active;
+    const lines: string[] = [];
+    let rest = "";
+    for (let row = buffer.length - 1; row >= 0 && lines.length < count; row--) {
+      const line = buffer.getLine(row);
+      if (!line) continue;
+      const text = line.translateToString(false) + rest;
+      rest = line.isWrapped ? text : "";
+      if (!line.isWrapped && (lines.length || text.trimEnd())) lines.unshift(text.trimEnd());
+    }
+    return lines.join("\n");
+  }
+
   /** What the Terminal's tab says, and its tooltip (`terminalTab`). */
   get tab(): TerminalTab {
     return terminalTab({ number: this.number, name: this.name, title: this.terminalTitle, program: this.program, shell: this.shell, foregroundSeen: foregroundSeen() });

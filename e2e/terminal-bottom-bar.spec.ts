@@ -170,7 +170,7 @@ test("a click on the slot shows the Terminal panel and its Terminal, and another
   await expect(panel(page)).toBeVisible();
 });
 
-test("the slot is as quiet as the others until a program runs, then in the text colour, and its tooltip names the program", async ({ page }) => {
+test("the slot is as quiet as the others until a program runs, then in the text colour, and its name names the program", async ({ page }) => {
   await openApp(page);
   await startTerminals(page, 2);
   await terminalItem(page).click();
@@ -185,7 +185,7 @@ test("the slot is as quiet as the others until a program runs, then in the text 
   await page.locator("body").press("Tab");
   await tabTo(page, terminalItem(page));
   expect(await hasRing(terminalItem(page))).toBe(true);
-  await expect(page.getByRole("tooltip")).toHaveText("Terminal: 2 Terminals, claude running (⌃`)");
+  await expect(terminalItem(page)).toHaveAccessibleName("Terminal: 2 Terminals, claude running (⌃`)");
 
   await page.keyboard.press("Enter");
   await expect(panel(page)).toBeVisible();

@@ -2,8 +2,8 @@
   The bottom bar: a thin strip along the bottom of the window, below the panel area,
   always shown. (Not the response pane's response status bar, in ResponseViewer.)
 
-  Its rule: items show state only; clicking one opens the place where the user acts on
-  it (a panel, a Settings section, a prompt). No item changes anything by itself. And
+  Its rule: an item only opens or shows something (a panel, a Settings section, a
+  prompt, a panel's preview). No item changes anything by itself. And
   nothing moves (#235): every item but the file's facts has a permanent slot of fixed
   width, and a condition changes only what's inside its slot, never whether it's there
   or how wide.
