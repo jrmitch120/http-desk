@@ -107,6 +107,63 @@ test("after a selection's Run, Run again sends the same requests, though the sel
   await inPlace(page);
 });
 
+/** Renames the Explorer's `from` to `to`. */
+async function renameTo(page: Page, from: string, to: string) {
+  await treeMenu(page, from, "Rename…");
+  await dialog(page, "Rename").getByRole("textbox").fill(to);
+  await page.keyboard.press("Enter");
+  await expect(treeItem(page, to)).toBeVisible();
+}
+
+test("after its file is renamed, Run again sends the same requests, and the Run goes by the file's new name", async ({ page }) => {
+  await openApp(page);
+  await expand(page, "api");
+  await treeMenu(page, "pets.http", "Run file");
+  await endedAndHidden(page, "✓ 3");
+  await renameTo(page, "pets.http", "animals.http");
+
+  await preview(page, "Runner");
+  await button(page, "Run again").click();
+  await expect.poll(() => urls(page, 3)).toEqual(PETS);
+  await expect(button(page, "Run again")).toBeVisible();
+  await inPlace(page);
+  await openPanel(page, "Runner").click();
+  await expect(panel(page).getByText("animals.http", { exact: true })).toBeVisible();
+});
+
+test("after a folder's Run and a Terminal run, a renamed folder's requests are still the ones Run again sends", async ({ page }) => {
+  await openApp(page, "?subfolder=1&trusted=1");
+  await startTerminals(page, 1);
+  await terminalCommand(page, forwarded("run", { targets: [{ path: "/demo/api" }, { path: "/demo/api/pets.http" }] }));
+  await expect(panel(page)).toContainText("api, pets.http (from Terminal 1)");
+  await renameTo(page, "api", "service");
+  // The results stay, by the folder's new name.
+  await expect(panel(page)).toContainText("service, pets.http (from Terminal 1)");
+  await endedAndHidden(page, "✓ 5");
+
+  await preview(page, "Runner");
+  await button(page, "Run again").click();
+  await expect.poll(() => urls(page, 5)).toEqual([...ORDERS, ...PETS]);
+  await openPanel(page, "Runner").click();
+  await expect(panel(page).getByText("service, pets.http", { exact: true })).toBeVisible();
+});
+
+test("after a folder holding them is moved, Re-run failed sends the failures again", async ({ page }) => {
+  await openApp(page, "?trusted=1");
+  await expand(page, "samples");
+  await treeMenu(page, "jetbrains.http", "Run file");
+  await endedAndHidden(page, "✓ 4 ✕ 1");
+  await treeItem(page, "samples").dragTo(treeItem(page, "api"));
+  await expand(page, "api");
+  await expect(treeItem(page, "samples")).toHaveAttribute("aria-level", "2");
+
+  await preview(page, "Runner");
+  await button(page, "Re-run failed").click();
+  await expect.poll(() => urls(page, 5)).toEqual(["{{host}}/post"]);
+  await openPanel(page, "Runner").click();
+  await expect(panel(page).getByText("jetbrains.http (failed)", { exact: true })).toBeVisible();
+});
+
 test("Re-run failed sends the failures only, and Run again after it the same ones", async ({ page }) => {
   await openApp(page, "?trusted=1");
   await expand(page, "samples");

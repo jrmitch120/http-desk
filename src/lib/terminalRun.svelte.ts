@@ -13,7 +13,7 @@
 import { basename, joinAnd, workspaceLabel } from "./http";
 import { currentOS } from "./platform";
 import { originLabel } from "./sendOrigin";
-import type { Runner, RunItem, RunOutcome, RunPart } from "./runner.svelte";
+import type { Runner, RunItem, RunOutcome, RunPart, RunSubject } from "./runner.svelte";
 import { app } from "./store.svelte";
 import { addressedRequest, workspaceFile } from "./terminalAddress.svelte";
 import type { CommandRun } from "./terminalCommands.svelte";
@@ -53,10 +53,10 @@ const DECLINED: Record<Extract<RunOutcome, { kind: "declined" }>["asked"], strin
   trust: "The user cancelled the question about running this workspace's scripts, so nothing was sent.",
 };
 
-/** What a target is: a part of the run, and how the Runner's title names it. */
+/** What a target is: a part of the run, and what the Runner's title names for it. */
 interface Target {
   part: RunPart;
-  label: string;
+  named: RunSubject["parts"][number];
   /** The file or folder as the workspace names it, for a refusal. */
   shown: string;
 }
@@ -67,7 +67,7 @@ async function target(named: unknown): Promise<Target> {
   const args = named as Record<string, unknown>;
   if ("request" in args) {
     const found = await addressedRequest(args);
-    return { part: { file: found.path, key: found.key }, label: found.name, shown: workspaceLabel(app.root, found.path) };
+    return { part: { file: found.path, key: found.key }, named: found.name, shown: workspaceLabel(app.root, found.path) };
   }
   const path = args.path;
   if (typeof path !== "string" || !path) throw new Refusal("bad-arguments", "run: a target names no file or folder.");
@@ -75,10 +75,10 @@ async function target(named: unknown): Promise<Target> {
   const os = currentOS();
   if (!root || !inWorkspace(root, path, os)) throw new Refusal("outside-workspace", `${path} isn't in the workspace.`);
   const node = app.tree && findNode(app.tree, path, (a, b) => samePath(a, b, os));
-  if (node?.kind === "dir") return { part: { folder: node.path }, label: basename(node.path), shown: workspaceLabel(root, node.path) };
+  if (node?.kind === "dir") return { part: { folder: node.path }, named: { path: node.path }, shown: workspaceLabel(root, node.path) };
   // A file, or nothing that is there: as `send` finds a file.
   const file = await workspaceFile({ file: path });
-  return { part: { file }, label: basename(file), shown: workspaceLabel(root, file) };
+  return { part: { file }, named: { path: file }, shown: workspaceLabel(root, file) };
 }
 
 /** `item`, ended, as its row. */
@@ -146,10 +146,9 @@ export async function run(args: Record<string, unknown>, { from, stopped, waited
   // Text typed a moment ago counts (a request it leaves with unsaved edits is refused).
   for (const path of Object.keys(app.docs)) if (app.texts.waiting(path)) await app.texts.readNow(path);
 
-  const what = [...new Set(targets.map((t) => t.label))].join(", ");
   waited.pending = pendingRun;
   const outcome = await app.runnerStore.runForTerminal(
-    what,
+    { parts: targets.map((t) => t.named) },
     targets.map((t) => t.part),
     { origin: app.terminals.origin(from.id), stopped },
   );

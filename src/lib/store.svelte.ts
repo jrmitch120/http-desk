@@ -2348,7 +2348,8 @@ class AppStore {
   /**
    * Moves `from` to `to` without looking at the tree again: `moved`, `refused` with the
    * reason (it never overwrites), or `unchanged` when there's nothing to do (the same
-   * place, or into itself). Open documents, tabs and the Explorer selection follow it.
+   * place, or into itself). Open documents, tabs, the last Run and the Explorer selection
+   * follow it.
    */
   private async moveOne(from: string, to: string): Promise<MoveOutcome> {
     if (from === to || isUnder(from, to)) return { kind: "unchanged" };
@@ -2367,6 +2368,7 @@ class AppStore {
     this.docs = docs;
     for (const t of [...this.tabs, ...this.closed]) t.path = remap(t.path);
     if (this.treeSelection.some((r) => remap(r.path) !== r.path)) this.treeSelection = this.treeSelection.map((r) => ({ ...r, path: remap(r.path) }));
+    this.runnerStore.moved(remap);
     if (this.expanded[from]) this.expanded[to] = true;
     // No watcher event follows the app's own change: the Problems panel is told here.
     this.problems.moved(from, to);
