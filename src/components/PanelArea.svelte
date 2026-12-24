@@ -60,7 +60,7 @@
     {#if shown.value === "terminal"}<TerminalTabs />{/if}
     <span class="spacer" bind:this={spacer}></span>
     <button class="icon-btn" aria-label={app.panelFilled ? "Restore panel size" : "Fill the content area"} use:tooltip onclick={toggleFilled}>
-      <Icon name={app.panelFilled ? "restore" : "fill"} size={13} />
+      <Icon name={app.panelFilled ? "restore" : "fill"} size={14} />
     </button>
     <button class="icon-btn" aria-label="Hide panel ({shortcutHint(shown.command)})" use:tooltip onclick={() => (app.panel = null)}>
       <Icon name="x" size={12} />
