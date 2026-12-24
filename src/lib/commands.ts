@@ -128,6 +128,12 @@ async function openFolder() {
   if (typeof dir === "string") await app.openWorkspace(dir);
 }
 
+/** Moves the response, which a Filled panel covers: that is restored, so the user sees it. (The setting in Settings shows its own change.) */
+function moveResponse(position: ResponsePosition) {
+  app.restorePanel();
+  void app.setResponsePosition(position);
+}
+
 /** A View → Response Position choice. */
 function responsePositionChoice(id: CommandId, position: ResponsePosition): Command {
   return {
@@ -135,7 +141,7 @@ function responsePositionChoice(id: CommandId, position: ResponsePosition): Comm
     label: responsePosition(position).menuLabel,
     enabled: withSettings,
     checked: () => app.responsePosition === position,
-    run: () => void app.setResponsePosition(position),
+    run: () => moveResponse(position),
   };
 }
 
@@ -523,7 +529,7 @@ const COMMANDS: Command[] = [
     // Not Ctrl+Alt+L: that locks the screen on GNOME.
     shortcut: { mod: true, alt: true, key: "r" },
     enabled: withSettings,
-    run: () => void app.setResponsePosition(otherResponsePosition(app.responsePosition)),
+    run: () => moveResponse(otherResponsePosition(app.responsePosition)),
   },
   responsePositionChoice("response-right", "horizontal"),
   responsePositionChoice("response-below", "vertical"),

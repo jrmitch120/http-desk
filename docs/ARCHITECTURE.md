@@ -1399,7 +1399,8 @@ Decisions made during implementation, beyond the plan above:
   null, which App.svelte passes to the `SplitPane` as `filled`. The store restores it when
   the user turns to what it covers: `app.showTab` (a request tab chosen, and through
   `showView` every `openRequest` and `openFileView`, the tab already active included),
-  `app.send`, and the active tab closed or deleted by the user. A Terminal send opens its
+  `app.send`, `app.toggleSource` (Show .http Source), the Response Position commands, and
+  the active tab closed or deleted by the user. A Terminal send opens its
   tab with `behindPanel` and sends with `sendTab`, so it leaves the panel filled; Runs and
   panel switches never touch it. Tests: `e2e/filled-panel.spec.ts`. Below the panel
   area, App.svelte puts the **bottom bar** (`BottomBar.svelte`, a `<footer>`, role

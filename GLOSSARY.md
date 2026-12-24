@@ -258,7 +258,7 @@ It never shows a Global variable's value, and never starts a Terminal.
 _Avoid_: preview (alone, confused with the Preview tab), peek, hover card
 
 **Filled panel**:
-A panel below the requests made to cover the request and response, with the request tabs, sidebar and bottom bar still in view. It goes back to the size it had when the user asks, or turns to something it covers: a request tab, a request in the Explorer, their own Send, a problem. A Terminal send or Terminal run leaves it filled. Closed, it next opens at its normal size.
+A panel below the requests made to cover the request and response, with the request tabs, sidebar and bottom bar still in view. It goes back to the size it had when the user asks, or turns to something it covers: a request tab, a request in the Explorer, their own Send, a problem, the `.http` source. A Terminal send or Terminal run leaves it filled. Closed, it next opens at its normal size.
 _Avoid_: maximized panel, full-screen panel
 
 ### OpenAPI

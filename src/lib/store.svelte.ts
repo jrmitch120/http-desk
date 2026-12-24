@@ -544,7 +544,7 @@ class AppStore {
   panelFilled = $state(false);
 
   /** Gives a Filled panel its normal size back: the user turned to something it covers. */
-  private restorePanel() {
+  restorePanel() {
     this.panelFilled = false;
   }
   /** Set to ask the panel area to put focus in the shown panel's list; it clears this. */
@@ -3860,8 +3860,9 @@ class AppStore {
   }
 
   /** Shows or hides the `.http` source in place of the request editor's sections; an
-   *  app setting, so it lasts across tabs and restarts. */
+   *  app setting, so it lasts across tabs and restarts. A Filled panel, which covers it, is restored. */
   toggleSource() {
+    this.restorePanel();
     void this.updateSettings({ showSource: this.settings?.showSource !== true });
   }
 

@@ -254,6 +254,11 @@ const RESTORES: [string, (page: Page) => Promise<void>][] = [
   ["the user's own Send from the menu", (page) => menuClick(page, "send")],
   ["a new request", (page) => page.locator(".tabbar").getByRole("button", { name: "New request" }).click()],
   ["View file as text", (page) => menuClick(page, "view-file-as-text")],
+  ["Show .http Source by shortcut", (page) => page.keyboard.press("Meta+Alt+KeyU")],
+  ["Show .http Source from the menu", (page) => menuClick(page, "show-source")],
+  ["Toggle Response Position by shortcut", (page) => page.keyboard.press("Meta+Alt+KeyR")],
+  ["Response Position, Below", (page) => menuClick(page, "response-below")],
+  ["Response Position, where it already is", (page) => menuClick(page, "response-right")],
   ["closing the active tab, which switches to another", (page) => menuClick(page, "close-tab")],
   [
     "a search result, the active request",
