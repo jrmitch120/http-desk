@@ -57,9 +57,11 @@ control or the popup layer.
       program in it, and open a workspace with a broken `.http` file: "▶ 1/3" then "✓ 3"
       over a progress line, the Terminals' count (in the text colour while the program
       runs) and the Problems count in the warning colour show after the names, and no slot
-      moves. Hovering one shows its state in words and its shortcut. At the smallest window
-      all four fit. Typing in a request doesn't make the Problems count flicker; it follows
-      a moment after you stop.
+      moves. Pointing at one shows its panel's preview above it, which the pointer can move
+      into; crossing the bar shows none. On a Windows touchscreen, the first tap on a slot
+      shows its preview, and Open panel in it opens the panel. At the smallest window all
+      four fit. Typing in a request doesn't make the Problems count flicker; it follows a
+      moment after you stop.
 - [ ] Sidebar: tree with method badges lined up, search box with its results list, and
       the context menu on a request (right-click, and Shift+F10).
 - [ ] Edit menu: right-click a text input, the URL bar, a value field and the response

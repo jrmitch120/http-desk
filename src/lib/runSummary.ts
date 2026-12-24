@@ -1,5 +1,15 @@
 import type { RunItemState } from "./runner.svelte";
 
+/** Where a request of a Run is, in words. */
+export const RUN_STATE_LABEL: Record<RunItemState, string> = {
+  queued: "Waiting",
+  sending: "Sending…",
+  passed: "Passed",
+  failed: "Failed",
+  cancelled: "Stopped",
+  notRun: "Didn't run",
+};
+
 /**
  * A Run (GLOSSARY "Run") summed up, as both the bottom bar's Runner slot and the
  * Runner panel show it, so the two never disagree.
@@ -16,8 +26,8 @@ export interface RunSummary {
   failedShare: number;
   sendingShare: number;
   /**
-   * The compact form the bottom bar's Runner slot shows (its tooltip and accessible
-   * name use `text`). `label`: "▶ 3/10" while running, "✓ 8" once finished (the passed
+   * The compact form the bottom bar's Runner slot shows (its accessible name
+   * uses `text`). `label`: "▶ 3/10" while running, "✓ 8" once finished (the passed
    * count), "■ 2/5" once stopped. `failed`: "✕ 2" once an ended run has any failure,
    * else "" (mid-run, failures show only in the progress line); shown after the label,
    * warning-toned.

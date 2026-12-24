@@ -169,14 +169,16 @@ test("with a panel open, another's slot switches to it", async ({ page }) => {
   await expect(slot(page, "Runner")).toHaveAttribute("aria-pressed", "true");
 });
 
-test("the slots are reached with Tab, in order, each with a focus ring and its tooltip, and Enter shows the panel", async ({ page }) => {
+test("the slots are reached with Tab, in order, each with a focus ring and no tooltip, and Enter shows the panel", async ({ page }) => {
   await openApp(page);
   await tabTo(page, slot(page, "Session"));
   for (const panel of PANELS) {
     await expect(slot(page, panel)).toBeFocused();
     expect(await hasRing(slot(page, panel))).toBe(true);
-    await expect(page.getByRole("tooltip")).toHaveText((await slot(page, panel).getAttribute("aria-label"))!);
-    if (panel !== "Problems") await page.keyboard.press("Tab");
+    // Its panel's preview shows instead, which Tab goes through on its way (panel-preview.spec.ts).
+    await expect(page.getByRole("group", { name: `${panel} preview` })).toBeVisible();
+    await expect(page.getByRole("tooltip")).toBeHidden();
+    if (panel !== "Problems") await tabTo(page, slot(page, PANELS[PANELS.indexOf(panel) + 1]), 3);
   }
   await page.keyboard.press("Enter");
   await expect(problemsPanel(page)).toBeVisible();
@@ -482,8 +484,8 @@ interface DiskMock {
 
 // #227, #235, #430: the Runner's slot: after its name, the current Run's result in compact
 // text ("▶ 3/10", "✓ 10", "✓ 8 ✕ 2", "■ 2/5 ✕ 1"), over a 2 px progress line along the
-// slot's bottom edge; only the name before any Run and once it's cleared. Its tooltip and
-// accessible name have the full sentence ("Run: 8 passed · 2 failed").
+// slot's bottom edge; only the name before any Run and once it's cleared. Its
+// accessible name has the full sentence ("Run: 8 passed · 2 failed").
 // `?download=slow` makes each send take 2 s; with `?trusted=1&status=404`,
 // samples/jetbrains.http's second request ("Post with JSON body") fails its test.
 test.describe("Runner slot", () => {
@@ -594,12 +596,17 @@ test.describe("Runner slot", () => {
     await expect(runnerButton(page)).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("its tooltip says what the Run is", async ({ page }) => {
+  test("its name says what the Run is, and pointing at it shows the Run's preview", async ({ page }) => {
     await openApp(page);
     await runFile(page, "api", "pets.http");
     await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
+    // The Run opened the panel, which has no preview while open.
+    await runnerButton(page).click();
+    await expect(runnerPanel(page)).toBeHidden();
+    await page.mouse.move(0, 300);
     await runnerButton(page).hover();
-    await expect(page.getByRole("tooltip")).toHaveText("Runner: Run: 3 passed");
+    await expect(runnerButton(page)).toHaveAccessibleName("Runner: Run: 3 passed");
+    await expect(page.getByRole("group", { name: "Runner preview" })).toContainText("✓ 3");
   });
 
   test("an ended Run turns muted, its line dimmed, once the Runner panel has been shown, until the next Run", async ({ page }) => {

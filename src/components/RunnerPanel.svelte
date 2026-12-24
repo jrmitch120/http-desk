@@ -11,7 +11,7 @@
   import { menu } from "../lib/menu.svelte";
   import { tooltip } from "../lib/popup/tooltip.svelte";
   import { rovingList } from "../lib/rovingList";
-  import { runSummary } from "../lib/runSummary";
+  import { RUN_STATE_LABEL, runSummary } from "../lib/runSummary";
   import Badge from "./Badge.svelte";
   import Icon from "./Icon.svelte";
   import NumberField from "./NumberField.svelte";
@@ -45,15 +45,6 @@
 
   // As the bottom bar's Runner slot says it (runSummary), so the two never disagree.
   const summary = $derived(runner ? runSummary(runner.items, runner.running).text : "");
-
-  const STATE_LABEL: Record<RunItem["state"], string> = {
-    queued: "Waiting",
-    sending: "Sending…",
-    passed: "Passed",
-    failed: "Failed",
-    cancelled: "Stopped",
-    notRun: "Didn't run",
-  };
 
   // Export, once the run has ended: its results as JUnit XML or JSON.
   let exportButton = $state<HTMLButtonElement>();
@@ -142,7 +133,7 @@
                   onmousedown={(e) => waiting && e.preventDefault()}
                   onclick={() => !waiting && (selected = index)}
                 >
-                  <span class="state" data-state={i.state} role="img" aria-label={STATE_LABEL[i.state]}>
+                  <span class="state" data-state={i.state} role="img" aria-label={RUN_STATE_LABEL[i.state]}>
                     {#if i.state === "sending"}<span class="spinner"></span>
                     {:else if i.state === "passed"}<Icon name="check" size={12} />
                     {:else if i.state === "failed"}<Icon name="x" size={12} />
@@ -160,7 +151,7 @@
                   {:else if i.error}
                     <Badge tone="danger">Error</Badge>
                   {:else}
-                    <span class="muted">{STATE_LABEL[i.state]}</span>
+                    <span class="muted">{RUN_STATE_LABEL[i.state]}</span>
                   {/if}
                 </div>
               {/each}

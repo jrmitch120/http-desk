@@ -1189,10 +1189,10 @@ contentinfo, named "Bottom bar"), always shown. Not the **response status bar**,
 strip at the top of the response pane (ResponseViewer's status, time, size, Copy and
 Save); "status bar" alone names neither.
 
-- **The rule: items show state only; a click opens the place where the user acts on
-  it** (a panel, a Settings category via `app.openSettings(category)`, a prompt). No item
+- **The rule: an item only opens or shows something** (a panel, a Settings category via
+  `app.openSettings(category)`, a prompt, a [panel preview](#panel-preview)). No item
   toggles a setting or changes anything by itself, so clicking around the bar never
-  surprises.
+  surprises. Actions belong in a slot's preview, on controls that say what they do.
 - **Nothing moves.** Every item but the file's facts has a permanent slot of fixed width;
   a condition changes only what's inside its slot (its text, its tone), never whether the
   slot is there or how wide it is. A slot's width comes from its widest text
@@ -1217,9 +1217,10 @@ Save); "status bar" alone names neither.
   Each is a pressed toggle that runs its panel's command (`toggle-session` and so on), or
   hides the panel if it's the one open, wherever focus is. The open panel's slot has a
   2 px accent edge along its top and the hover background: the bar is the panels' main
-  switcher. Its accessible name, which is also its tooltip, gives the panel, its state in
-  words and its shortcut ("Problems: 2 in the workspace (⇧⌘M)").
-- The other clickable items are owned `.icon-btn.quiet` buttons, 20 px high in the 24 px
+  switcher. Its accessible name gives the panel, its state in words and its shortcut
+  ("Problems: 2 in the workspace (⇧⌘M)"). It has no tooltip: pointing at it shows its
+  panel's [preview](#panel-preview).
+- The other clickable items, at the right end, are owned `.icon-btn.quiet` buttons, 20 px high in the 24 px
   bar and `--space-3` apart, with `use:tooltip` naming the state and what clicking opens.
   Each reads its state: muted in the normal ones ("History on", "Scripts trusted",
   "Scripts ask"), toned in the others.
@@ -1231,6 +1232,38 @@ Save); "status bar" alone names neither.
   for something that changes what a send does (and for problems and a Run's failures).
   Accent is only for the open panel's edge. The Runner's progress line alone uses the
   success colour, for the passed share.
+
+### Panel preview
+
+`PanelPreview.svelte` (GLOSSARY "Panel preview"). The card above a panel's slot in the
+[bottom bar](#bottom-bar), showing what is in the panel now without opening it. 370 px
+wide, from the slot's left edge (kept inside the window), 6 px above it, in the
+[popup layer](#popup-layer) with a larger radius and shadow than a menu's; it rises into
+place in 140 ms, and not at all under reduced motion.
+
+- **When it shows** is `panelPreview` (`src/lib/panelPreview.svelte.ts`), one at a time and
+  never the open panel's. With a pointer: after 120 ms on a slot, 40 ms once one is
+  showing, and it closes 260 ms after the pointer leaves both slot and card. From the
+  keyboard: when the slot takes focus. By touch: the first tap on the slot shows it, the
+  second opens the panel. Escape and a click elsewhere close it, and focus in the card goes
+  back to the slot.
+- **Tab** goes as if the card followed its slot: slot, the card's buttons, next slot. Only
+  `button`s in the card count, so give an action a `button`.
+- A control that goes away because the contents changed doesn't close it.
+- **The frame** has the panel's name, a short state at the right (`status`), the contents,
+  and Open panel at the end of the bottom row. Each panel's own component fills it, and
+  keeps it current while it shows: `SessionPreview`, `RunnerPreview`, `TerminalPreview`,
+  `ProblemsPreview`. `actions` is a snippet of small buttons at the row's left end; one
+  that goes somewhere calls `panelPreview.close()` first.
+- Rows are `PreviewRow` in a named `role="list"` (the Runner's, with a method badge, are its
+  own). An empty panel's preview has one sentence instead, a `<p class="about">`.
+
+| Preview | Lists |
+| --- | --- |
+| Session | Global variables by name, never their values, then named exchanges with their status |
+| Runner | up to 6 requests with method, name and state; when there are more, failed and sending first |
+| Terminal | each Terminal's number, tab text and Running or Ready, then the active one's last 6 lines, read only while this shows; it never starts one |
+| Problems | the first 5, Portability notes left out, with file and line |
 
 ### CheckStrip
 
