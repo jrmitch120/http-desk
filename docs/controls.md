@@ -1256,7 +1256,8 @@ place in 140 ms, and not at all under reduced motion.
   `ProblemsPreview`. `actions` is a snippet of small buttons at the row's left end; one
   that goes somewhere calls `panelPreview.close()` first.
 - Rows are `PreviewRow` in a named `role="list"` (the Runner's, with a method badge, are its
-  own). An empty panel's preview has one sentence instead, a `<p class="about">`.
+  own): a button across the card, whose name says what it shows and what a click does
+  ("createPet 201: Open Session panel"). An empty panel's preview has one sentence instead, a `<p class="about">`.
 
 | Preview | Lists |
 | --- | --- |
@@ -1264,6 +1265,15 @@ place in 140 ms, and not at all under reduced motion.
 | Runner | up to 6 requests with method, name and state; when there are more, failed and sending first |
 | Terminal | each Terminal's number, tab text and Running or Ready, then the active one's last 6 lines, read only while this shows; it never starts one |
 | Problems | the first 5, Portability notes left out, with file and line |
+
+What a click does; all but copying close the preview:
+
+- **Session**: a Global variable's row copies its value, and says Copied (no toast) until
+  another is copied or the preview closes. A named exchange's opens the Session panel.
+- **Terminal**: a row shows that Terminal, with focus in it. New Terminal and Start Agent
+  run their commands. They are 4 px narrower than other small buttons, so that the bottom
+  row has room for a 26 px button after Open panel.
+- **Problems**: a row opens the file view at the line, in the Preview tab.
 
 ### CheckStrip
 

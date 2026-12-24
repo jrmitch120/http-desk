@@ -1424,7 +1424,10 @@ Decisions made during implementation, beyond the plan above:
   while it shows: the Session is read again as it changes (`sessionView`), and the active
   Terminal's last lines (`Terminal.lastLines`) every 400 ms. When it shows and closes, and
   where Tab and focus go, is `panelPreview` (`src/lib/panelPreview.svelte.ts`). Tests:
-  `e2e/panel-preview.spec.ts`, `e2e/panel-preview-contents.spec.ts`. **Runner**: below.
+  `e2e/panel-preview.spec.ts`, `e2e/panel-preview-contents.spec.ts`. The rows of the Session,
+  Terminal and Problems previews are buttons (`PreviewRow`): they copy a Global variable's
+  value (which itself never shows) or open the Session panel, show a Terminal, and open a
+  problem's file view (#433, `e2e/panel-preview-actions.spec.ts`). **Runner**: below.
   **Terminal** (#258): how many there are, in the text colour while one runs a program
   other than its shell; its name says which ("3 Terminals, claude and npm running",
   `terminalSummary`, `src/lib/terminalSummary.ts`); on Windows, where the program can't be
