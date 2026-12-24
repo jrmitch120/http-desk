@@ -1,25 +1,29 @@
-// #217, #226: the bottom bar along the bottom of the window, below the panel area, with
-// Problems at its right end, in a fixed-width button so a changing count moves nothing.
-// Problems shows its icon and count, "0" included: muted at
-// zero, the count in the warning colour with problems. It opens and closes the
-// Problems panel, wherever focus is, with aria-pressed while the panel is open. The
-// count follows the problems once they've stopped changing for about 300 ms, so it
-// doesn't flicker as you type; the panel's list stays live. A changing count moves
-// nothing in the topbar or the bottom bar but its own digits.
+// The bottom bar along the bottom of the window, below the panel area (#217, #226). At its
+// left end a slot per panel (#430): Session, Runner, Terminal, Problems, always there, each
+// of a fixed width with the panel's state after its name, so nothing moves as that changes.
+// A click shows the panel, and another hides it, wherever focus is; the open panel's slot is
+// marked. The active file's facts follow, after a divider. The Problems count follows the
+// problems once they've stopped changing for about 300 ms, so it doesn't flicker as you
+// type; the panel's list stays live. The Terminal slot has its own file, terminal-bottom-bar.spec.ts.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { activeTab, dialog, hasRing, menuClick, mockState, openApp, openRequest, seedHistory, sentRequests, settingsPage, showSettingsPage, tab, tabTo, treeItem, treeMenu, urlBar, writeFileText, openSettings } from "./helpers";
 
 const bottomBar = (page: Page) => page.getByRole("contentinfo", { name: "Bottom bar" });
-const problemsButton = (page: Page) => bottomBar(page).getByRole("button", { name: /^Show Problems/ });
+/** The panels' slots, left to right. */
+const PANELS = ["Session", "Runner", "Terminal", "Problems"] as const;
+const slots = (page: Page) => bottomBar(page).getByRole("group", { name: "Panels" });
+const slot = (page: Page, panel: (typeof PANELS)[number]) => slots(page).getByRole("button", { name: new RegExp(`^${panel}:`) });
+const panelRegion = (page: Page, panel: (typeof PANELS)[number]) => page.getByRole("region", { name: panel, exact: true });
+const problemsButton = (page: Page) => slot(page, "Problems");
 const problemsPanel = (page: Page) => page.getByRole("region", { name: "Problems" });
 const group = (page: Page, file: string) => problemsPanel(page).getByRole("group", { name: file });
 const fileView = (page: Page) => page.locator(".file-view .file-code");
-/** The left group: the active tab's file's facts, each a focusable text with a tooltip. */
+/** After the slots: the active tab's file's facts, each a focusable text with a tooltip. */
 const fileGroup = (page: Page) => bottomBar(page).getByRole("group", { name: "Active file" });
 const fileFacts = (page: Page) => fileGroup(page).locator(":scope > *");
-const runnerButton = (page: Page) => bottomBar(page).getByRole("button", { name: /^Show Runner/ });
+const runnerButton = (page: Page) => slot(page, "Runner");
 const runnerPanel = (page: Page) => page.getByRole("region", { name: "Runner" });
-/** The Runner item's progress line along its bottom edge (decorative: its text says the same), and its fills. */
+/** The Runner slot's progress line along its bottom edge (decorative: its text says the same), and its fills. */
 const progress = (page: Page) => runnerButton(page).locator(".run-line");
 const fill = (page: Page, kind: "passed" | "failed" | "sending") => progress(page).locator(`.${kind}`);
 
@@ -37,6 +41,15 @@ function token(page: Page, name: string): Promise<string> {
 
 const colour = (el: Locator) => el.evaluate((e) => getComputedStyle(e).color);
 const box = async (l: Locator) => (await l.boundingBox())!;
+
+/** The colour of the accent edge along the top of an open panel's slot, or null without one. */
+const edge = (button: Locator) =>
+  button.evaluate((el) => {
+    const s = getComputedStyle(el, "::before");
+    return s.content === "none" ? null : { color: s.backgroundColor, height: s.height, top: s.top };
+  });
+
+const slotBoxes = (page: Page) => Promise.all(PANELS.map((panel) => box(slot(page, panel))));
 
 /** The button's icon colour and background, as computed. */
 const look = (button: Locator) =>
@@ -97,7 +110,7 @@ async function fixBrokenLine(page: Page) {
   await page.keyboard.type("GET {{baseUrl}}/search");
 }
 
-test("spans the bottom of the window, below the panel area, with Problems at its right end", async ({ page }) => {
+test("spans the bottom of the window, below the panel area, with the slots at its left end and Scripts at its right", async ({ page }) => {
   await openApp(page);
   await problemsButton(page).click();
   await expect(problemsPanel(page)).toBeVisible();
@@ -109,124 +122,139 @@ test("spans the bottom of the window, below the panel area, with Problems at its
   expect(bar.y + bar.height).toBe(viewport.height);
   expect((await box(problemsPanel(page))).y + (await box(problemsPanel(page))).height).toBeLessThanOrEqual(bar.y);
 
-  const problems = await box(problemsButton(page));
-  expect(bar.x + bar.width - (problems.x + problems.width)).toBeLessThan(16);
-  // With no Run, the right group's slots: Portability, History, Scripts, Problems.
-  await expect(bottomBar(page).getByRole("button")).toHaveCount(4);
+  expect((await box(slot(page, "Session"))).x).toBeLessThan(16);
+  const scripts = await box(scriptsItem(page));
+  expect(bar.width - (scripts.x + scripts.width)).toBeLessThan(16);
+  // The slots, then Portability, History and Scripts.
+  await expect(bottomBar(page).getByRole("button")).toHaveCount(7);
 });
 
-test("with no problems it shows a muted 0", async ({ page }) => {
+test("a fresh workspace has all four slots, in order, each naming its panel, its state and its shortcut", async ({ page }) => {
   await openApp(page);
-  await expect(problemsButton(page)).toHaveText("0");
-  await expect(problemsButton(page)).toHaveAccessibleName("Show Problems");
-  await expect.poll(() => colour(problemsButton(page).getByText("0", { exact: true }))).toBe(await token(page, "--muted"));
+  await expect(slots(page).getByRole("button")).toHaveText([...PANELS]);
+  await expect(slot(page, "Session")).toHaveAccessibleName("Session: variables, cookies and tokens kept between sends (⌘J)");
+  await expect(slot(page, "Runner")).toHaveAccessibleName("Runner: no run yet");
+  await expect(slot(page, "Terminal")).toHaveAccessibleName("Terminal: opens a shell in the workspace folder (⌃`)");
+  await expect(slot(page, "Problems")).toHaveAccessibleName("Problems: none (⇧⌘M)");
+  // Quiet, all alike.
+  const quiet = await token(page, "--text-2");
+  for (const panel of PANELS) await expect.poll(() => look(slot(page, panel))).toEqual({ color: quiet, background: "rgba(0, 0, 0, 0)" });
 });
 
-test("with problems it shows the count in the warning colour, open or closed", async ({ page }) => {
-  await openApp(page, "?problems=1");
-  const count = problemsButton(page).getByText("2", { exact: true });
-  await expect(count).toBeVisible();
-  const warning = await token(page, "--warning");
-  await expect.poll(() => colour(count)).toBe(warning);
+for (const panel of PANELS) {
+  test(`${panel}: a click shows the panel with focus in it, another hides it with focus elsewhere, and aria-pressed follows`, async ({ page }) => {
+    await openApp(page);
+    await openRequest(page, ["api", "pets.http"], "List pets");
+    await expect(slot(page, panel)).toHaveAttribute("aria-pressed", "false");
 
-  await problemsButton(page).click();
-  await page.mouse.move(0, 300);
-  await expect(problemsPanel(page)).toBeVisible();
-  await expect.poll(() => colour(count)).toBe(warning);
-});
+    await slot(page, panel).click();
+    await expect(panelRegion(page, panel)).toBeVisible();
+    await expect(slot(page, panel)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-panel-area]"))).toBe(true);
 
-test("keeps its tooltip", async ({ page }) => {
-  await openApp(page);
-  await problemsButton(page).hover();
-  await expect(page.getByRole("tooltip")).toContainText("Problems: none in the workspace's .http files");
-});
-
-test("clicking it opens and closes the panel, and aria-pressed follows", async ({ page }) => {
-  await openApp(page);
-  await expect(problemsButton(page)).toHaveAttribute("aria-pressed", "false");
-
-  await problemsButton(page).click();
-  await expect(problemsPanel(page)).toBeVisible();
-  await expect(problemsButton(page)).toHaveAttribute("aria-pressed", "true");
-
-  await problemsButton(page).click();
-  await expect(problemsPanel(page)).toHaveCount(0);
-  await expect(problemsButton(page)).toHaveAttribute("aria-pressed", "false");
-});
-
-test("clicking it closes the open panel even with focus elsewhere", async ({ page }) => {
-  await openApp(page);
-  await openRequest(page, ["api", "pets.http"], "List pets");
-  await problemsButton(page).click();
-  await expect(problemsPanel(page)).toBeVisible();
-  await urlBar(page).click();
-
-  await problemsButton(page).click();
-  await expect(problemsPanel(page)).toHaveCount(0);
-  await expect(problemsButton(page)).toHaveAttribute("aria-pressed", "false");
-});
-
-for (const theme of ["dark", "light"] as const) {
-  test(`${theme} theme: pressed while the panel is open, it looks like any button: no background off hover, the hover background under the pointer`, async ({ page }) => {
-    await openApp(page, `?theme=${theme}`);
-    const unpressed = { color: await token(page, "--muted"), background: "rgba(0, 0, 0, 0)" };
-    await expect.poll(() => look(problemsButton(page))).toEqual(unpressed);
-
-    await problemsButton(page).click();
-    await expect(problemsButton(page)).toHaveAttribute("aria-pressed", "true");
-    await page.mouse.move(0, 300);
-    await expect.poll(() => look(problemsButton(page))).toEqual(unpressed);
-
-    await problemsButton(page).hover();
-    await expect.poll(() => look(problemsButton(page))).toEqual({ color: await token(page, "--text"), background: await token(page, "--hover") });
+    await urlBar(page).click();
+    await slot(page, panel).click();
+    await expect(panelRegion(page, panel)).toBeHidden();
+    await expect(slot(page, panel)).toHaveAttribute("aria-pressed", "false");
   });
 }
 
-test("with problems, its icon stays in the warning colour while the panel is open, hovered or not", async ({ page }) => {
+test("with a panel open, another's slot switches to it", async ({ page }) => {
+  await openApp(page);
+  await slot(page, "Session").click();
+  await slot(page, "Runner").click();
+  await expect(panelRegion(page, "Runner")).toBeVisible();
+  await expect(panelRegion(page, "Session")).toHaveCount(0);
+  await expect(slot(page, "Session")).toHaveAttribute("aria-pressed", "false");
+  await expect(slot(page, "Runner")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the slots are reached with Tab, in order, each with a focus ring and its tooltip, and Enter shows the panel", async ({ page }) => {
+  await openApp(page);
+  await tabTo(page, slot(page, "Session"));
+  for (const panel of PANELS) {
+    await expect(slot(page, panel)).toBeFocused();
+    expect(await hasRing(slot(page, panel))).toBe(true);
+    await expect(page.getByRole("tooltip")).toHaveText((await slot(page, panel).getAttribute("aria-label"))!);
+    if (panel !== "Problems") await page.keyboard.press("Tab");
+  }
+  await page.keyboard.press("Enter");
+  await expect(problemsPanel(page)).toBeVisible();
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`${theme} theme: only the open panel's slot has the accent edge and background, under the pointer or not`, async ({ page }) => {
+    await openApp(page, `?theme=${theme}`);
+    const quiet = { color: await token(page, "--text-2"), background: "rgba(0, 0, 0, 0)" };
+    const marked = { color: await token(page, "--text"), background: await token(page, "--hover") };
+    expect(await edge(slot(page, "Session"))).toBeNull();
+
+    await slot(page, "Session").click();
+    await page.mouse.move(0, 300);
+    await expect.poll(() => look(slot(page, "Session"))).toEqual(marked);
+    expect(await edge(slot(page, "Session"))).toEqual({ color: await token(page, "--accent"), height: "2px", top: "0px" });
+    expect(await look(slot(page, "Problems"))).toEqual(quiet);
+    expect(await edge(slot(page, "Problems"))).toBeNull();
+
+    // Hovered, a slot has the background without the edge.
+    await slot(page, "Problems").hover();
+    await expect.poll(() => look(slot(page, "Problems"))).toEqual(marked);
+    expect(await edge(slot(page, "Problems"))).toBeNull();
+  });
+}
+
+test("with problems, their slot shows the count in the warning colour, its panel open or closed, hovered or not", async ({ page }) => {
   await openApp(page, "?problems=1");
+  await expect(problemsButton(page)).toHaveText("Problems 2");
+  await expect(problemsButton(page)).toHaveAccessibleName("Problems: 2 in the workspace (⇧⌘M)");
   const warning = await token(page, "--warning");
-  await expect.poll(() => look(problemsButton(page))).toMatchObject({ color: warning });
+  await expect.poll(() => look(problemsButton(page))).toEqual({ color: warning, background: "rgba(0, 0, 0, 0)" });
+
   await problemsButton(page).click();
   await expect(problemsPanel(page)).toBeVisible();
-  await page.mouse.move(0, 300);
-  await expect.poll(() => look(problemsButton(page))).toEqual({ color: warning, background: "rgba(0, 0, 0, 0)" });
-  await problemsButton(page).hover();
   await expect.poll(() => look(problemsButton(page))).toMatchObject({ color: warning });
+  await page.mouse.move(0, 300);
+  await expect.poll(() => look(problemsButton(page))).toEqual({ color: warning, background: await token(page, "--hover") });
+});
+
+test("above 99 problems the slot shows 99+, and its name the count", async ({ page }) => {
+  await openApp(page);
+  const before = await box(problemsButton(page));
+  // Each request line is one the parser can't read.
+  await writeFileText(page, PETS, Array.from({ length: 120 }, (_, i) => `### Broken ${i}\nnot a request line\n`).join("\n"));
+  await page.reload();
+  await expect(problemsButton(page)).toHaveText("Problems 99+");
+  await expect(problemsButton(page)).toHaveAccessibleName(/^Problems: 1\d\d in the workspace/);
+  expect(await box(problemsButton(page))).toEqual(before);
 });
 
 test("a changing count moves nothing in the topbar or the bottom bar but its own digits", async ({ page }) => {
   await openApp(page, "?problems=1");
-  await expect(problemsButton(page)).toHaveText("2");
+  await expect(problemsButton(page)).toHaveText("Problems 2");
   const topbarControls = page.getByRole("banner").locator("button, [role=combobox]");
   const places = () => topbarControls.evaluateAll((els) => els.map((e) => JSON.stringify(e.getBoundingClientRect())));
-  const before = { topbar: await places(), bar: await box(bottomBar(page)), problems: await box(problemsButton(page)) };
+  const before = { topbar: await places(), bar: await box(bottomBar(page)), slots: await slotBoxes(page) };
 
   await problemsButton(page).click();
   await fixBrokenLine(page);
-  await expect(problemsButton(page)).toHaveText("1");
-  // The panel is open now, so only compare positions that don't depend on it.
-  const bar = await box(bottomBar(page));
+  await expect(problemsButton(page)).toHaveText("Problems 1");
   expect(await places()).toEqual(before.topbar);
-  expect(bar).toEqual(before.bar);
-  const after = await box(problemsButton(page));
-  expect(after.x).toBe(before.problems.x);
-  expect(after.width).toBe(before.problems.width);
+  expect(await box(bottomBar(page))).toEqual(before.bar);
+  expect(await slotBoxes(page)).toEqual(before.slots);
 });
 
-test("the Problems button is as wide with no problems as with some", async ({ page }) => {
+test("the slots are as wide with no problems as with some", async ({ page }) => {
   await openApp(page);
-  await expect(problemsButton(page)).toHaveText("0");
-  const none = await box(problemsButton(page));
+  await expect(problemsButton(page)).toHaveText("Problems");
+  const none = await slotBoxes(page);
   await openApp(page, "?problems=1");
-  await expect(problemsButton(page)).toHaveText("2");
-  const some = await box(problemsButton(page));
-  expect(some.width).toBe(none.width);
-  expect(some.x).toBe(none.x);
+  await expect(problemsButton(page)).toHaveText("Problems 2");
+  expect(await slotBoxes(page)).toEqual(none);
 });
 
 test("the count waits until the problems stop changing, while the panel's list follows at once", async ({ page }) => {
   await openApp(page, "?problems=1");
-  await expect(problemsButton(page)).toHaveText("2");
+  await expect(problemsButton(page)).toHaveText("Problems 2");
   await problemsButton(page).click();
   const tab = page.getByRole("radio", { name: /^Problems/ });
   await expect(tab).toContainText("2");
@@ -235,25 +263,25 @@ test("the count waits until the problems stop changing, while the panel's list f
   await page.evaluate(() => {
     const w = window as unknown as { changed: { list: number[]; count: { at: number; text: string }[] } };
     w.changed = { list: [], count: [] };
-    const button = document.querySelector("footer button[aria-label^='Show Problems']")!;
+    const button = document.querySelector("footer button[aria-label^='Problems']")!;
     new MutationObserver(() => w.changed.count.push({ at: performance.now(), text: button.textContent!.trim() })).observe(button, { subtree: true, characterData: true, childList: true });
     const panel = document.querySelector("section[aria-label=Problems]")!;
     new MutationObserver(() => w.changed.list.push(performance.now())).observe(panel, { subtree: true, childList: true });
   });
   await fixBrokenLine(page);
   await expect(group(page, "problems/broken.http")).toHaveCount(0);
-  await expect(problemsButton(page)).toHaveText("1");
+  await expect(problemsButton(page)).toHaveText("Problems 1");
   await expect(tab).toContainText("1");
 
   const changed = await page.evaluate(() => (window as unknown as { changed: { list: number[]; count: { at: number; text: string }[] } }).changed);
   // The count changed once, to 1, about 300 ms after the list stopped changing.
-  expect(changed.count.map((c) => c.text)).toEqual(["1"]);
+  expect(changed.count.map((c) => c.text)).toEqual(["Problems 1"]);
   expect(changed.list.length).toBeGreaterThan(0);
   const lastListChange = Math.max(...changed.list);
   expect(changed.count[0].at - lastListChange).toBeGreaterThanOrEqual(250);
 });
 
-// #231: the left group shows the active tab's file's line endings and encoding, for a
+// #231: the file's facts show the active tab's file's line endings and encoding, for a
 // request tab or a File view; nothing for anything not backed by a file.
 test.describe("the active file's facts", () => {
 
@@ -283,7 +311,7 @@ test.describe("the active file's facts", () => {
     });
   }
 
-  test("they follow the active tab, and the left group is empty on a History entry or with no tab open", async ({ page }) => {
+  test("they follow the active tab, and there are none on a History entry or with no tab open", async ({ page }) => {
     await seedHistory(page, [{ url: "https://api.test/pets/1", time: new Date(Date.UTC(2026, 10, 16, 8, 1)).toISOString() }]);
     await openApp(page);
     await writeFileText(page, "/demo/samples/jetbrains.http", "### Plain\r\nGET https://api.test/plain\r\n");
@@ -350,7 +378,7 @@ test.describe("the active file's facts", () => {
   });
 });
 
-// #232: in a File view, the left group also shows the caret's "Ln l, Col c" (1-based,
+// #232: in a File view, the file's facts also have the caret's "Ln l, Col c" (1-based,
 // columns counting characters), after the line endings and encoding.
 test.describe("the File view's caret", () => {
   const caret = (page: Page) => fileFacts(page).nth(2);
@@ -452,38 +480,39 @@ interface DiskMock {
   changeFile: (path: string, file: unknown) => Promise<void>;
 }
 
-// #227, #235: the Runner item, in the centre: one fixed-width button with the current
-// Run's result in compact text ("▶ 3/10", "✓ 10", "✓ 8 ✕ 2", "■ 2/5 ✕ 1") over a 2 px
-// progress line along its bottom edge. Not there before any Run, nor once it's cleared.
-// Its tooltip and accessible name keep the full sentence ("Run: 8 passed · 2 failed").
+// #227, #235, #430: the Runner's slot: after its name, the current Run's result in compact
+// text ("▶ 3/10", "✓ 10", "✓ 8 ✕ 2", "■ 2/5 ✕ 1"), over a 2 px progress line along the
+// slot's bottom edge; only the name before any Run and once it's cleared. Its tooltip and
+// accessible name have the full sentence ("Run: 8 passed · 2 failed").
 // `?download=slow` makes each send take 2 s; with `?trusted=1&status=404`,
 // samples/jetbrains.http's second request ("Post with JSON body") fails its test.
-test.describe("Runner item", () => {
+test.describe("Runner slot", () => {
   const stop = (page: Page) => runnerPanel(page).getByRole("button", { name: "Stop", exact: true }).click();
   const width = async (l: Locator) => (await box(l)).width;
   const background = (l: Locator) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
 
-  test("isn't there before any Run; a Run brings it, and the right group doesn't move", async ({ page }) => {
+  test("shows only its name before any Run; a Run adds its result, and nothing in the bar moves", async ({ page }) => {
     await openApp(page);
-    await expect(runnerButton(page)).toHaveCount(0);
-    const right = () => Promise.all([portabilityButton(page), historyItem(page), scriptsItem(page), problemsButton(page)].map(box));
-    const before = await right();
+    await expect(runnerButton(page)).toHaveText("Runner");
+    await expect(progress(page)).toHaveCount(0);
+    const all = async () => [...(await slotBoxes(page)), ...(await Promise.all([portabilityButton(page), historyItem(page), scriptsItem(page)].map(box)))];
+    const before = await all();
 
     await runFile(page, "api", "pets.http");
-    await expect(runnerButton(page)).toHaveText("✓ 3");
-    await expect(runnerButton(page)).toHaveAccessibleName("Show Runner: Run: 3 passed");
-    expect(await right()).toEqual(before);
+    await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
+    await expect(runnerButton(page)).toHaveAccessibleName("Runner: Run: 3 passed");
+    expect(await all()).toEqual(before);
   });
 
   test("mid-run it reads ▶ n/m over a progress line along its bottom edge, the request being sent pulsing", async ({ page }) => {
     await openApp(page, "?download=slow");
     await runFile(page, "api", "pets.http");
 
-    await expect(runnerButton(page)).toHaveText("▶ 0/3");
-    await expect(runnerButton(page)).toHaveAccessibleName("Show Runner: Run 0/3");
+    await expect(runnerButton(page)).toHaveText("Runner ▶ 0/3");
+    await expect(runnerButton(page)).toHaveAccessibleName("Runner: Run 0/3");
     await expect(fill(page, "sending")).toBeVisible();
     expect(await fill(page, "sending").evaluate((e) => getComputedStyle(e).animationName)).not.toBe("none");
-    await expect(runnerButton(page)).toHaveText("▶ 1/3", { timeout: 5000 });
+    await expect(runnerButton(page)).toHaveText("Runner ▶ 1/3", { timeout: 5000 });
 
     // The line spans the button's width, 2 px tall, flush with its bottom edge.
     const [button, line] = [await box(runnerButton(page)), await box(progress(page))];
@@ -508,16 +537,16 @@ test.describe("Runner item", () => {
     await openApp(page, "?trusted=1&status=404&download=slow");
     await runFile(page, "samples", "jetbrains.http");
 
-    await expect(runnerButton(page)).toHaveAccessibleName("Show Runner: Run 2/5 · 1 failed", { timeout: 8000 });
-    await expect(runnerButton(page)).toHaveText("▶ 2/5");
+    await expect(runnerButton(page)).toHaveAccessibleName("Runner: Run 2/5 · 1 failed", { timeout: 8000 });
+    await expect(runnerButton(page)).toHaveText("Runner ▶ 2/5");
     const warning = await token(page, "--warning");
     expect(await background(fill(page, "failed"))).toBe(warning);
     expect(await width(fill(page, "failed"))).toBeCloseTo((await width(runnerButton(page))) / 5, 0);
     await expect(runnerPanel(page)).toContainText("Run 2/5 · 1 failed");
 
     await stop(page);
-    await expect(runnerButton(page)).toHaveText("■ 2/5 ✕ 1");
-    await expect(runnerButton(page)).toHaveAccessibleName("Show Runner: Run stopped: 2/5 · 1 failed");
+    await expect(runnerButton(page)).toHaveText("Runner ■ 2/5 ✕ 1");
+    await expect(runnerButton(page)).toHaveAccessibleName("Runner: Run stopped: 2/5 · 1 failed");
     expect(await colour(runnerButton(page).getByText("✕ 1"))).toBe(warning);
     // Ended, the line stays, still: what finished, nothing pulsing.
     await expect(fill(page, "sending")).toHaveCSS("width", "0px");
@@ -528,10 +557,10 @@ test.describe("Runner item", () => {
     await openApp(page, "?trusted=1&status=404");
     await runFile(page, "samples", "jetbrains.http");
 
-    await expect(runnerButton(page)).toHaveText("✓ 4 ✕ 1");
-    await expect(runnerButton(page)).toHaveAccessibleName("Show Runner: Run: 4 passed · 1 failed");
+    await expect(runnerButton(page)).toHaveText("Runner ✓ 4 ✕ 1");
+    await expect(runnerButton(page)).toHaveAccessibleName("Runner: Run: 4 passed · 1 failed");
     expect(await colour(runnerButton(page).getByText("✕ 1"))).toBe(await token(page, "--warning"));
-    expect(await colour(runnerButton(page).getByText("✓ 4"))).not.toBe(await token(page, "--warning"));
+    expect(await colour(runnerButton(page))).not.toBe(await token(page, "--warning"));
     const w = await width(runnerButton(page));
     expect(await width(fill(page, "passed"))).toBeCloseTo((w * 4) / 5, 0);
     expect(await width(fill(page, "failed"))).toBeCloseTo(w / 5, 0);
@@ -541,10 +570,10 @@ test.describe("Runner item", () => {
   test("a Run stopped before any request finished reads ■ 0/m", async ({ page }) => {
     await openApp(page, "?download=slow");
     await runFile(page, "api", "pets.http");
-    await expect(runnerButton(page)).toHaveText("▶ 0/3");
+    await expect(runnerButton(page)).toHaveText("Runner ▶ 0/3");
     await stop(page);
-    await expect(runnerButton(page)).toHaveText("■ 0/3");
-    await expect(runnerButton(page)).toHaveAccessibleName("Show Runner: Run stopped: 0/3");
+    await expect(runnerButton(page)).toHaveText("Runner ■ 0/3");
+    await expect(runnerButton(page)).toHaveAccessibleName("Runner: Run stopped: 0/3");
     await expect(runnerPanel(page)).toContainText("Run stopped: 0/3");
   });
 
@@ -552,7 +581,7 @@ test.describe("Runner item", () => {
     await openApp(page);
     await openRequest(page, ["api", "pets.http"], "List pets");
     await runFile(page, "api", "pets.http");
-    await expect(runnerButton(page)).toHaveText("✓ 3");
+    await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
     await expect(runnerButton(page)).toHaveAttribute("aria-pressed", "true");
 
     await urlBar(page).click();
@@ -565,58 +594,60 @@ test.describe("Runner item", () => {
     await expect(runnerButton(page)).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("its tooltip says what the Run is and what clicking opens", async ({ page }) => {
+  test("its tooltip says what the Run is", async ({ page }) => {
     await openApp(page);
     await runFile(page, "api", "pets.http");
-    await expect(runnerButton(page)).toHaveText("✓ 3");
+    await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
     await runnerButton(page).hover();
-    await expect(page.getByRole("tooltip")).toHaveText("Run: 3 passed. Opens the Runner panel");
+    await expect(page.getByRole("tooltip")).toHaveText("Runner: Run: 3 passed");
   });
 
   test("an ended Run turns muted, its line dimmed, once the Runner panel has been shown, until the next Run", async ({ page }) => {
     await openApp(page, "?download=slow");
-    const [text, muted] = [await token(page, "--text"), await token(page, "--muted")];
+    const [text, quiet, muted] = [await token(page, "--text"), await token(page, "--text-2"), await token(page, "--muted")];
+    /** The colours of the slot's name and of the Run's result after it. */
+    const colours = async () => [await colour(runnerButton(page)), await colour(runnerButton(page).getByText(/^[▶✓]/))];
     const lineOpacity = () => progress(page).evaluate((e) => Number(getComputedStyle(e).opacity));
     await runFile(page, "api", "pets.http");
-    await expect(runnerButton(page)).toHaveText("▶ 0/3");
+    await expect(runnerButton(page)).toHaveText("Runner ▶ 0/3");
     // Closed before it ends: its results haven't been seen.
     await runnerButton(page).click();
     await expect(runnerPanel(page)).toHaveCount(0);
     await page.mouse.move(0, 300);
-    await expect(runnerButton(page)).toHaveText("✓ 3", { timeout: 10000 });
-    expect(await colour(runnerButton(page))).toBe(text);
+    await expect(runnerButton(page)).toHaveText("Runner ✓ 3", { timeout: 10000 });
+    expect(await colours()).toEqual([text, text]);
     expect(await lineOpacity()).toBe(1);
 
     await runnerButton(page).click();
     await expect(runnerPanel(page)).toBeVisible();
-    // Pressed, it looks like any button: muted now its results are seen, its line
-    // dimmed, and no background off hover. Closing the panel changes nothing.
+    // Its results are seen now. While the panel is open the slot is marked like any other's;
+    // closed, it's as quiet as the other slots, its result muted.
     await page.mouse.move(0, 300);
-    await expect.poll(() => colour(runnerButton(page))).toBe(muted);
-    expect(await lineOpacity()).toBeLessThan(1);
-    expect(await background(runnerButton(page))).toBe("rgba(0, 0, 0, 0)");
+    await expect.poll(lineOpacity).toBeLessThan(1);
+    await expect.poll(colours).toEqual([text, text]);
     await runnerButton(page).click();
     await page.mouse.move(0, 300);
-    await expect.poll(() => colour(runnerButton(page))).toBe(muted);
+    await expect.poll(colours).toEqual([quiet, muted]);
     expect(await lineOpacity()).toBeLessThan(1);
 
     await runFile(page, "api", "pets.http");
-    await expect(runnerButton(page)).toHaveText("▶ 0/3");
+    await expect(runnerButton(page)).toHaveText("Runner ▶ 0/3");
     await runnerButton(page).click();
     await expect(runnerPanel(page)).toHaveCount(0);
     await page.mouse.move(0, 300);
-    await expect.poll(() => colour(runnerButton(page))).toBe(text);
+    await expect.poll(colours).toEqual([text, text]);
     expect(await lineOpacity()).toBe(1);
   });
 
-  test("Clear in the Runner panel lets go of the ended Run, and the item goes with it", async ({ page }) => {
+  test("Clear in the Runner panel lets go of the ended Run, and the slot shows only its name again", async ({ page }) => {
     await openApp(page);
     await runFile(page, "api", "pets.http");
-    await expect(runnerButton(page)).toHaveText("✓ 3");
+    await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
     // A Run opens the Runner panel.
     await runnerPanel(page).getByRole("button", { name: "Clear", exact: true }).click();
 
-    await expect(runnerButton(page)).toHaveCount(0);
+    await expect(runnerButton(page)).toHaveText("Runner");
+    await expect(runnerButton(page)).toHaveAccessibleName("Runner: no run yet");
     await expect(runnerPanel(page)).toContainText("Run a file or folder");
     await expect(runnerPanel(page).getByRole("button", { name: "Clear", exact: true })).toHaveCount(0);
   });
@@ -624,7 +655,7 @@ test.describe("Runner item", () => {
   test("there's no Clear while a Run is going: Stop first", async ({ page }) => {
     await openApp(page, "?download=slow");
     await runFile(page, "api", "pets.http");
-    await expect(runnerButton(page)).toHaveText("▶ 0/3");
+    await expect(runnerButton(page)).toHaveText("Runner ▶ 0/3");
     await expect(runnerPanel(page).getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     await expect(runnerPanel(page).getByRole("button", { name: "Clear", exact: true })).toHaveCount(0);
   });
@@ -632,11 +663,12 @@ test.describe("Runner item", () => {
   test("lasts until another workspace opens", async ({ page }) => {
     await openApp(page, "?recent=/work/api");
     await runFile(page, "api", "pets.http");
-    await expect(runnerButton(page)).toHaveText("✓ 3");
+    await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
 
     // The mock opens the demo workspace again for any recent path it doesn't know.
     await menuClick(page, "open-recent:/work/api");
-    await expect(runnerButton(page)).toHaveCount(0);
+    await expect(runnerButton(page)).toHaveText("Runner");
+    await expect(runnerButton(page)).toHaveAccessibleName("Runner: no run yet");
   });
 });
 
@@ -666,11 +698,10 @@ test.describe("Scripts skipped", () => {
     await expect(page.getByRole("tooltip")).toContainText("trust");
   });
 
-  test("sits left of Problems, in the right group", async ({ page }) => {
+  test("sits at the right end of the bar", async ({ page }) => {
     await openApp(page);
-    const [item, problems] = [await box(scriptsItem(page)), await box(problemsButton(page))];
-    expect(item.x + item.width).toBeLessThanOrEqual(problems.x);
-    expect(item.x).toBeGreaterThan((await box(bottomBar(page))).width / 2);
+    const [item, bar] = [await box(scriptsItem(page)), await box(bottomBar(page))];
+    expect(bar.width - (item.x + item.width)).toBeLessThan(16);
   });
 
   test("a muted Scripts trusted in a trusted workspace", async ({ page }) => {
@@ -812,18 +843,18 @@ test.describe("Portability", () => {
     await expect(page.getByRole("tooltip")).toContainText("Portability notes are off");
   });
 
-  test("sits left of Problems, and a longer label doesn't move or resize it", async ({ page }) => {
+  test("sits left of Scripts, and a longer label doesn't move or resize it", async ({ page }) => {
     await openApp(page);
-    const problems = await box(problemsButton(page));
+    const scripts = await box(scriptsItem(page));
     const portability = await box(portabilityButton(page));
-    expect(portability.x + portability.width).toBeLessThanOrEqual(problems.x);
+    expect(portability.x + portability.width).toBeLessThanOrEqual(scripts.x);
 
     await page.keyboard.press("Meta+Comma");
     await showSettingsPage(page, "Portability");
     await dialog(page, "Settings").getByRole("switch", { name: "VS Code" }).click();
     await dialog(page, "Settings").getByRole("switch", { name: "Rider" }).click();
     await expect(portabilityButton(page)).toHaveText("VS Code · Rider");
-    expect(await box(problemsButton(page))).toEqual(problems);
+    expect(await box(scriptsItem(page))).toEqual(scripts);
     expect(await box(portabilityButton(page))).toEqual(portability);
   });
 
@@ -886,41 +917,36 @@ test.describe("History off", () => {
     await expect(historySwitch(page)).toBeInViewport();
   });
 
-  test("sits left of Problems, and neither moves when the switch goes off", async ({ page }) => {
+  test("sits left of Scripts, and neither moves when the switch goes off", async ({ page }) => {
     await openApp(page);
-    const before = { history: await box(historyItem(page)), problems: await box(problemsButton(page)) };
-    expect(before.history.x + before.history.width).toBeLessThanOrEqual(before.problems.x);
+    const before = { history: await box(historyItem(page)), scripts: await box(scriptsItem(page)) };
+    expect(before.history.x + before.history.width).toBeLessThanOrEqual(before.scripts.x);
 
     await flipHistory(page);
     expect(await box(historyOff(page))).toEqual(before.history);
-    expect(await box(problemsButton(page))).toEqual(before.problems);
+    expect(await box(scriptsItem(page))).toEqual(before.scripts);
   });
 });
 
-// #225, #235: the right group reads, left to right, Portability, History, Scripts,
-// Problems, with the Runner in the centre, left of them all.
+// #225, #235, #430: left to right, the panels' slots, the file's facts after a divider,
+// then at the right end Portability, History and Scripts.
 test("the items sit in the agreed order", async ({ page }) => {
   await openApp(page);
-  const before = await box(problemsButton(page));
-
   await flipHistory(page);
   await skipScripts(page);
-  await runFile(page, "api", "pets.http");
-  await expect(runnerButton(page)).toHaveText("✓ 3");
+  await expect(fileFacts(page)).toHaveText(["LF", "UTF-8"]);
 
-  const items = [runnerButton(page), portabilityButton(page), historyOff(page), scriptsSkipped(page), problemsButton(page)];
+  const items = [...PANELS.map((panel) => slot(page, panel)), fileFacts(page).nth(0), fileFacts(page).nth(1), portabilityButton(page), historyOff(page), scriptsSkipped(page)];
   const boxes = await Promise.all(items.map(box));
   for (let i = 1; i < boxes.length; i++) expect(boxes[i - 1].x + boxes[i - 1].width).toBeLessThanOrEqual(boxes[i].x);
-  expect(boxes.at(-1)).toEqual(before);
 });
 
-// #235: every item has a permanent slot of fixed width, and a condition changes only
-// what's inside it. The Runner sits in the true centre; the right group holds
-// Portability, History, Scripts and Problems. Nothing in either moves or resizes.
+// #235, #430: every item has a permanent place of fixed width, and a condition changes only
+// what's inside it: the panels' slots, Portability, History and Scripts.
 test("no item moves or resizes as the Run, History, Scripts and Portability change", async ({ page }) => {
   await openApp(page, "?status=404&download=slow");
-  const slots = [portabilityButton(page), historyItem(page), scriptsItem(page), problemsButton(page)];
-  const boxes = () => Promise.all(slots.map(box));
+  const items = [...PANELS.map((panel) => slot(page, panel)), portabilityButton(page), historyItem(page), scriptsItem(page)];
+  const boxes = () => Promise.all(items.map(box));
   await expect(scriptsItem(page)).toHaveText("Scripts ask");
   const before = await boxes();
   const unmoved = async (when: string) => expect(await boxes(), when).toEqual(before);
@@ -950,77 +976,77 @@ test("no item moves or resizes as the Run, History, Scripts and Portability chan
   await unmoved("Portability VS Code · Rider");
 
   await runFile(page, "api", "pets.http");
-  await expect(runnerButton(page)).toHaveText("▶ 0/3");
+  await expect(runnerButton(page)).toHaveText("Runner ▶ 0/3");
   await unmoved("running");
-  // From here on the Runner is there too, and keeps its box.
-  slots.push(runnerButton(page));
-  const runner = await box(runnerButton(page));
-  before.push(runner);
-  await expect(runnerButton(page)).toHaveText("✓ 3", { timeout: 10000 });
+  await expect(runnerButton(page)).toHaveText("Runner ✓ 3", { timeout: 10000 });
   await unmoved("ended");
 
   await runFile(page, "samples", "jetbrains.http");
-  await expect(runnerButton(page)).toHaveAccessibleName("Show Runner: Run 2/5 · 1 failed", { timeout: 8000 });
+  await expect(runnerButton(page)).toHaveAccessibleName("Runner: Run 2/5 · 1 failed", { timeout: 8000 });
   await runnerPanel(page).getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(runnerButton(page)).toHaveText("■ 2/5 ✕ 1");
+  await expect(runnerButton(page)).toHaveText("Runner ■ 2/5 ✕ 1");
   await unmoved("stopped with failures");
 });
 
-test("the Runner sits in the centre of the window, whatever the left group holds", async ({ page }) => {
-  await openApp(page);
-  await runFile(page, "api", "pets.http");
-  await expect(runnerButton(page)).toHaveText("✓ 3");
-  const width = page.viewportSize()!.width;
-  const centre = async () => {
-    const b = await box(runnerButton(page));
-    return b.x + b.width / 2;
-  };
-  await expect(fileFacts(page)).toHaveCount(0);
-  expect(Math.abs((await centre()) - width / 2)).toBeLessThanOrEqual(1);
-  // runFile left api expanded.
+test("at the smallest window the file's facts give way, and no slot does", async ({ page }) => {
+  await openApp(page, "?problems=1");
+  const wide = await slotBoxes(page);
+  await page.setViewportSize({ width: 960, height: 600 });
+  // The longest facts a file can have.
+  await writeFileText(page, PETS, `\uFEFF${pets("\r\n").replace("pets\r\n", "pets\n")}`);
+  await page.reload();
+  await treeItem(page, "api").click();
   await treeMenu(page, "pets.http", "View file as text");
-  await expect(fileFacts(page)).toHaveText(["LF", "UTF-8", "Ln 1, Col 1"]);
-  expect(Math.abs((await centre()) - width / 2)).toBeLessThanOrEqual(1);
+  await expect(fileFacts(page)).toHaveText(["Mixed", "UTF-8 BOM", "Ln 1, Col 1"]);
+
+  const boxes = async () => (await slotBoxes(page)).map(({ x, width }) => ({ x, width }));
+  const slotsKeep = wide.map(({ x, width }) => ({ x, width }));
+  expect(await boxes()).toEqual(slotsKeep);
+  const facts = await box(fileGroup(page));
+  expect(facts.x + facts.width).toBeLessThanOrEqual((await box(portabilityButton(page))).x);
+  const scripts = await box(scriptsItem(page));
+  expect(scripts.x + scripts.width).toBeLessThanOrEqual(960);
+
+  // Narrower still, only the facts lose room.
+  await page.setViewportSize({ width: 760, height: 600 });
+  expect(await boxes()).toEqual(slotsKeep);
+  const narrow = await box(fileGroup(page));
+  expect(narrow.width).toBeLessThan(facts.width);
+  expect(narrow.x + narrow.width).toBeLessThanOrEqual((await box(portabilityButton(page))).x);
 });
 
-test("before any Run there's no Runner item; View → Show Runner still opens the panel", async ({ page }) => {
+test("before any Run, View → Show Runner opens the panel, and its slot follows", async ({ page }) => {
   await openApp(page);
-  await expect(runnerButton(page)).toHaveCount(0);
   await menuClick(page, "toggle-runner");
   await expect(runnerPanel(page)).toBeVisible();
-  await expect(runnerButton(page)).toHaveCount(0);
+  await expect(runnerButton(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(runnerButton(page)).toHaveText("Runner");
 });
 
-test("the Runner is one 120 px button with tabular numerals, room for its longest compact text", async ({ page }) => {
+test("the Runner slot has room for its longest compact text, in tabular numerals", async ({ page }) => {
   await openApp(page);
   await runFile(page, "api", "pets.http");
-  const button = runnerButton(page);
-  await expect(button).toHaveText("✓ 3");
-  expect((await box(button)).width).toBe(120);
-  expect(await button.evaluate((e) => getComputedStyle(e).fontVariantNumeric)).toBe("tabular-nums");
-  // The longest text it shows fits inside, with room to spare on both sides.
-  const longest = await button.evaluate((e) => {
+  await expect(runnerButton(page)).toHaveText("Runner ✓ 3");
+  expect(await runnerButton(page).evaluate((e) => getComputedStyle(e).fontVariantNumeric)).toBe("tabular-nums");
+  const [longest, room] = await runnerButton(page).evaluate((e) => {
     const probe = document.createElement("span");
-    probe.textContent = "■ 99/99 ✕ 99";
-    probe.style.whiteSpace = "nowrap";
+    probe.textContent = "Runner ■ 99/99 ✕ 99";
+    probe.style.cssText = "position: absolute; white-space: nowrap";
     e.append(probe);
-    const w = probe.getBoundingClientRect().width;
+    const width = probe.getBoundingClientRect().width;
     probe.remove();
-    return w;
+    return [width, e.querySelector(".shown")!.getBoundingClientRect().width];
   });
-  expect(longest).toBeLessThan(120 - 16);
+  expect(room).toBeGreaterThanOrEqual(longest - 0.5);
 });
 
-// Each text item's label sits centred in its button, so its hover box is even on both sides.
-test("every text item's label is centred in its button", async ({ page }) => {
+// Each of the right group's labels sits centred in its button, so its hover box is even on both sides.
+test("each of the right group's labels is centred in its button", async ({ page }) => {
   await openApp(page);
-  await runFile(page, "api", "pets.http");
-  await expect(runnerButton(page)).toHaveText("✓ 3");
   const items = [
     bottomBar(page).getByRole("button", { name: /^Portability/ }),
     historyItem(page),
     scriptsItem(page),
-    runnerButton(page),
   ];
   for (const item of items) {
     const [text, outer] = await item.evaluate((el) => {

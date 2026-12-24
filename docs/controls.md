@@ -541,15 +541,9 @@ Global classes in `src/app.css`, not components:
   conventionally text (the find bar's `Aa`, `.*`, `ab`); the `aria-label` still names it.
   `.small` (`--control-h-icon-sm`, 22px) is a notch smaller, for one that sits inside
   text or a tight row (an InfoTip).
-  `.counted` shows a count beside its icon (a `<span class="count">`), as wide as both:
-  the bottom bar's Problems button (`BottomBar.svelte`), which shows "0" too,
-  is given a fixed width there (room for "99+") so a changing count moves nothing, and whose `aria-label` says the count when there is one. With
-  `.attention` it's warning-toned while not pressed (there are problems to see), and
-  pressed, its count stays warning-toned.
   `.quiet` makes a toggle quietly pressed: with `.active`, the hover background and the
   text colour instead of accent. Use it where accent is kept for what needs attention:
-  the topbar's toggles. (The bottom bar's toggles override it to look like any
-  button, see [Bottom bar](#bottom-bar).) The sidebar
+  the topbar's toggles. The sidebar
   rail's marked view follows the same rule (the text colour, the other view muted;
   `e2e/topbar-toggles.spec.ts`). Pressed icon buttons elsewhere (Wrap lines, the find
   bar's) keep the accent, as the Explorer footer's Show all files does.
@@ -1192,43 +1186,44 @@ Save); "status bar" alone names neither.
   it** (a panel, a Settings category via `app.openSettings(category)`, a prompt). No item
   toggles a setting or changes anything by itself, so clicking around the bar never
   surprises.
-- **Nothing moves.** Every item of the right group has a slot of fixed
-  width, and all but Terminal are always there; a condition changes only what's inside its slot (its text, its tone), never
-  whether the slot is there or how wide it is. Each reads its state: muted in the
-  normal states ("History on", "Scripts trusted", "Scripts ask"), toned in the others.
-  A slot's width comes from its widest text (`data-widest` on a `.slot`, plus
-  `data-also` where which of two is wider depends on the font; laid out invisibly
-  under the shown text, so it follows the font), and text that could still be longer is cut off with an ellipsis, the whole
-  in the tooltip. Changing numbers use tabular numerals. The Runner is the exception
-  to `.slot`: one button of a fixed 120 px, its compact text ("▶ 3/10", "✓ 8 ✕ 2",
-  "■ 2/5") centred in it, the full sentence in its tooltip and accessible name, and its
-  progress as a 2 px line along the button's bottom edge, not a separate bar.
-- Three columns. Left: the active tab's file (display only); it comes and goes, but
-  nothing follows it, and its changing caret has a minimum width ("Ln 9999, Col 999").
-  Centre: the Runner, in the true centre of the window (the side columns share what's
-  left equally); it's there only while there's a Run, and its column keeps the sides
-  where they are whether it is or not, so it comes and goes without moving anything. Right, left to right: Terminal, Portability, History, Scripts, Problems.
-- **Terminal** is the one item of the right group that comes and goes: there only while
-  the workspace has a Terminal, at the group's left end, where nothing follows it. Its
-  slot has a fixed width (`data-widest="2 · claude running"`). It shows the count
-  ("1 Terminal", "2 Terminals"), and with a program running in one the count and the
-  program ("2 · claude running"; with several, how many: "3 · 2 running"), the whole
-  sentence ("3 Terminals, claude and npm running") in its tooltip and accessible name
-  (`terminalSummary`). Muted while only shells run, in the text colour while a program
-  does. A pressed toggle for the Terminal panel.
-- Items sit `--space-3` apart.
-- A clickable item is an owned `.icon-btn.quiet` button, 20 px high in the 24 px bar,
-  with `use:tooltip` naming the state and what clicking opens. A panel's item is a
-  pressed toggle like Problems (`aria-pressed`, `.active`; clicking it while its panel is
-  open closes the panel wherever focus is). Pressed, it still looks like any button: no
-  background off hover and its colours as when not pressed (Problems stays
-  warning-toned with problems), so opening a panel changes nothing in the bar.
+- **Nothing moves.** Every item but the file's facts has a permanent slot of fixed width;
+  a condition changes only what's inside its slot (its text, its tone), never whether the
+  slot is there or how wide it is. A slot's width comes from its widest text
+  (`data-widest`, plus `data-also` where which of two is wider depends on the font; laid
+  out invisibly under the shown text, so it follows the font), and text that could still
+  be longer is cut off with an ellipsis, the whole in the tooltip. Changing numbers use
+  tabular numerals.
+- Left to right: the panels' slots, a divider, the active tab's file (display only), and
+  at the right end Portability, History, Scripts. The file's facts come and go, but
+  nothing follows them, and the changing caret has a minimum width ("Ln 9999, Col 999").
+  In a narrow window the facts are cut off first; the slots never give way.
+- **The panels' slots** (`PanelSlots.svelte`, a group named "Panels"): Session, Runner,
+  Terminal, Problems, always there, each an icon, the panel's name and its state after it:
+
+  | Slot | State | Tone |
+  | --- | --- | --- |
+  | Session | none | |
+  | Runner | the Run's compact text ("▶ 3/10", "✓ 8 ✕ 2", "■ 2/5"), nothing without a Run; its progress as a 2 px line along the slot's bottom edge | the text colour until an ended Run has been seen in the panel, then its result muted and the line dimmed; "✕ 2" warning-toned |
+  | Terminal | how many Terminals, nothing with none | the text colour while a program runs in one |
+  | Problems | the settled count, "99+" above 99, nothing at zero | warning-toned with problems |
+
+  Each is a pressed toggle that runs its panel's command (`toggle-session` and so on), or
+  hides the panel if it's the one open, wherever focus is. The open panel's slot has a
+  2 px accent edge along its top and the hover background: the bar is the panels' main
+  switcher. Its accessible name, which is also its tooltip, gives the panel, its state in
+  words and its shortcut ("Problems: 2 in the workspace (⇧⌘M)").
+- The other clickable items are owned `.icon-btn.quiet` buttons, 20 px high in the 24 px
+  bar and `--space-3` apart, with `use:tooltip` naming the state and what clicking opens.
+  Each reads its state: muted in the normal ones ("History on", "Scripts trusted",
+  "Scripts ask"), toned in the others.
 - A display-only item (the file's facts) is text, not a button, with a tooltip
   explaining it; give it `tabindex="0"` so keyboard users can reach its tooltip
   ([Tooltip](#tooltip)).
-- Tones: muted for a quiet fact, the text colour for something still at work (a Run to look at, a Terminal running a program), warning-toned for something that changes what a send
-  does (and a Run's failures); accent is not used. The Runner's progress line alone
-  uses the success colour, for the passed share.
+- Tones: `--text-2` for a slot at rest and muted for a quiet fact, the text colour for
+  something still at work (a Run to look at, a Terminal running a program), warning-toned
+  for something that changes what a send does (and for problems and a Run's failures).
+  Accent is only for the open panel's edge. The Runner's progress line alone uses the
+  success colour, for the passed share.
 
 ### CheckStrip
 

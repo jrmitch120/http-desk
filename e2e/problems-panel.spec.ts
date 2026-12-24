@@ -8,7 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { activeTab, menuClick, openApp, openRequest, urlBar } from "./helpers";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Problems" });
-const toggle = (page: Page) => page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("button", { name: /^Show Problems/ });
+const toggle = (page: Page) => page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("button", { name: /^Problems:/ });
 const group = (page: Page, file: string) => panel(page).getByRole("group", { name: file });
 const fileView = (page: Page) => page.locator(".file-view .file-code");
 

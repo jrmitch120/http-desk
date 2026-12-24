@@ -18,8 +18,7 @@ async function offCentre(page: Page): Promise<Off[]> {
       const r = b.getBoundingClientRect();
       const s = svg.getBoundingClientRect();
       const [left, top, bottom] = [s.x - r.x, s.y - r.y, r.bottom - s.bottom];
-      // Only the vertical for a button with a count beside its icon (`.counted`).
-      const centred = Number.isInteger(top) && top === bottom && (b.classList.contains("counted") || (Number.isInteger(left) && left === r.right - s.right));
+      const centred = Number.isInteger(top) && top === bottom && Number.isInteger(left) && left === r.right - s.right;
       return centred ? [] : [{ label: b.getAttribute("aria-label") ?? "", insets: [left, r.right - s.right, top, bottom] }];
     }),
   );

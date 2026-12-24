@@ -525,7 +525,7 @@ export class Terminals {
 
   /**
    * The one place the Terminals are asked, now and then, which program each runs
-   * (`Terminal.program`: its tab's name, and the bottom bar's Terminal item). The
+   * (`Terminal.program`: its tab's name, and the bottom bar's Terminal slot). The
    * Terminal the panel shows is asked every 1.5 s; the others, and all of them
    * while the panel is hidden, half as often: the bottom bar's item tells of every
    * Terminal, hidden ones too. Only while there is a Terminal. (A Terminal is also

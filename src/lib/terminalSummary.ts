@@ -1,19 +1,18 @@
 import { joinAnd } from "./http";
 
-/** What the bottom bar's Terminal item says. */
+/** The workspace's Terminals summed up; the bottom bar's Terminal slot says it in full. */
 export interface TerminalSummary {
-  /** The item's text, short: "2 Terminals", "2 · claude running", "3 · 2 running". */
+  /** Short: "2 Terminals", "2 · claude running", "3 · 2 running". */
   label: string;
-  /** The same in full, for the tooltip and the accessible name: "3 Terminals, claude and npm running". */
+  /** The same in full, for the slot's tooltip and accessible name: "3 Terminals, claude and npm running". */
   text: string;
   /** Whether any Terminal runs a program other than its shell. */
   running: boolean;
 }
 
 /**
- * The bottom bar's Terminal item, from the program each of the workspace's
- * Terminals runs in its foreground (null: only its shell). Null with no
- * Terminals: there is no item then.
+ * Sums up the workspace's Terminals from the program each runs in its
+ * foreground (null: only its shell). Null with no Terminals.
  */
 export function terminalSummary(programs: readonly (string | null)[]): TerminalSummary | null {
   const count = programs.length;
