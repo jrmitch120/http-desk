@@ -68,7 +68,7 @@ const SCROLLBACK = 10_000;
 const ACK_BYTES = 128 * 1024;
 /** How often the Terminal the panel shows is asked for its foreground program, for its tab. */
 const PROGRAM_POLL_MS = 1500;
-/** The other Terminals are asked every this many times, for the bottom bar's item. */
+/** The other Terminals are asked every this many times, for the bottom bar's Terminal slot. */
 const OTHERS_EVERY = 2;
 /** The editors' size (src/lib/codemirror/setup.ts). App zoom scales the webview, so this with it. */
 const FONT_SIZE = 12.5;
@@ -242,7 +242,7 @@ export class Terminal {
 
   /**
    * The last `count` lines of its output, blank ones at the end left off, wherever it is
-   * scrolled to (a wrapped line counts once): what the Terminal panel's preview shows.
+   * scrolled to (a wrapped line counts once): what the Terminal's Panel preview shows.
    */
   lastLines(count: number): string {
     const buffer = this.xterm.buffer.active;
@@ -545,7 +545,7 @@ export class Terminals {
    * The one place the Terminals are asked, now and then, which program each runs
    * (`Terminal.program`: its tab's name, and the bottom bar's Terminal slot). The
    * Terminal the panel shows is asked every 1.5 s; the others, and all of them
-   * while the panel is hidden, half as often: the bottom bar's item tells of every
+   * while the panel is hidden, half as often: that slot tells of every
    * Terminal, hidden ones too. Only while there is a Terminal. (A Terminal is also
    * asked when the panel shows it, and all of them before leaving the workspace:
    * `attach`, `running`.)

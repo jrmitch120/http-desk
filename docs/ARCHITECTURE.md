@@ -1427,7 +1427,7 @@ Decisions made during implementation, beyond the plan above:
   where Tab and focus go, is `panelPreview` (`src/lib/panelPreview.svelte.ts`). Tests:
   `e2e/panel-preview.spec.ts`, `e2e/panel-preview-contents.spec.ts`, and
   `e2e/runner-preview.spec.ts` for the Runner's buttons (#432). The rows of the Session,
-  Terminal and Problems previews are buttons (`PreviewRow`): they copy a Global variable's
+  Terminal and Problems Panel previews are buttons (`PreviewRow`): they copy a Global variable's
   value (which itself never shows) or open the Session panel, show a Terminal, and open a
   problem's file view (#433, `e2e/panel-preview-actions.spec.ts`). Open panel at full size
   opens the panel filled in one step; over a filled panel a preview has none, and its Open
@@ -1467,7 +1467,7 @@ Decisions made during implementation, beyond the plan above:
   notes show (`portabilityLabel`); it opens Settings at Portability (#230). The top bar
   keeps only the update progress pill as its status. The
   area shows one panel at a time with a switcher, so the Runner panel joins it as another
-  `PanelId` and line in `PANELS`. The panel is one section per part of the Session
+  `PanelId`, with its name and command (`PANEL`, src/lib/panels.ts) and a line in `PANELS`. The panel is one section per part of the Session
   (`SessionNamedExchanges.svelte`, `SessionGlobals.svelte` and `SessionCookies.svelte`, in that order), each a component that reads its part through
   `sessionView`, which reads again whenever `app.sessionVersion` goes up (a send
   whose response set cookies, a named request's send, a send whose scripts ran, a delete
@@ -2370,7 +2370,8 @@ Decisions made during implementation, beyond the plan above:
   the Session as it is now; nothing is rolled back. Run again (`RunnerStore.runAgain`,
   #432) repeats all of the last run's requests the same way, whatever they were picked by;
   after a Terminal run both start the user's own run, and its title doesn't name the
-  Terminal. `cancel_request(runId)`
+  Terminal. The app renaming or moving a file or folder takes the last run's paths, and the
+  names in its title, with it (`RunnerStore.moved`). `cancel_request(runId)`
   stops it, the request in flight included (`run::Cancel`); requests it never reached
   report nothing and the panel shows them as "Didn't run". A run never replaces what a
   tab shows, but it updates the Session (exchanges, cookies) and the requests' test

@@ -3,7 +3,7 @@
   always shown. (Not the response pane's response status bar, in ResponseViewer.)
 
   Its rule: an item only opens or shows something (a panel, a Settings section, a
-  prompt, a panel's preview). No item changes anything by itself. And
+  prompt, a Panel preview). No item changes anything by itself. And
   nothing moves (#235): every item but the file's facts has a permanent slot of fixed
   width, and a condition changes only what's inside its slot, never whether it's there
   or how wide.

@@ -1,5 +1,5 @@
-// Shared helpers for the panel preview tests (panel-preview*.spec.ts): the bottom bar's
-// slots and the card each shows (GLOSSARY "Panel preview").
+// Shared helpers for the tests of the bottom bar's panel slots, the card each shows
+// (GLOSSARY "Panel preview") and the Filled panel.
 import { expect, type Locator, type Page } from "@playwright/test";
 
 export type PanelName = "Session" | "Runner" | "Terminal" | "Problems";
@@ -15,6 +15,24 @@ export const openPanel = (page: Page, panel: PanelName): Locator => card(page, p
 export const fullSize = (page: Page, panel: PanelName): Locator => card(page, panel).getByRole("button", { name: "Open panel at full size", exact: true });
 /** The panel itself, open. */
 export const panelRegion = (page: Page, panel: PanelName): Locator => page.getByRole("region", { name: panel, exact: true });
+
+/** The panel area, whichever panel it shows, and the button that makes it a Filled panel, then restores it. */
+export const area = (page: Page): Locator => page.locator("[data-panel-area]");
+export const fillButton = (page: Page): Locator => area(page).getByRole("button", { name: "Fill the content area", exact: true });
+export const restoreButton = (page: Page): Locator => area(page).getByRole("button", { name: "Restore panel size", exact: true });
+
+/** The panel fills the content area: from the request tabs to the bottom bar, once it has slid up. */
+export async function expectFilled(page: Page) {
+  await expect(restoreButton(page)).toBeVisible();
+  const tabs = (await page.locator(".tabbar").boundingBox())!;
+  const bar = (await page.getByRole("contentinfo").boundingBox())!;
+  await expect
+    .poll(async () => {
+      const { x, y, width, height } = (await area(page).boundingBox())!;
+      return [x, y, width, y + height].map(Math.round);
+    })
+    .toEqual([tabs.x, tabs.y + tabs.height, tabs.width, bar.y].map(Math.round));
+}
 
 /** Points at `panel`'s slot until its preview shows. */
 export async function preview(page: Page, panel: PanelName): Promise<Locator> {

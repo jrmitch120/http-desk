@@ -7,13 +7,11 @@
 // type; the panel's list stays live. The Terminal slot has its own file, terminal-bottom-bar.spec.ts.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { activeTab, dialog, hasRing, menuClick, mockState, openApp, openRequest, seedHistory, sentRequests, settingsPage, showSettingsPage, tab, tabTo, treeItem, treeMenu, urlBar, writeFileText, openSettings } from "./helpers";
+import { panelRegion, slot, slots } from "./panelPreviews";
 
 const bottomBar = (page: Page) => page.getByRole("contentinfo", { name: "Bottom bar" });
 /** The panels' slots, left to right. */
 const PANELS = ["Session", "Runner", "Terminal", "Problems"] as const;
-const slots = (page: Page) => bottomBar(page).getByRole("group", { name: "Panels" });
-const slot = (page: Page, panel: (typeof PANELS)[number]) => slots(page).getByRole("button", { name: new RegExp(`^${panel}:`) });
-const panelRegion = (page: Page, panel: (typeof PANELS)[number]) => page.getByRole("region", { name: panel, exact: true });
 const problemsButton = (page: Page) => slot(page, "Problems");
 const problemsPanel = (page: Page) => page.getByRole("region", { name: "Problems" });
 const group = (page: Page, file: string) => problemsPanel(page).getByRole("group", { name: file });

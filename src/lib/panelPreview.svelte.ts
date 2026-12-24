@@ -1,11 +1,13 @@
-// Which panel's preview shows (GLOSSARY "Panel preview"): the card a bottom bar slot
+// Which Panel preview shows (GLOSSARY): the card a bottom bar slot
 // (PanelSlots.svelte) shows above itself of what is in its panel now. One at a time, and
 // never the open panel's. This decides when it comes and goes and where focus goes with it;
 // the card is PanelPreview.svelte, and each panel's contents a component of its own
 // (SessionPreview, RunnerPreview, TerminalPreview, ProblemsPreview).
 import { tick } from "svelte";
+import { runCommand } from "./commands";
 import { focusMarksOn } from "./focusMarks";
 import { handFocusOver, modalOpen } from "./modal.svelte";
+import { PANEL } from "./panels";
 import { app, type PanelId } from "./store.svelte";
 
 /** How long the pointer or focus rests on a slot before the first preview shows, so crossing the bar shows none. */
@@ -97,6 +99,12 @@ class PanelPreviewState {
   /** Closes it. Focus in the card goes back to its slot. */
   close() {
     this.set(null);
+  }
+
+  /** Open panel, and whatever else in a preview opens `id`'s panel: closes it, then runs the panel's command. */
+  openPanel(id: PanelId) {
+    this.close();
+    runCommand(PANEL[id].command);
   }
 
   /**

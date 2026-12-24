@@ -92,7 +92,6 @@ Its e2e test measures those, and may expect the dialog to grow.
 | The files an action will create or change, each with the exact text it gets | [FileTexts](#filetexts) |
 | A list of rows that each open or show what they name | [`use:rovingList`](#userovinglist), rows styled [`.list-row`](#buttons-inputs-and-links) |
 | A column of categories beside the one page shown (the Settings rail) | [`use:rovingTabs`](#userovingtabs), tabs styled [`.list-row`](#buttons-inputs-and-links) |
-| An icon button with a count beside it | [`.icon-btn.counted`](#buttons-inputs-and-links) |
 | Two panes the user can resize | [SplitPane](#splitpane) |
 | A grid column the user can resize | a [KeyValueGrid](#keyvaluegrid) column's `resize` ([ColumnResizer](#columnresizer)) |
 | A short label next to an item (method, status, OFF, version) | [Badge](#badge) |
@@ -1192,7 +1191,7 @@ Save); "status bar" alone names neither.
 - **The rule: an item only opens or shows something** (a panel, a Settings category via
   `app.openSettings(category)`, a prompt, a [panel preview](#panel-preview)). No item
   toggles a setting or changes anything by itself, so clicking around the bar never
-  surprises. Actions belong in a slot's preview, on controls that say what they do.
+  surprises. Actions belong in a slot's Panel preview, on controls that say what they do.
 - **Nothing moves.** Every item but the file's facts has a permanent slot of fixed width;
   a condition changes only what's inside its slot (its text, its tone), never whether the
   slot is there or how wide it is. A slot's width comes from its widest text
@@ -1219,7 +1218,7 @@ Save); "status bar" alone names neither.
   2 px accent edge along its top and the hover background: the bar is the panels' main
   switcher. Its accessible name gives the panel, its state in words and its shortcut
   ("Problems: 2 in the workspace (⇧⌘M)"). It has no tooltip: pointing at it shows its
-  panel's [preview](#panel-preview).
+  [Panel preview](#panel-preview).
 - The other clickable items, at the right end, are owned `.icon-btn.quiet` buttons, 20 px high in the 24 px
   bar and `--space-3` apart, with `use:tooltip` naming the state and what clicking opens.
   Each reads its state: muted in the normal ones ("History on", "Scripts trusted",
@@ -1259,11 +1258,14 @@ place in 140 ms, and not at all under reduced motion.
   Open panel then opens the other as big. Each panel's own component fills the frame, and
   keeps it current while it shows: `SessionPreview`, `RunnerPreview`, `TerminalPreview`,
   `ProblemsPreview`. `actions` is a snippet of small buttons at the row's left end; one
-  that goes somewhere calls `panelPreview.close()` first.
+  that goes somewhere calls `panelPreview.close()` first, and one that opens the panel is
+  `panelPreview.openPanel(id)`.
 - Rows are `PreviewRow` in a named `role="list"` (the Runner's, with a method badge, are its
   own): a button across the card, whose name says what it shows and what a click does
-  ("createPet 201: Open Session panel"). An empty panel's preview has one sentence
-  instead, a `<p class="about">`.
+  ("createPet 201: Open Session panel"). They are buttons in a card, not a list of
+  rows ([`use:rovingList`](#userovinglist)), in look and from the keyboard: hover is
+  `--hover`, focus `--focus-ring`, and each is a Tab stop, with no arrow keys. An empty
+  panel's preview has one sentence instead, a `<p class="about">`.
 
 | Preview | Lists |
 | --- | --- |
@@ -1272,7 +1274,7 @@ place in 140 ms, and not at all under reduced motion.
 | Terminal | each Terminal's number, tab text and Running or Ready, then the active one's last 6 lines, read only while this shows; it never starts one |
 | Problems | the first 5, Portability notes left out, with file and line |
 
-What a click does in the previews other than the Runner's; all but copying close the preview:
+What a click does in the Panel previews other than the Runner's; all but copying close it:
 
 - **Session**: a Global variable's row copies its value, and says Copied (no toast) until
   another is copied or the preview closes. A named exchange's opens the Session panel.

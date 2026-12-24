@@ -4,25 +4,10 @@
 // filled-panel.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
 import { hasRing, openApp, openRequest, tabTo, treeItem, treeMenu } from "./helpers";
-import { away, card, cards, fullSize, openPanel, panelRegion, preview, slot, type PanelName } from "./panelPreviews";
+import { away, card, cards, expectFilled, fillButton, fullSize, openPanel, panelRegion, preview, restoreButton, slot, type PanelName } from "./panelPreviews";
 import { input, startTerminals } from "./terminalTabs";
 
 const PANELS: PanelName[] = ["Session", "Runner", "Terminal", "Problems"];
-const restore = (page: Page) => page.getByRole("button", { name: "Restore panel size", exact: true });
-const fillButton = (page: Page) => page.getByRole("button", { name: "Fill the content area", exact: true });
-
-/** The open panel covers the content area, from the request tabs to the bottom bar, once it has slid up. */
-async function expectFilled(page: Page) {
-  await expect(restore(page)).toBeVisible();
-  const tabs = (await page.locator(".tabbar").boundingBox())!;
-  const bar = (await page.getByRole("contentinfo").boundingBox())!;
-  await expect
-    .poll(async () => {
-      const { y, height } = (await page.locator("[data-panel-area]").boundingBox())!;
-      return [y, y + height].map(Math.round);
-    })
-    .toEqual([tabs.y + tabs.height, bar.y].map(Math.round));
-}
 
 for (const panel of PANELS) {
   test(`${panel}: Open panel at full size, right of Open panel, opens the panel filled in one step, with focus in it`, async ({ page }) => {
@@ -74,7 +59,7 @@ test("over a filled panel the others have a preview without that button, and Ope
   }
 
   // Restored, the button is back.
-  await restore(page).click();
+  await restoreButton(page).click();
   await preview(page, "Session");
   await expect(fullSize(page, "Session")).toBeVisible();
 });

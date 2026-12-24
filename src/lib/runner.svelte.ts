@@ -82,7 +82,7 @@ export interface Runner {
 
 /** How one user's Run starts. */
 export interface RunStart {
-  /** Leaves the Runner panel as it is, for a Run started where it can be followed already (the Runner's preview). Otherwise a Run shows the panel. */
+  /** Leaves the Runner panel as it is, for a Run started where it can be followed already (the Runner's Panel preview). Otherwise a Run shows the panel. */
   inPlace?: boolean;
 }
 
