@@ -1249,7 +1249,10 @@ place in 140 ms, and not at all under reduced motion.
   back to the slot.
 - **Tab** goes as if the card followed its slot: slot, the card's buttons, next slot. Only
   `button`s in the card count, so give an action a `button`.
-- A control that goes away because the contents changed doesn't close it.
+- A control that goes away because the contents changed doesn't close it. If another takes
+  its place (Run again, then Stop), focus moves to that one.
+- **A modal** takes it off the page, so it is never over one. It comes back, focus
+  included, once a Run's up-front dialog is answered; any other modal closes it.
 - **The frame** has the panel's name, a short state at the right (`status`), the contents,
   and Open panel at the end of the bottom row. Each panel's own component fills it, and
   keeps it current while it shows: `SessionPreview`, `RunnerPreview`, `TerminalPreview`,
@@ -1261,7 +1264,7 @@ place in 140 ms, and not at all under reduced motion.
 | Preview | Lists |
 | --- | --- |
 | Session | Global variables by name, never their values, then named exchanges with their status |
-| Runner | up to 6 requests with method, name and state; when there are more, failed and sending first |
+| Runner | up to 6 requests with method, name and state; when there are more, failed and sending first. Its buttons run in place, with the Runner panel closed: Run again (with no Run yet, Run and the active tab's file, cut off when long, or none without a tab), Re-run failed when the panel has it, and only Stop while a Run goes |
 | Terminal | each Terminal's number, tab text and Running or Ready, then the active one's last 6 lines, read only while this shows; it never starts one |
 | Problems | the first 5, Portability notes left out, with file and line |
 
