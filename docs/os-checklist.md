@@ -61,9 +61,14 @@ control or the popup layer.
       into; crossing the bar shows none. In the Runner's, Run again and Stop work with the
       panel closed, and the rows follow the Run. In the others, a click on a Global variable
       copies its value, one on a Terminal puts focus in it, and one on a problem goes to its
-      line. On a Windows touchscreen, the first tap on a slot
-      shows its preview, and Open panel in it opens the panel. At the smallest window all
-      four fit. Typing in a request doesn't make the Problems count flicker; it follows a
+      line. Open panel at full size, at the end of each, opens the panel over the request and
+      response; over it, the other previews have no such button and their Open panel shows
+      that panel as big. The panel header's button, a double-click on the header's empty part,
+      a request tab, a request in the Explorer, Send and a problem each bring the request back,
+      with the panel the size it had. With reduced motion set in the OS, neither the preview nor
+      the panel slides. On a Windows touchscreen, the first tap on a slot shows its preview,
+      each button and row in it can be tapped, and a tap elsewhere closes it. At the smallest
+      window all four slots fit, and each preview is inside the window. Typing in a request doesn't make the Problems count flicker; it follows a
       moment after you stop.
 - [ ] Sidebar: tree with method badges lined up, search box with its results list, and
       the context menu on a request (right-click, and Shift+F10).
@@ -115,7 +120,7 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
       PowerShell). Ctrl+` again from inside hides it and focus returns where it was.
 - [ ] A full-screen program (`vim`, `htop`, `less`, `claude`) draws correctly, in colour,
       and redraws when the panel or the window is resized, and when the panel is made to
-      fill the content area and restored; `stty size` matches what you see.
+      fill the content area (from its header, and from the preview) and restored; `stty size` matches what you see.
 - [ ] `printf 'é ✓ 😀 ┌─┐\n'` shows each character, and `yes | head -n 200000` scrolls by
       with the window still responsive. `yes` alone, left running for a minute, keeps
       the window responsive and the app's memory level, and Ctrl+C stops it at once.

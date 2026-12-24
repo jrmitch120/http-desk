@@ -253,7 +253,7 @@ The Terminal the Terminal panel shows, its tab the selected one. Showing the Ter
 _Avoid_: current terminal, selected terminal
 
 **Panel preview**:
-What a bottom bar slot shows of its panel, in a card above it, while the user points at the slot or focuses it from the keyboard: what is in the panel now, or what the panel is for while it is empty, and Open panel. The panel itself stays closed; the one already open has none.
+What a bottom bar slot shows of its panel, in a card above it, while the user points at the slot or focuses it from the keyboard: what is in the panel now, or what the panel is for while it is empty, and Open panel, at its normal size or as a Filled panel. The panel itself stays closed; the one already open has none.
 It never shows a Global variable's value, and never starts a Terminal.
 _Avoid_: preview (alone, confused with the Preview tab), peek, hover card
 

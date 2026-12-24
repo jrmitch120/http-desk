@@ -178,7 +178,7 @@ test("the slots are reached with Tab, in order, each with a focus ring and no to
     // Its panel's preview shows instead, which Tab goes through on its way (panel-preview.spec.ts).
     await expect(page.getByRole("group", { name: `${panel} preview` })).toBeVisible();
     await expect(page.getByRole("tooltip")).toBeHidden();
-    if (panel !== "Problems") await tabTo(page, slot(page, PANELS[PANELS.indexOf(panel) + 1]), 4);
+    if (panel !== "Problems") await tabTo(page, slot(page, PANELS[PANELS.indexOf(panel) + 1]), 5);
   }
   await page.keyboard.press("Enter");
   await expect(problemsPanel(page)).toBeVisible();

@@ -1254,7 +1254,9 @@ place in 140 ms, and not at all under reduced motion.
 - **A modal** takes it off the page, so it is never over one. It comes back, focus
   included, once a Run's up-front dialog is answered; any other modal closes it.
 - **The frame** has the panel's name, a short state at the right (`status`), the contents,
-  and Open panel at the end of the bottom row. Each panel's own component fills it, and
+  and at the end of the bottom row Open panel, then Open panel at full size (an icon
+  button), which opens it as a Filled panel. While a panel is filled already there is none:
+  Open panel then opens the other as big. Each panel's own component fills the frame, and
   keeps it current while it shows: `SessionPreview`, `RunnerPreview`, `TerminalPreview`,
   `ProblemsPreview`. `actions` is a snippet of small buttons at the row's left end; one
   that goes somewhere calls `panelPreview.close()` first.
@@ -1276,7 +1278,7 @@ What a click does in the previews other than the Runner's; all but copying close
   another is copied or the preview closes. A named exchange's opens the Session panel.
 - **Terminal**: a row shows that Terminal, with focus in it. New Terminal and Start Agent
   run their commands. They are 4 px narrower than other small buttons, so that the bottom
-  row has room for a 26 px button after Open panel.
+  row fits inside the card.
 - **Problems**: a row opens the file view at the line, in the Preview tab.
 
 ### CheckStrip
@@ -1394,6 +1396,7 @@ keyboard handling, the open flag and focus. See the comments in `popup.ts` and
   (`Select tooltip=`, `Checkbox tooltip=`, `Toggle title=`).
 - It shows after 400 ms on hover or keyboard focus. Any key, a scroll or leaving the
   window hides it; Escape hides it without being consumed.
+- It lies over every popup, so a control inside one (a panel preview) can have one.
 - A tooltip on an element that can't take focus (a span) is only reachable with a
   pointer, so don't put anything essential only there. Where a word in a line of text holds more
   (the OpenAPI import footer's "3 environments", whose tooltip names them), make that

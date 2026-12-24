@@ -54,7 +54,7 @@
 </PanelPreview>
 
 <style>
-  /* Narrower than other small buttons, so the bottom row fits with Open panel and a button after it. */
+  /* Narrower than other small buttons, so the bottom row fits inside the card. */
   .start {
     padding: 0 6px;
   }

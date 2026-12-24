@@ -4,7 +4,7 @@
 // closes, where focus goes. What each panel's preview lists is in panel-preview-contents.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
 import { hasRing, openApp, openRequest, tabTo, urlBar } from "./helpers";
-import { away, card, cards, openPanel, panelRegion, slot } from "./panelPreviews";
+import { away, card, cards, fullSize, openPanel, panelRegion, slot } from "./panelPreviews";
 import { mock, startTerminals } from "./terminalTabs";
 
 const box = async (l: ReturnType<typeof slot>) => (await l.boundingBox())!;
@@ -163,6 +163,8 @@ test("with the keyboard: a focused slot shows its preview, Tab goes into it, the
     }
     await expect(openPanel(page, panel)).toBeFocused();
     expect(await hasRing(openPanel(page, panel))).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(fullSize(page, panel)).toBeFocused();
     await page.keyboard.press("Tab");
   }
   await expect(page.getByRole("contentinfo").getByRole("button", { name: /^Portability/ })).toBeFocused();

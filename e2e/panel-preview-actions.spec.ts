@@ -149,7 +149,7 @@ test.describe("Terminal", () => {
     await hideTerminals(page);
     await tabTo(page, slot(page, "Terminal"), 80);
     await expect(card(page, "Terminal")).toBeVisible();
-    for (const name of ["1 zsh Ready: Show Terminal", "2 zsh Ready: Show Terminal", "New Terminal", "Start Agent", "Open panel"]) {
+    for (const name of ["1 zsh Ready: Show Terminal", "2 zsh Ready: Show Terminal", "New Terminal", "Start Agent", "Open panel", "Open panel at full size"]) {
       await page.keyboard.press("Tab");
       await expect(button(page, name)).toBeFocused();
       expect(await hasRing(button(page, name))).toBe(true);
@@ -159,15 +159,6 @@ test.describe("Terminal", () => {
     await selected(page, 0);
     await expect(input(page)).toBeFocused();
     expect(await mock(page, (m) => m.terminals.map((t) => t.written))).toEqual(written);
-  });
-
-  test("the bottom row has room for one more button, 26 px wide, inside the card", async ({ page }) => {
-    await openApp(page);
-    await preview(page, "Terminal");
-    const box = async (name: string) => (await button(page, name).boundingBox())!;
-    const [agent, open] = [await box("Start Agent"), await box("Open panel")];
-    // The button and the 6 px between it and each neighbour.
-    expect(open.x - (agent.x + agent.width)).toBeGreaterThanOrEqual(6 + 26 + 6);
   });
 
   test("over another panel filled, a Terminal's row shows it filled", async ({ page }) => {
