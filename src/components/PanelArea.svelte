@@ -7,7 +7,9 @@
   the panel's list (`focusList`), else to the panel's body. Clicking a panel in the
   panel switcher asks for focus too when its line says so (`focusOnClick`: the
   Terminal panel, so its active Terminal takes the keyboard), even if it already
-  shows; arrow keys in the switcher leave focus there. It's marked
+  shows; arrow keys in the switcher leave focus there. The header's button, or a double-click
+  on its empty part, makes the panel a Filled panel and restores it (`app.panelFilled`);
+  what else restores it is in the store (`restorePanel`). It's marked
   `data-panel-area`, for code that asks whether focus is in it.
 -->
 <script lang="ts">
@@ -34,6 +36,9 @@
 
   const shown = $derived(PANELS.find((p) => p.value === app.panel) ?? PANELS[0]);
 
+  let spacer: HTMLElement | undefined = $state();
+  const toggleFilled = () => (app.panelFilled = !app.panelFilled);
+
   let body: HTMLElement | undefined = $state();
   // Once the panel asked for has rendered (it mounts with this area, or replaces the one shown).
   $effect(() => {
@@ -46,13 +51,17 @@
 </script>
 
 <div class="panel-area" data-panel-area>
-  <div class="head">
+  <!-- svelte-ignore a11y_no_static_element_interactions: a bigger target for the button at its end. -->
+  <div class="head" ondblclick={(e) => (e.target === e.currentTarget || e.target === spacer) && toggleFilled()}>
     <SegmentedControl options={PANELS} value={shown.value} label="Panels" onchange={(p) => (app.panel = p)}
       onpick={(p) => PANELS.find((line) => line.value === p)?.focusOnClick && (app.panelFocusWanted = true)}
     />
     <!-- The Terminal panel's own header: a tab per Terminal, and New Terminal. -->
     {#if shown.value === "terminal"}<TerminalTabs />{/if}
-    <span class="spacer"></span>
+    <span class="spacer" bind:this={spacer}></span>
+    <button class="icon-btn" aria-label={app.panelFilled ? "Restore panel size" : "Fill the content area"} use:tooltip onclick={toggleFilled}>
+      <Icon name={app.panelFilled ? "restore" : "fill"} size={14} />
+    </button>
     <button class="icon-btn" aria-label="Hide panel ({shortcutHint(shown.command)})" use:tooltip onclick={() => (app.panel = null)}>
       <Icon name="x" size={12} />
     </button>

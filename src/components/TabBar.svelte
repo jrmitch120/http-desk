@@ -70,9 +70,9 @@
         aria-selected={active}
         tabindex={active ? 0 : -1}
         use:tooltip={asText ? `${tab.path} as text` : `${shown?.name ?? ""} — ${orphaned ? `no longer in ${basename(tab.path)}` : basename(tab.path)}`}
-        onclick={() => (app.activeTabId = tab.id)}
+        onclick={() => app.showTab(tab.id)}
         ondblclick={() => app.keepTab(tab.id)}
-        onkeydown={(e) => tabStripKey(e, () => (app.activeTabId = tab.id))}
+        onkeydown={(e) => tabStripKey(e, () => app.showTab(tab.id))}
         onauxclick={(e) => e.button === 1 && app.closeTab(tab.id)}
         oncontextmenu={(e) => tabMenu(e, tab)}
       >

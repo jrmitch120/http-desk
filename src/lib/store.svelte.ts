@@ -530,8 +530,23 @@ class AppStore {
   /** Set by Update import… in the Explorer: the import folder the Import wizard opens on,
    *  in update mode, loading the spec from the recorded source. The wizard takes it. */
   openapiUpdateFolder = $state<string | null>(null);
+  private shownPanel = $state<PanelId | null>(null);
   /** The panel shown below the requests, if any. */
-  panel = $state<PanelId | null>(null);
+  get panel(): PanelId | null {
+    return this.shownPanel;
+  }
+  set panel(panel) {
+    this.shownPanel = panel;
+    if (!panel) this.panelFilled = false;
+  }
+  /** Whether the panel shown is a Filled panel (GLOSSARY). In memory only, and false
+   *  while no panel shows, so the next one opens at its normal size. */
+  panelFilled = $state(false);
+
+  /** Gives a Filled panel its normal size back: the user turned to something it covers. */
+  private restorePanel() {
+    this.panelFilled = false;
+  }
   /** Set to ask the panel area to put focus in the shown panel's list; it clears this. */
   panelFocusWanted = $state(false);
   /** What the sidebar shows, and while collapsed the view its rail marks (what ⌘B
@@ -916,6 +931,7 @@ class AppStore {
       this.askingAgent = null;
       this.agentHint.reset();
       if (this.panel === "terminal") this.panel = null;
+      this.restorePanel();
       this.activeTabId = null;
       this.expanded = { [info.root]: true };
       this.clearTreeSelection();
@@ -1504,7 +1520,7 @@ class AppStore {
     }
     if (usage.kind === "fileVariable") {
       const open = this.tabs.find((t) => t.path === usage.path && t.id === this.activeTabId) ?? this.tabs.find((t) => t.path === usage.path);
-      if (open) this.activeTabId = open.id;
+      if (open) this.showTab(open.id);
       else await this.openRequest(usage.path, { index: 0 }, { preview: true });
       if (this.activeTab?.path === usage.path) this.editDefinition(this.activeTab.id, { kind: "file", name: usage.name });
       return;
@@ -1519,9 +1535,10 @@ class AppStore {
    * Opens request `which` of the file at `path` in a tab, made active: the tab already
    * on it if there is one (kept, unless `preview`), else a new one. With `preview` (a
    * navigation: the sidebar's click, Enter or Open), the new tab is the workspace's
-   * Preview tab, which replaces the one there is in place. Kept otherwise.
+   * Preview tab, which replaces the one there is in place. Kept otherwise. It restores a
+   * Filled panel, unless `behindPanel` (a Terminal send, which the user didn't make).
    */
-  async openRequest(path: string, which: { key?: string; index?: number }, how: { preview?: boolean } = {}) {
+  async openRequest(path: string, which: { key?: string; index?: number }, how: { preview?: boolean; behindPanel?: boolean } = {}) {
     const doc = await this.loadDoc(path);
     if (!doc) return;
     const req = which.key ? doc.file.requests.find((r) => r._key === which.key) : doc.file.requests[which.index ?? 0];
@@ -1533,15 +1550,22 @@ class AppStore {
    * Makes the tab on `view` of `path` active (kept, unless `preview`), or opens one there
    * (`placeTab`). What `openRequest` and `openFileView` share.
    */
-  private showView(path: string, view: TextView, how: { preview?: boolean }): Tab {
+  private showView(path: string, view: TextView, how: { preview?: boolean; behindPanel?: boolean }): Tab {
     let tab = this.tabs.find((t) => showsView(t, path, view));
     if (tab && !how.preview) this.keepTab(tab.id);
     if (!tab) {
       tab = view.kind === "file" ? newFileTab(path) : newTab(path, view.key);
       this.placeTab(tab, !!how.preview);
     }
-    this.activeTabId = tab.id;
+    if (how.behindPanel) this.activeTabId = tab.id;
+    else this.showTab(tab.id);
     return tab;
+  }
+
+  /** Makes tab `id` active for the user, who chose it or asked for what it shows: a Filled panel is restored, even if the tab was active. */
+  showTab(id: string) {
+    this.activeTabId = id;
+    this.restorePanel();
   }
 
   /**
@@ -1658,6 +1682,12 @@ class AppStore {
     }
   }
 
+  /** `removeTab` for what the user did (Close, Delete, Discard changes): the active tab going shows another, which restores a Filled panel. */
+  private removeTabForUser(id: string) {
+    if (this.activeTabId === id) this.restorePanel();
+    this.removeTab(id);
+  }
+
   /** Closes a tab, asking first if it has unsaved edits. Returns false if it stays open
    *  (the user cancelled or the save failed). */
   async closeTab(id: string): Promise<boolean> {
@@ -1687,7 +1717,7 @@ class AppStore {
     const index = this.tabs.indexOf(tab);
     const was: ClosedTab = tab.kind === "file" ? { kind: "file", path: tab.path, index } : { kind: "request", path: tab.path, key: tab.key, index };
     if (index >= 0) this.closed = [was, ...this.closed].slice(0, CLOSED_TABS_KEPT);
-    this.removeTab(id);
+    this.removeTabForUser(id);
     return true;
   }
 
@@ -1753,7 +1783,7 @@ class AppStore {
         void this.showLastResponse(tab.id);
       }
       if (!tab) continue;
-      this.activeTabId = tab.id;
+      this.showTab(tab.id);
       return;
     }
   }
@@ -1904,7 +1934,7 @@ class AppStore {
     // Requests last saved but gone from disk now: their tabs stay Orphaned tabs, unedited.
     const orphans = [...savedKeys.map(asSaved), ...savedOrphans].filter((r) => unused.has(r._key!) && held.has(r._key!));
     this.fromElsewhere(() => (this.docs[path] = this.makeDoc(path, file, orphans, old.saved)));
-    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && !this.findRequest(path, t.key))) this.removeTab(t.id);
+    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && !this.findRequest(path, t.key))) this.removeTabForUser(t.id);
     return { before, savedAfter: savedState(this.docs[path]) };
   }
 
@@ -2537,7 +2567,7 @@ class AppStore {
 
   /** Closes the tabs of request `key` of `path`, gone from its file. */
   private closeRequestTabs(path: string, key: string) {
-    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTab(t.id);
+    for (const t of this.tabs.filter((t) => t.kind === "request" && t.path === path && t.key === key)) this.removeTabForUser(t.id);
   }
 
   /** Whether `path` is a folder in the Explorer's tree. */
@@ -2591,7 +2621,7 @@ class AppStore {
     }
     if (!gone.length) return { trashed, permanent };
     const under = (p: string) => gone.some((g) => isUnder(g, p));
-    for (const t of this.tabs.filter((t) => under(t.path))) this.removeTab(t.id);
+    for (const t of this.tabs.filter((t) => under(t.path))) this.removeTabForUser(t.id);
     // Before the docs go: an expanded file node still in the tree would read its file again.
     for (const p of Object.keys(this.expanded).filter(under)) delete this.expanded[p];
     for (const p of Object.keys(this.docs).filter(under)) delete this.docs[p];
@@ -2890,8 +2920,9 @@ class AppStore {
     return api.previewRequest(this.requestArgs(tab, req, doc));
   }
 
-  /** The user's own send of tab `tabId` (the Send button, ⌘↵, Retry): it keeps the Preview tab. */
+  /** The user's own send of tab `tabId` (the Send button, ⌘↵, Retry): it keeps the Preview tab, and restores a Filled panel, which covers the response. */
   async send(tabId: string) {
+    this.restorePanel();
     const typing = this.tabs.find((t) => t.id === tabId);
     this.keepTab(tabId);
     if (typing?.kind === "file") return this.sendUnderCursor(typing);

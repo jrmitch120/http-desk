@@ -109,7 +109,8 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
       $SHELL`, your aliases and PATH; on Windows PowerShell 7 if installed, else Windows
       PowerShell). Ctrl+` again from inside hides it and focus returns where it was.
 - [ ] A full-screen program (`vim`, `htop`, `less`, `claude`) draws correctly, in colour,
-      and redraws when the panel or the window is resized; `stty size` matches what you see.
+      and redraws when the panel or the window is resized, and when the panel is made to
+      fill the content area and restored; `stty size` matches what you see.
 - [ ] `printf 'é ✓ 😀 ┌─┐\n'` shows each character, and `yes | head -n 200000` scrolls by
       with the window still responsive. `yes` alone, left running for a minute, keeps
       the window responsive and the app's memory level, and Ctrl+C stops it at once.
