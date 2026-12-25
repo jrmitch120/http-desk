@@ -44,6 +44,25 @@ test("crossing the bar shows no preview", async ({ page }) => {
   await expect(cards(page)).toHaveCount(0);
 });
 
+test("the first preview waits until the pointer has rested on the slot for 300 ms", async ({ page }) => {
+  await openApp(page);
+  // Timed in the page, so a slow machine only makes the wait longer.
+  await slot(page, "Runner").evaluate((el) => {
+    const w = window as unknown as { waited: Promise<number> };
+    w.waited = new Promise((done) =>
+      el.addEventListener("pointerenter", () => {
+        const from = performance.now();
+        new MutationObserver(() => {
+          if (document.querySelector('[role=group][aria-label="Runner preview"]')) done(performance.now() - from);
+        }).observe(document.body, { childList: true, subtree: true });
+      }, { once: true }),
+    );
+  });
+  await slot(page, "Runner").hover();
+  await expect(card(page, "Runner")).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { waited: Promise<number> }).waited)).toBeGreaterThanOrEqual(295);
+});
+
 test("once one shows, the next slot's replaces it", async ({ page }) => {
   await openApp(page);
   for (const panel of PANELS) {
@@ -143,7 +162,7 @@ test("a panel opened by its shortcut while previewed closes the preview, which s
   await expect(cards(page)).toHaveCount(0);
   await page.keyboard.press("Meta+j");
   await expect(panelRegion(page, "Session")).toHaveCount(0);
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(500);
   await expect(cards(page)).toHaveCount(0);
 });
 

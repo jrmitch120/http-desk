@@ -1247,9 +1247,9 @@ wide, from the slot's left edge (kept inside the window), 6 px above it, in the
 place in 140 ms, and not at all under reduced motion.
 
 - **When it shows** is `panelPreview` (`src/lib/panelPreview.svelte.ts`), one at a time and
-  never the open panel's. With a pointer: after 120 ms on a slot, 40 ms once one is
+  never the open panel's. With a pointer: after 300 ms on a slot, 40 ms once one is
   showing, and it closes 260 ms after the pointer leaves both slot and card. From the
-  keyboard: when the slot takes focus. By touch: the first tap on the slot shows it, the
+  keyboard: 120 ms after the slot takes focus. By touch: the first tap on the slot shows it, the
   second opens the panel. Escape and a click elsewhere close it, and focus in the card goes
   back to the slot.
 - **Tab** goes as if the card followed its slot: slot, the card's buttons, next slot. Only

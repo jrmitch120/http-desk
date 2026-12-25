@@ -10,8 +10,10 @@ import { handFocusOver, modalOpen } from "./modal.svelte";
 import { PANEL } from "./panels";
 import { app, type PanelId } from "./store.svelte";
 
-/** How long the pointer or focus rests on a slot before the first preview shows, so crossing the bar shows none. */
-const FIRST_MS = 120;
+/** How long the pointer rests on a slot before the first preview shows, so crossing the bar or going to click shows none. */
+const FIRST_MS = 300;
+/** The same for focus from the keyboard, which is put there on purpose: only Tab held down shows none. */
+const FOCUS_MS = 120;
 /** The same while one is showing: the next slot's follows almost at once. */
 const NEXT_MS = 40;
 /** How long after the pointer leaves the slots and the card it closes: time to cross from one to the other. */
@@ -38,15 +40,17 @@ class PanelPreviewState {
   private returning = false;
 
   /** The pointer is on `slot`: `id`'s preview shows in a moment, or for the open panel none does. */
-  point(id: PanelId, slot: HTMLElement) {
+  point(id: PanelId, slot: HTMLElement, first = FIRST_MS) {
     clearTimeout(this.timer);
     if (this.shown?.id === id) return;
-    this.timer = setTimeout(() => this.show(id, slot), this.shown ? NEXT_MS : FIRST_MS);
+    // Nothing to wait for on the open panel's slot, or its preview would show if the panel closed meanwhile.
+    if (!this.shown && app.panel === id) return;
+    this.timer = setTimeout(() => this.show(id, slot), this.shown ? NEXT_MS : first);
   }
 
-  /** `slot` took focus: the same, from the keyboard only. */
+  /** `slot` took focus: the same but sooner, from the keyboard only. */
   focused(id: PanelId, slot: HTMLElement) {
-    if (!this.returning && focusMarksOn()) this.point(id, slot);
+    if (!this.returning && focusMarksOn()) this.point(id, slot, FOCUS_MS);
   }
 
   /** Shows `id`'s preview now (a tap). */
