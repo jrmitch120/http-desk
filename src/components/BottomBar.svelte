@@ -116,7 +116,7 @@
 
 <style>
   .bottom-bar {
-    height: 24px;
+    height: var(--bottom-strip-h);
     flex: none;
     display: flex;
     align-items: center;

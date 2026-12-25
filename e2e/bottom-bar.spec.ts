@@ -149,6 +149,13 @@ test("the sidebar runs down beside the bar, which follows its width and its coll
   expect(bar.x + bar.width).toBe(page.viewportSize()!.width);
 });
 
+test("the Explorer's footer beside the bar is as high, so their top lines meet", async ({ page }) => {
+  await openApp(page);
+  const footer = await box(sidebar(page).getByRole("button", { name: "Collapse all" }).locator(".."));
+  const bar = await box(bottomBar(page));
+  expect([footer.y, footer.height]).toEqual([bar.y, bar.height]);
+});
+
 test("the slots sit evenly: each is as wide as its text, whatever it says", async ({ page }) => {
   await openApp(page);
   /** From the end of each slot's text to the start of the next slot's icon. */

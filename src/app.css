@@ -107,6 +107,9 @@
   /* the one width of the forms that edit across files (Modal size="form"): Set
      authorization…, Set header…, Rename variable, Rename Auth configuration */
   --modal-w-form: 640px;
+  /* the strips side by side along the window's bottom edge, the Explorer's footer and the
+     bottom bar: 28 px and the line on top. */
+  --bottom-strip-h: 29px;
   /* the inset of the bars above the response body (its toolbar, the JSONPath
      filter row and the editor's find bar), so their edges line up */
   --bar-pad-y: 6px;

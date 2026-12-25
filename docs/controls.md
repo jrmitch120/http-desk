@@ -1185,7 +1185,8 @@ the user just did, in the window's bottom-right corner above the Bottom bar.
 
 `BottomBar.svelte`. The strip along the bottom of the content area, under the panels it
 opens, with the sidebar (or its rail) running down beside it (a `<footer>`, role
-contentinfo, named "Bottom bar"), always shown. It moves only with the sidebar's width. Not the **response status bar**, the
+contentinfo, named "Bottom bar"), always shown. It moves only with the sidebar's width, and is as high as the Explorer's
+footer beside it (`--bottom-strip-h`), so their top lines meet. Not the **response status bar**, the
 strip at the top of the response pane (ResponseViewer's status, time, size, Copy and
 Save); "status bar" alone names neither.
 
@@ -1224,8 +1225,8 @@ Save); "status bar" alone names neither.
   switcher. Its accessible name gives the panel, its state in words and its shortcut
   ("Problems: 2 in the workspace (⇧⌘M)"). It has no tooltip: pointing at it shows its
   [Panel preview](#panel-preview).
-- The other clickable items, at the right end, are owned `.icon-btn.quiet` buttons, 20 px high in the 24 px
-  bar and `--space-3` apart, with `use:tooltip` naming the state and what clicking opens.
+- The other clickable items, at the right end, are owned `.icon-btn.quiet` buttons, 20 px high in the bar
+  and `--space-3` apart, with `use:tooltip` naming the state and what clicking opens.
   Each reads its state: muted in the normal ones ("History on", "Scripts trusted",
   "Scripts ask"), toned in the others.
 - A display-only item (the file's facts) is text, not a button, with a tooltip
