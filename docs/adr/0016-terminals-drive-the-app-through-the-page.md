@@ -41,6 +41,8 @@ It doesn't cover a value taken out through a server the user did allow (in a pat
 - **Every request a Run sends becomes its latest send**, a user's Run included, so `response` reports what the Run got.
 - **Pending runs work as Pending sends do.** `run --wait <seconds>` exits 5 when the time runs out, with the rows so far; the Run, or the up-front dialog it waits on, carries on in the window and is the user's to let finish or stop, even after its Terminal closes. Without `--wait`, ending the CLI stops the Run as Stop does. `httpdesk runner` reads the current Run, whoever started it, and `runner --wait` collects a Pending run's rows; it is a read command and answers while a dialog a Terminal asked for is open. While any Run is going or asking its up-front questions, the user's own included, `runner` and `run` are answered behind any modal: an exception to ADR-0005's readiness rule that changes nothing, since `runner` only reads and `run` is refused at once as a Run in progress.
 
+**Amended: the user's own sends are echoed too.** `response` gave the request as sent only for a Terminal's sends, so an agent asked about the user's failed response (ADR-0018) saw what came back but not what went out. The shell now keeps every tab send's request masked for the page, and a user's Run reports its requests masked, as a Terminal's do. The result also says when the send went out, with which environment and how long it took, so a program can tell a response from before its last edit.
+
 ## What a Terminal can't do
 
 - Change trust, settings or environment files.

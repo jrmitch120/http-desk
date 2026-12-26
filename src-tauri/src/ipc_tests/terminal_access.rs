@@ -959,7 +959,7 @@ fn guide_and_check_only_ask_whether_the_app_answers_and_then_point_to_the_live_c
     let (_, vars) = a.terminal();
 
     let guide = finish(a.httpdesk(&vars, &["guide"]));
-    assert!(guide.stdout.contains("\n## Using the open app\n"), "{}", guide.stdout);
+    assert!(guide.stdout.contains("| `app` |"), "{}", guide.stdout);
     let check = finish(a.httpdesk(&vars, &["check"]));
     assert_eq!(check.code, Some(0), "{}", check.stderr);
     assert!(check.stdout.lines().last().is_some_and(|l| l.contains("`httpdesk send")), "{}", check.stdout);

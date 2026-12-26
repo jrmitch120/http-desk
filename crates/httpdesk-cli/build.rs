@@ -7,8 +7,13 @@
 //!
 //! Lines between `<!-- connected -->` and `<!-- end -->` are only for a Terminal whose
 //! HttpDesk answers (the live commands); those between `<!-- not connected -->` and
-//! `<!-- end -->` only for anywhere else. So there are two guides, `$OUT_DIR/guide.md`
-//! and `$OUT_DIR/guide-connected.md`, which `src/guide.rs` compiles in.
+//! `<!-- end -->` only for anywhere else. So there are two guides.
+//!
+//! Each guide is cut into parts printed one at a time, so that none is longer than an
+//! agent's harness shows of a command's output: `<!-- topic: name | what it covers -->`
+//! starts lines of that topic, and `<!-- topic: core -->` goes back to the core, which
+//! lists the topics (`<!-- generated: topics -->`). Both guides' parts are written to
+//! `$OUT_DIR/guide.rs`, which `src/guide.rs` compiles in.
 
 use std::path::Path;
 
@@ -51,24 +56,79 @@ fn main() {
     let core = manifest.join("../httpdesk-core");
     let prose = read(&manifest.join("src/guide.md"));
 
-    let mut guide = String::new();
+    let mut tables = String::new();
     for line in prose.split_inclusive('\n') {
-        match line.trim().strip_prefix("<!-- generated: ").and_then(|l| l.strip_suffix(" -->")) {
-            Some("directives") => guide.push_str(&directives()),
+        match generated(line) {
+            Some("directives") => tables.push_str(&directives()),
             Some("dynamic variables") => {
-                guide.push_str(&dynamic_variables(&read(&core.join("dynamic-variables.json"))))
+                tables.push_str(&dynamic_variables(&read(&core.join("dynamic-variables.json"))))
             }
-            Some("script api") => guide.push_str(&script_api(
+            Some("script api") => tables.push_str(&script_api(
                 &read(&core.join("src/script/api.json")),
                 &read(&core.join("src/script/prelude.js")),
             )),
+            // Which topics there are depends on the guide: `parts` fills it in.
+            Some("topics") | None => tables.push_str(line),
             Some(other) => panic!("src/guide.md asks for a generated table `{other}` that build.rs doesn't make"),
-            None => guide.push_str(line),
         }
     }
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).to_path_buf();
-    std::fs::write(out.join("guide.md"), only(&guide, false)).unwrap();
-    std::fs::write(out.join("guide-connected.md"), only(&guide, true)).unwrap();
+    let written = format!(
+        "/// The guide outside a Terminal whose HttpDesk answers.\npub const FILES: &[Part] = &{:#?};\n\n\
+         /// The guide in a Terminal whose HttpDesk answers.\npub const CONNECTED: &[Part] = &{:#?};\n",
+        parts(&only(&tables, false)),
+        parts(&only(&tables, true)),
+    );
+    std::fs::write(out.join("guide.rs"), written).unwrap();
+}
+
+/// What a `<!-- generated: … -->` line asks for.
+fn generated(line: &str) -> Option<&str> {
+    line.trim().strip_prefix("<!-- generated: ")?.strip_suffix(" -->")
+}
+
+/// A part of the guide, printed on its own: the core (`core`, first) or a topic.
+/// Written as Rust source by its `Debug`, for `src/guide.rs`'s `Part`.
+#[derive(Debug)]
+struct Part {
+    name: String,
+    /// What it covers, for the core's list of topics.
+    about: String,
+    text: String,
+}
+
+/// The parts of `guide`: each line goes to the topic the last `<!-- topic: … -->` line
+/// above it names (the core until the first), so a topic's sections needn't stand
+/// together; the first line naming a topic says what it covers. The core's `topics`
+/// line becomes the list of the others.
+fn parts(guide: &str) -> Vec<Part> {
+    let mut parts = vec![Part { name: "core".into(), about: String::new(), text: String::new() }];
+    let mut at = 0;
+    for line in guide.split_inclusive('\n') {
+        let Some(topic) = line.trim().strip_prefix("<!-- topic: ").and_then(|l| l.strip_suffix(" -->")) else {
+            parts[at].text.push_str(line);
+            continue;
+        };
+        let (name, about) = topic.split_once(" | ").unwrap_or((topic, ""));
+        at = parts.iter().position(|p| p.name == name).unwrap_or_else(|| {
+            assert!(!about.is_empty(), "src/guide.md: the first `<!-- topic: {name} … -->` must say what it covers");
+            parts.push(Part { name: name.into(), about: about.into(), text: String::new() });
+            parts.len() - 1
+        });
+    }
+    let mut list = String::from("| `httpdesk guide …` | Covers |\n|---|---|\n");
+    for topic in &parts[1..] {
+        list.push_str(&format!("| `{}` | {} |\n", topic.name, cell(&topic.about)));
+    }
+    let mut core = String::new();
+    for line in parts[0].text.split_inclusive('\n') {
+        core.push_str(if generated(line) == Some("topics") { &list } else { line });
+    }
+    parts[0].text = core;
+    for part in &mut parts {
+        part.text = format!("{}\n", part.text.trim_end());
+    }
+    parts
 }
 
 /// The guide for a Terminal whose app answers (`connected`) or for anywhere else: the

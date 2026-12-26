@@ -11,12 +11,11 @@ fn app() -> FakeApp {
     FakeApp::replying(crate::fake_app::refusal("unknown-command", "no commands here"))
 }
 
-/// The guide's "Using the open app" section, up to the next `## ` heading.
-fn live_section(guide: &str) -> Option<&str> {
-    let start = guide.find("\n## Using the open app\n")? + 1;
-    let rest = &guide[start..];
-    let end = rest[1..].find("\n## ").map_or(rest.len(), |i| i + 2);
-    Some(&rest[..end])
+/// The guide's topics about the live commands, `app` and `waiting`, as a Terminal whose
+/// app answers prints them.
+fn live_section() -> String {
+    let (ws, app) = (Workspace::new(), app());
+    ["app", "waiting"].map(|topic| ws.httpdesk_with(&app.env(), &["guide", topic]).stdout).join("\n")
 }
 
 #[test]
@@ -27,7 +26,7 @@ fn connected_the_guide_has_the_live_section_and_does_not_say_requests_cannot_be_
     let run = ws.httpdesk_with(&app.env(), &["guide"]);
 
     assert_eq!(run.code, 0, "{}", run.stderr);
-    assert!(live_section(&run.stdout).is_some(), "{}", run.stdout);
+    assert!(run.stdout.contains("`httpdesk guide app` and `httpdesk guide waiting`"), "{}", run.stdout);
     assert!(!run.stdout.contains("can't send requests from here"), "{}", run.stdout);
     assert!(run.stdout.contains("Run `httpdesk check`"), "{}", run.stdout);
     assert!(app.requests().is_empty(), "the guide only asks whether the app answers");
@@ -38,7 +37,7 @@ fn not_connected_the_guide_is_the_files_only_guide() {
     let ws = Workspace::new();
     let outside = ws.httpdesk(&["guide"]);
     assert!(outside.stdout.contains("can't send requests from here"), "{}", outside.stdout);
-    assert_eq!(live_section(&outside.stdout), None);
+    assert!(!outside.stdout.contains("guide app"), "{}", outside.stdout);
 
     // A Terminal whose HttpDesk has quit reads the same guide as one outside HttpDesk.
     let run = ws.httpdesk_with(&gone(), &["guide"]);
@@ -77,8 +76,7 @@ fn help_lists_the_live_commands_and_each_is_one() {
 #[test]
 fn the_live_section_covers_every_live_command() {
     let ws = Workspace::new();
-    let guide = ws.httpdesk_with(&app().env(), &["guide"]).stdout;
-    let section = live_section(&guide).unwrap();
+    let section = live_section();
 
     for command in live_commands(&ws) {
         assert!(section.contains(&format!("`httpdesk {command}")), "the guide's live section doesn't cover {command}");
@@ -87,8 +85,7 @@ fn the_live_section_covers_every_live_command() {
 
 #[test]
 fn the_live_section_covers_refusals_dialogs_and_the_users_environment() {
-    let guide = Workspace::new().httpdesk_with(&app().env(), &["guide"]).stdout;
-    let section = live_section(&guide).unwrap();
+    let section = live_section();
 
     // Every refusal a live command can answer with, by the code `--json` shows.
     for code in [
@@ -117,8 +114,7 @@ fn the_live_section_covers_refusals_dialogs_and_the_users_environment() {
 
 #[test]
 fn the_live_section_says_response_reports_the_latest_send() {
-    let guide = Workspace::new().httpdesk_with(&app().env(), &["guide"]).stdout;
-    let section = live_section(&guide).unwrap();
+    let section = live_section();
 
     assert!(section.contains("the request's latest send"), "{section}");
     assert!(section.contains("never an earlier response"), "{section}");
@@ -176,8 +172,7 @@ fn not_connected_check_has_no_hint_and_json_never_has_one() {
 
 /// The live section with its lines joined: the guide wraps them where it will.
 fn unwrapped_live_section() -> String {
-    let guide = Workspace::new().httpdesk_with(&app().env(), &["guide"]).stdout;
-    live_section(&guide).unwrap().split_whitespace().collect::<Vec<_>>().join(" ")
+    live_section().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[test]

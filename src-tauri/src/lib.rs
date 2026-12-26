@@ -348,7 +348,7 @@ struct AppState {
     /// What opens a Terminal's links in the browser (the OS; tests replace it).
     browser: Browser,
     running: Mutex<HashMap<String, tokio::task::AbortHandle>>,
-    /// The request each finished Terminal send put on the wire, masked, by run id,
+    /// The request each finished send from a tab put on the wire, masked, by run id,
     /// until the page takes it (`masked_sent_request`) or reloads.
     masked_sent: Mutex<HashMap<String, exec::SentRequest>>,
     /// Why each failed send from a tab failed (a `SendError`), masked as History masks
@@ -1008,14 +1008,10 @@ async fn send_request<R: tauri::Runtime>(
     let pending = history::Pending::begin(ctx.root.as_deref(), &out)
         .filter(|_| state.settings.lock().unwrap().history.enabled)
         .map(|p| p.from_terminal(origin.clone()));
-    // Any send from a tab notes what to mask, recorded or not: a Terminal send's request
-    // goes back masked, and a failed send's reason is told outside the window masked. A
-    // Terminal send keeps its body as a recorded one does, so that it is masked whole
-    // before it is cut (`history::masked_request`).
-    let attempt = Arc::new(match pending.is_some() || origin.is_some() {
-        true => send::Attempt::for_history(),
-        false => send::Attempt::masking(),
-    });
+    // Any send from a tab notes what to mask and keeps its body, recorded or not: its
+    // request, masked whole before it is cut (`history::masked_request`), and a failed
+    // send's reason are told outside the window (`httpdesk response`), whoever sent it.
+    let attempt = Arc::new(send::Attempt::for_history());
     let task = {
         let attempt = attempt.clone();
         tokio::spawn(async move { send::send_attempt(&ctx, out, on_progress, &attempt).await })
@@ -1030,11 +1026,9 @@ async fn send_request<R: tauri::Runtime>(
         Err(e) if e.is_cancelled() => Some(history::Finished::Cancelled),
         Err(_) => None,
     };
-    if origin.is_some() {
-        let sent = result.as_ref().ok().and_then(|sent| sent.as_ref().ok());
-        if let Some(request) = httpdesk_core::history::masked_request(&attempt, sent) {
-            state.masked_sent.lock().unwrap().insert(run_id.clone(), request);
-        }
+    let sent = result.as_ref().ok().and_then(|sent| sent.as_ref().ok());
+    if let Some(request) = httpdesk_core::history::masked_request(&attempt, sent) {
+        state.masked_sent.lock().unwrap().insert(run_id.clone(), request);
     }
     let masked_error = match &result {
         Ok(Err(e)) => httpdesk_core::history::masked_error(&attempt, e),
@@ -1063,9 +1057,10 @@ async fn send_request<R: tauri::Runtime>(
     }
 }
 
-/// The request Terminal send `run_id` put on the wire, masked as History masks it
-/// (`history::masked_request`), for the page to hand the Terminal's program: handed
-/// over once. Null for a send that wasn't a Terminal's, or put nothing on the wire.
+/// The request send `run_id` from a tab put on the wire, the user's or a Terminal's,
+/// masked as History masks it (`history::masked_request`), for the page to hand a
+/// Terminal's program (`httpdesk send`, `httpdesk response`): handed over once. Null for
+/// a send that put nothing on the wire.
 #[tauri::command]
 fn masked_sent_request(state: State<'_, AppState>, run_id: String) -> Option<exec::SentRequest> {
     state.masked_sent.lock().unwrap().remove(&run_id)
@@ -1115,7 +1110,7 @@ struct RunProgress {
 /// One request's progress in a Run (see `run::RunEvent`): `sending`, then `sent` (with
 /// the response, its body kept for the viewer), `failed` (blocked or no response) or
 /// `cancelled` (stopped while sending). `failed` is GLOSSARY's: a 4xx or 5xx alone isn't.
-/// A `sent` of a Terminal run carries its request as sent and a `failed` why it
+/// A `sent` carries its request as sent and a `failed` why it
 /// failed, each masked as History masks it, for the page to tell a Terminal's program
 /// (`httpdesk response`, a Terminal run's rows), as `masked_sent_request` and
 /// `masked_send_error` give a send's.

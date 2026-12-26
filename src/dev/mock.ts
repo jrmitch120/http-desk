@@ -889,7 +889,7 @@ const jarKey = (c: Pick<StoredCookie, "domain" | "path" | "name">) => `${c.domai
 const sentCookies: string[] = [];
 /** Who each send from a tab was made for (`send_request`'s `origin`): a Terminal's number and name, or null for the user's own. In order. */
 const sentOrigins: (SendOrigin | null)[] = [];
-/** The request each Terminal send put on the wire, masked, by run id, until taken (`masked_sent_request`). */
+/** The request each send from a tab put on the wire, masked, by run id, until taken (`masked_sent_request`). */
 const maskedSent = new Map<string, SentRequest>();
 /** Why each failed send from a tab failed, masked, by run id, until taken (`masked_send_error`). */
 const maskedErrors = new Map<string, SendError>();
@@ -1795,9 +1795,9 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
     headers: r.headers.items.filter((h: { enabled: boolean }) => h.enabled).map((h: { name: string; value: string }) => [h.name, h.value]),
   });
   sentOrigins.push(args.origin ? clone(args.origin) : null);
-  // Like the shell: a Terminal send's request as sent is kept, masked, for the page to take.
+  // Like the shell: the request as sent is kept, masked, for the page to take, whoever sent it.
   const keepMasked = (request: SentRequest) => {
-    if (args.origin) maskedSent.set(args.runId, masked(clone(request), values));
+    maskedSent.set(args.runId, masked(clone(request), values));
   };
   let response: HttpResponse;
   try {
@@ -2928,13 +2928,15 @@ mockIPC(
             if (stopped) throw newServerError(stopped);
             notePromptServer(request);
             // Like the shell: a Terminal run's sends are recorded in History, marked with its Terminal.
-            // Like the shell: what a send keeps masked goes with its progress (a Terminal run's request as sent, and why it failed).
+            // Like the shell: what a send keeps masked goes with its progress (the request as sent, and why it failed).
             let sentRequest: SentRequest | null = null;
             const response = (await (args.origin ? sendFromTab({ ...request, origin: args.origin }) : mockSend(request)).finally(() => {
               sentRequest = maskedSent.get(runId) ?? null;
               maskedSent.delete(runId);
               maskedErrors.delete(runId);
             })) as HttpResponse;
+            // (`mockSend` alone, a user's Run's, keeps nothing.)
+            sentRequest ??= masked(clone(response.request), maskedValues(request));
             const tests = response.tests ?? [];
             failed = tests.some((t) => !t.passed);
             const failing = tests.filter((t) => !t.passed).map((t) => `"${t.name}": ${t.message}`);

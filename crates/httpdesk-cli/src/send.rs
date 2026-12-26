@@ -24,7 +24,8 @@ variables, cookies and earlier responses), shown in the window like any send.
 Name the request by its file, from this folder, and its `###` name or `# @name`:
   httpdesk send api/pets.http#Create pet
 
-Prints the request as sent (`>` lines; Secrets, prompt answers and credential
+Prints when it was sent, with which environment and how long the response took
+(`sent:`), the request as sent (`>` lines; Secrets, prompt answers and credential
 headers masked, a file that isn't text as one line naming it and its size, the
 first 4 KB of its body), the status and response headers (`<` lines), the first
 4 KB of the body, the test results and what the scripts logged.
@@ -53,6 +54,7 @@ Options:
   --full        Print the whole body, and the whole body of the request as sent
   --json        Print one JSON object: request (method, url, headers, body: as
                 printed, bodySize: bytes sent, bodyMore: bytes of it not printed),
+                sentAt (UTC), environment (null for none), timeMs,
                 response (status, statusText, headers, body: text, size, more),
                 tests, logs, warnings, failed; with selectors, `selected` too.
                 A refusal is an `error` with a `code` and a `message`, its code one of
@@ -194,10 +196,25 @@ fn selected(selectors: &[Selector], sent: Result<Value, live::Failure>, format: 
     }
 }
 
-/// A send's result as lines: the request as sent (`>`), the response's status and
+/// When a send went out, with which environment, and how long its response took, on one
+/// line. None from an app that doesn't say.
+fn sent_line(sent: &Value) -> Option<String> {
+    let at = sent["sentAt"].as_str()?;
+    let environment = match sent["environment"].as_str() {
+        Some(name) => format!("with environment {name}"),
+        None => "with no environment".to_string(),
+    };
+    let time = sent["timeMs"].as_u64().map_or(String::new(), |ms| format!(", {ms} ms"));
+    Some(format!("sent: {at} {environment}{time}"))
+}
+
+/// A send's result as lines: when and how it was sent, the request as sent (`>`), the response's status and
 /// headers (`<`), its body, then the tests, the log and the warnings. `command` is
 /// the one a body cut short is to be asked for again with (`--full`).
 fn print(command: &str, sent: &Value) {
+    if let Some(line) = sent_line(sent) {
+        println!("{line}");
+    }
     let request = &sent["request"];
     if request.is_object() {
         println!("> {} {}", text(&request["method"]), text(&request["url"]));

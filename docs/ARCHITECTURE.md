@@ -64,8 +64,8 @@ crates/httpdesk-cli/    the `httpdesk` command-line program (Cargo binary `httpd
   problems.rs           `httpdesk problems [--json]`: the Problems panel's list, printed as `check` prints findings
   send.rs               `httpdesk send [--full] [--json] <file>#<request>`: asks for a Terminal send, prints its result
   select.rs             `send`'s and `response`'s selectors (`--jsonpath`, `--header`, `--status`): the values to print in place of the whole result
-  guide.rs              `httpdesk guide`: prints the guide built from `guide.md`
-  guide.md              the guide's prose, with a `<!-- generated: … -->` line where each table goes
+  guide.rs              `httpdesk guide`: prints a part of the guide built from `guide.md`: the core or a topic
+  guide.md              the guide's prose, with a `<!-- generated: … -->` line where each table goes and a `<!-- topic: … -->` line where each part starts
   build.rs              makes the guide's tables from their single sources and fills them into `guide.md`; writes the guide with and without the live commands' section
   src/run.rs            `httpdesk run`: a Terminal run of files, folders and requests, its rows and exit codes (`report`, shared with `runner`)
   src/runner.rs         `httpdesk runner`: the current Run, whoever started it (read only)
@@ -2837,11 +2837,22 @@ answers, how to send them: see "Terminals driving the app"). `--help` names it i
 lines as the thing to read before editing `.http` files. The prose is one file,
 `crates/httpdesk-cli/src/guide.md`; `build.rs` replaces each `<!-- generated: … -->`
 line in it with a table made from that table's single source, and the result is
-compiled into the program, so the guide always describes the version installed:
+compiled into the program, so the guide always describes the version installed.
+
+It prints in parts, since agents' harnesses cut a long command's output or show only its
+first lines (the whole connected guide is about 35 KB; Claude Code shows up to 30,000
+characters): `httpdesk guide` prints the core (file anatomy, `#~` lines, editing an
+existing file, what to check before finishing) and lists the topics, and `httpdesk guide
+<topic>` one of them (`requests`, `environments`, `scripts`, and connected `app` and
+`waiting`, which elsewhere say HttpDesk isn't connected and exit 3); `httpdesk guide all`
+prints everything. In `guide.md`, `<!-- topic: name | what it covers -->` starts a
+topic's lines and `<!-- topic: core -->` goes back to the core. A test keeps every part
+under 12,000 bytes (`LONGEST` in `tests/cli/guide.rs`): one that outgrows it is split.
 
 | Table | Made from |
 |---|---|
 | `directives` | the parser's `KNOWN_DIRECTIVES`, each with the editors that read it (the portability `TABLE`'s row for it) and how to write it and what it does (`DIRECTIVES` in `build.rs`). The build fails when the parser knows a directive `DIRECTIVES` doesn't describe, or the other way round |
+| `topics` | the `<!-- topic: … -->` lines of `guide.md` |
 | `dynamic variables` | `crates/httpdesk-core/dynamic-variables.json`: each name written with its arguments, and its description |
 | `script api` | `crates/httpdesk-core/src/script/api.json`, then what throws "isn't supported in HttpDesk": the names `prelude.js` passes to `unsupported`, `unsupportedNamespace`, `partlySupported` and `UnsupportedApiError` |
 
@@ -3337,12 +3348,15 @@ which the command turns into its reply:
 {"result":{
   "request":{"method":"GET","url":"https://api.example.com/pets?key=••••••••","headers":[["Authorization","••••••••"]],
              "body":null,"bodySize":0,"bodyMore":0},
+  "sentAt":"2026-11-04T07:00:00.000Z","environment":"dev","timeMs":38,
   "response":{"status":200,"statusText":"OK","headers":[["content-type","application/json"]],
               "body":{"text":"{\"items\":[…","size":10000,"more":5904}},
   "tests":[{"name":"is 200","passed":true,"message":null}],"logs":[],"warnings":[],"failed":null}}
 ```
 
-`response.body.text` is the first 4096 bytes of the body as text (cut between
+`sentAt` is when the send went out (UTC), `environment` the one it went out with (null
+for none) and `timeMs` the response's time, rounded: from the send's `SendOutcome`, so
+`response` gives the send's own, whatever is selected since. `response.body.text` is the first 4096 bytes of the body as text (cut between
 characters), or all of it with `full`; `size` is the body's bytes and `more` how many
 `text` leaves out. A body that isn't text has `text` null and `more` equal to `size`.
 `request.body` is the request's **body echo** (`SentRequest.bodyEcho`, below), cut like
@@ -3390,10 +3404,10 @@ back only masked, in `request`.
 
 `request` is the request as sent with credential headers, Secret values and prompt
 answers masked as History masks them (ADR-0009), and the page never masks. Every
-`send_request` from a tab makes its `send::Attempt` note the values to mask, recorded or
-not (`Attempt::masking`); one with an `origin`, or one History records, is made
-`Attempt::for_history` and also keeps its body and body echo whole up to History's cap.
-When a send with an `origin` ends, the shell keeps `history::masked_request` (the
+`send_request` from a tab, and every request of a Run, makes its `send::Attempt` note
+the values to mask and keep its body and body echo whole up to History's cap, recorded or
+not and whoever sends it (`Attempt::for_history`).
+When a send from a tab ends, the shell keeps `history::masked_request` (the
 response's request, else the one that went out) by run id until the page takes it with
 `masked_sent_request` (once; a page reload drops what wasn't taken). Its body and echo
 are masked whole and only then cut (`Masking::whole_then_cut`), so a masked value across
@@ -3424,7 +3438,7 @@ its 10 MB cap in `body_preview`; one that isn't keeps its echo
 alone, with no `body_preview` (#353, ADR-0009), so the store grows by the echo, not
 the file.
 
-Without `--json` the CLI prints the request as sent on `>` lines (its body echo, and,
+Without `--json` the CLI prints a `sent:` line (when, the environment, the time), the request as sent on `>` lines (its body echo, and,
 when that was cut, `[N more bytes not printed (M bytes sent): …]`), the status and
 response headers on `<` lines, a blank line and the body (with a note of what was cut,
 or that it isn't text), then `tests:`, `log:` and `warning:` lines; a failure's reason
@@ -3438,13 +3452,13 @@ sending it or opening or changing a tab. It is addressed as `send` is and sends 
 (`send::call`, whose `--full` hint names the command). The page finds the request's tab
 and answers from its `RunState` with `sendResult`, so the result is `send`'s shape.
 Responses live only on a tab's run (ADR-0006: closing the tab releases the body), so a
-request with no tab has none. `request` is the masked request a Terminal send took from
-the shell, kept on the run as `RunState.sentRequest` (`AppStore.keepSentRequest`, which
+request with no tab has none. `request` is the masked request the page took from
+the shell when the send ended, the user's or a Terminal's, kept on the run as `RunState.sentRequest` (`AppStore.keepSentRequest`, which
 `sendTab` calls before it records the send as ended, so `response --wait` collecting a
 Pending send echoes it too) and
-carried over a later cancelled send as the response is; after the user's own send it is
-null (the shell keeps a masked request only for sends with an origin), and the CLI
-prints no `>` lines. **It reports the latest send** (#361), never an earlier response:
+carried over a later cancelled send as the response is; a request a Run sent last has
+the one its `run-progress` event carried (`RunItem.sentRequest`), a user's Run included.
+**It reports the latest send** (#361), never an earlier response:
 the Session keeps, per request (`exchangeKey` of its file and request key), how its
 latest send went (`SessionStore.startSend` / `latestSend`, a `LatestSend`: `sending`, or
 `sendTab`'s `SendOutcome`), recorded by `AppStore.sendTab` for every send that gets past
@@ -3494,14 +3508,14 @@ selectors".
 **The guide and the hint** (#340). Connected (`Connection::open` succeeds; nothing is
 sent), `httpdesk guide` prints a second build of the guide: `guide.md`'s lines between
 `<!-- connected -->` and `<!-- end -->` kept and those between `<!-- not connected -->`
-and `<!-- end -->` dropped, which puts in "Using the open app" (each live command, a
+and `<!-- end -->` dropped, which puts in the topics `app` and `waiting` (each live command, a
 Terminal send, the refusals by code, dialogs going to the user, the selected
 environment being the user's) in place of "you can't send requests from here". Not
-connected it prints the other build, the phase 1 guide byte for byte. `build.rs` writes
-both (`guide.md`, `guide-connected.md`). Connected, `check` ends its lines (not its
+connected it prints the other build, without them. `build.rs` writes both, in parts
+(`guide.rs`, `FILES` and `CONNECTED`). Connected, `check` ends its lines (not its
 `--json`) with one line naming `httpdesk send`. `tests/cli/connected.rs` covers both
-against the fake app, and fails when a command `--help` lists as live isn't in the
-section.
+against the fake app, and fails when a command `--help` lists as live isn't in
+those topics.
 
 **Tests.** Two seams and one file between them (#321): `forwarded-commands.json` in the
 core's fixtures holds sample forwarded messages, the page's reply to each and what the
@@ -3521,7 +3535,7 @@ already sending, and each blocked send, with nothing sent),
 name, the reply for accept, decline and "Send without scripts", a cancelled command
 closing its dialog or cancelling its send, and which commands are answered meanwhile),
 `tests/cli/send.rs` (what the CLI asks, prints and exits with) and
-`ipc_tests/terminal_send.rs` (the shell masking the request of a send with an origin,
+`ipc_tests/terminal_send.rs` (the shell masking the request of a send, the user's own included,
 its body and body echo masked whole before the cut, a multipart text field masked in the
 echo beside a file part that is one line, a failed or blocked send's reason kept masked
 for the page (`masked_send_error`), also for the user's own send, and none kept for a

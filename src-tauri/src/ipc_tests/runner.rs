@@ -133,6 +133,24 @@ fn a_run_reports_each_request_in_order_and_keeps_each_response_for_the_viewer() 
 }
 
 #[test]
+fn a_users_run_reports_each_request_as_sent_masked() {
+    let h = Harness::new();
+    let (url, _) = path_server();
+    let (_ws, selection) =
+        workspace(&h, &format!("# @prompt otp\nGET {url}/one\nCookie: sid=s3cr3t\nX-Otp: {{{{otp}}}}\n"));
+    h.ok("answer_prompts", json!({ "requestKey": "k0", "answers": { "otp": "842913" } }));
+    let events = progress_events(&h);
+
+    h.ok("run_requests", json!({ "runId": "run1", "selection": selection, "options": {} }));
+
+    let sent = events.try_iter().last().unwrap()["sentRequest"].clone();
+    assert_eq!(sent["url"], format!("{url}/one"));
+    for header in [["Cookie", "••••••••"], ["X-Otp", "••••••••"]] {
+        assert!(sent["headers"].as_array().unwrap().contains(&json!(header)), "{header:?} in {sent}");
+    }
+}
+
+#[test]
 fn stopping_a_run_cancels_the_request_in_flight_and_sends_nothing_after_it() {
     let h = Harness::new();
     let (url, received) = path_server();

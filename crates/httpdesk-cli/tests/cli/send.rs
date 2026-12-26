@@ -18,6 +18,9 @@ fn sent() -> Value {
             "bodySize": 14,
             "bodyMore": 0,
         },
+        "sentAt": "2026-11-04T07:00:00.000Z",
+        "environment": "dev",
+        "timeMs": 42,
         "response": {
             "status": 201,
             "statusText": "Created",
@@ -66,6 +69,7 @@ fn a_send_prints_the_request_as_sent_the_response_its_tests_and_its_log() {
     assert_eq!(
         run.lines(),
         [
+            "sent: 2026-11-04T07:00:00.000Z with environment dev, 42 ms",
             "> POST https://api.example.com/pets?key=••••••••",
             "> Authorization: ••••••••",
             "> Content-Type: application/json",
@@ -144,7 +148,8 @@ fn a_body_that_isnt_text_and_one_that_is_empty_are_said_not_printed() {
 }
 
 /// The lines `send` prints for a request whose echoed body is `body` (`bodySize` bytes
-/// sent, `bodyMore` of the echo left out), up to the response's status line.
+/// sent, `bodyMore` of the echo left out), from the request line up to the response's
+/// status line.
 fn request_lines(body: &str, size: u64, more: u64, full: bool) -> Vec<String> {
     let ws = Workspace::new();
     let mut result = sent();
@@ -157,7 +162,7 @@ fn request_lines(body: &str, size: u64, more: u64, full: bool) -> Vec<String> {
         args.push("--full");
     }
     let run = ws.httpdesk_with(&replying(result).env(), &args);
-    run.lines().into_iter().take_while(|line| !line.starts_with("< ")).map(str::to_string).collect()
+    run.lines().into_iter().skip(1).take_while(|line| !line.starts_with("< ")).map(str::to_string).collect()
 }
 
 #[test]
@@ -235,7 +240,7 @@ fn a_request_sent_without_a_body_and_warnings_from_the_send() {
     let run = ws.httpdesk_with(&replying(result).env(), &["send", "a.http#x"]);
 
     let lines = run.lines();
-    assert_eq!(lines[..2], ["> GET https://api.example.com/pets", "< 201 Created"]);
+    assert_eq!(lines[1..3], ["> GET https://api.example.com/pets", "< 201 Created"]);
     assert_eq!(*lines.last().unwrap(), "warning: Sent without scripts: the response handler didn't run.");
 }
 

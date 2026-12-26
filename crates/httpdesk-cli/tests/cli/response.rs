@@ -7,11 +7,14 @@ use serde_json::{json, Value};
 use crate::fake_app::{pending, refusal, FakeApp};
 use crate::support::Workspace;
 
-/// What the page answers: a response the window holds, in `send`'s shape. The user's
-/// own send leaves no request as sent to echo.
+/// What the page answers: a response the window holds, in `send`'s shape, here with no
+/// request as sent (the shell no longer held it).
 fn held() -> Value {
     json!({
         "request": null,
+        "sentAt": "2026-11-04T07:00:00.000Z",
+        "environment": "dev",
+        "timeMs": 42,
         "response": {
             "status": 200,
             "statusText": "OK",
@@ -58,6 +61,7 @@ fn a_response_prints_as_a_send_does() {
     assert_eq!(
         run.lines(),
         [
+            "sent: 2026-11-04T07:00:00.000Z with environment dev, 42 ms",
             "< 200 OK",
             "< content-type: application/json",
             "",
@@ -78,7 +82,7 @@ fn a_response_of_a_terminal_send_has_the_request_as_sent_too() {
 
     let run = ws.httpdesk_with(&replying(result).env(), &["response", "a.http#x"]);
 
-    assert_eq!(run.lines()[..2], ["> GET https://api.example.com/pets?key=••••••••", "< 200 OK"]);
+    assert_eq!(run.lines()[1..3], ["> GET https://api.example.com/pets?key=••••••••", "< 200 OK"]);
 }
 
 #[test]
@@ -116,7 +120,8 @@ fn a_terminal_sends_binary_body_is_echoed_as_one_line_and_a_cut_one_names_respon
         run.lines()
             .into_iter()
             .take_while(|line| !line.starts_with("< "))
-            .skip(1)
+            // (The `sent:` line and the request line.)
+            .skip(2)
             .map(str::to_string)
             .collect::<Vec<_>>()
     };
@@ -332,8 +337,21 @@ fn response_help_and_the_guide_say_how_to_collect_a_pending_sends_result() {
     assert!(help.contains("--wait <seconds>"), "{help}");
     assert!(help.contains("5 its latest send is still going"), "{help}");
 
-    let guide = ws.httpdesk_with(&FakeApp::replying(still_going()).env(), &["guide"]).stdout;
-    let live = unwrapped(&guide[guide.find("## Using the open app").expect("the guide has the section")..]);
+    let guide = ws.httpdesk_with(&FakeApp::replying(still_going()).env(), &["guide", "waiting"]).stdout;
+    let live = unwrapped(&guide);
     assert!(live.contains("response --wait <seconds>"), "{live}");
     assert!(live.contains("collect"), "{live}");
+}
+
+#[test]
+fn a_response_says_a_send_with_no_environment_had_none_and_an_app_that_doesnt_say_when_gets_no_sent_line() {
+    let ws = Workspace::new();
+    let mut result = held();
+    result["environment"] = Value::Null;
+    let run = ws.httpdesk_with(&replying(result.clone()).env(), &["response", "api/pets.http#List pets"]);
+    assert_eq!(run.lines()[0], "sent: 2026-11-04T07:00:00.000Z with no environment, 42 ms");
+
+    result.as_object_mut().unwrap().retain(|key, _| !["sentAt", "environment", "timeMs"].contains(&key.as_str()));
+    let run = ws.httpdesk_with(&replying(result).env(), &["response", "api/pets.http#List pets"]);
+    assert_eq!(run.lines()[0], "< 200 OK");
 }

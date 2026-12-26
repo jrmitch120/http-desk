@@ -91,7 +91,8 @@ test("run sends its targets' requests in the order given, once each, in the Runn
     ["Create pet", "passed", 201],
   ]);
   expect(result[0]).toMatchObject({ file: "/demo/api/pets.http", tests: { passed: 0, failed: 0 }, error: null });
-  expect(result[0].timeMs).toEqual(expect.any(Number));
+  // Whole milliseconds: the CLI reads them as such.
+  expect(result[0].timeMs).toBe(12);
   expect((await sentRequests(page)).map((r) => r.method)).toEqual(["GET", "GET", "POST"]);
   await expect(runner(page)).toContainText("Get pet image, api, pets.http (from Terminal 1)");
   await expect(runner(page)).toContainText("Run: 3 passed");

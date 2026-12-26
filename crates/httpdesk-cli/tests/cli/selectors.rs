@@ -214,9 +214,8 @@ fn help_for_send_and_response_and_the_guides_live_section_list_the_selectors() {
     }
 
     let app = FakeApp::replying(json!({ "error": { "code": "unknown-command", "message": "none" } }));
-    let guide = ws.httpdesk_with(&app.env(), &["guide"]).stdout;
-    let live = &guide[guide.find("## Using the open app").unwrap()..guide.find("## Before you finish").unwrap()];
+    let guide = ws.httpdesk_with(&app.env(), &["guide", "app"]).stdout;
     for words in ["--jsonpath <path>", "--header <name>", "--status", "`no-match`", "{{name.response.body.$.path}}"] {
-        assert!(live.contains(words), "the guide's live section has no {words}");
+        assert!(guide.contains(words), "the guide's `app` topic has no {words}");
     }
 }

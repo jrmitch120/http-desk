@@ -28,11 +28,14 @@ fn check_help_says_how_to_call_it() {
 }
 
 #[test]
-fn guide_help_says_it_takes_no_options() {
+fn guide_help_lists_its_topics_and_it_takes_no_options() {
     let ws = Workspace::new();
     let run = ws.httpdesk(&["guide", "--help"]);
     assert_eq!(run.code, 0);
-    assert!(run.stdout.starts_with("Usage: httpdesk guide\n"), "{}", run.stdout);
+    assert!(run.stdout.starts_with("Usage: httpdesk guide [topic]\n"), "{}", run.stdout);
+    for topic in ["requests", "environments", "scripts", "app", "waiting", "all"] {
+        assert!(run.lines().iter().any(|l| l.starts_with(&format!("  {topic} "))), "no {topic}: {}", run.stdout);
+    }
     assert_eq!(ws.httpdesk(&["guide", "--json"]).code, 2);
 }
 

@@ -149,7 +149,7 @@ impl Masking {
 }
 
 /// The request a send put on the wire, masked as its History entry's is, whether or
-/// not History records it: what a Terminal send hands back to the Terminal's program
+/// not History records it: what a Terminal's program is told was sent, whoever sent it
 /// (ADR-0016). The request `sent`'s response carries (the last one, after redirects,
 /// with the cookies the jar added), else, for a send that got no response, the one
 /// `attempt` saw go out. `None` if nothing went out, or the attempt wasn't made
@@ -176,8 +176,7 @@ pub struct MaskedSendError {
 
 /// Send error `error` masked as a History entry's is: it can quote the resolved URL.
 /// What is said about a failed send outside the window (to a Terminal's program,
-/// ADR-0016). `None` if the attempt wasn't made [`Attempt::for_history`] or
-/// [`Attempt::masking`].
+/// ADR-0016). `None` if the attempt wasn't made [`Attempt::for_history`].
 pub fn masked_error(attempt: &Attempt, error: &ExecError) -> Option<MaskedSendError> {
     let masking = Masking { values: attempt.masked_values()? };
     Some(MaskedSendError {

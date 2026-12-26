@@ -38,8 +38,9 @@ const userSends = async (page: Page) => {
 };
 
 test("after the user's send, response answers with that response in send's shape, sending nothing and leaving the tabs", async ({ page }) => {
-  await openApp(page);
+  await openApp(page, "?asSent=1");
   await openRequest(page, ["api", "pets.http"], "List pets");
+  const before = new Date().toISOString();
   await userSends(page);
   await openRequest(page, ["api", "pets.http"], "Create pet");
 
@@ -47,8 +48,11 @@ test("after the user's send, response answers with that response in send's shape
 
   const body = '{"items":[{"id":1,"name":"Rex","tags":["good","dog"],"active":true},{"id":2,"name":"Tom","tags":[],"active":false,"owner":null}],"method":"GET"}';
   expect(result).toEqual({
-    // The user's own send leaves no masked request as sent to echo.
-    request: null,
+    // The user's own send, its credential header masked, as a Terminal's is.
+    request: expect.objectContaining({ method: "GET", url: "http://127.0.0.1:8765/pets?limit=20", headers: expect.arrayContaining([["Authorization", "••••••••"]]) }),
+    sentAt: expect.any(String),
+    environment: "local",
+    timeMs: 38,
     response: {
       status: 200,
       statusText: "OK",
@@ -65,6 +69,8 @@ test("after the user's send, response answers with that response in send's shape
     warnings: [],
     failed: null,
   });
+  const { sentAt } = result as unknown as { sentAt: string };
+  expect(sentAt >= before && sentAt <= new Date().toISOString()).toBe(true);
   expect(await sentRequests(page)).toHaveLength(1);
   await expect(tabs(page)).toHaveCount(2);
   await expect(activeTab(page)).toContainText("Create pet");
@@ -340,14 +346,15 @@ async function runFile(page: Page, ...path: string[]) {
 
 test("after the user's Run, response reports what the Run got for each request, not an earlier send, and touches no tab", async ({ page }) => {
   await openApp(page, "?asSent=1");
-  // An earlier Terminal send echoes its masked request; a Run's sends leave none.
   expect((await terminalSend(page, "api/pets.http", "List pets")).request).not.toBeNull();
 
   await runFile(page, "api", "pets.http");
   await expect(runner(page)).toContainText("Run: 3 passed");
 
   const listed = await held(page, "api/pets.http", "List pets");
-  expect(listed.request).toBeNull();
+  // As sent by the user's own Run, masked as a Terminal's is.
+  expect(listed.request!.headers).toContainEqual(["Authorization", "••••••••"]);
+  expect(listed).toMatchObject({ environment: "local", timeMs: 38, sentAt: expect.any(String) });
   expect(listed.response.status).toBe(200);
   // Requests never open in a tab are reported too.
   const created = await held(page, "api/pets.http", "Create pet");

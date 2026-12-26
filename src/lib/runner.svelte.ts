@@ -45,7 +45,11 @@ export interface RunItem {
   state: RunItemState;
   /** Its response, kept for the viewer until the run is replaced. */
   response?: HttpResponse;
-  /** A Terminal run's: the request as sent, masked as History masks it (what `httpdesk response` echoes). */
+  /** The environment it is sent with: the one selected as the run started, null where its folders don't define it (ADR-0004). */
+  environment: string | null;
+  /** When it was sent (ISO 8601, UTC), once it has been. */
+  sentAt?: string;
+  /** The request as sent, masked as History masks it (what `httpdesk response` echoes). */
   sentRequest?: SentRequest;
   /** Why it got no response. */
   error?: SendError;
@@ -159,6 +163,8 @@ export interface RunnerHost {
   loadDoc(path: string): Promise<Doc | null>;
   isRequestDirty(path: string, key: string): boolean;
   updateSettings(patch: Partial<AppSettings>): Promise<boolean>;
+  /** The environment a request in the file at `path` is sent with, null for none. */
+  sentEnvironment(path: string): string | null;
   /** The Protected environment a send of `method` from the file at `path` needs confirming for, if any. */
   guardedEnvironment(path: string, method: string): string | null;
   releaseResponse(response: HttpResponse | undefined): void;
@@ -366,6 +372,7 @@ export class RunnerStore {
     switch (p.state) {
       case "sending":
         item.state = "sending";
+        item.sentAt = new Date().toISOString();
         // From here it is the request's latest send (`httpdesk response` reports it).
         this.latestSendEnds.set(p.index, session.startSend(item.path, item.key));
         break;
@@ -373,7 +380,7 @@ export class RunnerStore {
         item.state = p.failed ? "failed" : "passed";
         item.response = p.response;
         if (p.sentRequest) item.sentRequest = p.sentRequest;
-        this.endLatestSend(p.index, { kind: "sent", runId, response: p.response });
+        this.endLatestSend(p.index, { kind: "sent", runId, response: p.response, environment: item.environment, sentAt: item.sentAt ?? new Date().toISOString() });
         session.markTests(item.key, p.response.tests);
         // Its exchange, Global variables and cookies are now the Session's latest.
         session.version++;
@@ -499,6 +506,7 @@ export class RunnerStore {
         name: displayName(e.args.request),
         method: verbOf(e.args.request.method),
         unsaved: e.unsaved,
+        environment: this.host.sentEnvironment(e.path),
         state: "queued",
       })),
     };

@@ -14,7 +14,7 @@ good edit is one that:
 4. Keeps secrets out of committed files.
 
 This guide comes from the `httpdesk` program installed with HttpDesk, so it describes
-that version. Run `httpdesk check` before you finish (see the last section).
+that version. Run `httpdesk check` before you finish (see "Before you finish").
 
 <!-- not connected -->
 You can't send requests from here: `httpdesk` reads files, and only the user can press
@@ -24,8 +24,16 @@ ran it.
 <!-- connected -->
 You're in a Terminal of the running HttpDesk, so you can also work with its window:
 send a request as if the user pressed Send, run several as one Run in its Runner panel,
-show them what you changed, and read what they have open. See "Using the open app" near the end.
+show them what you changed, and read what they have open. Before your first `send` or
+`run`, read `httpdesk guide app` and `httpdesk guide waiting`.
 <!-- end -->
+
+## Topics
+
+This is the core of the guide, enough for a small edit. The rest is in topics, each
+printed by `httpdesk guide <topic>`. Read a topic **before** you write what it covers:
+
+<!-- generated: topics -->
 
 ## File anatomy
 
@@ -160,6 +168,7 @@ remove the directive and one `~` from each of its items. If you leave any item i
 The first form field actually sent never starts with `&` (Rider then sends an empty
 body), so after switching off the first field, drop the `&` from the next one.
 
+<!-- topic: requests | Descriptions of params and headers, auth, directives (`# @…` lines), bodies from files and uploads -->
 ## Descriptions of params and headers
 
 `# @param name: text` and `# @header Name: text` lines, in the comment block above the
@@ -203,6 +212,7 @@ HttpDesk knows:
 
 Any other `# @tag` is flagged as an unknown directive. Don't invent directives.
 
+<!-- topic: environments | Variables, environment files, where Secrets go, dynamic variables (`{{$uuid}}`, `{{$timestamp}}`) -->
 ## Variables and environments
 
 `{{name}}` resolves from, highest first: an answered `@prompt` > a pre-request script's
@@ -254,6 +264,7 @@ read). These are all of them, with their arguments:
 An offset is a number and a unit, e.g. `{{$timestamp -1 d}}` or
 `{{$datetime iso8601 2 h}}`. The units are `y`, `M`, `w`, `d`, `h`, `m`, `s` and `ms`.
 
+<!-- topic: requests -->
 ## Bodies from files
 
 A **File line** is `< path` or `<@ path` at column 0, with a space or tab after `<`/`<@`.
@@ -278,6 +289,7 @@ Content-Type: application/json
 A body line that looks like syntax (a `###` line, or a column-0 `>>`, `> {%` or
 `> file.js`) ends the body. Indent it if it's really content.
 
+<!-- topic: scripts | Using one response in a later request, tests, pre-request scripts, the script API -->
 ## Chaining requests and scripts
 
 There are two ways to use one response in a later request. HttpDesk runs both, but
@@ -359,6 +371,7 @@ pre-request script it blocks the send.
 Assert messages should say what was expected and what came back, because that message is
 all the user sees in the Runner.
 
+<!-- topic: core -->
 ## Editing an existing file
 
 - Read the whole file first. Match its style: its `###` names, its comment style (`#`
@@ -375,6 +388,7 @@ all the user sees in the Runner.
   record them.
 
 <!-- connected -->
+<!-- topic: app | The live commands: `status`, `send`, `run`, `runner`, `response` (and its selectors), `open`, `problems` -->
 ## Using the open app
 
 This Terminal is in HttpDesk, and its window answers `httpdesk`'s live commands. They
@@ -409,7 +423,8 @@ together, name them as `<file>#<request>` targets rather than write a throwaway
   selected and the window's Session (the login, cookies and Global variables they
   already have, and earlier responses for Request variables), runs the request's
   scripts, shows in the window and goes into History marked with this Terminal. A
-  request that isn't open opens in the Preview tab. It prints the request as sent
+  request that isn't open opens in the Preview tab. It prints when it was sent, with
+  which environment and how long the response took (`sent:`), the request as sent
   (`>` lines, Secrets and prompt answers masked, a body file that isn't text as one
   line naming it and its size, the first 4 KB of the body), the status and headers
   (`<` lines), the first 4 KB of the body, the test results and what the scripts
@@ -424,7 +439,7 @@ together, name them as `<file>#<request>` targets rather than write a throwaway
   (`httpdesk run api/login.http#Log in api/pets.http`). It opens and changes no tab,
   and uses the selected environment and the user's Runner options (the delay, stop on
   failure). It asks up front what the user's own Run asks (Prompt values, Production,
-  trust, new servers: see below), each dialog naming this Terminal. Like a Terminal
+  trust, new servers: see `httpdesk guide waiting`), each dialog naming this Terminal. Like a Terminal
   send, a Terminal run's sends go into History marked with this Terminal. It prints
   one row per request: its state (`passed`, `failed`, `cancelled`, `not run`), status,
   time, test results and, for one that failed, why in one line; then a summary. No
@@ -434,7 +449,7 @@ together, name them as `<file>#<request>` targets rather than write a throwaway
   an error status alone passes), 4 when the user stopped the Run in the window (code
   `cancelled` in `--json`, beside the rows).
   Interrupting `run` (Ctrl+C) stops the Run, as the Runner panel's Stop button does;
-  pass `run --wait <seconds>` to stop waiting without stopping it (a Pending run, below).
+  pass `run --wait <seconds>` to stop waiting without stopping it (a Pending run: see `httpdesk guide waiting`).
 - `httpdesk runner`: the current Run, the one the window's Runner panel shows, whoever
   started it (you, another Terminal, or the user). It prints `run`'s rows, each saying
   which Terminal started the Run (`from: the user` when none did), and exits as `run`
@@ -448,8 +463,9 @@ together, name them as `<file>#<request>` targets rather than write a throwaway
   declined, cancelled, failed or blocked is reported with the code and exit `send`
   gave it, and one still going (a Pending send, or a Run still sending it) exits 5
   with what it waits on, as `send --wait` did. It answers at once, sends nothing and
-  opens or changes no tab. A request a Run sent last reports what the Run got for it
-  (with `>` lines only for a Terminal run's, as only a Terminal send's has them) while the Runner panel still
+  opens or changes no tab. Its `sent:` line says when that was and with which
+  environment: a send from before your last edit doesn't show what the edit does. A
+  request a Run sent last reports what the Run got for it while the Runner panel still
   shows that Run; otherwise responses live on the request's tab. So a request with no
   tab, or not sent since the window opened, says "not sent yet".
 - Selectors, on `send` and `response`: `--jsonpath <path>`, `--header <name>` and
@@ -475,6 +491,9 @@ together, name them as `<file>#<request>` targets rather than write a throwaway
 you just edited is used as it is on disk, and a file you just created is found. A tab
 with unsaved edits is the user's and is left as it is: `send` refuses it
 (`unsaved-edits`), and `response` and `open` use the window's copy.
+
+<!-- topic: waiting | The user's dialogs, `--wait` and collecting what is still going, refusals and their codes, exit codes -->
+## Dialogs, waiting and refusals
 
 What isn't yours to change: the selected environment, the Runner options, trust and
 settings are the user's, and no command changes them. `send --env <name>` doesn't
@@ -567,6 +586,7 @@ the send still going), and the send carries on in the window; or a Pending run: 
 on in the window.
 
 <!-- end -->
+<!-- topic: core -->
 ## Before you finish
 
 Run `httpdesk check` on the files and folders you changed (`httpdesk check` with no path

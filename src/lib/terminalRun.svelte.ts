@@ -91,7 +91,7 @@ export function rowOf(item: RunItem): RunRow {
     name: item.name,
     state,
     status: item.response?.status ?? null,
-    timeMs: item.response?.timeMs ?? null,
+    timeMs: item.response ? Math.round(item.response.timeMs) : null,
     tests: { passed: tests.length - failed, failed },
     error: state !== "failed" ? null : item.error ? failureMessage(item.error, item.maskedError) : failedTests(tests),
   };
