@@ -154,6 +154,7 @@ export interface MockState {
   agentStarts: { cwd: string; command: string; prompt: string }[];
   /** The settings it last saved. */
   settings: {
+    panelHeight: number;
     /** The Agent command (Settings → General); null until chosen. */
     agentCommand?: string | null;
     theme: string;

@@ -55,7 +55,7 @@ describe("runSummary", () => {
     expect(runSummary([], false)).toMatchObject({ label: "Run: 0 passed", failed: "", text: "Run: 0 passed", passedShare: 0, failedShare: 0, sendingShare: 0 });
   });
 
-  // The bottom bar's Runner item shows a compact form (#235): a glyph and the counts,
+  // The bottom bar's Runner slot shows a compact form (#235): a glyph and the counts,
   // with the failed part ("✕ k") apart so it can be warning-toned.
   describe("compact", () => {
     const queued = (n: number) => Array<RunItemState>(n).fill("queued");

@@ -252,6 +252,15 @@ _Avoid_: terminal drawer, console
 The Terminal the Terminal panel shows, its tab the selected one. Showing the Terminal panel, or clicking Terminal in the panel switcher, puts focus in it.
 _Avoid_: current terminal, selected terminal
 
+**Panel preview**:
+What a bottom bar slot shows of its panel, in a card above it, while the user points at the slot or focuses it from the keyboard: what is in the panel now, or what the panel is for while it is empty, and Open panel, at its normal size or as a Filled panel. The panel itself stays closed; the one already open has none.
+It never shows a Global variable's value, and never starts a Terminal.
+_Avoid_: preview (alone, confused with the Preview tab), peek, hover card
+
+**Filled panel**:
+A panel below the requests made to cover the request and response, with the request tabs, sidebar and bottom bar still in view. It goes back to the size it had when the user asks, or turns to something it covers: a request tab, a request in the Explorer, their own Send, a problem, the `.http` source. A Terminal send or Terminal run leaves it filled. Closed, it next opens at its normal size.
+_Avoid_: maximized panel, full-screen panel
+
 ### OpenAPI
 
 **OpenAPI import**:

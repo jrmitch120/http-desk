@@ -338,15 +338,14 @@ test("a new Terminal never inherits a name, and a Terminal's name goes with it",
   await expect(tabs(page)).toHaveText(["zsh", "zsh"]);
 });
 
-test("the bottom bar's Terminal item and the leave-workspace warning still name programs, not Terminal names", async ({ page }) => {
+test("the bottom bar's Terminal slot and the leave-workspace warning still name programs, not Terminal names", async ({ page }) => {
   await openApp(page, "?roots=/work/shop&recent=/work/shop&platform=mac");
   await startTerminals(page, 2);
   await rename(page, 1, "api server");
   await program(page, 2, "npm");
-  const item = page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("button", { name: /^Show Terminal panel/ });
+  const item = page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("button", { name: /^Terminal:/ });
 
-  await expect(item).toHaveText("2 · npm running", { timeout: 10_000 });
-  await expect(item).toHaveAccessibleName("Show Terminal panel: 2 Terminals, npm running");
+  await expect(item).toHaveAccessibleName("Terminal: 2 Terminals, npm running (⌃`)", { timeout: 10_000 });
 
   await menuClick(page, "open-recent:/work/shop");
 

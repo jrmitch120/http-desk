@@ -215,7 +215,7 @@ test("arrow keys in the panel switcher leave focus there, on Terminal too", asyn
   await openApp(page);
   await startTerminals(page, 1);
   await page.getByRole("radio", { name: "Problems" }).click();
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowLeft");
 
   await expect(panel(page)).toBeVisible();
   await expect(page.getByRole("radio", { name: "Terminal" })).toBeFocused();
@@ -359,7 +359,7 @@ test("a tab is named after the program running in its Terminal, and after its sh
 });
 
 // Which Terminals are asked which program they run, and when: e2e/terminal-bottom-bar.spec.ts
-// (#258: the bottom bar's item tells of the ones the panel doesn't show, so they are asked too).
+// (#258: the bottom bar's Terminal slot tells of the ones the panel doesn't show, so they are asked too).
 
 test("on Windows a tab keeps its shell's name whatever runs in it", async ({ page }) => {
   await openApp(page, "?platform=windows");

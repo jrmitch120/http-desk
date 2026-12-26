@@ -77,7 +77,7 @@ test("an Undefined header variable is underlined, counted on the Headers tab and
 test("the strip never blocks sending", async ({ page }) => {
   await headerValue(page, "{{apiKey}}");
   await expect(strip(page)).toBeVisible();
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(async () => (await sentRequests(page)).length).toBe(1);
   await expect(strip(page)).toBeVisible();
 });

@@ -9,6 +9,9 @@
   // With `oncollapse`, dragging the separator well past the minimum (half the
   // minimum again) calls it mid-drag, for the caller to collapse the pane; no size
   // is reported, so it comes back at the one it had. The keyboard keeps the limits.
+  // `filled` lays the sized pane over the whole, sliding there from its place (`end`
+  // and `stacked` only, as the panel area is). The other pane keeps its layout and the
+  // separator its place, both hidden and out of the Tab order, and `size` is untouched.
   import type { Snippet } from "svelte";
   import { clampPane, type PaneLimits } from "../lib/panes";
 
@@ -23,6 +26,8 @@
     end?: boolean;
     /** Hides the sized pane and the separator (not rendered, not focusable). */
     collapsed?: boolean;
+    /** Lays the sized pane over the other one and the separator (with `stacked` and `end`). */
+    filled?: boolean;
     /** Accessible name of the separator. */
     label: string;
     /** Called with the new size after a drag, a key press or a double-click. */
@@ -33,7 +38,7 @@
     second: Snippet;
   }
 
-  let { size, limits, ratio = false, stacked = false, end = false, collapsed = false, label, onresize, oncollapse, first, second }: Props = $props();
+  let { size, limits, ratio = false, stacked = false, end = false, collapsed = false, filled = false, label, onresize, oncollapse, first, second }: Props = $props();
 
   const id = $props.id();
   let root: HTMLDivElement;
@@ -102,12 +107,14 @@
 </script>
 
 {#snippet sized(content: Snippet)}
-  <div class="pane" class:collapsed id="{id}-sized" style:flex-basis={basis}>
+  <!-- What keeps the filled pane's place, so the other pane's layout (and scrolling) stays as it is. -->
+  {#if filled}<div class="pane" style:flex-basis={basis}></div>{/if}
+  <div class="pane sized" class:collapsed id="{id}-sized" style:flex-basis={basis}>
     {@render content()}
   </div>
 {/snippet}
 
-<div class="split-pane" class:stacked bind:this={root}>
+<div class="split-pane" class:stacked class:filled={filled && !collapsed} style:--sized={basis} bind:this={root}>
   {#if end}
     <div class="pane rest">
       {@render first()}
@@ -171,6 +178,31 @@
   }
   .pane.collapsed {
     display: none;
+  }
+  /* Clipped: the pane slides up from below the whole's end. */
+  .filled {
+    position: relative;
+    overflow: clip;
+  }
+  .filled > .rest,
+  .filled > .separator {
+    visibility: hidden;
+  }
+  .filled > .sized {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    animation: fill 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  @keyframes fill {
+    from {
+      transform: translateY(max(0px, 100% - var(--sized)));
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .filled > .sized {
+      animation: none;
+    }
   }
   /* A 1px line with a wider grab area; hover and drag light it up, keyboard focus rings it. */
   .separator {

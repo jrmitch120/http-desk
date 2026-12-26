@@ -107,6 +107,9 @@
   /* the one width of the forms that edit across files (Modal size="form"): Set
      authorization…, Set header…, Rename variable, Rename Auth configuration */
   --modal-w-form: 640px;
+  /* the strips side by side along the window's bottom edge, the Explorer's footer and the
+     bottom bar: 28 px and the line on top. */
+  --bottom-strip-h: 29px;
   /* the inset of the bars above the response body (its toolbar, the JSONPath
      filter row and the editor's find bar), so their edges line up */
   --bar-pad-y: 6px;
@@ -447,23 +450,6 @@ textarea.input {
   font-family: var(--mono);
   font-size: 12px;
 }
-/* With a count beside its icon (the Problems toggle): as wide as both. */
-.icon-btn.counted {
-  width: auto;
-  gap: var(--space-1);
-  padding: 0 var(--space-1);
-}
-.icon-btn.counted .count {
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-/* Something in it wants attention (problems to see): warning-toned until it's pressed;
-   pressed, its count stays warning-toned. */
-.icon-btn.counted.attention:not(.active),
-.icon-btn.counted.attention .count {
-  color: var(--warning);
-}
-
 /* A full-width row of a list that does something when clicked (opens what it names):
    the file view's outline, History, the Session panel, Problems, the Runner and Find
    usages. `.current` marks the row for where the user is, with `aria-current`. A

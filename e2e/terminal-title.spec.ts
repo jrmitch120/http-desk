@@ -219,16 +219,15 @@ test("the tooltip gives the full title, and the running program", async ({ page 
   await expectTooltip(page, 0, `${title} — claude (Terminal 1)`);
 });
 
-test("the bottom bar's Terminal item and the leave-workspace warning still name programs, not titles", async ({ page }) => {
+test("the bottom bar's Terminal slot and the leave-workspace warning still name programs, not titles", async ({ page }) => {
   await openApp(page, "?roots=/work/shop&recent=/work/shop&platform=mac");
   await startTerminals(page, 2);
   await program(page, 2, "claude");
   await setTitle(page, 2, "✳ Fix the login bug");
   await expect(tabs(page)).toHaveText(["zsh", "✳ Fix the login bug"]);
-  const item = page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("button", { name: /^Show Terminal panel/ });
+  const item = page.getByRole("contentinfo", { name: "Bottom bar" }).getByRole("button", { name: /^Terminal:/ });
 
-  await expect(item).toHaveText("2 · claude running", { timeout: 10_000 });
-  await expect(item).toHaveAccessibleName("Show Terminal panel: 2 Terminals, claude running");
+  await expect(item).toHaveAccessibleName("Terminal: 2 Terminals, claude running (⌃`)", { timeout: 10_000 });
 
   await menuClick(page, "open-recent:/work/shop");
 

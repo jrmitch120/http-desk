@@ -47,12 +47,29 @@ control or the popup layer.
       the Settings button. No sidebar button (the sidebar collapses from its own
       header). No theme button: View → Theme (System / Light /
       Dark, with a check on the current one) and Settings → Theme switch it. No
-      Problems button.
-- [ ] Bottom bar: a thin strip along the bottom of the window, below the panel
-      area, in both themes and at 50% and 150% zoom. Problems at its right end shows
-      "0" muted, or the count in the warning colour (open a workspace with a broken
-      `.http` file); clicking it opens and closes the Problems panel. Typing in a
-      request doesn't make the count flicker; it follows a moment after you stop.
+      panel buttons.
+- [ ] Bottom bar: a thin strip along the bottom of the content area, below the panel
+      area, in both themes and at 50% and 150% zoom; the sidebar runs down beside it. At its
+      left end Session, Terminal, Problems and Runner, evenly spaced and always there, also
+      before any Run and with no Terminal; the active file's facts, Portability, History and
+      Scripts at the right. A click on a slot shows its panel, and its slot gets an accent edge and
+      background; another hides it, wherever focus is. Start a Run, a Terminal with a
+      program in it, and open a workspace with a broken `.http` file: "▶ 1/3" then "✓ 3"
+      over a progress line, the Terminals' count (in the text colour while the program
+      runs) and the Problems count in the warning colour show after the names, and no slot
+      moves during the Run. Pointing at one shows its Panel preview above it, which the pointer can move
+      into; crossing the bar shows none. In the Runner's, Run again and Stop work with the
+      panel closed, and the rows follow the Run. In the others, a click on a Global variable
+      copies its value, one on a Terminal puts focus in it, and one on a problem goes to its
+      line. Open panel at full size, at the end of each, opens the panel over the request and
+      response; over it, the other Panel previews have no such button and their Open panel shows
+      that panel as big. The panel header's button, a double-click on the header's empty part,
+      a request tab, a request in the Explorer, Send, View → Response Position and a problem each bring the request back,
+      with the panel the size it had. With reduced motion set in the OS, neither the preview nor
+      the panel slides. On a Windows touchscreen, the first tap on a slot shows its preview,
+      each button and row in it can be tapped, and a tap elsewhere closes it. At the smallest
+      window all four slots fit, and each preview is inside the window. Typing in a request doesn't make the Problems count flicker; it follows a
+      moment after you stop.
 - [ ] Sidebar: tree with method badges lined up, search box with its results list, and
       the context menu on a request (right-click, and Shift+F10).
 - [ ] Edit menu: right-click a text input, the URL bar, a value field and the response
@@ -102,7 +119,8 @@ The browser tests run a fake Terminal, and the IPC tests a real PTY with `/bin/s
       $SHELL`, your aliases and PATH; on Windows PowerShell 7 if installed, else Windows
       PowerShell). Ctrl+` again from inside hides it and focus returns where it was.
 - [ ] A full-screen program (`vim`, `htop`, `less`, `claude`) draws correctly, in colour,
-      and redraws when the panel or the window is resized; `stty size` matches what you see.
+      and redraws when the panel or the window is resized, and when the panel is made to
+      fill the content area (from its header, and from its Panel preview) and restored; `stty size` matches what you see.
 - [ ] `printf 'é ✓ 😀 ┌─┐\n'` shows each character, and `yes | head -n 200000` scrolls by
       with the window still responsive. `yes` alone, left running for a minute, keeps
       the window responsive and the app's memory level, and Ctrl+C stops it at once.

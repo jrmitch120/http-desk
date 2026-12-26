@@ -92,7 +92,6 @@ Its e2e test measures those, and may expect the dialog to grow.
 | The files an action will create or change, each with the exact text it gets | [FileTexts](#filetexts) |
 | A list of rows that each open or show what they name | [`use:rovingList`](#userovinglist), rows styled [`.list-row`](#buttons-inputs-and-links) |
 | A column of categories beside the one page shown (the Settings rail) | [`use:rovingTabs`](#userovingtabs), tabs styled [`.list-row`](#buttons-inputs-and-links) |
-| An icon button with a count beside it | [`.icon-btn.counted`](#buttons-inputs-and-links) |
 | Two panes the user can resize | [SplitPane](#splitpane) |
 | A grid column the user can resize | a [KeyValueGrid](#keyvaluegrid) column's `resize` ([ColumnResizer](#columnresizer)) |
 | A short label next to an item (method, status, OFF, version) | [Badge](#badge) |
@@ -541,15 +540,9 @@ Global classes in `src/app.css`, not components:
   conventionally text (the find bar's `Aa`, `.*`, `ab`); the `aria-label` still names it.
   `.small` (`--control-h-icon-sm`, 22px) is a notch smaller, for one that sits inside
   text or a tight row (an InfoTip).
-  `.counted` shows a count beside its icon (a `<span class="count">`), as wide as both:
-  the bottom bar's Problems button (`BottomBar.svelte`), which shows "0" too,
-  is given a fixed width there (room for "99+") so a changing count moves nothing, and whose `aria-label` says the count when there is one. With
-  `.attention` it's warning-toned while not pressed (there are problems to see), and
-  pressed, its count stays warning-toned.
   `.quiet` makes a toggle quietly pressed: with `.active`, the hover background and the
   text colour instead of accent. Use it where accent is kept for what needs attention:
-  the topbar's toggles. (The bottom bar's toggles override it to look like any
-  button, see [Bottom bar](#bottom-bar).) The sidebar
+  the topbar's toggles. The sidebar
   rail's marked view follows the same rule (the text colour, the other view muted;
   `e2e/topbar-toggles.spec.ts`). Pressed icon buttons elsewhere (Wrap lines, the find
   bar's) keep the accent, as the Explorer footer's Show all files does.
@@ -937,12 +930,13 @@ column's `resize`). A focusable `separator` (`aria-orientation="vertical"`,
 
 ### SplitPane
 
-`SplitPane.svelte`. Two panes and a `separator` between them: the sidebar, and the
-request/response split.
+`SplitPane.svelte`. Two panes and a `separator` between them: the sidebar, the
+request/response split, and the panel area below them.
 
 - Props: `size`, `limits` (`PaneLimits` from `src/lib/panes.ts`: `min`, `max`, `initial`,
   `step`), `ratio?` (size is a 0–1 share instead of px), `stacked?` (one pane above the
-  other), `collapsed?` (hides the first pane and the separator), `label` (the
+  other), `end?` (the second pane has the size, as the panel area's does), `collapsed?`
+  (hides the sized pane and the separator), `filled?` (below), `label` (the
   separator's accessible name), `onresize(size)`, `oncollapse?()`, and `first` /
   `second` snippets.
 - `collapsed` is how the sidebar collapses to its rail (the header's Collapse sidebar
@@ -952,6 +946,12 @@ request/response split.
   so it comes back at the same width. Whoever hides it moves focus out first if it's
   inside (App.svelte hands focus in the sidebar or on its separator to the rail's marked
   button).
+- `filled` (with `stacked` and `end`) is how the panel area becomes a Filled panel: the
+  sized pane covers the other pane and the separator, sliding up from its place in 200 ms
+  (at once under reduced motion). What it covers is hidden and can't take focus, but stays
+  mounted at the size it had, so its scroll positions are kept. `size` is untouched, so
+  the pane goes back to the same box. App.svelte keeps the request tabs outside the
+  SplitPane, so they stay in view.
 - With `oncollapse`, a pointer drag that takes the sized pane below half its minimum
   calls it mid-drag (the sidebar snaps to the rail). It reports no size, so the pane
   comes back at the last saved one. The keyboard keeps the limits: Home stops at the
@@ -1183,52 +1183,111 @@ the user just did, in the window's bottom-right corner above the Bottom bar.
 
 ### Bottom bar
 
-`BottomBar.svelte`. The strip along the bottom of the window (a `<footer>`, role
-contentinfo, named "Bottom bar"), always shown. Not the **response status bar**, the
+`BottomBar.svelte`. The strip along the bottom of the content area, under the panels it
+opens, with the sidebar (or its rail) running down beside it (a `<footer>`, role
+contentinfo, named "Bottom bar"), always shown. It moves only with the sidebar's width, and is as high as the Explorer's
+footer beside it (`--bottom-strip-h`), so their top lines meet. Not the **response status bar**, the
 strip at the top of the response pane (ResponseViewer's status, time, size, Copy and
 Save); "status bar" alone names neither.
 
-- **The rule: items show state only; a click opens the place where the user acts on
-  it** (a panel, a Settings category via `app.openSettings(category)`, a prompt). No item
+- **The rule: an item only opens or shows something** (a panel, a Settings category via
+  `app.openSettings(category)`, a prompt, a [panel preview](#panel-preview)). No item
   toggles a setting or changes anything by itself, so clicking around the bar never
-  surprises.
-- **Nothing moves.** Every item of the right group has a slot of fixed
-  width, and all but Terminal are always there; a condition changes only what's inside its slot (its text, its tone), never
-  whether the slot is there or how wide it is. Each reads its state: muted in the
-  normal states ("History on", "Scripts trusted", "Scripts ask"), toned in the others.
-  A slot's width comes from its widest text (`data-widest` on a `.slot`, plus
-  `data-also` where which of two is wider depends on the font; laid out invisibly
-  under the shown text, so it follows the font), and text that could still be longer is cut off with an ellipsis, the whole
-  in the tooltip. Changing numbers use tabular numerals. The Runner is the exception
-  to `.slot`: one button of a fixed 120 px, its compact text ("▶ 3/10", "✓ 8 ✕ 2",
-  "■ 2/5") centred in it, the full sentence in its tooltip and accessible name, and its
-  progress as a 2 px line along the button's bottom edge, not a separate bar.
-- Three columns. Left: the active tab's file (display only); it comes and goes, but
-  nothing follows it, and its changing caret has a minimum width ("Ln 9999, Col 999").
-  Centre: the Runner, in the true centre of the window (the side columns share what's
-  left equally); it's there only while there's a Run, and its column keeps the sides
-  where they are whether it is or not, so it comes and goes without moving anything. Right, left to right: Terminal, Portability, History, Scripts, Problems.
-- **Terminal** is the one item of the right group that comes and goes: there only while
-  the workspace has a Terminal, at the group's left end, where nothing follows it. Its
-  slot has a fixed width (`data-widest="2 · claude running"`). It shows the count
-  ("1 Terminal", "2 Terminals"), and with a program running in one the count and the
-  program ("2 · claude running"; with several, how many: "3 · 2 running"), the whole
-  sentence ("3 Terminals, claude and npm running") in its tooltip and accessible name
-  (`terminalSummary`). Muted while only shells run, in the text colour while a program
-  does. A pressed toggle for the Terminal panel.
-- Items sit `--space-3` apart.
-- A clickable item is an owned `.icon-btn.quiet` button, 20 px high in the 24 px bar,
-  with `use:tooltip` naming the state and what clicking opens. A panel's item is a
-  pressed toggle like Problems (`aria-pressed`, `.active`; clicking it while its panel is
-  open closes the panel wherever focus is). Pressed, it still looks like any button: no
-  background off hover and its colours as when not pressed (Problems stays
-  warning-toned with problems), so opening a panel changes nothing in the bar.
+  surprises. Actions belong in a slot's Panel preview, on controls that say what they do.
+- **Nothing at the right end moves.** Portability, History and Scripts each have a permanent
+  slot of fixed width; a condition changes only what's inside its slot (its text, its tone),
+  never whether the slot is there or how wide it is. Its width comes from its widest text
+  (`data-widest`, plus `data-also` where which of two is wider depends on the font; laid
+  out invisibly under the shown text, so it follows the font), and text that could still
+  be longer is cut off with an ellipsis, the whole in the tooltip.
+- **The panels' slots are as wide as their text**, so they sit evenly, with no gap kept for
+  text that isn't there. The Runner's is last, as its text changes throughout a Run: no
+  other slot moves for one. A count that comes, goes or gains a digit moves only the slots
+  after it. Changing numbers use tabular numerals.
+- Left to right: the panels' slots, then at the right end the active tab's file (display
+  only), Portability, History, Scripts. The file's facts come and go without moving
+  anything: the caret, first of them, has a minimum width ("Ln 9999, Col 999"). In a
+  narrow content area the facts are cut off first, then the right end from its left; the
+  slots never give way.
+- **The panels' slots** (`PanelSlots.svelte`, a group named "Panels"): Session, Terminal,
+  Problems, Runner, always there, each an icon, the panel's name and its state after it:
+
+  | Slot | State | Tone |
+  | --- | --- | --- |
+  | Session | none | |
+  | Terminal | how many Terminals, nothing with none | the text colour while a program runs in one |
+  | Problems | the settled count, "99+" above 99, nothing at zero | warning-toned with problems |
+  | Runner | the Run's compact text ("▶ 3/10", "✓ 8 ✕ 2", "■ 2/5"), nothing without a Run; its progress as a 2 px line along the slot's bottom edge | the text colour until an ended Run has been seen in the panel, then its result muted and the line dimmed; "✕ 2" warning-toned |
+
+  Each is a pressed toggle that runs its panel's command (`toggle-session` and so on), or
+  hides the panel if it's the one open, wherever focus is. The open panel's slot has a
+  2 px accent edge along its top and the hover background: the bar is the panels' main
+  switcher. Its accessible name gives the panel, its state in words and its shortcut
+  ("Problems: 2 in the workspace (⇧⌘M)"). It has no tooltip: pointing at it shows its
+  [Panel preview](#panel-preview).
+- The other clickable items, at the right end, are owned `.icon-btn.quiet` buttons, 20 px high in the bar
+  and `--space-3` apart, with `use:tooltip` naming the state and what clicking opens.
+  Each reads its state: muted in the normal ones ("History on", "Scripts trusted",
+  "Scripts ask"), toned in the others.
 - A display-only item (the file's facts) is text, not a button, with a tooltip
   explaining it; give it `tabindex="0"` so keyboard users can reach its tooltip
   ([Tooltip](#tooltip)).
-- Tones: muted for a quiet fact, the text colour for something still at work (a Run to look at, a Terminal running a program), warning-toned for something that changes what a send
-  does (and a Run's failures); accent is not used. The Runner's progress line alone
-  uses the success colour, for the passed share.
+- Tones: `--text-2` for a slot at rest and muted for a quiet fact, the text colour for
+  something still at work (a Run to look at, a Terminal running a program), warning-toned
+  for something that changes what a send does (and for problems and a Run's failures).
+  Accent is only for the open panel's edge. The Runner's progress line alone uses the
+  success colour, for the passed share.
+
+### Panel preview
+
+`PanelPreview.svelte` (GLOSSARY "Panel preview"). The card above a panel's slot in the
+[bottom bar](#bottom-bar), showing what is in the panel now without opening it. 370 px
+wide, from the slot's left edge (kept inside the window), 6 px above it, in the
+[popup layer](#popup-layer) with a larger radius and shadow than a menu's; it rises into
+place in 140 ms, and not at all under reduced motion.
+
+- **When it shows** is `panelPreview` (`src/lib/panelPreview.svelte.ts`), one at a time and
+  never the open panel's. With a pointer: after 300 ms on a slot, 40 ms once one is
+  showing, and it closes 260 ms after the pointer leaves both slot and card. From the
+  keyboard: 120 ms after the slot takes focus. By touch: the first tap on the slot shows it, the
+  second opens the panel. Escape and a click elsewhere close it, and focus in the card goes
+  back to the slot.
+- **Tab** goes as if the card followed its slot: slot, the card's buttons, next slot. Only
+  `button`s in the card count, so give an action a `button`.
+- A control that goes away because the contents changed doesn't close it. If another takes
+  its place (Run again, then Stop), focus moves to that one.
+- **A modal** takes it off the page, so it is never over one. It comes back, focus
+  included, once a Run's up-front dialog is answered; any other modal closes it.
+- **The frame** has the panel's name, a short state at the right (`status`), the contents,
+  and at the end of the bottom row Open panel, then Open panel at full size (an icon
+  button), which opens it as a Filled panel. While a panel is filled already there is none:
+  Open panel then opens the other as big. Each panel's own component fills the frame, and
+  keeps it current while it shows: `SessionPreview`, `RunnerPreview`, `TerminalPreview`,
+  `ProblemsPreview`. `actions` is a snippet of small buttons at the row's left end; one
+  that goes somewhere calls `panelPreview.close()` first, and one that opens the panel is
+  `panelPreview.openPanel(id)`.
+- Rows are `PreviewRow` in a named `role="list"` (the Runner's, with a method badge, are its
+  own): a button across the card, whose name says what it shows and what a click does
+  ("createPet 201: Open Session panel"). They are buttons in a card, not a list of
+  rows ([`use:rovingList`](#userovinglist)), in look and from the keyboard: hover is
+  `--hover`, focus `--focus-ring`, and each is a Tab stop, with no arrow keys. An empty
+  panel's preview has one sentence instead, a `<p class="about">`.
+
+| Preview | Lists |
+| --- | --- |
+| Session | Global variables by name, never their values, then named exchanges with their status |
+| Runner | up to 6 requests with method, name and state; when there are more, failed and sending first, the one being sent always among them. Its buttons run in place, with the Runner panel closed: Run again (with no Run yet, Run and the active tab's file, cut off when long, or none without a tab), Re-run failed when the panel has it, and only Stop while a Run goes |
+| Terminal | each Terminal's number, tab text and Running or Ready, then the active one's last 6 lines, read only while this shows; it never starts one |
+| Problems | the first 5, Portability notes left out, with file and line |
+
+What a click does in the Panel previews other than the Runner's; all but copying close it:
+
+- **Session**: a Global variable's row copies its value, and says Copied (no toast) until
+  another is copied or the preview closes. A named exchange's opens the Session panel.
+- **Terminal**: a row shows that Terminal, with focus in it. New Terminal and Start Agent
+  run their commands. They are 4 px narrower than other small buttons, so that the bottom
+  row fits inside the card.
+- **Problems**: a row opens the file view at the line, in the Preview tab.
 
 ### CheckStrip
 
@@ -1345,6 +1404,7 @@ keyboard handling, the open flag and focus. See the comments in `popup.ts` and
   (`Select tooltip=`, `Checkbox tooltip=`, `Toggle title=`).
 - It shows after 400 ms on hover or keyboard focus. Any key, a scroll or leaving the
   window hides it; Escape hides it without being consumed.
+- It lies over every popup, so a control inside one (a panel preview) can have one.
 - A tooltip on an element that can't take focus (a span) is only reachable with a
   pointer, so don't put anything essential only there. Where a word in a line of text holds more
   (the OpenAPI import footer's "3 environments", whose tooltip names them), make that

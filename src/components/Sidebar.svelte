@@ -502,7 +502,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 32px;
+    height: var(--bottom-strip-h);
     padding: 0 6px;
     border-top: 1px solid var(--border);
   }
