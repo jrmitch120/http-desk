@@ -181,8 +181,14 @@ test("a last send that got no response is answered with why, its Secret and prom
     await form.getByLabel("otp", { exact: true }).fill("842913");
     await form.getByLabel("otp", { exact: true }).press("Enter");
   };
-  const expectMasked = (error: { code: string; message: string }) => {
+  const expectMasked = (error: { code: string; message: string; sent?: unknown }) => {
     expect(error.code).toBe("send-failed");
+    // What went out goes with it.
+    expect(error.sent).toEqual({
+      request: expect.objectContaining({ method: "POST", url: expect.stringContaining("/login?key=••••••••&code=••••••••") }),
+      sentAt: expect.any(String),
+      environment: "local",
+    });
     expect(error.message).toContain("/login?key=••••••••&code=••••••••");
     expect(error.message).not.toContain("dev-token-123");
     expect(error.message).not.toContain("842913");
@@ -387,6 +393,7 @@ test("a request a Run failed is reported with the reason and send's code", async
   const error = await refused(page, "api/pets.http", "Create pet");
 
   expect(error.code).toBe("send-failed");
+  expect(error.sent).toEqual({ request: expect.objectContaining({ method: "POST" }), sentAt: expect.any(String), environment: "local" });
   expect(error.message).toMatch(/^Connection refused: .*Is the server running\?$/);
 });
 

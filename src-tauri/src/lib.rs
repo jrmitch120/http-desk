@@ -1110,9 +1110,9 @@ struct RunProgress {
 /// One request's progress in a Run (see `run::RunEvent`): `sending`, then `sent` (with
 /// the response, its body kept for the viewer), `failed` (blocked or no response) or
 /// `cancelled` (stopped while sending). `failed` is GLOSSARY's: a 4xx or 5xx alone isn't.
-/// A `sent` carries its request as sent and a `failed` why it
-/// failed, each masked as History masks it, for the page to tell a Terminal's program
-/// (`httpdesk response`, a Terminal run's rows), as `masked_sent_request` and
+/// A `sent` carries its request as sent, and a `failed` that (if anything went out) and
+/// why it failed, each masked as History masks it, for the page to tell a Terminal's
+/// program (`httpdesk response`, a Terminal run's rows), as `masked_sent_request` and
 /// `masked_send_error` give a send's.
 #[derive(Clone, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -1128,6 +1128,7 @@ enum RunProgressState {
     Failed {
         error: serde_json::Value,
         masked_error: Option<httpdesk_core::history::MaskedSendError>,
+        sent_request: Option<exec::SentRequest>,
     },
     Cancelled,
 }
@@ -1179,9 +1180,10 @@ async fn run_requests<R: tauri::Runtime>(
                 keep_body(&app.state::<AppState>(), &sent);
                 RunProgressState::Sent { response: Box::new(sent.response), failed, sent_request: masked_request }
             }
-            RunEvent::Failed { error, masked } => RunProgressState::Failed {
+            RunEvent::Failed { error, masked, masked_request } => RunProgressState::Failed {
                 error: serde_json::to_value(&error).unwrap_or_default(),
                 masked_error: masked,
+                sent_request: masked_request,
             },
             RunEvent::Cancelled => RunProgressState::Cancelled,
         };

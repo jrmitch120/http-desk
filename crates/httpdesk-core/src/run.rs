@@ -47,8 +47,9 @@ pub enum RunEvent {
     Sent { sent: Box<Sent>, failed: bool, masked_request: Option<SentRequest> },
     /// It got no response: it was blocked or the network failed. Always a failure.
     /// `masked` is why, masked as History masks it: what is said of it outside the
-    /// window (`httpdesk response`, a Terminal run's row).
-    Failed { error: ExecError, masked: Option<MaskedSendError> },
+    /// window (`httpdesk response`, a Terminal run's row). `masked_request` is as
+    /// `Sent`'s, none if nothing went out.
+    Failed { error: ExecError, masked: Option<MaskedSendError>, masked_request: Option<SentRequest> },
     /// The run was stopped while it was being sent.
     Cancelled,
 }
@@ -203,7 +204,7 @@ async fn run_as(
         // A token the send acquired is masked like a Secret, wherever the request has it.
         let secrets = secrets.with(ctx.session.acquired_tokens().values());
         // (Before the History entry takes what the attempt kept.)
-        let masked_request = result.as_ref().ok().and_then(|sent| history::masked_request(&attempt, Some(sent)));
+        let masked_request = history::masked_request(&attempt, result.as_ref().ok());
         let masked_error = result.as_ref().err().and_then(|e| history::masked_error(&attempt, e));
         if let Some(terminal) = terminal.as_mut() {
             let finished = match &result {
@@ -220,7 +221,7 @@ async fn run_as(
             }
             Err(error) => {
                 reports[index].failed(&error, &secrets);
-                RunEvent::Failed { error, masked: masked_error }
+                RunEvent::Failed { error, masked: masked_error, masked_request }
             }
         };
         let ends_run =

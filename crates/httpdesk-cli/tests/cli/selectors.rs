@@ -146,6 +146,9 @@ fn with_selectors_failed_tests_and_the_log_go_to_stderr_after_the_values_and_exi
     ]);
     result["logs"] = json!(["made pet 7"]);
     result["failed"] = json!("1 test failed");
+    result["sentAt"] = json!("2026-11-04T07:00:00.000Z");
+    result["environment"] = json!("dev");
+    result["timeMs"] = json!(42);
 
     for command in ["send", "response"] {
         let run = httpdesk(command, result.clone(), &["--jsonpath", "$.id", "--status"]);
@@ -154,6 +157,7 @@ fn with_selectors_failed_tests_and_the_log_go_to_stderr_after_the_values_and_exi
         assert_eq!(
             run.stderr.lines().collect::<Vec<_>>(),
             [
+                "sent: 2026-11-04T07:00:00.000Z with environment dev, 42 ms",
                 "tests: 1 passed, 1 failed",
                 "  passed: is created",
                 "  FAILED: has an owner: expected null to be truthy",

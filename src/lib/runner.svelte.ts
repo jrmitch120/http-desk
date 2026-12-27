@@ -47,8 +47,6 @@ export interface RunItem {
   response?: HttpResponse;
   /** The environment it is sent with: the one selected as the run started, null where its folders don't define it (ADR-0004). */
   environment: string | null;
-  /** When it was sent (ISO 8601, UTC), once it has been. */
-  sentAt?: string;
   /** The request as sent, masked as History masks it (what `httpdesk response` echoes). */
   sentRequest?: SentRequest;
   /** Why it got no response. */
@@ -192,7 +190,7 @@ export class RunnerStore {
    * How to record the way each request of the current run that has started sending
    * ended, as its latest send in the Session (`SessionStore.startSend`), by its index.
    */
-  private latestSendEnds = new Map<number, (ended: EndedSend) => void>();
+  private latestSendEnds = new Map<number, { sentAt: string; end: (ended: EndedSend) => void }>();
 
   /**
    * The request with key `key` in file `path` of the current run, with the response it
@@ -372,39 +370,40 @@ export class RunnerStore {
     switch (p.state) {
       case "sending":
         item.state = "sending";
-        item.sentAt = new Date().toISOString();
         // From here it is the request's latest send (`httpdesk response` reports it).
-        this.latestSendEnds.set(p.index, session.startSend(item.path, item.key));
+        this.latestSendEnds.set(p.index, { sentAt: new Date().toISOString(), end: session.startSend(item.path, item.key) });
         break;
       case "sent":
         item.state = p.failed ? "failed" : "passed";
         item.response = p.response;
         if (p.sentRequest) item.sentRequest = p.sentRequest;
-        this.endLatestSend(p.index, { kind: "sent", runId, response: p.response, environment: item.environment, sentAt: item.sentAt ?? new Date().toISOString() });
+        this.endLatestSend(p.index, (sentAt) => ({ kind: "sent", runId, response: p.response, environment: item.environment, sentAt }));
         session.markTests(item.key, p.response.tests);
         // Its exchange, Global variables and cookies are now the Session's latest.
         session.version++;
         session.noteExchange(item.path, item.key, this.host.docs[item.path]?.file.requests.find((r) => r._key === item.key));
         break;
-      case "failed":
+      case "failed": {
         item.state = "failed";
-        item.error = toSendError(p.error);
+        const error = (item.error = toSendError(p.error));
         if (p.maskedError) item.maskedError = p.maskedError;
-        this.endLatestSend(p.index, { kind: "failed", runId, error: item.error, maskedError: p.maskedError ?? null });
+        this.endLatestSend(p.index, (sentAt) => ({ kind: "failed", runId, error, maskedError: p.maskedError ?? null, sentRequest: p.sentRequest ?? null, environment: item.environment, sentAt }));
         session.clearTestMark(item.key);
         // A pre-request script that failed may have set Global variables first.
         session.version++;
         break;
+      }
       case "cancelled":
         item.state = "cancelled";
-        this.endLatestSend(p.index, { kind: "cancelled", runId });
+        this.endLatestSend(p.index, () => ({ kind: "cancelled", runId }));
         break;
     }
   }
 
-  /** Records how the current run's request at `index` ended, as its latest send. */
-  private endLatestSend(index: number, ended: EndedSend) {
-    this.latestSendEnds.get(index)?.(ended);
+  /** Records how the current run's request at `index`, sent at `sentAt`, ended, as its latest send. */
+  private endLatestSend(index: number, ended: (sentAt: string) => EndedSend) {
+    const sending = this.latestSendEnds.get(index);
+    sending?.end(ended(sending.sentAt));
     this.latestSendEnds.delete(index);
   }
 
@@ -536,7 +535,7 @@ export class RunnerStore {
           if (item.state === "queued") item.state = "notRun";
           else if (item.state === "sending") {
             item.state = "cancelled";
-            this.endLatestSend(index, { kind: "cancelled", runId });
+            this.endLatestSend(index, () => ({ kind: "cancelled", runId }));
           }
         });
       }

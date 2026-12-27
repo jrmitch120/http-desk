@@ -203,6 +203,8 @@ test("a failed or blocked send's reason has the Secret and the prompt answer mas
     const error = await waiting;
 
     expect(error.code).toBe(kind === "refused" ? "send-failed" : "blocked");
+    // What went out goes with a failed send; a blocked one put nothing on the wire.
+    expect(error.sent !== undefined).toBe(kind === "refused");
     expect(error.message).toContain("/login?key=••••••••&code=••••••••");
     expect(error.message).not.toContain("dev-token-123");
     expect(error.message).not.toContain("842913");

@@ -107,7 +107,7 @@ A Terminal run that its program stopped waiting for before it finished. It carri
 _Avoid_: detached run, background run
 
 **Body echo**:
-The request body as it is shown: on the Request tab, and to a Terminal's program after a Terminal send. Its text as sent, with each file that isn't text standing as one line naming the file and its size, never its bytes; in History and to a Terminal's program, Secrets and prompt answers masked as History masks them.
+The request body as it is shown: on the Request tab, and to a Terminal's program after any send it is told of, a Terminal's or the user's. Its text as sent, with each file that isn't text standing as one line naming the file and its size, never its bytes; in History and to a Terminal's program, Secrets and prompt answers masked as History masks them.
 _Avoid_: body preview (the request's first 64 KB as bytes decoded lossily, shown only for a History entry recorded before the echo was kept), echo body, request dump
 
 **Session**:

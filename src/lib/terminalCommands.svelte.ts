@@ -47,7 +47,7 @@ export interface ForwardedCommand {
 }
 
 /** What the page answers a forwarded command with: its result, why it wasn't done, or (let go of before it finished) what it still waits on. */
-export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string } } | { pending: Pending };
+export type TerminalReply = { result: unknown } | { error: { code: TerminalErrorCode; message: string; sent?: unknown } } | { pending: Pending };
 
 
 /**
@@ -211,7 +211,7 @@ export async function runTerminalCommand(message: ForwardedCommand): Promise<Ter
   try {
     return { result: await command(message.args ?? {}, { from: message.terminal, stopped: stop.signal, waited }) };
   } catch (e) {
-    if (e instanceof Refusal) return refuse(e.code, e.message);
+    if (e instanceof Refusal) return e.sent === undefined ? refuse(e.code, e.message) : { error: { code: e.code, message: e.message, sent: e.sent } };
     if (e instanceof StillPending) return { pending: e.pending };
     throw e;
   } finally {

@@ -464,7 +464,10 @@ together, name them as `<file>#<request>` targets rather than write a throwaway
   gave it, and one still going (a Pending send, or a Run still sending it) exits 5
   with what it waits on, as `send --wait` did. It answers at once, sends nothing and
   opens or changes no tab. Its `sent:` line says when that was and with which
-  environment: a send from before your last edit doesn't show what the edit does. A
+  environment, and its `>` lines what went out, whoever sent it (also when it failed on
+  the way). To know whether your last edit was in it, compare the `>` lines with the
+  file, not the time: a Run reads its requests when it starts, and a send its request
+  before its dialogs, so an edit made meanwhile isn't in it. A
   request a Run sent last reports what the Run got for it while the Runner panel still
   shows that Run; otherwise responses live on the request's tab. So a request with no
   tab, or not sent since the window opened, says "not sent yet".

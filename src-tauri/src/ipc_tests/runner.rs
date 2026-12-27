@@ -137,17 +137,24 @@ fn a_users_run_reports_each_request_as_sent_masked() {
     let h = Harness::new();
     let (url, _) = path_server();
     let (_ws, selection) =
-        workspace(&h, &format!("# @prompt otp\nGET {url}/one\nCookie: sid=s3cr3t\nX-Otp: {{{{otp}}}}\n"));
+        workspace(&h, &format!("# @prompt otp\nGET {url}/one\nCookie: sid=s3cr3t\nX-Otp: {{{{otp}}}}\n\n###\nGET http://127.0.0.1:1/down\nCookie: sid=s3cr3t\n\n###\nPOST {url}/blocked\n\n< ./missing.json\n"));
     h.ok("answer_prompts", json!({ "requestKey": "k0", "answers": { "otp": "842913" } }));
     let events = progress_events(&h);
 
     h.ok("run_requests", json!({ "runId": "run1", "selection": selection, "options": {} }));
 
-    let sent = events.try_iter().last().unwrap()["sentRequest"].clone();
+    let events: Vec<Value> = events.try_iter().collect();
+    let sent = &events[1]["sentRequest"];
     assert_eq!(sent["url"], format!("{url}/one"));
     for header in [["Cookie", "••••••••"], ["X-Otp", "••••••••"]] {
         assert!(sent["headers"].as_array().unwrap().contains(&json!(header)), "{header:?} in {sent}");
     }
+    // One that went out and got no response has it too; one that never went out has none.
+    assert_eq!(events[3]["state"], "failed");
+    let refused = &events[3]["sentRequest"];
+    assert_eq!(refused["url"], "http://127.0.0.1:1/down");
+    assert!(refused["headers"].as_array().unwrap().contains(&json!(["Cookie", "••••••••"])), "{refused}");
+    assert_eq!((&events[5]["state"], &events[5]["sentRequest"]), (&json!("failed"), &Value::Null));
 }
 
 #[test]

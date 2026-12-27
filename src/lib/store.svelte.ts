@@ -149,10 +149,12 @@ export interface RunState {
 /**
  * How `sendTab` ended, for a caller that reports it (a Terminal send does; the
  * user's own send shows it in the tab):
- * - `sent`: a response came back (whatever its status and tests), to a send that went out
- *   at `sentAt` (ISO 8601, UTC) with `environment` (null: none);
+ * - `sent`: a response came back (whatever its status and tests), to a send made at
+ *   `sentAt` (ISO 8601, UTC: its dialogs answered, any token it needs still to acquire)
+ *   with `environment` (null: none);
  * - `failed`: the shell refused or couldn't send it, or no response came (`error`;
  *   `maskedError` is it masked as History masks it, null if the shell no longer held it);
+ *   `sentRequest` is what went out, masked the same way, null if nothing did;
  * - `cancelled`: cancelled while it was going out, from the window or by the Terminal's
  *   program going away (which may be before it went out: no `runId` then);
  * - `declined`: the user said no to the dialog `asked` (the Prompt variables form,
@@ -164,7 +166,7 @@ export interface RunState {
  */
 export type SendOutcome =
   | { kind: "sent"; runId: string; response: HttpResponse; environment: string | null; sentAt: string }
-  | { kind: "failed"; runId: string; error: SendError; maskedError: SendError | null }
+  | { kind: "failed"; runId: string; error: SendError; maskedError: SendError | null; sentRequest: SentRequest | null; environment: string | null; sentAt: string }
   | { kind: "cancelled"; runId?: string }
   | { kind: "declined"; asked: "prompts" | "server" | "production" | "trust" }
   | { kind: "alreadySending" }
@@ -2964,6 +2966,7 @@ class AppStore {
     if ("runId" in outcome && outcome.runId) {
       const sent = await api.maskedSentRequest(outcome.runId).catch(() => null);
       if (sent && outcome.kind === "sent") this.keepSentRequest(outcome.runId, sent);
+      if (outcome.kind === "failed") outcome.sentRequest = sent;
     }
     ended(outcome);
     return outcome;
@@ -3057,7 +3060,8 @@ class AppStore {
       const maskedError = await masked;
       const run = this.runs[tabId];
       if (maskedError && run?.runId === runId) run.maskedError = maskedError;
-      return { kind: "failed", runId, error, maskedError };
+      // (`sendTab` takes what went out.)
+      return { kind: "failed", runId, error, maskedError, sentRequest: null, environment, sentAt };
     } finally {
       signal?.removeEventListener("abort", stop);
       this.cancelled.delete(runId);

@@ -28,7 +28,8 @@ Prints when it was sent, with which environment and how long the response took
 (`sent:`), the request as sent (`>` lines; Secrets, prompt answers and credential
 headers masked, a file that isn't text as one line naming it and its size, the
 first 4 KB of its body), the status and response headers (`<` lines), the first
-4 KB of the body, the test results and what the scripts logged.
+4 KB of the body, the test results and what the scripts logged. A send that went out
+and got no response prints the first two, then why.
 
 HttpDesk refuses to send, and says why, when the request has unsaved edits in the
 window, when it is already being sent, when `--env` names another environment
@@ -57,7 +58,9 @@ Options:
                 sentAt (UTC), environment (null for none), timeMs,
                 response (status, statusText, headers, body: text, size, more),
                 tests, logs, warnings, failed; with selectors, `selected` too.
-                A refusal is an `error` with a `code` and a `message`, its code one of
+                A refusal is an `error` with a `code` and a `message`, and for a
+                send that went out and got no response `sent` (request, sentAt,
+                environment); its code is send-failed then, or one of
                 unsaved-edits, wrong-environment, already-sending, blocked,
                 declined, cancelled, no-match.
                 A Pending send is a `pending` with a `reason` (waiting-for-user, with
@@ -67,8 +70,8 @@ Options:
     crate::selectors_help!(),
     "
 Exit status: 0 sent (an error status alone is still 0), 1 the send failed (a network
-error, a response handler error, a failed test, a selector matching nothing), 2 a bad command line, 3 HttpDesk
-isn't connected or isn't ready, 4 HttpDesk refused it or it was cancelled, 5 the wait
+error, a response handler error, a failed test, a selector matching nothing), 2 a bad
+command line, 3 HttpDesk isn't connected or isn't ready, 4 HttpDesk refused it or it was cancelled, 5 the wait
 ran out (`--wait`) and the send carries on in the window.
 "
 );
@@ -133,7 +136,11 @@ pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
     }
     let sent = live::call(command, args);
     if !selectors.is_empty() {
-        return selected(&selectors, sent, format);
+        return selected(command, &selectors, sent, format);
+    }
+    // It went out and got no response: what went out is printed, then why.
+    if let (Some(went_out), Format::Lines) = (sent.as_ref().err().and_then(live::Failure::sent), format) {
+        request(command, went_out, &mut std::io::stdout().lock());
     }
     // The send went out and failed (a failed test, a script error): what came back is
     // still printed, then the reason.
@@ -153,10 +160,15 @@ pub fn call(command: &str, help: &str, args: &[String]) -> Outcome {
 /// standard output, one line each in their order (`--json`: the reply with them as
 /// `selected`), the rest of the report on standard error, and the exit it would have
 /// had. A selector that selects nothing prints none of them and exits 1, `no-match`.
-fn selected(selectors: &[Selector], sent: Result<Value, live::Failure>, format: Format) -> Outcome {
+fn selected(command: &str, selectors: &[Selector], sent: Result<Value, live::Failure>, format: Format) -> Outcome {
     let sent = match sent {
         Ok(sent) => sent,
-        Err(failure) => return live::finish(Err(failure), format, |_| {}),
+        Err(failure) => {
+            if let (Some(went_out), Format::Lines) = (failure.sent(), format) {
+                request(command, went_out, &mut std::io::stderr().lock());
+            }
+            return live::finish(Err(failure), format, |_| {});
+        }
     };
     let failed = sent["failed"].as_str();
     let (lines, selected) = match select::apply(selectors, &sent) {
@@ -168,7 +180,7 @@ fn selected(selectors: &[Selector], sent: Result<Value, live::Failure>, format: 
                     live::finish(Ok(refusal), format, |_| {});
                 }
                 Format::Lines => {
-                    report(&sent, &mut std::io::stderr().lock());
+                    selected_from(&sent);
                     missing.iter().for_each(|why| eprintln!("httpdesk: {why}"));
                 }
             }
@@ -183,7 +195,7 @@ fn selected(selectors: &[Selector], sent: Result<Value, live::Failure>, format: 
         }
         Format::Lines => {
             lines.iter().for_each(|line| println!("{line}"));
-            report(&sent, &mut std::io::stderr().lock());
+            selected_from(&sent);
             if let Some(reason) = failed {
                 eprintln!("httpdesk: {reason}");
             }
@@ -194,6 +206,16 @@ fn selected(selectors: &[Selector], sent: Result<Value, live::Failure>, format: 
     } else {
         Outcome::Clean
     }
+}
+
+/// What is said on standard error of the send `sent` that values were selected from:
+/// its `sent:` line and its report.
+fn selected_from(sent: &Value) {
+    let mut out = std::io::stderr().lock();
+    if let Some(line) = sent_line(sent) {
+        let _ = writeln!(out, "{line}");
+    }
+    report(sent, &mut out);
 }
 
 /// When a send went out, with which environment, and how long its response took, on one
@@ -208,24 +230,31 @@ fn sent_line(sent: &Value) -> Option<String> {
     Some(format!("sent: {at} {environment}{time}"))
 }
 
-/// A send's result as lines: when and how it was sent, the request as sent (`>`), the response's status and
-/// headers (`<`), its body, then the tests, the log and the warnings. `command` is
+/// A send's result as lines: when and how it was sent and the request as sent
+/// ([`request`]), the response's status and headers (`<`), its body, then the tests, the log and the warnings. `command` is
 /// the one a body cut short is to be asked for again with (`--full`).
 fn print(command: &str, sent: &Value) {
+    let mut out = std::io::stdout().lock();
+    request(command, sent, &mut out);
+    let response = &sent["response"];
+    println!("< {} {}", response["status"], text(&response["statusText"]));
+    headers("<", &response["headers"], &mut out);
+    body(command, &response["body"]);
+    report(sent, &mut out);
+}
+
+/// What went out in a send, as lines to `out`: when and with which environment
+/// ([`sent_line`]), and the request as sent (`>`).
+fn request(command: &str, sent: &Value, out: &mut impl Write) {
     if let Some(line) = sent_line(sent) {
-        println!("{line}");
+        let _ = writeln!(out, "{line}");
     }
     let request = &sent["request"];
     if request.is_object() {
-        println!("> {} {}", text(&request["method"]), text(&request["url"]));
-        headers(">", &request["headers"]);
-        request_body(command, request);
+        let _ = writeln!(out, "> {} {}", text(&request["method"]), text(&request["url"]));
+        headers(">", &request["headers"], out);
+        request_body(command, request, out);
     }
-    let response = &sent["response"];
-    println!("< {} {}", response["status"], text(&response["statusText"]));
-    headers("<", &response["headers"]);
-    body(command, &response["body"]);
-    report(sent, &mut std::io::stdout().lock());
 }
 
 /// A send's test results, what its scripts logged and its warnings, as lines to `out`:
@@ -263,9 +292,9 @@ fn text(value: &Value) -> &str {
 }
 
 /// Each header (a `[name, value]` pair) on a line after `mark`.
-fn headers(mark: &str, headers: &Value) {
+fn headers(mark: &str, headers: &Value, out: &mut impl Write) {
     for header in headers.as_array().map(Vec::as_slice).unwrap_or_default() {
-        println!("{mark} {}: {}", text(&header[0]), text(&header[1]));
+        let _ = writeln!(out, "{mark} {}: {}", text(&header[0]), text(&header[1]));
     }
 }
 
@@ -273,22 +302,22 @@ fn headers(mark: &str, headers: &Value) {
 /// line after `>`, with a note of how much of the echo isn't printed when it was cut,
 /// and how many bytes the body sent was.
 /// Nothing for a request without a body.
-fn request_body(command: &str, request: &Value) {
+fn request_body(command: &str, request: &Value, out: &mut impl Write) {
     let Some(body) = request["body"].as_str().filter(|body| !body.is_empty()) else {
         return;
     };
-    println!(">");
-    for line in body.lines() {
-        match line {
-            "" => println!(">"),
-            line => println!("> {line}"),
-        }
+    let mut line = |line: String| {
+        let _ = writeln!(out, "{line}");
+    };
+    line(">".to_string());
+    for text in body.lines() {
+        line(if text.is_empty() { ">".to_string() } else { format!("> {text}") });
     }
     let (size, more) = (request["bodySize"].as_u64().unwrap_or(0), request["bodyMore"].as_u64().unwrap_or(0));
     if more > 0 {
         // `more` counts what is printed (the echo), `size` what was sent: a file that isn't
         // text is echoed in one short line, so the two needn't add up.
-        println!("> [{more} more bytes not printed ({size} bytes sent): `httpdesk {command} --full` prints them]");
+        line(format!("> [{more} more bytes not printed ({size} bytes sent): `httpdesk {command} --full` prints them]"));
     }
 }
 

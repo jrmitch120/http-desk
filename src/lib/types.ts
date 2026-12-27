@@ -572,13 +572,13 @@ export interface HttpResponse {
  * others; a request the run never reached reports nothing. `failed` follows GLOSSARY
  * "Run": a failed test or script error, not an error status alone. A `failed` state
  * (blocked, or no response) is always a failure. `sentRequest` and `maskedError` are
- * the request as sent and why it failed, masked as History masks them: what a
- * Terminal's program is told.
+ * the request as sent (null if nothing went out) and why it failed, masked as History
+ * masks them: what a Terminal's program is told.
  */
 export type RunProgress = { runId: string; index: number } & (
   | { state: "sending" }
   | { state: "sent"; response: HttpResponse; failed: boolean; sentRequest?: SentRequest | null }
-  | { state: "failed"; error: unknown; maskedError?: SendError | null }
+  | { state: "failed"; error: unknown; maskedError?: SendError | null; sentRequest?: SentRequest | null }
   | { state: "cancelled" }
 );
 

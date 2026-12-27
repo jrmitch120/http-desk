@@ -178,7 +178,7 @@ export const api = {
    *  with a script in a workspace that isn't trusted fails `untrustedWorkspace`, unsent. */
   sendRequest: (args: RequestArgs & { runId: string; skipScripts?: boolean; origin?: SendOrigin; allowedServer?: string }) => invoke<HttpResponse>("send_request", args),
   /**
-   * The request Terminal send `runId` (a `sendRequest` with an `origin`) put on the wire,
+   * The request send `runId` (a `sendRequest`, the user's or a Terminal's) put on the wire,
    * masked as History masks it: credential headers, Secret values and prompt answers.
    * Handed over once; null if nothing went out.
    */

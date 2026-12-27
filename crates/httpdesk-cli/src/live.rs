@@ -55,6 +55,11 @@ impl Failure {
         (self.code.is_none() && !result.is_null()).then_some(result)
     }
 
+    /// What went out, of a send that got no response (`error.sent`).
+    pub fn sent(&self) -> Option<&Value> {
+        self.reply.as_ref()?.get("error")?.get("sent").filter(|sent| !sent.is_null())
+    }
+
     /// What the command exits with.
     fn outcome(&self) -> Outcome {
         self.code.map_or(Outcome::Pending, ErrorCode::outcome)

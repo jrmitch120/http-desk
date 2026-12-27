@@ -355,3 +355,34 @@ fn a_response_says_a_send_with_no_environment_had_none_and_an_app_that_doesnt_sa
     let run = ws.httpdesk_with(&replying(result).env(), &["response", "api/pets.http#List pets"]);
     assert_eq!(run.lines()[0], "< 200 OK");
 }
+
+#[test]
+fn a_send_that_went_out_and_got_no_response_prints_what_went_out_then_why() {
+    let ws = Workspace::new();
+    let mut reply = refusal("send-failed", "Connection refused.");
+    reply["error"]["sent"] = json!({
+        "request": { "method": "POST", "url": "http://127.0.0.1:1/pets?key=••••••••", "headers": [["Accept", "*/*"]],
+                     "body": "{}", "bodySize": 2, "bodyMore": 0 },
+        "sentAt": "2026-11-04T07:00:00.000Z",
+        "environment": "dev",
+    });
+    let went_out = "sent: 2026-11-04T07:00:00.000Z with environment dev\n\
+                    > POST http://127.0.0.1:1/pets?key=••••••••\n> Accept: */*\n>\n> {}\n";
+
+    for command in ["send", "response"] {
+        let app = FakeApp::replying(reply.clone());
+        let run = ws.httpdesk_with(&app.env(), &[command, "a.http#x"]);
+        assert_eq!(
+            (run.stdout.as_str(), run.stderr.as_str(), run.code),
+            (went_out, "httpdesk: Connection refused.\n", 1)
+        );
+
+        let run = ws.httpdesk_with(&app.env(), &[command, "a.http#x", "--json"]);
+        assert_eq!((run.json(), run.code), (reply.clone(), 1));
+
+        // Only selected values go to standard output.
+        let run = ws.httpdesk_with(&app.env(), &[command, "a.http#x", "--status"]);
+        assert_eq!((run.stdout.as_str(), run.code), ("", 1));
+        assert_eq!(run.stderr, format!("{went_out}httpdesk: Connection refused.\n"));
+    }
+}
