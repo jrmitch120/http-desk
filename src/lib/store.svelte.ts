@@ -138,8 +138,8 @@ export interface RunState {
    *  unknown (undefined) for a response restored from History. Ask agent names it. */
   environment?: string | null;
   /**
-   * The request as `response` went out, masked as History masks it: kept for a
-   * Terminal send (`keepSentRequest`) so `httpdesk response` can echo it as `send` did.
+   * The request as `response` went out, masked as History masks it, whoever sent it
+   * (`keepSentRequest`): what `httpdesk response` echoes.
    */
   sentRequest?: SentRequest;
 }
@@ -149,9 +149,12 @@ export interface RunState {
 /**
  * How `sendTab` ended, for a caller that reports it (a Terminal send does; the
  * user's own send shows it in the tab):
- * - `sent`: a response came back (whatever its status and tests);
+ * - `sent`: a response came back (whatever its status and tests), to a send made at
+ *   `sentAt` (ISO 8601, UTC: its dialogs answered, any token it needs still to acquire)
+ *   with `environment` (null: none);
  * - `failed`: the shell refused or couldn't send it, or no response came (`error`;
  *   `maskedError` is it masked as History masks it, null if the shell no longer held it);
+ *   `sentRequest` is what went out, masked the same way, null if nothing did;
  * - `cancelled`: cancelled while it was going out, from the window or by the Terminal's
  *   program going away (which may be before it went out: no `runId` then);
  * - `declined`: the user said no to the dialog `asked` (the Prompt variables form,
@@ -162,8 +165,8 @@ export interface RunState {
  * `runId` is the send's id in the shell, when it got that far.
  */
 export type SendOutcome =
-  | { kind: "sent"; runId: string; response: HttpResponse }
-  | { kind: "failed"; runId: string; error: SendError; maskedError: SendError | null }
+  | { kind: "sent"; runId: string; response: HttpResponse; environment: string | null; sentAt: string }
+  | { kind: "failed"; runId: string; error: SendError; maskedError: SendError | null; sentRequest: SentRequest | null; environment: string | null; sentAt: string }
   | { kind: "cancelled"; runId?: string }
   | { kind: "declined"; asked: "prompts" | "server" | "production" | "trust" }
   | { kind: "alreadySending" }
@@ -2957,12 +2960,13 @@ class AppStore {
     // From here it is the request's latest send, the user's or a Terminal's (`httpdesk response` reports it).
     const ended = this.session.startSend(tab.path, tab.key);
     const outcome = await this.sendStarted(tabId, tab, req, doc, origin, signal);
-    // A Terminal send's request as sent, masked, which the shell keeps until it is taken
-    // (taken however the send ended): kept with its response before the send counts as
-    // ended, so `httpdesk response` collecting it echoes it as `httpdesk send` would.
-    if (origin && "runId" in outcome && outcome.runId) {
+    // The request as sent, masked, which the shell keeps until it is taken (taken however
+    // the send ended): kept with its response before the send counts as ended, so
+    // `httpdesk response` echoes it, whoever sent it, as `httpdesk send` would.
+    if ("runId" in outcome && outcome.runId) {
       const sent = await api.maskedSentRequest(outcome.runId).catch(() => null);
       if (sent && outcome.kind === "sent") this.keepSentRequest(outcome.runId, sent);
+      if (outcome.kind === "failed") outcome.sentRequest = sent;
     }
     ended(outcome);
     return outcome;
@@ -2997,6 +3001,7 @@ class AppStore {
     const previousSent = this.runs[tabId]?.sentRequest;
     const previousEnvironment = this.runs[tabId]?.environment;
     const environment = this.sentEnvironment(tab.path);
+    const sentAt = new Date().toISOString();
     // While it loads the tab still shows the previous response, sent with its own environment.
     this.runs[tabId] = { runId, loading: true, startedAt: performance.now(), response: previous, origin, environment: previous ? previousEnvironment : environment };
     // Whether the send may acquire a token: a reference the request writes, or one held in
@@ -3023,7 +3028,7 @@ class AppStore {
       this.runs[tabId] = { runId, loading: false, startedAt: 0, response, origin, environment };
       if (previous?.id !== response.id) this.releaseResponse(previous);
       this.markTests(tab.key, response.tests);
-      return { kind: "sent", runId, response };
+      return { kind: "sent", runId, response, environment, sentAt };
     } catch (e) {
       // Why it failed, masked, for a Terminal's program: taken however the send ended.
       const masked = api.maskedSendError(runId).catch(() => null);
@@ -3055,7 +3060,8 @@ class AppStore {
       const maskedError = await masked;
       const run = this.runs[tabId];
       if (maskedError && run?.runId === runId) run.maskedError = maskedError;
-      return { kind: "failed", runId, error, maskedError };
+      // (`sendTab` takes what went out.)
+      return { kind: "failed", runId, error, maskedError, sentRequest: null, environment, sentAt };
     } finally {
       signal?.removeEventListener("abort", stop);
       this.cancelled.delete(runId);
@@ -3598,6 +3604,7 @@ class AppStore {
       loadDoc: (path) => store.loadDoc(path),
       isRequestDirty: (path, key) => store.isRequestDirty(path, key),
       updateSettings: (patch) => store.updateSettings(patch),
+      sentEnvironment: (path) => store.sentEnvironment(path),
       guardedEnvironment: (path, method) => store.guardedEnvironment(path, method),
       releaseResponse: (response) => store.releaseResponse(response),
       recorded: () => store.history.sent(),

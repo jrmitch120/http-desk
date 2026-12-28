@@ -124,7 +124,8 @@ doesn't take part.
   the editors turned on in *Settings → Portability*): one line per problem
   (`file:line:col: severity code: message`), or JSON with `--json`. It exits 1 when there
   is an error, so an agent can check its own work before saying it's done.
-- `httpdesk guide` prints HttpDesk's `.http` syntax for agents: switching things off
+- `httpdesk guide` prints HttpDesk's `.http` syntax for agents, a core and topics it lists
+  (`httpdesk guide scripts`), each short enough for an agent to read whole: switching things off
   with `#~`, descriptions, auth, variables and environments, chaining, scripts. Tell an
   agent to read it before it edits `.http` files.
 - `httpdesk --help` lists the commands, including the live ones (`status`, `send`,

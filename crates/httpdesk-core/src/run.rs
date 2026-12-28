@@ -42,13 +42,14 @@ pub enum RunEvent {
     /// It's being sent.
     Sending,
     /// It got a response; `failed` when a test or assert failed or a script errored.
-    /// For a Terminal run, `masked_request` is the request as sent, masked as History
-    /// masks it: what a Terminal's program is told it sent (ADR-0016).
+    /// `masked_request` is the request as sent, masked as History masks it: what a
+    /// Terminal's program is told was sent, whoever started the Run (ADR-0016).
     Sent { sent: Box<Sent>, failed: bool, masked_request: Option<SentRequest> },
     /// It got no response: it was blocked or the network failed. Always a failure.
     /// `masked` is why, masked as History masks it: what is said of it outside the
-    /// window (`httpdesk response`, a Terminal run's row).
-    Failed { error: ExecError, masked: Option<MaskedSendError> },
+    /// window (`httpdesk response`, a Terminal run's row). `masked_request` is as
+    /// `Sent`'s, none if nothing went out.
+    Failed { error: ExecError, masked: Option<MaskedSendError>, masked_request: Option<SentRequest> },
     /// The run was stopped while it was being sent.
     Cancelled,
 }
@@ -147,9 +148,8 @@ impl TerminalRun<'_> {
     }
 }
 
-/// [`run`] as a Terminal run: its sends are recorded in History and each request as
-/// sent is reported masked ([`RunEvent::Sent`]). (Its sends are a Terminal's: `ctx`'s
-/// sender says so.)
+/// [`run`] as a Terminal run: its sends are recorded in History. (Its sends are a
+/// Terminal's: `ctx`'s sender says so.)
 pub async fn run_from_terminal(
     ctx: &SendContext,
     requests: Vec<Outgoing>,
@@ -186,10 +186,10 @@ async fn run_as(
         let scope = send::scope(root, ctx.environment.as_deref(), &ctx.session, &out);
         let secrets = MaskedValues::for_run_export(scope.as_ref().ok());
         let pending = terminal.as_ref().and_then(|t| t.begin(root, &out));
-        // Each send notes what to mask, for why it failed told outside the window; a
-        // Terminal run's keeps its body too, so its request as sent is masked whole
-        // before it is cut (`history::masked_request`), recorded or not.
-        let attempt = if terminal.is_some() { Attempt::for_history() } else { Attempt::masking() };
+        // Each send notes what to mask and keeps its body, recorded or not: its request as
+        // sent, masked whole before it is cut (`history::masked_request`), and why it
+        // failed are told outside the window.
+        let attempt = Attempt::for_history();
         let result = tokio::select! {
             result = send::send_attempt(ctx, out, |_| {}, &attempt) => result,
             _ = cancel.cancelled() => {
@@ -204,7 +204,7 @@ async fn run_as(
         // A token the send acquired is masked like a Secret, wherever the request has it.
         let secrets = secrets.with(ctx.session.acquired_tokens().values());
         // (Before the History entry takes what the attempt kept.)
-        let masked_request = result.as_ref().ok().and_then(|sent| history::masked_request(&attempt, Some(sent)));
+        let masked_request = history::masked_request(&attempt, result.as_ref().ok());
         let masked_error = result.as_ref().err().and_then(|e| history::masked_error(&attempt, e));
         if let Some(terminal) = terminal.as_mut() {
             let finished = match &result {
@@ -221,7 +221,7 @@ async fn run_as(
             }
             Err(error) => {
                 reports[index].failed(&error, &secrets);
-                RunEvent::Failed { error, masked: masked_error }
+                RunEvent::Failed { error, masked: masked_error, masked_request }
             }
         };
         let ends_run =

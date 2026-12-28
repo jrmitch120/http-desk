@@ -25,11 +25,15 @@ export type TerminalErrorCode =
   | "run-in-progress"
   | "send-failed";
 
-/** Thrown by a command to refuse: the reply is the error with this code and message. */
+/**
+ * Thrown by a command to refuse: the reply is the error with this code and message, and,
+ * for a send that went out and got no response, `sent`: what went out.
+ */
 export class Refusal extends Error {
   constructor(
     readonly code: TerminalErrorCode,
     message: string,
+    readonly sent?: unknown,
   ) {
     super(message);
   }

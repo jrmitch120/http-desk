@@ -149,11 +149,15 @@ pub struct ReplyError {
     pub code: ErrorCode,
     /// A sentence for the person or agent that ran the command.
     pub message: String,
+    /// What went out, of a send that got no response (`send`, `response`): its result's
+    /// `request`, `sentAt` and `environment`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<Value>,
 }
 
 impl Reply {
     pub fn error(code: ErrorCode, message: &str) -> Self {
-        Reply::Error(ReplyError { code, message: message.to_string() })
+        Reply::Error(ReplyError { code, message: message.to_string(), sent: None })
     }
 
     /// The request isn't one of this protocol's (not JSON, a field missing or of the wrong kind).

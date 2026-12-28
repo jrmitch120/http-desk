@@ -889,7 +889,7 @@ const jarKey = (c: Pick<StoredCookie, "domain" | "path" | "name">) => `${c.domai
 const sentCookies: string[] = [];
 /** Who each send from a tab was made for (`send_request`'s `origin`): a Terminal's number and name, or null for the user's own. In order. */
 const sentOrigins: (SendOrigin | null)[] = [];
-/** The request each Terminal send put on the wire, masked, by run id, until taken (`masked_sent_request`). */
+/** The request each send from a tab put on the wire, masked, by run id, until taken (`masked_sent_request`). */
 const maskedSent = new Map<string, SentRequest>();
 /** Why each failed send from a tab failed, masked, by run id, until taken (`masked_send_error`). */
 const maskedErrors = new Map<string, SendError>();
@@ -1763,14 +1763,15 @@ const MOCK_HISTORY_LOCATION = "/Users/me/Library/Application Support/io.github.j
 /**
  * Like the shell's `send_request`: sends, then records the send in History if anything
  * went out, unless the request is marked `# @no-log` or the History switch is off then.
+ * A user's Run (`inHistory` false) goes through it too, and records nothing.
  */
-async function sendFromTab(args: any): Promise<HttpResponse> {
+async function sendFromTab(args: any, inHistory = true): Promise<HttpResponse> {
   const r = args.request;
   const started = performance.now();
   const values = maskedValues(args);
   const noLog = r.directives.some((d: { name: string }) => d.name.toLowerCase() === "no-log");
   const record = (outcome: Pick<MockHistoryEntry, "request" | "response" | "sendError" | "body" | "cancelled" | "bodyKept">) => {
-    if (noLog || !settings.history?.enabled) return;
+    if (!inHistory || noLog || !settings.history?.enabled) return;
     const response = outcome.response;
     historyEntries.push({
       id: ++historyIds, workspace: ROOT, time: new Date().toISOString(),
@@ -1794,10 +1795,10 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
     bodySize: r.body.enabled ? r.body.text.length : 0,
     headers: r.headers.items.filter((h: { enabled: boolean }) => h.enabled).map((h: { name: string; value: string }) => [h.name, h.value]),
   });
-  sentOrigins.push(args.origin ? clone(args.origin) : null);
-  // Like the shell: a Terminal send's request as sent is kept, masked, for the page to take.
+  if (inHistory) sentOrigins.push(args.origin ? clone(args.origin) : null);
+  // Like the shell: the request as sent is kept, masked, for the page to take, whoever sent it.
   const keepMasked = (request: SentRequest) => {
-    if (args.origin) maskedSent.set(args.runId, masked(clone(request), values));
+    maskedSent.set(args.runId, masked(clone(request), values));
   };
   let response: HttpResponse;
   try {
@@ -1806,7 +1807,7 @@ async function sendFromTab(args: any): Promise<HttpResponse> {
   } catch (e: any) {
     // Like the shell: why it failed is kept, masked, for the page to take.
     if (e !== "cancelled") maskedErrors.set(args.runId, maskDeep(toSendError(e), values) as SendError);
-    if (e === "cancelled" || RECORDED_ERRORS.has(e?.kind)) keepMasked(attempted());
+    if (e === "cancelled" || RECORDED_ERRORS.has(e?.kind)) keepMasked(sentRequest(args));
     if (e === "cancelled") record({ request: attempted(), response: null, sendError: null, body: null, cancelled: true });
     else if (RECORDED_ERRORS.has(e?.kind)) record({ request: attempted(), response: null, sendError: clone(e), body: null, cancelled: false });
     throw e;
@@ -2864,7 +2865,7 @@ mockIPC(
         const stopped = args.origin ? newServer(args, args.allowedServer) : null;
         if (stopped) throw newServerError(stopped);
         notePromptServer(args);
-        // Only a tab's sends are recorded: a Run's go through `mockSend` alone.
+        // Recorded in History, as a user's Run's aren't.
         return sendFromTab(args);
       }
       case "masked_send_error": {
@@ -2919,6 +2920,7 @@ mockIPC(
           if (cancelledRuns.delete(runId)) return { cancelled: true, requests };
           await emit("run-progress", { runId, index, state: "sending" });
           let failed: boolean;
+          let sentRequest: SentRequest | null = null;
           try {
             const request = { ...selection.requests[index], environment: selection.environment, skipScripts: options?.skipScripts, runId };
             // Like the core: a Terminal run's sends are the Terminal's (`origin`), stopped before a new server,
@@ -2928,9 +2930,8 @@ mockIPC(
             if (stopped) throw newServerError(stopped);
             notePromptServer(request);
             // Like the shell: a Terminal run's sends are recorded in History, marked with its Terminal.
-            // Like the shell: what a send keeps masked goes with its progress (a Terminal run's request as sent, and why it failed).
-            let sentRequest: SentRequest | null = null;
-            const response = (await (args.origin ? sendFromTab({ ...request, origin: args.origin }) : mockSend(request)).finally(() => {
+            // Like the shell: what a send keeps masked goes with its progress (the request as sent, and why it failed).
+            const response = (await sendFromTab({ ...request, origin: args.origin }, !!args.origin).finally(() => {
               sentRequest = maskedSent.get(runId) ?? null;
               maskedSent.delete(runId);
               maskedErrors.delete(runId);
@@ -2958,7 +2959,7 @@ mockIPC(
             Object.assign(requests[index], { outcome: "failed", failure: { reason, message: error.message ?? String(e) } });
             failed = true;
             const maskedError = maskDeep(toSendError(e), maskedValues({ ...selection.requests[index], environment: selection.environment })) as SendError;
-            await emit("run-progress", { runId, index, state: "failed", error: e, maskedError });
+            await emit("run-progress", { runId, index, state: "failed", error: e, maskedError, sentRequest });
           }
           if (failed && options?.stopOnFailure) break;
         }

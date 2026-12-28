@@ -25,10 +25,16 @@ export const BODY_PREVIEW_BYTES = 4096;
 export interface SendResult {
   /**
    * The request as it went out (after redirects, the last one), with credential
-   * headers, Secret values and prompt answers masked as History masks them. Null when
-   * the shell no longer holds it.
+   * headers, Secret values and prompt answers masked as History masks them, whoever
+   * sent it. Null when the shell no longer holds it.
    */
   request: ResultRequest | null;
+  /** When it was sent (ISO 8601, UTC; `SendOutcome`). The request was read before: a Run reads all of its own as it starts. */
+  sentAt: string;
+  /** The environment it was sent with; null for none. */
+  environment: string | null;
+  /** How long the response took, redirects included, in milliseconds. */
+  timeMs: number;
   /** The response as received. */
   response: { status: number; statusText: string; headers: [string, string][]; body: ResultBody };
   /** The scripts' test results, and a response handler's own failure. */
@@ -118,13 +124,18 @@ export function failedTests(tests: TestResult[]): string | null {
 }
 
 /**
- * The result for `response`: what `send` answers, and what a command that reads a
- * response the window holds can answer in the same shape. `request` is the request as
- * sent already masked (`api.maskedSentRequest`), never `response.request`, which isn't.
+ * The result for a send that ended as `sent`: what `send` answers, and what a command
+ * that reads a response the window holds can answer in the same shape. `request` is the
+ * request as sent already masked (`api.maskedSentRequest`), never `response.request`,
+ * which isn't.
  */
-export async function sendResult(response: HttpResponse, request: SentRequest | null, full: boolean): Promise<SendResult> {
+export async function sendResult(sent: Extract<SendOutcome, { kind: "sent" }>, request: SentRequest | null, full: boolean): Promise<SendResult> {
+  const { response, environment, sentAt } = sent;
   return {
     request: request && resultRequest(request, full),
+    sentAt,
+    environment,
+    timeMs: Math.round(response.timeMs),
     response: { status: response.status, statusText: response.statusText, headers: response.headers, body: await resultBody(response, full) },
     tests: response.tests ?? [],
     logs: response.logs ?? [],
@@ -253,17 +264,23 @@ export async function send(args: Record<string, unknown>, { from, stopped, waite
   waited.pending = () => pendingSend(tab.id, name);
   // History marks the send with the Terminal as its tab shows it now: its Terminal name, else its number.
   const outcome = await app.sendTab(tab.id, app.terminals.origin(from.id), stopped);
-  if (outcome.kind !== "sent") throw endedRefusal(outcome, name);
+  if (outcome.kind !== "sent") throw endedRefusal(outcome, name, args.full === true);
   // The request as sent, masked, which `sendTab` kept with the response.
   const run = app.runs[tab.id];
-  return sendResult(outcome.response, run?.runId === outcome.runId ? (run.sentRequest ?? null) : null, args.full === true);
+  return sendResult(outcome, run?.runId === outcome.runId ? (run.sentRequest ?? null) : null, args.full === true);
 }
 
-/** Why a send of `name` that ended as `outcome` got no response, as `send` and `response` refuse it. */
-function endedRefusal(outcome: Exclude<SendOutcome, { kind: "sent" }>, name: string): Refusal {
+/** What a send that went out and got no response answers with its error, in `SendResult`'s shape: what went out. */
+export type SentWithoutResponse = Pick<SendResult, "sentAt" | "environment"> & { request: ResultRequest };
+
+/** Why a send of `name` that ended as `outcome` got no response, as `send` and `response` refuse it; with what went out (its whole body with `full`), if anything did. */
+function endedRefusal(outcome: Exclude<SendOutcome, { kind: "sent" }>, name: string, full: boolean): Refusal {
   switch (outcome.kind) {
-    case "failed":
-      return new Refusal(failureCode(outcome.error), failureMessage(outcome.error, outcome.maskedError));
+    case "failed": {
+      const { sentRequest: request, sentAt, environment } = outcome;
+      const sent: SentWithoutResponse | undefined = request ? { request: resultRequest(request, full), sentAt, environment } : undefined;
+      return new Refusal(failureCode(outcome.error), failureMessage(outcome.error, outcome.maskedError), sent);
+    }
     case "cancelled":
       return new Refusal("cancelled", "The send was cancelled in HttpDesk.");
     case "declined":
@@ -338,11 +355,10 @@ export async function response(args: Record<string, unknown>, { stopped, waited 
       `${name} hasn't been sent since HttpDesk opened this workspace${run?.fromHistory ? " (its tab shows an earlier response from History)" : ""}: \`httpdesk send\` sends it.`,
     );
   if (!latest) throw notSent();
-  if (latest.kind !== "sent") throw endedRefusal(latest, name);
+  if (latest.kind !== "sent") throw endedRefusal(latest, name, args.full === true);
   // Sent from its tab, which still shows that response, or by the Run the Runner panel still shows.
-  if (run?.runId === latest.runId && run.response && !run.fromHistory) return sendResult(run.response, run.sentRequest ?? null, args.full === true);
+  if (run?.runId === latest.runId && run.response && !run.fromHistory) return sendResult(latest, run.sentRequest ?? null, args.full === true);
   const fromRun = app.runnerStore.heldResponse(latest.runId, path, key);
   if (!fromRun) throw notSent();
-  // (Only a Terminal run's request as sent is echoed, as only a Terminal send's is.)
-  return sendResult(fromRun.response, fromRun.sentRequest ?? null, args.full === true);
+  return sendResult(latest, fromRun.sentRequest ?? null, args.full === true);
 }

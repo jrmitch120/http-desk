@@ -34,6 +34,8 @@ const errorCode = async (page: Page, message: ForwardedCommand) => ((await termi
 
 for (const c of shared.cases as Case[]) {
   test(`the page answers the sample command: ${c.name}`, async ({ page }) => {
+    // A result says when its send went out (`sentAt`): the time in the samples.
+    await page.clock.setFixedTime("2026-11-04T07:00:00Z");
     await openApp(page, c.window.query);
     if (c.window.open) await openRequest(page, c.window.open.slice(0, -1), c.window.open.at(-1)!);
     if (c.window.send) await userSendsAndAnswers(page, c.window.send);

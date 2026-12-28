@@ -1,6 +1,79 @@
 //! `httpdesk guide`: HttpDesk's syntax for agents, printed by the installed program.
 
-use crate::support::Workspace;
+use crate::fake_app::{refusal, FakeApp};
+use crate::support::{Run, Workspace};
+
+/// The most a part of the guide may hold, in bytes. Agents' harnesses cut a command's
+/// output, or put it in a file and show its first lines: Claude Code past 30,000
+/// characters, others sooner. A part that outgrows this is to be split into topics.
+const LONGEST: usize = 12_000;
+
+/// Every part of the guide, as `httpdesk guide all` prints it outside HttpDesk.
+fn whole_guide() -> String {
+    Workspace::new().httpdesk(&["guide", "all"]).stdout
+}
+
+/// `httpdesk guide args…` in a Terminal whose app answers.
+fn connected(args: &[&str]) -> Run {
+    let app = FakeApp::replying(refusal("unknown-command", "no commands here"));
+    Workspace::new().httpdesk_with(&app.env(), &[&["guide"], args].concat())
+}
+
+/// The topics the core guide `core` lists: the first column of its table.
+fn topics(core: &str) -> Vec<String> {
+    let table = core.split("| `httpdesk guide …` | Covers |").nth(1).expect("the core lists the topics");
+    let rows = table.lines().skip(2).take_while(|line| line.starts_with('|'));
+    rows.map(|row| row.split('`').nth(1).unwrap().to_string()).collect()
+}
+
+#[test]
+fn every_part_is_short_enough_for_an_agents_harness_to_show_whole() {
+    let outside = |args: &[&str]| Workspace::new().httpdesk(&[&["guide"], args].concat());
+    for (guide, expected) in [
+        (&outside as &dyn Fn(&[&str]) -> Run, vec!["requests", "environments", "scripts"]),
+        (&connected, vec!["requests", "environments", "scripts", "app", "waiting"]),
+    ] {
+        let core = guide(&[]);
+        assert_eq!(topics(&core.stdout), expected);
+        let mut whole = core.stdout.clone();
+        assert!(core.stdout.len() <= LONGEST, "the core is {} bytes", core.stdout.len());
+        for topic in expected {
+            let run = guide(&[topic]);
+            assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{topic}");
+            assert!(run.stdout.starts_with("## "), "{topic}: {}", run.stdout);
+            assert!(run.stdout.len() <= LONGEST, "{topic} is {} bytes", run.stdout.len());
+            assert!(!run.stdout.contains("<!-- "), "{topic} has a mark left in it");
+            whole.push_str(&format!("\n{}", run.stdout));
+        }
+        assert_eq!(guide(&["all"]).stdout, whole, "`all` is the core and every topic");
+    }
+}
+
+#[test]
+fn the_core_has_what_a_small_edit_needs() {
+    let core = Workspace::new().httpdesk(&["guide"]).stdout;
+    for heading in ["File anatomy", "Topics", "Switching things off", "Editing an existing file", "Before you finish"] {
+        assert!(core.contains(&format!("\n## {heading}")), "no {heading} in the core:\n{core}");
+    }
+}
+
+#[test]
+fn a_topic_that_isnt_one_is_refused_naming_those_there_are() {
+    let ws = Workspace::new();
+    let run = ws.httpdesk(&["guide", "nope"]);
+    assert_eq!((run.code, run.stdout.as_str()), (2, ""));
+    assert!(run.stderr.contains("its topics are requests, environments, scripts\n"), "{}", run.stderr);
+    assert_eq!(ws.httpdesk(&["guide", "scripts", "requests"]).code, 2);
+}
+
+#[test]
+fn a_topic_about_the_live_commands_says_outside_httpdesk_that_it_isnt_connected() {
+    for topic in ["app", "waiting"] {
+        let run = Workspace::new().httpdesk(&["guide", topic]);
+        assert_eq!((run.code, run.stdout.as_str()), (3, ""), "{topic}");
+        assert!(run.stderr.contains("HttpDesk isn't connected"), "{}", run.stderr);
+    }
+}
 
 #[test]
 fn guide_prints_the_guide_and_exits_0_without_the_app() {
@@ -20,7 +93,7 @@ fn guide_says_to_run_check_and_that_it_cannot_send() {
 
 #[test]
 fn guide_lists_every_directive_the_parser_knows() {
-    let guide = Workspace::new().httpdesk(&["guide"]).stdout;
+    let guide = whole_guide();
     let known = httpdesk_core::parser::KNOWN_DIRECTIVES;
     assert!(known.len() > 10);
     for name in known {
@@ -49,7 +122,7 @@ fn http_examples(guide: &str) -> Vec<String> {
 
 #[test]
 fn guide_examples_parse_with_no_problems() {
-    let guide = Workspace::new().httpdesk(&["guide"]).stdout;
+    let guide = whole_guide();
     let examples = http_examples(&guide);
     assert!(examples.len() >= 8, "{examples:#?}");
     for example in examples {
@@ -64,7 +137,7 @@ fn guide_examples_parse_with_no_problems() {
 #[test]
 fn guide_switched_off_examples_read_as_switched_off_items() {
     use httpdesk_core::BodyMode;
-    let guide = Workspace::new().httpdesk(&["guide"]).stdout;
+    let guide = whole_guide();
     let mut switched_off = 0;
     for example in http_examples(&guide) {
         for req in httpdesk_core::parse(&example).requests {
@@ -116,7 +189,7 @@ fn dynamic_variables() -> Vec<(String, String)> {
 
 #[test]
 fn guide_lists_every_dynamic_variable_with_its_arguments() {
-    let guide = Workspace::new().httpdesk(&["guide"]).stdout;
+    let guide = whole_guide();
     let variables = dynamic_variables();
     assert!(variables.len() > 15);
     for (name, args) in variables {
@@ -146,7 +219,7 @@ fn script_api() -> (Vec<String>, Vec<String>) {
 
 #[test]
 fn guide_lists_the_script_api_and_what_isnt_supported() {
-    let guide = Workspace::new().httpdesk(&["guide"]).stdout;
+    let guide = whole_guide();
     let (supported, unsupported) = script_api();
     assert!(supported.len() > 10 && unsupported.len() > 5, "{supported:?} {unsupported:?}");
     for name in supported {

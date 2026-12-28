@@ -19,12 +19,14 @@ has a response while its tab stays open.
 Name the request by its file, from this folder, and its `###` name or `# @name`:
   httpdesk response api/pets.http#Create pet
 
-Prints the status and response headers (`<` lines), the first 4 KB of the body, the
-test results and what the scripts logged; after `httpdesk send`, the request as
-sent first (`>` lines; Secrets, prompt answers and credential headers masked, a
-file that isn't text as one line naming it and its size, the first 4 KB of its
-body). When its latest send got no response (declined, cancelled, failed or
-blocked), it says why, masked the same way, and exits as `httpdesk send` did.
+Prints when it was sent, with which environment and how long the response took
+(`sent:`), the request as sent, whoever sent it (`>` lines; Secrets, prompt answers
+and credential headers masked, a file that isn't text as one line naming it and its
+size, the first 4 KB of its body), the status and response headers (`<` lines), the
+first 4 KB of the body, the test results and what the scripts logged. When its latest
+send got no response (declined, cancelled, failed or blocked), it says why, masked the
+same way, and exits as `httpdesk send` did; for one that failed after it went out, it
+prints the request as sent first.
 
 While its latest send is still going (a Pending send, waiting on a dialog in the
 window or on the server), it exits 5, its last line saying what the send waits on,
@@ -39,20 +41,22 @@ Options:
            is still going, to collect its result. Pass less than the time limit of
            whatever runs this command (an agent's harness)
   --full   Print the whole body, and the whole body of the request as sent
-  --json   Print one JSON object: request (null after the user's own send; method,
-           url, headers, body, bodySize, bodyMore as `httpdesk send --help` says),
+  --json   Print one JSON object: request (method, url, headers, body, bodySize,
+           bodyMore as `httpdesk send --help` says), sentAt (UTC), environment
+           (null for none), timeMs,
            response (status, statusText, headers, body: text, size, more), tests,
            logs, warnings, failed; with selectors, `selected` too. A refusal is an
-           `error` with a `code` and a `message`; a send still going is a `pending`
+           `error` with a `code` and a `message` (and `sent`, what went out, for a
+           send that failed); a send still going is a `pending`
            with a `reason` and a `message`, as `httpdesk send --help` says
 ",
     crate::selectors_help!(),
     "
 Exit status: 0 a response (an error status alone is still 0), 1 its send failed (a
-failed test, a script error, no response came, or a selector matched nothing), 2 a bad command line, 3 HttpDesk
-isn't connected or isn't ready, 4 the request hasn't been sent yet, or its latest send
-was declined, cancelled or blocked, 5 its latest send is still going (or still was when
-`--wait` ran out) and carries on in the window.
+failed test, a script error, no response came, or a selector matched nothing), 2 a
+bad command line, 3 HttpDesk isn't connected or isn't ready, 4 the request hasn't
+been sent yet, or its latest send was declined, cancelled or blocked, 5 its latest
+send is still going (or still was when `--wait` ran out) and carries on in the window.
 "
 );
 

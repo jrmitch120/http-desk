@@ -57,7 +57,7 @@ pub struct LiveCommand {
 }
 
 /// Every live command: what `main` runs, what `--help` lists, and what the guide's
-/// "Using the open app" must cover (a test checks it against `--help`).
+/// topics `app` and `waiting` must cover (a test checks it against `--help`).
 pub const LIVE_COMMANDS: &[LiveCommand] = &[
     LiveCommand {
         name: "status",

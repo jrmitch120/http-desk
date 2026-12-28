@@ -117,7 +117,7 @@ fn editors(list: &str) -> Result<Vec<Editor>, String> {
 /// The line `check` ends with in a Terminal whose HttpDesk answers, so an agent finds
 /// the next step without knowing the app can be driven.
 const SEND_HINT: &str = "HttpDesk is connected: try a request from its window with \
-`httpdesk send <file>#<request>` (see \"Using the open app\" in `httpdesk guide`).";
+`httpdesk send <file>#<request>` (see `httpdesk guide app`).";
 
 pub fn run(args: &[String]) -> Outcome {
     let options = match Options::parse(args) {

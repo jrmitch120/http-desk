@@ -75,14 +75,36 @@ fn the_masked_request_is_kept_for_a_send_history_doesnt_record_and_for_one_that_
 }
 
 #[test]
-fn the_users_own_send_keeps_no_masked_request() {
-    let h = Harness::new();
-    let server = keep_alive_server(1);
-    let (_ws, root) = workspace(&h, &format!("GET {server}/\n"));
+fn the_users_own_send_keeps_its_request_masked_too_recorded_or_not() {
+    for recorded in [true, false] {
+        let h = Harness::new();
+        let mut settings = h.ok("get_settings", json!({}));
+        settings["history"]["enabled"] = json!(recorded);
+        h.ok("save_settings", json!({ "settings": settings }));
+        let server = keep_alive_server(1);
+        let text = format!(
+            "# @prompt otp\nPOST {server}/items?key={{{{token}}}}\nAuthorization: Bearer abc\n\n{{\"otp\":\"{{{{otp}}}}\"}}\n"
+        );
+        let (_ws, root) = workspace(&h, &text);
+        std::fs::write(root.join("http-client.env.json"), json!({ "local": { "token": "" } }).to_string()).unwrap();
+        std::fs::write(
+            root.join("http-client.private.env.json"),
+            json!({ "local": { "token": "tok-7Qz9" } }).to_string(),
+        )
+        .unwrap();
+        h.ok("answer_prompts", json!({ "requestKey": "k1", "answers": { "otp": "842913" } }));
 
-    h.ok("send_request", send_args(&root, &request(&h, &root, 0)));
+        h.ok("send_request", send_in(&root, &request(&h, &root, 0), "local"));
 
-    assert_eq!(masked_sent_request(&h, "t1"), Value::Null);
+        let masked = masked_sent_request(&h, "t1");
+        assert_eq!(masked["url"], format!("{server}/items?key=••••••••"), "recorded: {recorded}");
+        assert_eq!(masked["bodyEcho"], r#"{"otp":"••••••••"}"#, "recorded: {recorded}");
+        for value in ["tok-7Qz9", "842913", "Bearer abc"] {
+            assert!(!masked.to_string().contains(value), "{value} in {masked}");
+        }
+        // Handed over once.
+        assert_eq!(masked_sent_request(&h, "t1"), Value::Null);
+    }
 }
 
 /// What marks each of the open workspace's History entries, newest first: its origin, or null.
@@ -222,7 +244,7 @@ fn a_failed_terminal_sends_reason_comes_back_with_its_secret_and_prompt_answer_m
 }
 
 #[test]
-fn the_users_own_failed_send_keeps_its_reason_masked_too_but_no_masked_request() {
+fn the_users_own_failed_send_keeps_its_reason_and_its_request_masked_too() {
     let h = Harness::new();
     let (_ws, root) = refused_with_secrets(&h);
 
@@ -230,7 +252,8 @@ fn the_users_own_failed_send_keeps_its_reason_masked_too_but_no_masked_request()
 
     let masked = masked_send_error(&h, "t1");
     assert!(masked["message"].as_str().unwrap().contains("key=••••••••&otp=••••••••"), "{masked}");
-    assert_eq!(masked_sent_request(&h, "t1"), Value::Null);
+    let request = masked_sent_request(&h, "t1");
+    assert!(request["url"].as_str().unwrap().ends_with("/items?key=••••••••&otp=••••••••"), "{request}");
 }
 
 #[test]

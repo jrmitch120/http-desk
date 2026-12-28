@@ -336,7 +336,7 @@ export async function answered(page: Page, message: ForwardedCommand): Promise<S
 }
 
 /** The refusal of `message`, which mustn't be done. */
-export async function refusal(page: Page, message: ForwardedCommand): Promise<{ code: string; message: string }> {
+export async function refusal(page: Page, message: ForwardedCommand): Promise<{ code: string; message: string; sent?: unknown }> {
   const answer = await terminalReply(page, message);
   if ("result" in answer) throw new Error(`${message.command} was done`);
   if ("pending" in answer) throw new Error(`pending: ${answer.pending.message}`);

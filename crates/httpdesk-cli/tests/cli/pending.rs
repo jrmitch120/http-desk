@@ -134,10 +134,9 @@ fn send_help_and_the_guide_say_how_to_stop_waiting_without_cancelling() {
     assert!(help.contains("--wait <seconds>"), "{help}");
     assert!(help.contains("5 the wait ran out"), "{help}");
 
-    // The live commands are in the guide a Terminal of a running app reads.
-    let guide = ws.httpdesk_with(&FakeApp::replying(pendings()[0].clone()).env(), &["guide"]).stdout;
-    let live = &guide[guide.find("## Using the open app").expect("the guide has the section")..];
-    let live = unwrapped(live);
+    // In the guide's topic on waiting, which a Terminal of a running app has.
+    let guide = ws.httpdesk_with(&FakeApp::replying(pendings()[0].clone()).env(), &["guide", "waiting"]).stdout;
+    let live = unwrapped(&guide);
     assert!(live.contains("send --wait <seconds>"), "{live}");
     assert!(live.contains("shorter than your harness's time limit"), "{live}");
     assert!(live.contains("exits 5"), "{live}");

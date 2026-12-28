@@ -320,12 +320,12 @@ impl Drop for StopOnDrop {
 /// is cancelled after that still sent something (History records it, #151); one
 /// that stopped before it (blocked) has none.
 ///
-/// Made [`Attempt::for_history`] for a send History will record, it also keeps what
-/// the entry needs and the request as sent doesn't hold: the start of the body sent,
-/// up to History's body cap, and the values to mask, as the send resolved them. Made
-/// [`Attempt::masking`], it keeps only the values to mask, so that what is said about
-/// a send History doesn't record can be masked as History would mask it. Any other
-/// send (a Run's) copies nothing.
+/// Made [`Attempt::for_history`], as every send from a tab and every request of a Run
+/// is, whether or not History records it, it also keeps what an entry needs and the
+/// request as sent doesn't hold: the start of the body sent, up to History's body cap,
+/// and the values to mask, as the send resolved them. So what
+/// a Terminal's program is told of a send History doesn't record is masked as History
+/// would mask it (ADR-0016). Any other send copies nothing.
 #[derive(Debug, Default)]
 pub struct Attempt {
     request: Mutex<Option<SentRequest>>,
@@ -338,14 +338,12 @@ enum Keeping {
     /// Nothing ([`Attempt::default`]).
     #[default]
     Nothing,
-    /// The values History would mask ([`Attempt::masking`]).
-    Masking(Mutex<MaskedValues>),
     /// What a History entry needs ([`Attempt::for_history`]).
     History(Mutex<BodyAndMaskedValues>),
 }
 
-/// What a recorded send keeps for its History entry that the request as sent doesn't
-/// hold: the start of the body it sent, and the values to mask (see [`Attempt`]).
+/// What a send keeps for its History entry, or to be masked as one would be, that the
+/// request as sent doesn't hold: the start of the body it sent, and the values to mask (see [`Attempt`]).
 #[derive(Debug, Default)]
 pub(crate) struct BodyAndMaskedValues {
     /// The start of the body it sent, up to [`crate::history::BODY_CAP`] bytes: more
@@ -364,14 +362,9 @@ pub(crate) struct BodyAndMaskedValues {
 }
 
 impl Attempt {
-    /// An attempt for a send History records (see [`Attempt`]).
+    /// An attempt that keeps what a History entry needs, recorded or not (see [`Attempt`]).
     pub fn for_history() -> Attempt {
         Attempt { keeping: Keeping::History(Mutex::default()), ..Attempt::default() }
-    }
-
-    /// An attempt that notes only the values History would mask (see [`Attempt`]).
-    pub fn masking() -> Attempt {
-        Attempt { keeping: Keeping::Masking(Mutex::default()), ..Attempt::default() }
     }
 
     /// The request as it went out, before any redirect; `None` if nothing went out.
@@ -388,11 +381,10 @@ impl Attempt {
     }
 
     /// The values History masks in what it sent, as known so far; `None` if it wasn't
-    /// made for History or for masking.
+    /// made for History.
     pub(crate) fn masked_values(&self) -> Option<MaskedValues> {
         match &self.keeping {
             Keeping::Nothing => None,
-            Keeping::Masking(masked) => Some(masked.lock().unwrap().clone()),
             Keeping::History(kept) => Some(kept.lock().unwrap().masked.clone()),
         }
     }
@@ -411,7 +403,6 @@ impl Attempt {
         let apply = |values: &mut MaskedValues| *values = change(std::mem::take(values));
         match &self.keeping {
             Keeping::Nothing => {}
-            Keeping::Masking(values) => apply(&mut values.lock().unwrap()),
             Keeping::History(kept) => apply(&mut kept.lock().unwrap().masked),
         }
     }
