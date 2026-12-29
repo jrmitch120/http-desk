@@ -43,7 +43,9 @@ import { editorKey } from "../platform";
 export type Language = "json" | "xml" | "html" | "javascript" | "http" | "text";
 
 export const theme = EditorView.theme({
-  "&": { backgroundColor: "transparent", color: "var(--text)", height: "100%", fontSize: "12.5px" },
+  // Its own stacking context keeps CodeMirror's layers (panels such as the find bar are
+  // z-index 300, gutters 200) under what floats over the editor, such as modals (100).
+  "&": { backgroundColor: "transparent", color: "var(--text)", height: "100%", fontSize: "12.5px", isolation: "isolate" },
   "&.cm-focused": { outline: "none" },
   // No ligatures: shaping JetBrains Mono's ligatures (mostly contextual
   // alternates, `calt`) made WebKit draw lines tens of thousands of characters

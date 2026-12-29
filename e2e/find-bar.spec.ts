@@ -3,6 +3,7 @@
 // pressed-state toggles instead of native checkboxes.
 import { expect, test, type Page } from "@playwright/test";
 import { bodyEditor, openApp, openRequest } from "./helpers";
+import { askAgentAboutResponse } from "./askAgent";
 
 async function openFindInResponse(page: Page): Promise<void> {
   await openApp(page, "?response=bigint");
@@ -96,4 +97,20 @@ test("the find bar stays open and keeps its query when wrap is toggled", async (
   await page.getByRole("button", { name: "Wrap lines" }).click();
   await expect(findBar(page).getByRole("textbox", { name: "Find" })).toHaveValue("price");
   expect(errors).toEqual([]);
+});
+
+test("a dialog opened while the find bar shows covers it", async ({ page }) => {
+  await openFindInResponse(page);
+  await expect(findBar(page)).toBeVisible();
+
+  await askAgentAboutResponse(page);
+
+  // What is topmost along the bar: the dialog or its backdrop, never the bar itself.
+  const uncovered = await findBar(page).evaluate((bar) => {
+    const { left, top, width, height } = bar.getBoundingClientRect();
+    return Array.from({ length: 20 }, (_, i) => document.elementFromPoint(left + (width * (i + 0.5)) / 20, top + height / 2)).filter(
+      (el) => !el?.closest(".backdrop"),
+    ).length;
+  });
+  expect(uncovered).toBe(0);
 });
