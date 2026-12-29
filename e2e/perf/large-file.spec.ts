@@ -6,7 +6,8 @@
 // file's others moves each of them along (`MOVE_MEASURE`), and only such a
 // task may take up to 100 ms (#262). Run with `pnpm test:perf`.
 //
-// Every keystroke must fit in a frame. What a request appearing or going costs (`@` at
+// Every keystroke must fit in a frame, by its median over a few rounds of typing the
+// same text (`typeAndMeasure`). What a request appearing or going costs (`@` at
 // the top reads as a request line until ` = ` follows) waits until typing pauses: the
 // outline and the explorer's selection follow the text once the editor is still, and the
 // text is read into the file after a pause too. Measured at PERF_CPU_THROTTLE=2 (about
@@ -92,7 +93,11 @@ const FRAME_MARK = "perf:frame";
  */
 async function traceTasks(page: Page, step: () => Promise<void>): Promise<{ task: TraceEvent; marks: string[] }[]> {
   await page.evaluate(
-    ([key, frame]) =>
+    ([key, frame]) => {
+      // Once a page, however many times its tasks are traced.
+      const w = window as unknown as { __keysMarked?: boolean };
+      if (w.__keysMarked) return;
+      w.__keysMarked = true;
       window.addEventListener(
         "keydown",
         () => {
@@ -100,7 +105,8 @@ async function traceTasks(page: Page, step: () => Promise<void>): Promise<{ task
           requestAnimationFrame(() => performance.mark(frame));
         },
         true,
-      ),
+      );
+    },
     [KEY_MARK, FRAME_MARK],
   );
   const cdp = await page.context().newCDPSession(page);
@@ -138,10 +144,19 @@ function report(label: string, times: number[]): void {
   console.log(`${label}: ${times.length}, median ${at(0.5)} ms, p90 ${at(0.9)} ms, most ${at(1)} ms`);
 }
 
+/** How many times each test types its text. */
+const ROUNDS = 5;
+
+const median = (times: number[]) => [...times].sort((a, b) => a - b)[Math.floor(times.length / 2)];
+
 /**
  * Types `bursts` at the caret, a pause after each long enough for the text to be
- * read into the file, and checks every keystroke fits in a frame, and that no task
- * blocks the main thread but the one `allow` covers.
+ * read into the file, `ROUNDS` times (deleted again in between, unmeasured), and checks
+ * that every keystroke fits in a frame, by its median over the rounds. One round's
+ * slowest isn't it: the browser compiles the editor's code again as typing first takes
+ * a new path (a `{{` list closing), which puts a few ms on a keystroke here and there,
+ * past a frame on some CI runs (#440). A keystroke the app makes slow is slow each time.
+ * The first round also checks that no task blocks the main thread but the one `allow` covers.
  */
 async function typeAndMeasure(page: Page, label: string, bursts: string[], allow?: Allowance): Promise<void> {
   // A character typed and taken back first: an editor's first edit runs its code for
@@ -150,21 +165,33 @@ async function typeAndMeasure(page: Page, label: string, bursts: string[], allow
   await page.keyboard.type(" ");
   await page.keyboard.press("Backspace");
   await page.waitForTimeout(500);
-  let tasks: Awaited<ReturnType<typeof traceTasks>> = [];
-  await expectNoLongTasks(page, async () => {
-    tasks = await traceTasks(page, async () => {
-      for (const burst of bursts) {
-        await page.keyboard.type(burst, { delay: 40 });
-        await page.waitForTimeout(400);
-      }
-    });
-  }, allow);
-  const work = keystrokes(tasks);
-  expect(work).toHaveLength(bursts.join("").length);
-  report(`${label}, each keystroke's work`, work);
-  console.log(`  ${work.map((t) => t.toFixed(1)).join(" ")}`);
-  report(`${label}, every task`, tasks.map((t) => t.task.dur / 1000).filter((d) => d > 1));
-  const all = `each keystroke's work (ms): ${work.map((t) => t.toFixed(1)).join(", ")}`;
+  const typed = bursts.join("");
+  const type = async () => {
+    for (const burst of bursts) {
+      await page.keyboard.type(burst, { delay: 40 });
+      await page.waitForTimeout(400);
+    }
+  };
+  const rounds: number[][] = [];
+  for (let round = 0; round < ROUNDS; round++) {
+    let tasks: Awaited<ReturnType<typeof traceTasks>> = [];
+    if (round === 0) {
+      await expectNoLongTasks(page, async () => void (tasks = await traceTasks(page, type)), allow);
+    } else {
+      for (let i = 0; i < typed.length; i++) await page.keyboard.press("Backspace");
+      await page.waitForTimeout(500);
+      tasks = await traceTasks(page, type);
+    }
+    const work = keystrokes(tasks);
+    expect(work).toHaveLength(typed.length);
+    rounds.push(work);
+    report(`${label}, round ${round + 1}, each keystroke's work`, work);
+    console.log(`  ${work.map((t) => t.toFixed(1)).join(" ")}`);
+    report(`${label}, round ${round + 1}, every task`, tasks.map((t) => t.task.dur / 1000).filter((d) => d > 1));
+  }
+  const work = rounds[0].map((_, i) => median(rounds.map((r) => r[i])));
+  report(`${label}, each keystroke's median`, work);
+  const all = `each keystroke's median work over ${ROUNDS} rounds (ms): ${work.map((t) => t.toFixed(1)).join(", ")}`;
   expect(Math.max(...work), all).toBeLessThan(FRAME_MS);
 }
 
