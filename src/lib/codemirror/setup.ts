@@ -33,6 +33,7 @@ import { tags as t } from "@lezer/highlight";
 import { popupLayer } from "../popup/layer";
 import { createFindPanel } from "./findPanel.svelte";
 import { findInPieces } from "./findInPieces";
+import { parseAheadOnScroll } from "./parseAhead";
 import { scrollJumps } from "./scrollJumps";
 import { extractExtension } from "./extract";
 import { http } from "./http";
@@ -696,6 +697,7 @@ export function editorExtensions(opts: { readonly: boolean; wrap: boolean; place
   const ext: Extension[] = [
     layerTooltips(),
     scrollJumps,
+    parseAheadOnScroll,
     theme,
     syntaxHighlighting(highlight),
     drawSelection(),
