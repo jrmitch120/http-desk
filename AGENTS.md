@@ -11,3 +11,7 @@ Uses the five default triage labels: `needs-triage`, `needs-info`, `ready-for-ag
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Secrets
+
+`http-client.private.env.json` files hold real credentials: never print their contents. Search with tools that skip git-ignored files (`rg`, `git grep --untracked`), not `grep -r`. `scripts/agent-secret-guard.mjs` enforces this in Claude Code.

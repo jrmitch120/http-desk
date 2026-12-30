@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "deny": ["Read(//**/http-client.private.env.json)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-secret-guard.mjs\"" }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-secret-guard.mjs\"" }]
+      }
+    ]
+  }
+}
