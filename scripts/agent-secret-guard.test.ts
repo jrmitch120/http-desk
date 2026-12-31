@@ -20,7 +20,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const writePrivate = (text: string) => writeFileSync(join(dir, "api/http-client.private.env.json"), text);
 
 /** What the hook answers; null when it leaves the call alone. */
-function hook(event: object) {
+const hook = (event: object) => answer(event)?.hookSpecificOutput ?? null;
+function answer(event: object) {
   const run = spawnSync(process.execPath, [SCRIPT], {
     input: JSON.stringify({ cwd: dir, ...event }),
     env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
@@ -28,13 +29,13 @@ function hook(event: object) {
   });
   expect(run.stderr).toBe("");
   expect(run.status).toBe(0);
-  return run.stdout ? JSON.parse(run.stdout).hookSpecificOutput : null;
+  return run.stdout ? JSON.parse(run.stdout) : null;
 }
 const before = (command: string) => hook({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } });
 const after = (tool_response: unknown) => hook({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_response });
 
 describe("before a command", () => {
-  it.each(["grep -rn secret .", "cd api && grep -R secret", "ls | xargs grep --recursive x", "rg --no-ignore x .", "rg -uu x"])("refuses %s", (command) => {
+  it.each(["grep -rn secret .", "cd api && grep -R secret", "ls | xargs grep --recursive x", "rg --no-ignore x .", "rg -uu x", "cat api/http-client.private.env.json", "Get-Content api/http-client.private.env.json"])("refuses %s", (command) => {
     expect(before(command)?.permissionDecision).toBe("deny");
   });
 
@@ -45,9 +46,17 @@ describe("before a command", () => {
     "grep -rn --exclude='*.private.env.json' secret .",
     "rg --no-ignore --glob='!*.private.env.json' x",
     "cargo test",
+    "git check-ignore api/http-client.private.env.json",
   ])("allows %s", (command) => {
     expect(before(command)).toBeNull();
   });
+
+  it.each([{ file_path: "/w/http-client.private.env.json" }, { path: "/w/http-client.private.env.json" }, { paths: ["a", "http-client.private.env.json"] }])(
+    "refuses a file tool given %o",
+    (tool_input) => {
+      expect(hook({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input })?.permissionDecision).toBe("deny");
+    },
+  );
 
   it("allows any search when there is no private env file", () => {
     rmSync(join(dir, "api/http-client.private.env.json"));
@@ -61,6 +70,13 @@ describe("after a tool", () => {
       stdout: "a <REDACTED> b",
       stderr: "",
       interrupted: false,
+    });
+  });
+
+  it("answers Copilot CLI in its own shape", () => {
+    const tool_result = { result_type: "success", text_result_for_llm: `a ${SECRET} b` };
+    expect(answer({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_result })).toEqual({
+      modifiedResult: { resultType: "success", textResultForLlm: "a <REDACTED> b" },
     });
   });
 

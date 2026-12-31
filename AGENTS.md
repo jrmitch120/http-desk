@@ -14,4 +14,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ### Secrets
 
-`http-client.private.env.json` files hold real credentials: never print their contents. Search with tools that skip git-ignored files (`rg`, `git grep --untracked`), not `grep -r`. `scripts/agent-secret-guard.mjs` enforces this in Claude Code.
+`http-client.private.env.json` files hold real credentials: never print their contents. Search with tools that skip git-ignored files (`rg`, `git grep --untracked`), not `grep -r`. `scripts/agent-secret-guard.mjs` enforces this in Claude Code and GitHub Copilot CLI.

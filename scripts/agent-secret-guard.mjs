@@ -1,13 +1,14 @@
 // Keeps the values in http-client.private.env.json out of coding agents' sessions.
-// A Claude Code hook (.claude/settings.json), given each tool call as JSON on stdin.
+// A hook given each tool call as JSON on stdin. .claude/settings.json sets it up for both
+// Claude Code and GitHub Copilot CLI, which reads that file's hooks but not its deny rules.
 //
-// The `Read` deny rule beside it covers the file tools and `cat <file>`, but not a
-// command that reads the file without naming it (`grep -r x .`). So:
-// - PreToolUse refuses a recursive search that ignores .gitignore, while a private env
-//   file exists. Needed as well as the next: a command that exits non-zero gets no
-//   PostToolUse, so what it printed can't be redacted.
-// - PostToolUse replaces any private value left in a tool's output, before the model or
-//   the session's transcript gets it.
+// - PreToolUse refuses to open the file, and a recursive search that ignores .gitignore
+//   (`grep -r x .`) while one exists.
+// - PostToolUse replaces any private value left in a tool's output before the model gets it.
+//
+// Refusing matters even where redacting would do. Claude Code sends no PostToolUse for a
+// command that exits non-zero, and Copilot's session log on disk keeps the output as it was
+// before redaction.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -16,24 +17,37 @@ const PUBLIC = "http-client.env.json";
 const SKIPPED = new Set([".git", "node_modules", "target", "dist"]);
 /** Shorter values (`dev`, `true`) turn up in ordinary output, so they are left alone. */
 const MIN_LENGTH = 6;
+/** Programs that print a file they are given, PowerShell's included. */
+const PRINTS = /^(?:cat|bat|head|tail|less|more|sed|awk|jq|strings|[ef]?grep|rg|type|gc|get-content|sls|select-string)\s/i;
 
 const input = JSON.parse(readFileSync(0, "utf8"));
+const toolInput = input.tool_input ?? {};
 const folders = foldersWithPrivateFile(process.env.CLAUDE_PROJECT_DIR ?? input.cwd);
 
-if (folders.length > 0) {
-  if (input.hook_event_name === "PreToolUse" && searchesIgnoredFiles(input.tool_input?.command ?? "")) {
-    reply({
-      permissionDecision: "deny",
-      permissionDecisionReason:
-        `This search would read ${PRIVATE}, which holds secrets. Use \`git grep --untracked\` or plain \`rg\`, ` +
+if (input.hook_event_name === "PreToolUse") {
+  const paths = [toolInput.file_path, toolInput.path, toolInput.paths].flat();
+  if (paths.some((p) => typeof p === "string" && p.endsWith(PRIVATE))) {
+    deny(`${PRIVATE} holds secrets, so agents can't open it. Ask the user about what it should contain.`);
+  } else if (folders.length > 0 && readsPrivateFile(String(toolInput.command ?? ""))) {
+    deny(
+      `This command would print ${PRIVATE}, which holds secrets. To search, use \`git grep --untracked\` or plain \`rg\`, ` +
         `which skip git-ignored files, or add --exclude='*.private.env.json' (rg: --glob='!*.private.env.json').`,
-    });
-  } else if (input.hook_event_name === "PostToolUse") {
-    const secrets = [...new Set(folders.flatMap(secretsIn))].sort((a, b) => b.length - a.length);
-    const before = JSON.stringify(input.tool_response);
-    const updatedToolOutput = redact(input.tool_response, secrets);
-    if (JSON.stringify(updatedToolOutput) !== before) reply({ updatedToolOutput });
+    );
   }
+} else if (input.hook_event_name === "PostToolUse" && folders.length > 0) {
+  const secrets = [...new Set(folders.flatMap(secretsIn))].sort((a, b) => b.length - a.length);
+  // Copilot has `tool_result` where Claude Code has `tool_response`, and takes the new one its own way.
+  const copilot = input.tool_result;
+  const before = copilot ? copilot.text_result_for_llm : input.tool_response;
+  const after = redact(before, secrets);
+  if (JSON.stringify(after) !== JSON.stringify(before)) {
+    if (copilot) console.log(JSON.stringify({ modifiedResult: { resultType: copilot.result_type, textResultForLlm: after } }));
+    else reply({ updatedToolOutput: after });
+  }
+}
+
+function deny(permissionDecisionReason) {
+  reply({ permissionDecision: "deny", permissionDecisionReason });
 }
 
 function reply(output) {
@@ -51,11 +65,13 @@ function foldersWithPrivateFile(dir) {
   return entries.some((e) => e.name === PRIVATE) ? [dir, ...below] : below;
 }
 
-/** Whether a command in `line` is a recursive grep, or an rg told to read ignored files. */
-function searchesIgnoredFiles(line) {
+/** Whether a command in `line` prints the private file by name, is a recursive grep, or is an
+ *  rg told to read ignored files. */
+function readsPrivateFile(line) {
   if (/(?:--exclude|--glob|-g)[= ]?\S*private\.env/.test(line)) return false;
   return line.split(/[|;&\n`(]/).some((command) => {
     const c = command.trim().replace(/^(?:(?:sudo|time|command|xargs)\s+)+/, "");
+    if (PRINTS.test(c) && c.includes(".private.env")) return true;
     if (/^[ef]?grep\s/.test(c)) return /\s(?:-[a-zA-Z]*[rR]|--(?:dereference-)?recursive\b)/.test(c);
     return /^rg\s/.test(c) && /\s(?:--no-ignore|--unrestricted|-[a-zA-Z]*u)/.test(c);
   });
